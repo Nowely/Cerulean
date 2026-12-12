@@ -19,8 +19,9 @@ import { collected, collects, DUE_CHIPS, onlyCollects, togglePicked } from '~/do
 import { useCollecting } from '~/composables/useCollecting'
 import { weekday } from '~/domain/dates'
 import { bodyOf, docText } from '~/domain/body'
-import { groupByDue, matchesQuery } from '~/domain/views'
-import { listView } from '~/domain/templates'
+import { asListed, filterRecords, groupByDue, matchesChips, matchesQuery } from '~/domain/views'
+import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
+import { LAYOUT_NAMES, listView } from '~/domain/templates'
 import { removePageView, undoPageView } from '~/domain/stock'
 import { readLine } from '~/domain/auto'
 import { pageNamed } from '~/domain/rules'
@@ -169,14 +170,30 @@ watch(() => props.page.id, (id, old) => {
   seen.value = data.visitPage(id)
 })
 
-// Views: the tabs under the title. «Сегодня» has one built-in view.
+// Views: tabs appear only when a page has 2+ working views; plain done-archive views fold at the bottom of the list.
 const TODAY_VIEW: ViewDef = listView('Сегодня и просрочено', { groupBy: 'due' })
-const views = computed(() => today.value ? [TODAY_VIEW] : props.page.views.length ? props.page.views : [listView('Список')])
+const allViews = computed(() => today.value ? [TODAY_VIEW] : props.page.views.length ? props.page.views : [listView('Список')])
+const views = computed(() => today.value ? [TODAY_VIEW] : visiblePageViews(props.page, allViews.value, viewId.value))
+const multiView = computed(() => !today.value && views.value.length > 1)
 const viewId = ref<Id | null>(null)
 const view = computed(() => views.value.find(v => v.id === viewId.value) ?? views.value[0]!)
+const doneView = computed(() => doneViewOf(props.page))
 const glance = computed(() => props.container === 'glance')
 /** What the records area draws: a glance shows any view as a list */
 const layout = computed(() => glance.value ? 'list' : view.value.layout)
+const LAYOUT_ICONS: Record<Layout, string> = {
+  list: 'i-lucide-sliders-horizontal',
+  table: 'i-lucide-table-2',
+  board: 'i-lucide-columns-3',
+  calendar: 'i-lucide-calendar'
+}
+const singleViewButtonLabel = computed(() => view.value.layout === 'list' ? 'Настроить' : LAYOUT_NAMES[view.value.layout])
+const activeGroupLabel = computed(() => {
+  if (!view.value.groupBy || view.value.layout !== 'list') return ''
+  if (view.value.groupBy === 'due') return 'По сроку'
+  return props.page.props.find(p => p.id === view.value.groupBy)?.name ?? ''
+})
+const activeSortLabel = computed(() => view.value.sort === 'due' ? 'По сроку' : view.value.sort === 'name' ? 'По названию' : '')
 watch(() => props.page.id, () => {
   viewId.value = null
 })
@@ -202,7 +219,7 @@ const tabs = useTemplateRef<InstanceType<typeof ViewTabs>>('tabs')
 const newViewOpen = ref(false)
 const newViewAnchor = ref<HTMLElement | null>(null)
 function openNewView(anchor?: HTMLElement) {
-  newViewAnchor.value = anchor ?? tabs.value?.currentTab() ?? settingsButton.value?.$el ?? null
+  newViewAnchor.value = anchor ?? tabs.value?.currentTab() ?? customizeButton.value ?? settingsButton.value ?? null
   if (settingsOpen.value) {
     afterSettings = () => {
       newViewOpen.value = true
@@ -267,12 +284,20 @@ function removeFilter(field: FilterField) {
 const settingsAnchor = ref<HTMLElement | null>(null)
 const settingsAlign = ref<'start' | 'end'>('end')
 const menuSlot = useTemplateRef<HTMLElement>('menuSlot')
-const settingsButton = useTemplateRef<{ $el?: HTMLElement }>('settingsButton')
+const settingsButton = useTemplateRef<HTMLElement>('settingsButton')
+const customizeButton = useTemplateRef<HTMLElement>('customizeButton')
 
 function openTabSettings() {
   settingsLevel.value = 'main'
   settingsAnchor.value = tabs.value?.currentTab() ?? null
   settingsAlign.value = 'start'
+  settingsOpen.value = true
+}
+
+function openSettingsDirect(event: Event, align: 'start' | 'end' = 'end') {
+  settingsLevel.value = 'main'
+  settingsAlign.value = align
+  settingsAnchor.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   settingsOpen.value = true
 }
 
@@ -312,7 +337,7 @@ async function openFilterDirect(event: Event, field: FilterField | null = null) 
 function pickPages() {
   const pageId = props.page.id
   const viewId = view.value.id
-  const anchor = isDesktop.value ? settingsAnchor.value ?? settingsButton.value?.$el ?? null : null
+  const anchor = isDesktop.value ? settingsAnchor.value ?? settingsButton.value ?? null : null
   const own = data.liveRecords.some(r => r.pageId === pageId)
   const current = () => data.pages[pageId]?.views.find(v => v.id === viewId)
   afterSettings = () => ui.pick({
@@ -355,6 +380,16 @@ function newProp() {
   })
   settingsOpen.value = false
 }
+function editProp(propId: Id) {
+  const pageId = props.page.id
+  afterSettings = () => propSheets.edit(pageId, propId, {
+    from: 'view',
+    onBack: () => {
+      settingsOpen.value = true
+    }
+  })
+  settingsOpen.value = false
+}
 function settingsClosed() {
   const run = afterSettings
   afterSettings = null
@@ -362,17 +397,17 @@ function settingsClosed() {
   if (run) run()
   else settingsAnchor.value = null
 }
-/** «Удалить вид» in «Настроить вид»: the tabs take it with «Отменить»; an empty page has no tabs, so it goes the same way here */
-function removeView() {
+/** «Удалить вид»: owned here so «Отменить» survives ViewTabs unmounting when dropping from 2 views to 1 */
+function removeView(target?: ViewDef) {
+  if (!multiView.value) return
   settingsOpen.value = false
-  if (tabs.value) return tabs.value.remove(view.value)
   const pageId = props.page.id
   const page = data.pages[pageId]
-  const gone = view.value
+  const gone = target ?? view.value
   const result = page && removePageView(page, gone.id)
   if (!result) return
   data.updatePage(pageId, { views: result.page.views, stocks: result.page.stocks })
-  viewId.value = null
+  if (viewId.value === gone.id || view.value.id === gone.id) viewId.value = null
   notify(`Вид «${gone.name}» удалён`, { label: 'Отменить', run: () => {
     const current = data.pages[pageId]
     const restored = current && undoPageView(current, result.removed)
@@ -383,14 +418,13 @@ function removeView() {
 }
 /** Board, table, and calendar want the whole width of the main column on desktop */
 const wide = computed(() => view.value.layout === 'board' || view.value.layout === 'table' || view.value.layout === 'calendar')
-/** What the header names once the title block has scrolled under it (v23, B2, F14): the open tab too, as the tabs went with it */
-const heading = computed(() => nb(`${props.page.title || 'Без названия'}${!today.value && hasOwn.value && views.value.length > 1 ? ` · ${view.value.name}` : ''}`))
+/** What the header names once the title block has scrolled under it (v23, B2, F14): the open tab only when multi-view */
+const heading = computed(() => nb(`${props.page.title || 'Без названия'}${multiView.value && hasOwn.value ? ` · ${view.value.name}` : ''}`))
 
 // Search inside the page
 const searching = ref(false)
 /**
- * The view bar (tabs, search, «Настроить вид»); Сегодня shows it only while searching; a collecting page always. It
- * stays while «Настроить вид» is open, so a page that stops collecting there («Эта страница») keeps its sheet
+ * The view bar (tabs or unified customize control, search, filter); Сегодня shows it only while searching; a collecting page always.
  */
 const bar = computed(() => !glance.value && (hasOwn.value || gathers.value || barSettings.value || searching.value) && (!today.value || searching.value))
 const query = ref('')
@@ -404,6 +438,25 @@ async function toggleSearch() {
   }
 }
 const shown = computed(() => query.value.trim() ? records.value.filter(r => matchesQuery(r, query.value)) : records.value)
+/** Completed items folded cleanly at the bottom of an open checkbox list view instead of a permanent tab */
+const inlineDoneRecords = computed(() => {
+  if (!showsInlineDone(props.page, view.value)) return []
+  const archive = doneView.value
+  const stockAmountProp = view.value.stock?.mode === 'buy' ? view.value.stock.amountProp : undefined
+  const notTrackedStock = (r: Rec) => {
+    if (!stockAmountProp) return true
+    const val = asListed(r, data.leaving).values[stockAmountProp]
+    return val === null || val === undefined || val === ''
+  }
+  const list = archive
+    ? filterRecords(shown.value, archive, data.leaving, now.value).filter(r => notTrackedStock(r) && matchesChips(asListed(r, data.leaving), view.value, now.value))
+    : shown.value.filter((r) => {
+        const listed = asListed(r, data.leaving)
+        return listed.done && notTrackedStock(r) && matchesChips(listed, view.value, now.value)
+      })
+  return [...list].sort((a, b) => (b.doneAt ?? b.tickedAt ?? b.addedAt) - (a.doneAt ?? a.tickedAt ?? a.addedAt))
+})
+const inlineDoneLabel = computed(() => doneView.value?.name || (props.page.template === 'shop' ? 'Куплено' : 'Сделано'))
 const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, now.value, data.leaving).filter(r => matchesQuery(r, query.value)), now.value))
 /**
  * Сегодня (v23, B4, M15): after today the folding «На неделе», the six days after it. It starts folded, or open when
@@ -652,26 +705,73 @@ defineExpose({
       :fill="textual && !taken"
     />
 
-    <!-- Views: underlined tabs with crisp baseline; search and filter/sort on the right -->
+    <!-- Clean Notion toolbar: tabs appear only when 2+ working views exist; single-view pages keep a calm customize strip -->
     <div
       v-if="bar"
-      class="mt-2 flex items-end border-b border-line pr-1.5 pl-4 lg:px-0"
-      :class="!full ? 'lg:mx-4' : ''"
+      class="mt-1.5 flex items-center gap-0.5 pr-2 pl-4 lg:px-0"
+      :class="[
+        !full ? 'lg:mx-4' : '',
+        multiView && !searching ? 'min-h-10.5 border-b border-line' : 'min-h-9'
+      ]"
+      data-page-bar
     >
-      <ViewTabs
-        v-if="!searching"
-        ref="tabs"
-        :page="page"
-        :views="views"
-        :current="view"
-        :readonly="!full || today"
-        @select="id => viewId = id"
-        @settings="openTabSettings"
-        @add="openNewView"
-      />
+      <template v-if="!searching">
+        <ViewTabs
+          v-if="multiView"
+          ref="tabs"
+          :page="page"
+          :views="views"
+          :current="view"
+          :readonly="!full || today"
+          @select="id => viewId = id"
+          @settings="openTabSettings"
+          @add="openNewView"
+          @remove="removeView"
+        />
+        <div
+          v-else-if="!today && full"
+          class="flex min-w-0 flex-1 items-center gap-1.5"
+        >
+          <button
+            ref="customizeButton"
+            type="button"
+            class="hit-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-13 font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+            aria-label="Настроить вид"
+            :aria-expanded="barSettings && settingsLevel === 'main'"
+            data-page-customize
+            @click="openSettingsDirect($event, 'start')"
+          >
+            <UIcon
+              :name="LAYOUT_ICONS[view.layout]"
+              class="size-3.75 shrink-0"
+            />
+            <span>{{ singleViewButtonLabel }}</span>
+          </button>
+          <button
+            v-if="activeGroupLabel"
+            type="button"
+            class="inline-flex h-6.5 max-w-32 cursor-pointer items-center truncate rounded-opt bg-card px-2 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted"
+            @click="openSettingsDirect($event, 'start')"
+          >
+            {{ activeGroupLabel }}
+          </button>
+          <button
+            v-if="activeSortLabel"
+            type="button"
+            class="inline-flex h-6.5 max-w-32 cursor-pointer items-center truncate rounded-opt bg-card px-2 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted"
+            @click="openFilterDirect($event)"
+          >
+            {{ activeSortLabel }}
+          </button>
+        </div>
+        <span
+          v-else
+          class="flex-1"
+        />
+      </template>
       <div
         v-else
-        class="flex h-11 min-w-0 flex-1 items-center gap-2 lg:h-10"
+        class="flex h-10 min-w-0 flex-1 items-center gap-2"
       >
         <UIcon
           name="i-lucide-search"
@@ -686,25 +786,46 @@ defineExpose({
           @keydown.esc="toggleSearch"
         >
       </div>
-      <UButton
-        :icon="searching ? 'i-lucide-x' : 'i-lucide-search'"
-        variant="ghost"
-        square
+      <button
+        type="button"
+        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :aria-label="searching ? 'Закрыть поиск' : 'Найти на странице'"
-        class="self-center"
         @click="toggleSearch"
-      />
-      <UButton
+      >
+        <UIcon
+          :name="searching ? 'i-lucide-x' : 'i-lucide-search'"
+          class="size-4.5"
+        />
+      </button>
+      <button
         v-if="!today && full"
         ref="settingsButton"
-        icon="i-lucide-sliders-horizontal"
-        variant="ghost"
-        square
+        type="button"
+        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
+        :class="hasUserFilters ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted'"
         aria-label="Фильтр и сортировка"
         :aria-expanded="barSettings && settingsLevel === 'filter'"
-        :class="['self-center', hasUserFilters ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : '']"
         @click="openFilterDirect($event)"
-      />
+      >
+        <UIcon
+          name="i-lucide-list-filter"
+          class="size-4.5"
+        />
+      </button>
+      <button
+        v-if="!today && full && multiView"
+        type="button"
+        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        aria-label="Настроить вид"
+        :aria-expanded="barSettings && settingsLevel === 'main'"
+        data-page-customize
+        @click="openSettingsDirect($event, 'end')"
+      >
+        <UIcon
+          name="i-lucide-sliders-horizontal"
+          class="size-4.5"
+        />
+      </button>
       <AdaptiveOverlay
         v-if="!today && full"
         v-model:open="barSettings"
@@ -740,9 +861,11 @@ defineExpose({
           v-else
           :page="page"
           :view="view"
-          @remove="removeView"
+          :multi-view="multiView"
+          @remove="removeView()"
           @add="openNewView()"
           @new-prop="newProp"
+          @edit-prop="editProp"
           @filter="openFilter"
           @pick-pages="pickPages"
         />
@@ -875,6 +998,10 @@ defineExpose({
           :page="page"
           :view="view"
           :records="shown"
+          :done-records="inlineDoneRecords"
+          :done-view="doneView"
+          :done-label="inlineDoneLabel"
+          :searching="!!query.trim()"
           :since="openedAt"
           :readonly="!full"
           :clearable="!query.trim()"
@@ -889,6 +1016,16 @@ defineExpose({
             >
               {{ emptyText }}
             </p>
+          </template>
+          <template #after-active>
+            <AddRow
+              v-if="canAdd"
+              ref="adder"
+              label="Новая запись"
+              :class="hasOwn ? '' : 'pt-1.5'"
+              @add="addHere"
+              @open="v => addRowOpen = v"
+            />
           </template>
         </ListLayout>
       </template>
@@ -917,7 +1054,7 @@ defineExpose({
         @open="openRecord"
       />
       <AddRow
-        v-if="canAdd"
+        v-if="canAdd && (today || collecting || layout !== 'list')"
         ref="adder"
         label="Новая запись"
         :class="today ? 'pt-1' : hasOwn ? '' : 'pt-1.5'"

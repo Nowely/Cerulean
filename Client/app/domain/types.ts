@@ -86,6 +86,8 @@ export interface ViewDef {
   selectFilters?: Record<Id, Id[]>
   /** «Заметка» switched off in «Справа в строке» (v24): rows draw no note glyph; absent is on */
   noteOff?: boolean
+  /** Columns explicitly hidden by the user in «Таблица» layout */
+  hiddenCols?: Id[]
   /** Stock semantics are independent of the view's name and ordinary user filters. */
   stock?: { mode: 'buy' | 'stock', amountProp: Id, normProp: Id }
 }

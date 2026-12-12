@@ -87,7 +87,7 @@ export const TEMPLATES: Template[] = [
           stock: { mode: 'buy', amountProp: left.id, normProp: norm.id }
         }),
         listView('Запасы', { filter: [{ field: left.id, op: 'notEmpty' }], shown: [left.id], stock: { mode: 'stock', amountProp: left.id, normProp: norm.id } }),
-        listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }], shown: [] })
+        listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }, { field: left.id, op: 'empty' }], shown: [] })
       ]
     }
   },

@@ -213,42 +213,76 @@ function openPlace() {
       />
     </div>
 
-    <!-- Properties sit flush on the same Notion document left axis as title, body, links, and footer -->
+    <!-- Structured Notion 2-column properties table flush on the document left axis -->
     <div
-      class="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 px-4 text-15 lg:mt-3 lg:px-0"
+      class="mt-3 px-4 text-15 lg:mt-3.5 lg:px-0"
       :class="!full ? 'lg:px-4' : ''"
       data-record-values
     >
-      <PropValue
-        v-for="p in rows"
-        :key="p.key"
-        :ref="el => keepValue(p.key, el)"
-        :rec="rec"
-        :prop="p.prop"
-        :due="p.key === 'due'"
-        :readonly="glance"
-        @closed="valueClosed(p.key)"
-      />
-      <button
-        v-if="rec.tags.includes('clarify') && !glance"
-        type="button"
-        class="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-opt bg-accent-soft px-2 text-13 font-medium text-accent-ink transition-colors hover:bg-accent/15 active:bg-pressed"
-        aria-label="Уточнить страницу записи"
-        @click="actions.move([rec.id])"
-      >
-        <span>уточнить</span>
-      </button>
-      <span
-        v-else-if="rec.tags.includes('clarify')"
-        class="inline-flex h-6.5 items-center rounded-opt bg-card px-2 text-13 text-toned"
-      >уточнить</span>
       <div
-        v-if="!glance"
-        class="flex items-center gap-3"
+        v-if="rows.length || rec.tags.includes('clarify')"
+        class="flex flex-col gap-0.5"
+      >
+        <div
+          v-for="p in rows"
+          :key="p.key"
+          class="flex min-h-9 items-center gap-3"
+        >
+          <span class="flex w-28 shrink-0 items-center gap-2 text-13 text-toned sm:w-34">
+            <UIcon
+              :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
+              class="size-3.75 shrink-0 text-dimmed"
+            />
+            <span class="truncate">{{ p.name }}</span>
+          </span>
+          <div class="flex min-w-0 flex-1 items-center">
+            <PropValue
+              :ref="el => keepValue(p.key, el)"
+              :rec="rec"
+              :prop="p.prop"
+              :due="p.key === 'due'"
+              :readonly="glance"
+              table
+              @closed="valueClosed(p.key)"
+            />
+          </div>
+        </div>
+
+        <div
+          v-if="rec.tags.includes('clarify')"
+          class="flex min-h-9 items-center gap-3"
+        >
+          <span class="flex w-28 shrink-0 items-center gap-2 text-13 text-toned sm:w-34">
+            <UIcon
+              name="i-lucide-folder-input"
+              class="size-3.75 shrink-0 text-dimmed"
+            />
+            <span class="truncate">Страница</span>
+          </span>
+          <div class="flex min-w-0 flex-1 items-center">
+            <button
+              v-if="!glance"
+              type="button"
+              class="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-opt bg-accent-soft px-2 text-13 font-medium text-accent-ink transition-colors hover:bg-accent/15 active:bg-pressed"
+              aria-label="Уточнить страницу записи"
+              @click="actions.move([rec.id])"
+            >
+              <span>уточнить</span>
+            </button>
+            <span
+              v-else
+              class="inline-flex h-6.5 items-center rounded-opt bg-card px-2 text-13 text-toned"
+            >уточнить</span>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-if="!glance && (addable.length || page?.kind === 'page')"
+        :class="rows.length || rec.tags.includes('clarify') ? 'mt-0.5' : ''"
       >
         <!-- Only values absent from the card, and «Новое свойство…» -->
         <AdaptiveOverlay
-          v-if="addable.length || page?.kind === 'page'"
           :open="picking"
           title="Добавить свойство"
           :subtitle="rec.text"
@@ -260,7 +294,7 @@ function openPlace() {
           <template #trigger>
             <button
               type="button"
-              class="hit-44 relative z-10 -mx-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+              class="hit-44 relative z-10 -mx-2 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
               aria-label="Добавить свойство"
               :aria-expanded="picking"
             >
@@ -268,7 +302,7 @@ function openPlace() {
                 name="i-lucide-plus"
                 class="size-3.75 shrink-0"
               />
-              <span>Свойство</span>
+              <span>Добавить свойство</span>
             </button>
           </template>
           <div class="flex flex-col pb-1">
@@ -276,15 +310,15 @@ function openPlace() {
               v-for="p in addable"
               :key="p.key"
               type="button"
-              class="flex min-h-12.5 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+              class="flex min-h-11.5 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
               @click="pick(p.key)"
             >
               <UIcon
-                :name="TYPE_ICONS[p.type]"
-                class="size-5 shrink-0 text-toned"
+                :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
+                class="size-4.5 shrink-0 text-toned"
               />
               <span class="min-w-0 flex-1 truncate text-highlighted">{{ p.name }}</span>
-              <span class="shrink-0 text-sm text-toned">{{ TYPE_NAMES[p.type] }}</span>
+              <span class="shrink-0 text-xs text-dimmed">{{ TYPE_NAMES[p.type] }}</span>
             </button>
             <template v-if="page?.kind === 'page'">
               <div
@@ -293,13 +327,13 @@ function openPlace() {
               />
               <button
                 type="button"
-                class="flex min-h-12.5 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+                class="flex min-h-11.5 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
                 aria-haspopup="dialog"
                 @click="newProp"
               >
                 <UIcon
                   name="i-lucide-plus"
-                  class="size-5 shrink-0 text-toned"
+                  class="size-4.5 shrink-0 text-toned"
                 />Новое свойство…
               </button>
             </template>
@@ -308,11 +342,11 @@ function openPlace() {
       </div>
     </div>
 
-    <!-- The body (v23): never folded; empty, the faint «Заметка» -->
+    <!-- Document canvas: separated cleanly from properties by a subtle hairline -->
     <div
       ref="bodyBox"
-      class="relative isolate mt-3 mb-1.5 lg:mt-3.5"
-      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target': editable }]"
+      class="relative isolate mt-2.5 border-t border-line pt-3 pb-1 lg:mt-3.5 lg:pt-3.5"
+      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': editable }]"
     >
       <!-- The paragraph just sent «В заметку» (v24, И3) -->
       <span
@@ -326,7 +360,7 @@ function openPlace() {
         :key="rec.id"
         :owner="{ kind: 'record', id: rec.id }"
         :doc="bodyOf(rec)"
-        placeholder="Заметка"
+        placeholder="Нажмите, чтобы написать заметку…"
         label="Заметка"
         :context="rec.text"
         :editable="editable"
@@ -336,7 +370,7 @@ function openPlace() {
     <!-- Связано: both ways; in preview mode «Связать» lives right in this section -->
     <section
       v-if="links.length || (!full && !glance)"
-      class="lg:mt-2"
+      class="mt-2"
       :class="aside ? 'xl:hidden' : ''"
       :aria-labelledby="links.length ? linksTitle : undefined"
       :aria-label="links.length ? undefined : 'Связано'"
@@ -391,31 +425,32 @@ function openPlace() {
       </div>
     </section>
 
-    <!-- Подпункты always have the checkbox; the caption only once there are some, then «+ Подпункт» (main flow, item 15) -->
+    <!-- Подпункты: checklist block aligned cleanly on the document axis -->
     <section
       v-if="subs.length || full"
-      class="lg:mt-2"
+      class="mt-2"
       :aria-labelledby="subs.length ? 'subs-title' : undefined"
       :aria-label="subs.length ? undefined : 'Подпункты'"
     >
       <h2
         v-if="subs.length"
         id="subs-title"
-        class="px-4 pt-4.5 text-cap leading-6 text-toned lg:px-0 lg:pt-3 lg:pb-1 lg:leading-5"
+        class="px-4 pt-3 pb-0.5 text-cap leading-6 text-toned lg:px-0 lg:pb-1 lg:leading-5"
         :class="!full ? 'lg:px-4' : ''"
       >
         <button
           type="button"
-          class="flex cursor-pointer items-center gap-1"
+          class="flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
           :aria-expanded="subsOpen"
           @click="subsOpen = !subsOpen"
         >
-          Подпункты {{ done }}/{{ subs.length }}
           <UIcon
             name="i-lucide-chevron-down"
-            class="size-3.5 transition-transform"
+            class="size-3.5 text-dimmed transition-transform duration-150"
             :class="{ '-rotate-90': !subsOpen }"
           />
+          <span>Подпункты</span>
+          <span class="font-normal text-dimmed tabular-nums">{{ done }}/{{ subs.length }}</span>
         </button>
       </h2>
       <ul v-if="subs.length && page && subsOpen">
@@ -437,13 +472,13 @@ function openPlace() {
       <AddRow
         v-if="full"
         label="Подпункт"
-        :class="subs.length ? 'pt-0.5' : 'pt-2'"
+        :class="subs.length ? 'pt-0.5' : 'pt-1'"
         @add="addSub"
       />
     </section>
     <p
-      class="mt-6 px-4 text-13 text-dimmed lg:px-0"
-      :class="!full ? 'lg:px-4' : ''"
+      class="mt-5 border-t border-line/60 pt-3 text-xs text-dimmed"
+      :class="!full ? 'mx-4' : 'mx-4 lg:mx-0'"
       data-record-added
     >
       Добавлено {{ formatAdded(rec.addedAt, now) }}

@@ -5,12 +5,15 @@ import { stockLow, stockView } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { stepperPatch, stepperText } from './stock-stepper'
+import StockEditor from './StockEditor.vue'
 
+defineOptions({ inheritAttrs: false })
 const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig }>()
 const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean] }>()
 const data = useDataStore()
 const notify = useNotify()
 const open = ref(false)
+const editorOpen = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 let session: { pageId: string, recId: string, stock: StockConfig } | undefined
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
@@ -27,7 +30,7 @@ function close() {
 }
 
 function touch() {
-  if (!open.value) return
+  if (!open.value || editorOpen.value) return
   clearTimeout(timer)
   timer = setTimeout(close, 3000)
 }
@@ -37,6 +40,16 @@ function show() {
   session = { pageId: props.page.id, recId: props.rec.id, stock: { ...props.stock } }
   open.value = true
   emit('open-change', session.recId, true)
+  touch()
+}
+
+function openEditor() {
+  clearTimeout(timer)
+  timer = undefined
+  editorOpen.value = true
+}
+
+function editorClosed() {
   touch()
 }
 
@@ -61,7 +74,8 @@ onBeforeUnmount(close)
 <template>
   <span
     v-if="text"
-    class="inline-flex min-h-11 shrink-0 items-center text-15 tabular-nums lg:min-h-10"
+    v-bind="$attrs"
+    class="mt-2 inline-flex shrink-0 items-center gap-0.5 tabular-nums lg:mt-1.75"
     :class="low ? 'text-warn-ink' : 'text-toned'"
     @click.stop
     @pointerdown.stop="touch"
@@ -70,16 +84,23 @@ onBeforeUnmount(close)
     <template v-if="open">
       <button
         type="button"
-        class="flex h-8 w-9 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Уменьшить остаток: ${rec.text}`"
         @click="step(-1)"
       >
         −
       </button>
-      <span class="min-w-8 px-1.5 text-center">{{ text }}</span>
       <button
         type="button"
-        class="flex h-8 w-9 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="flex h-7.5 min-w-8 cursor-pointer items-center justify-center rounded-item px-1.5 text-center text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
+        :aria-label="`Настроить остаток и норму: ${rec.text}`"
+        @click="openEditor"
+      >
+        {{ text }}
+      </button>
+      <button
+        type="button"
+        class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Увеличить остаток: ${rec.text}`"
         @click="step(1)"
       >
@@ -89,15 +110,21 @@ onBeforeUnmount(close)
     <button
       v-else
       type="button"
-      class="flex min-h-11 cursor-pointer items-center lg:min-h-10"
+      class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
+      :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
       :aria-label="`Осталось ${text}: ${rec.text}`"
       :aria-expanded="false"
       @click="show"
     >
-      <span
-        class="rounded-item px-2 py-0.5 transition-colors hover:bg-hover active:bg-pressed"
-        :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card/80 text-toned'"
-      >{{ text }}</span>
+      {{ text }}
     </button>
   </span>
+  <StockEditor
+    v-if="text || editorOpen"
+    v-model:open="editorOpen"
+    :page="page"
+    :rec="current"
+    :stock="stock"
+    @closed="editorClosed"
+  />
 </template>

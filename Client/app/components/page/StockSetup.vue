@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import type { Id, Page } from '~/domain/types'
 import { uid } from '~/domain/ids'
 import { enableStock, uniqueStockName } from '~/domain/stock'
@@ -8,6 +8,7 @@ import { useDataStore } from '~/stores/data'
 const props = defineProps<{ pageId: Id, viewId: Id }>()
 const emit = defineEmits<{ close: [] }>()
 const data = useDataStore()
+const root = useTemplateRef<HTMLElement>('root')
 
 function names(page: Page) {
   const amount = uniqueStockName('Осталось', page.props.map(p => p.name))
@@ -20,6 +21,11 @@ function names(page: Page) {
 const initial = data.pages[props.pageId]
 const proposed = ref(initial ? names(initial) : null)
 const changed = ref(false)
+
+onMounted(async () => {
+  await nextTick()
+  root.value?.focus()
+})
 
 function confirm() {
   const page = data.pages[props.pageId]
@@ -43,32 +49,39 @@ function confirm() {
 <template>
   <div
     v-if="proposed"
-    class="flex flex-col gap-4 px-4 pt-2 pb-4"
+    ref="root"
+    tabindex="-1"
+    class="flex flex-col gap-3 px-2 pt-2 pb-3 outline-none"
+    @keydown.esc.stop="emit('close')"
   >
     <h3 class="text-base font-semibold text-highlighted">
       Включить запасы?
     </h3>
-    <p class="text-base text-default lg:text-15">
-      Добавятся свойства «{{ proposed.amount }}» и «{{ proposed.norm }}» и отдельные виды «{{ proposed.buy }}» и «{{ proposed.stock }}».
+    <p class="text-15 text-default">
+      На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), а также виды «{{ proposed.buy }}» и «{{ proposed.stock }}».
     </p>
-    <p class="text-base text-toned lg:text-15">
-      Прежние записи, свойства, виды и настройки не изменятся. Остатки не заполнятся автоматически, существующие данные не будут привязаны к новым свойствам. Текущая вкладка останется открытой.
+    <p class="text-sm text-toned">
+      Когда остаток упадёт до 1 или ниже (при норме больше 1), запись сама появится в списке покупок. Текущие записи и поля останутся как есть.
     </p>
     <p
       v-if="changed"
       role="status"
-      class="text-base text-toned lg:text-15"
+      class="text-sm text-warn-ink"
     >
       Имена изменились. Проверьте их и подтвердите включение ещё раз.
     </p>
-    <div class="flex justify-end gap-2">
+    <div class="mt-1 flex justify-end gap-2">
       <UButton
         variant="ghost"
         @click="emit('close')"
       >
         Отмена
       </UButton>
-      <UButton @click="confirm">
+      <UButton
+        color="primary"
+        variant="solid"
+        @click="confirm"
+      >
         Включить
       </UButton>
     </div>

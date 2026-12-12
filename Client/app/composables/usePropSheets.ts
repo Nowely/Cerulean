@@ -33,6 +33,8 @@ export function usePropSheets() {
     /** The page's «Свойства» */
     list: (pageId: Id) => show({ pageId, screen: 'list', propId: null, from: 'list' }),
     /** The editor of a new property */
-    create: (pageId: Id, opts: Pick<PropSheet, 'from' | 'type' | 'onCreate' | 'onBack'>) => show({ pageId, screen: 'edit', propId: null, ...opts })
+    create: (pageId: Id, opts: Pick<PropSheet, 'from' | 'type' | 'onCreate' | 'onBack'>) => show({ pageId, screen: 'edit', propId: null, ...opts }),
+    /** Direct editor of an existing property, returning to caller on close */
+    edit: (pageId: Id, propId: Id, opts: Pick<PropSheet, 'from' | 'onBack'>) => show({ pageId, screen: 'edit', propId, ...opts })
   }
 }

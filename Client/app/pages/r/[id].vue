@@ -148,10 +148,10 @@ const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.
       </div>
 
       <template
-        v-if="!isDesktop || barUp"
+        v-if="barUp"
         #dock
       >
-        <EditingBar v-if="barUp" />
+        <EditingBar />
       </template>
     </AppScreen>
     <div

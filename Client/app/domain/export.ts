@@ -5,6 +5,7 @@ import { formatDue } from './dates'
 import { count, normalize, PAGE_FORMS, RECORD_FORMS } from './text'
 import { uid } from './ids'
 import { readPage } from './templates'
+import { migrateRecord } from './migrate'
 import { bodyMarkdown, bodyOf, mentionIds, remapMentions, type NameOf } from './body'
 import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
@@ -97,7 +98,7 @@ export function parseSnapshot(text: string): Snapshot {
     exportedAt: s.exportedAt ?? 0,
     // An older copy reads as today's shape (v23: «Готово» → «Сделано»)
     pages: s.pages.map(readPage).map(clearMissingStockViews),
-    records: s.records,
+    records: s.records.map(r => migrateRecord(r).rec),
     sections: s.sections ?? [],
     entries: s.entries ?? [],
     settings: s.settings!,

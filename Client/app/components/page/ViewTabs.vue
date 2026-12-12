@@ -1,19 +1,13 @@
 <script setup lang="ts">
-// A tap on the current tab opens its settings; a hold, right-click or menu key opens its menu.
-// (instant, with «Отменить»; the last view cannot go). Tabs that do not fit scroll, and the strip fades over its
-// last 32px, so the first tab is never cut and the icons beside the strip never move.
+// Clean Notion-style view tabs shown only when a page has 2+ active views.
+// A tap on the active tab opens its settings; right-click or long-press opens its quick menu.
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, ViewDef } from '~/domain/types'
-import { useDataStore } from '~/stores/data'
-import { useNotify } from '~/composables/useNotify'
 import { LAYOUT_NAMES } from '~/domain/templates'
-import { removePageView, undoPageView } from '~/domain/stock'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 
 const props = defineProps<{ page: Page, views: ViewDef[], current: ViewDef, readonly?: boolean }>()
-const emit = defineEmits<{ select: [id: Id | null], settings: [], add: [anchor?: HTMLElement] }>()
-const data = useDataStore()
-const notify = useNotify()
+const emit = defineEmits<{ select: [id: Id | null], settings: [], add: [anchor?: HTMLElement], remove: [view: ViewDef] }>()
 
 const menuOpen = ref(false)
 const items = computed<MenuItem[][]>(() => [
@@ -23,28 +17,12 @@ const items = computed<MenuItem[][]>(() => [
   ],
   [
     props.views.length > 1
-      ? { label: 'Удалить вид', icon: 'i-lucide-trash-2', danger: true, hint: 'Записи останутся на странице', onSelect: () => remove(props.current) }
+      ? { label: 'Удалить вид', icon: 'i-lucide-trash-2', danger: true, hint: 'Записи останутся на странице', onSelect: () => emit('remove', props.current) }
       : { label: 'Удалить вид', icon: 'i-lucide-trash-2', disabled: true, hint: 'Это единственный вид страницы', onSelect: () => {} }
   ]
 ])
 
-/** Instant, with «Отменить» that puts the views back as they were and selects the deleted one again */
-function remove(view: ViewDef) {
-  const pageId = props.page.id
-  const page = data.pages[pageId]
-  const result = page && removePageView(page, view.id)
-  if (!result) return
-  data.updatePage(pageId, { views: result.page.views, stocks: result.page.stocks })
-  emit('select', null)
-  notify(`Вид «${view.name}» удалён`, { label: 'Отменить', run: () => {
-    const current = data.pages[pageId]
-    const restored = current && undoPageView(current, result.removed)
-    if (!restored) return
-    data.updatePage(pageId, { views: restored.views, stocks: restored.stocks })
-    if (props.page.id === pageId) emit('select', view.id)
-  } })
-}
-defineExpose({ remove, currentTab: () => strip.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null })
+defineExpose({ currentTab: () => strip.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null })
 
 // ---------- opening the menu ----------
 
@@ -105,10 +83,10 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-1 items-end">
+  <div class="flex min-w-0 flex-1 items-center">
     <div
       ref="strip"
-      class="no-scrollbar flex min-w-0 flex-1 gap-5 overflow-x-auto lg:gap-5.5"
+      class="no-scrollbar flex min-w-0 flex-1 gap-4.5 overflow-x-auto lg:gap-5"
       :class="{ 'fade-end': more }"
       role="tablist"
       aria-label="Виды"
@@ -145,7 +123,7 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
             role="tab"
             aria-selected="true"
             aria-haspopup="dialog"
-            class="-mb-px flex h-10.5 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap border-b-2 border-accent px-0 text-15 font-medium text-highlighted transition-colors lg:h-10"
+            class="-mb-px flex h-10.5 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 border-accent px-0 text-sm font-medium text-highlighted transition-colors"
             @click="tap(v)"
             @pointerdown="down($event, v)"
             @pointermove="move"
@@ -155,11 +133,6 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
             @keydown="key($event, v)"
           >
             {{ v.name }}
-            <UIcon
-              name="i-lucide-chevron-down"
-              class="size-3.5 text-dimmed"
-              aria-hidden="true"
-            />
           </button>
         </div>
         <button
@@ -167,7 +140,7 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
           type="button"
           role="tab"
           :aria-selected="v.id === current.id"
-          class="-mb-px flex h-10.5 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 px-0 text-15 transition-colors lg:h-10"
+          class="-mb-px flex h-10.5 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 px-0 text-sm transition-colors"
           :class="v.id === current.id ? 'border-accent font-medium text-highlighted' : 'border-transparent text-toned hover:text-highlighted'"
           @click="tap(v)"
           @pointerdown="down($event, v)"
@@ -184,14 +157,14 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
     <button
       v-if="!readonly"
       type="button"
-      class="my-auto ml-2 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+      class="hit-44 relative ml-1 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
       aria-label="Новый вид"
       aria-haspopup="dialog"
       @click="emit('add', $event.currentTarget as HTMLElement)"
     >
       <UIcon
         name="i-lucide-plus"
-        class="size-4.25"
+        class="size-4.5"
       />
     </button>
   </div>

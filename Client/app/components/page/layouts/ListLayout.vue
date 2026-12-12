@@ -25,6 +25,14 @@ const props = defineProps<{
   page: Page
   view: ViewDef
   records: Rec[]
+  /** Completed records folded quietly at the bottom of an open checkbox list view */
+  doneRecords?: Rec[]
+  /** Canonical done view used to render completed rows without legacy stock chrome */
+  doneView?: ViewDef
+  /** Caption for the collapsible completed section («Сделано» or «Куплено») */
+  doneLabel?: string
+  /** True while searching inside the page (auto-expands done section when only done items match) */
+  searching?: boolean
   /** The page was opened then: rows written since always show */
   since?: number
   readonly?: boolean
@@ -296,13 +304,25 @@ function openHeld() {
   if (rec) emit('open', rec)
 }
 
-// ---------- «Очистить купленное» ----------
+// ---------- «Очистить купленное» & inline collapsible «Сделано» ----------
+
+const doneOpen = ref(false)
+watch(() => [props.page.id, props.view.id], () => {
+  doneOpen.value = false
+})
+const inlineDone = computed(() => props.doneRecords ?? [])
+const inlineDoneLabel = computed(() => props.doneLabel ?? (isListPage(props.page) ? 'Куплено' : 'Сделано'))
+const showDoneRows = computed(() => doneOpen.value || (!!props.searching && total.value === 0 && inlineDone.value.length > 0))
 
 const clears = computed(() => props.clearable && !props.readonly && props.page.hasDone
   && props.view.filter.some(r => r.field === 'done' && r.value === true) && props.records.some(r => r.done))
 /** Instant, to Корзина, with «Отменить» (medium weight: several records at once, nothing lost) */
 function clearDone() {
   const done = data.clearDone(props.page.id, props.view.id)
+  if (done.count) notify(`${count(done.count, RECORD_FORMS)} в Корзине`, { label: 'Отменить', run: done.undo }, UNDO_MS)
+}
+function clearInlineDone() {
+  const done = data.clearDoneIds(inlineDone.value.map(r => r.id))
   if (done.count) notify(`${count(done.count, RECORD_FORMS)} в Корзине`, { label: 'Отменить', run: done.undo }, UNDO_MS)
 }
 </script>
@@ -440,9 +460,70 @@ function clearDone() {
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}
     </button>
     <slot
-      v-if="!total"
+      v-if="!total && !inlineDone.length"
       name="empty"
     />
+    <slot name="after-active" />
+
+    <!-- Collapsible completed section («Сделано» / «Куплено») at the bottom of open checkbox lists -->
+    <section
+      v-if="inlineDone.length"
+      class="mt-3 border-t border-line/70 pt-2"
+      :aria-label="`${inlineDoneLabel}: ${inlineDone.length}`"
+      data-done-section
+    >
+      <div class="flex min-h-9 items-center gap-2 pr-3 pl-4 lg:px-0">
+        <button
+          type="button"
+          class="hit-44 relative flex cursor-pointer items-center gap-1.5 text-cap text-toned transition-colors hover:text-highlighted"
+          :aria-expanded="showDoneRows"
+          data-done-toggle
+          @click="doneOpen = !showDoneRows"
+        >
+          <UIcon
+            name="i-lucide-chevron-down"
+            class="size-3.5 shrink-0 text-dimmed transition-transform duration-150"
+            :class="showDoneRows ? '' : '-rotate-90'"
+          />
+          <span>{{ inlineDoneLabel }}</span>
+          <span class="font-normal text-dimmed tabular-nums">{{ inlineDone.length }}</span>
+        </button>
+        <span class="flex-1" />
+        <button
+          v-if="showDoneRows && clearable && !readonly"
+          type="button"
+          class="hit-44 relative cursor-pointer rounded-item px-2 py-1 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          @click="clearInlineDone"
+        >
+          Очистить
+        </button>
+      </div>
+      <Transition
+        name="mf3-fold"
+        @before-enter="enableEntering"
+        @before-leave="disableLeaving"
+      >
+        <ul
+          v-if="showDoneRows"
+          class="pt-0.5"
+        >
+          <li
+            v-for="r in inlineDone"
+            :key="r.id"
+          >
+            <RecordRow
+              :rec="r"
+              :page="page"
+              :view="doneView ?? view"
+              :readonly="readonly"
+              :leaving="r.id in data.leaving"
+              :stock-stepper="true"
+              @open="emit('open', r)"
+            />
+          </li>
+        </ul>
+      </Transition>
+    </section>
   </div>
   <RecordHoldMenu
     v-if="tree.held.value && heldRecord"
