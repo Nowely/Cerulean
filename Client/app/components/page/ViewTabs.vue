@@ -144,7 +144,7 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
           role="tab"
           aria-selected="true"
           aria-haspopup="dialog"
-          class="flex h-11 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 border-accent px-3 text-15 font-medium text-highlighted lg:-mb-px lg:h-10 lg:px-0.5"
+          class="-mb-px flex h-10.5 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 border-accent px-3 text-15 font-medium text-highlighted transition-colors lg:h-10 lg:px-0.5"
           @click="tap(v)"
           @pointerdown="down($event, v)"
           @pointermove="move"
@@ -161,7 +161,7 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
         type="button"
         role="tab"
         :aria-selected="v.id === current.id"
-        class="flex h-11 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 px-3 text-15 lg:-mb-px lg:h-10 lg:px-0.5"
+        class="-mb-px flex h-10.5 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 px-3 text-15 transition-colors lg:h-10 lg:px-0.5"
         :class="v.id === current.id ? 'border-accent font-medium text-highlighted' : 'border-transparent text-toned hover:text-highlighted'"
         @click="tap(v)"
         @pointerdown="down($event, v)"
@@ -177,14 +177,14 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
     <button
       v-if="!readonly"
       type="button"
-      class="flex size-11 shrink-0 cursor-pointer items-center justify-center text-dimmed hover:text-highlighted"
+      class="my-auto ml-0.5 flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
       aria-label="Новый вид"
       aria-haspopup="dialog"
       @click="emit('add', $event.currentTarget as HTMLElement)"
     >
       <UIcon
         name="i-lucide-plus"
-        class="size-5"
+        class="size-4.5"
       />
     </button>
   </div>

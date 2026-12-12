@@ -38,7 +38,7 @@ const { isDesktop } = useScreen()
 <template>
   <div
     v-if="isDesktop"
-    class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-default py-3 first-of-type:border-t-0"
+    class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-4 py-3 first-of-type:border-t-0"
   >
     <div class="min-w-0 flex-[1_1_16rem]">
       <!-- The name stays ink; on desktop the warning is the button's («Удалить всё») -->
@@ -66,8 +66,8 @@ const { isDesktop } = useScreen()
     <component
       :is="opens ? 'button' : 'div'"
       :type="opens ? 'button' : undefined"
-      class="flex min-h-12 w-full items-center gap-3 px-4 py-1.5 text-left"
-      :class="[opens ? 'cursor-pointer active:bg-pressed' : '', tone === 'warn' ? 'text-warn-ink' : 'text-highlighted']"
+      class="flex min-h-12 w-full items-center gap-3 border-t border-line px-3.5 py-2 text-left transition-colors first:border-t-0"
+      :class="[opens ? 'cursor-pointer hover:bg-hover active:bg-pressed' : '', tone === 'warn' ? 'text-warn-ink' : 'text-highlighted']"
       @click="opens && $emit('open')"
     >
       <UIcon
@@ -80,7 +80,7 @@ const { isDesktop } = useScreen()
         :class="valueWraps ? 'flex flex-wrap items-center gap-x-3 gap-y-0.5' : ''"
       >
         <span :class="valueWraps ? 'min-w-0 flex-auto' : 'block'">
-          <span class="block text-base">{{ label }}</span>
+          <span class="block text-15 font-medium">{{ label }}</span>
           <span
             v-if="hint"
             class="mt-0.5 block text-13 leading-snug"
@@ -98,8 +98,8 @@ const { isDesktop } = useScreen()
       </span>
       <span
         v-if="value && !valueWraps"
-        class="max-w-[45%] shrink-0 truncate text-15"
-        :class="valueTone === 'accent' ? 'text-accent-ink' : 'text-toned'"
+        class="max-w-[45%] shrink-0 truncate text-sm"
+        :class="valueTone === 'accent' ? 'font-medium text-accent-ink' : 'text-toned'"
       >{{ value }}</span>
       <slot v-if="!opens && !below" />
       <UIcon
@@ -110,7 +110,7 @@ const { isDesktop } = useScreen()
     </component>
     <div
       v-if="below && !opens"
-      class="pr-4 pb-2.5 pl-11.5"
+      class="px-3.5 pb-3"
     >
       <slot />
     </div>

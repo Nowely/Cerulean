@@ -13,14 +13,14 @@ export async function open(page, path, demo = true) {
   await page.waitForTimeout(500)
 }
 
-/** Sends a line from the screen's field: the main flow's on Главная and pages (put away after), Журнал's composer elsewhere */
+/** Sends a line from the screen's field: the layered FlowField on Главная and pages, Журнал's composer elsewhere */
 export async function send(page, text) {
-  const pill = page.locator('[data-field="closed"] button').nth(1)
-  // Журнал keeps its own composer; on a computer Главная's field sits beside it in the left column (computer delta, item 1)
+  const composer = page.locator('[data-composer]')
+  // Журнал keeps its own composer; on a computer Главная's field sits beside it in the left column
   const journal = new URL(page.url()).pathname.startsWith('/journal')
-  if (!journal && await pill.isVisible().catch(() => false)) {
-    await pill.click()
+  if (!journal && await composer.isVisible().catch(() => false)) {
     const title = page.getByRole('textbox', { name: 'Запись', exact: true })
+    await title.click()
     await title.fill(text)
     await page.keyboard.press('Enter')
     await page.waitForTimeout(300)

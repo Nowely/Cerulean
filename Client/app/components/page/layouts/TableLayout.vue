@@ -60,7 +60,7 @@ function width(col: ListedProp): number {
 
 <template>
   <div
-    class="mt-2 max-w-full overflow-x-auto"
+    class="mt-3 max-w-full overflow-x-auto rounded-card border border-line"
     data-phone-table
   >
     <table
@@ -82,37 +82,37 @@ function width(col: ListedProp): number {
         >
       </colgroup>
       <thead>
-        <tr class="text-left text-13 text-toned">
-          <th class="sticky left-0 z-10 h-9 min-w-44 border-r border-b border-default bg-default px-3 font-medium">
+        <tr class="bg-side text-left text-13 text-toned">
+          <th class="sticky left-0 z-10 h-9 min-w-44 border-r border-b border-line bg-side px-3 font-medium">
             Название
           </th>
           <th
             v-for="c in cols"
             :key="c.key"
-            class="h-9 border-r border-b border-default px-3 font-medium"
+            class="h-9 border-r border-b border-line px-3 font-medium"
             :style="{ minWidth: `${width(c)}px` }"
           >
             {{ c.name }}
           </th>
-          <th class="h-9 min-w-47.5 border-r border-b border-default px-3 font-medium">
+          <th class="h-9 min-w-47.5 border-r border-b border-line px-3 font-medium">
             Заметка
           </th>
-          <th class="h-9 min-w-27 border-b border-default px-3 font-medium">
+          <th class="h-9 min-w-27 border-b border-line px-3 font-medium">
             Добавлено
           </th>
           <th
             v-if="!readonly"
-            class="h-9 border-b border-default p-0"
+            class="h-9 border-b border-line p-0"
           >
             <button
               type="button"
-              class="hit-44 relative flex size-8 cursor-pointer items-center justify-center text-dimmed hover:text-highlighted"
+              class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:text-highlighted"
               aria-label="Новое свойство"
               @click="propSheets.create(page.id, { from: 'view' })"
             >
               <UIcon
                 name="i-lucide-plus"
-                class="size-5"
+                class="size-4.5"
               />
             </button>
           </th>

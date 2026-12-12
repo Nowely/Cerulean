@@ -133,57 +133,57 @@ function resetFilters() {
       <button
         v-if="hasDone"
         type="button"
-        class="flex min-h-12 w-full items-center gap-3 px-2 text-left"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed"
         @click="emit('open', { kind: 'done' })"
       >
-        <span class="flex-1">{{ shop ? 'Куплено' : 'Сделано' }}</span>
+        <span class="flex-1 text-highlighted">{{ shop ? 'Куплено' : 'Сделано' }}</span>
         <span class="text-toned">{{ dones.find(d => d.value === done)?.label }}</span>
         <UIcon
           name="i-lucide-chevron-right"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4.5 shrink-0 text-dimmed"
         />
       </button>
       <button
         v-for="p in selectProps"
         :key="p.id"
         type="button"
-        class="flex min-h-12 w-full items-center gap-3 px-2 text-left"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed"
         @click="emit('open', { kind: 'select', id: p.id })"
       >
-        <span class="flex-1">{{ p.name }}</span>
+        <span class="flex-1 text-highlighted">{{ p.name }}</span>
         <span class="min-w-0 truncate text-toned">{{ selectionWords(p.id) }}</span>
         <UIcon
           name="i-lucide-chevron-right"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4.5 shrink-0 text-dimmed"
         />
       </button>
       <button
         v-for="[id] in orphanFields"
         :key="id"
         type="button"
-        class="flex min-h-12 w-full items-center gap-3 px-2 text-left text-toned"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed"
         @click="emit('open', { kind: 'select', id })"
       >
         <span class="flex-1">Удалённое свойство: {{ id }}</span>
         <UIcon
           name="i-lucide-chevron-right"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4.5 shrink-0 text-dimmed"
         />
       </button>
       <button
         type="button"
-        class="flex min-h-12 w-full items-center gap-3 px-2 text-left"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed"
         @click="emit('open', { kind: 'due' })"
       >
-        <span class="flex-1">Срок</span><span class="min-w-0 truncate text-toned">{{ dueWords }}</span>
+        <span class="flex-1 text-highlighted">Срок</span><span class="min-w-0 truncate text-toned">{{ dueWords }}</span>
         <UIcon
           name="i-lucide-chevron-right"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4.5 shrink-0 text-dimmed"
         />
       </button>
       <label
         v-if="page.kind === 'inbox' || collects(view) || view.asking"
-        class="flex min-h-12 cursor-pointer items-center gap-3 px-2"
+        class="flex min-h-11 cursor-pointer items-center gap-3 rounded-chip px-2.5 transition-colors hover:bg-hover active:bg-pressed"
       >
         <input
           type="checkbox"
@@ -195,7 +195,7 @@ function resetFilters() {
       <div class="flex justify-end px-2 pt-3">
         <button
           type="button"
-          class="min-h-11 cursor-pointer text-accent-ink"
+          class="min-h-10 cursor-pointer rounded-item px-3 font-medium text-accent-ink transition-colors hover:bg-accent-soft active:bg-pressed"
           @click="emit('close')"
         >
           Готово

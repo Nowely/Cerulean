@@ -14,11 +14,13 @@ const props = defineProps<{
   /** The strongest status of the folded pages */
   status?: Badge | null
   compact?: boolean
+  /** Quick 1-tap toggle between summary and compact view (like Antigravity's Projects header) */
+  showDensity?: boolean
   /** A user section: «⋯», rename */
   section?: Section
   editing?: boolean
 }>()
-const emit = defineEmits<{ toggle: [], done: [], add: [] }>()
+const emit = defineEmits<{ toggle: [], done: [], add: [], toggleDensity: [] }>()
 const data = useDataStore()
 /** In a computer's left column the caption lies on the column's surface */
 const side = useSide()
@@ -51,7 +53,8 @@ function cancel() {
 
 <template>
   <div
-    class="sticky top-0 z-2 mt-4 flex h-8 items-center bg-side"
+    class="sticky top-0 z-2 mt-3.5 flex h-8 items-center"
+    :class="side ? 'bg-side' : 'bg-canvas'"
   >
     <input
       v-if="renaming"
@@ -70,7 +73,7 @@ function cancel() {
     >
       <button
         type="button"
-        class="hit-44 relative flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-item px-2 text-left text-cap text-toned hover:text-highlighted"
+        class="hit-44 relative flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-item px-2 text-left text-cap text-toned transition-colors hover:text-highlighted"
         :aria-expanded="!folded"
         @click="emit('toggle')"
       >
@@ -99,6 +102,26 @@ function cancel() {
         />
       </button>
     </h2>
+    <UTooltip
+      v-if="showDensity && !renaming"
+      :text="compact ? 'Со сводкой' : 'Компактный вид'"
+      :disabled="!side"
+    >
+      <button
+        type="button"
+        class="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
+        :class="[compact ? 'text-accent-ink' : 'text-dimmed', side ? 'hover:bg-side-hover' : 'hover:bg-hover']"
+        :aria-label="compact ? 'Переключить на вид со сводкой' : 'Переключить на компактный вид'"
+        :aria-pressed="compact"
+        data-density-toggle
+        @click="emit('toggleDensity')"
+      >
+        <UIcon
+          :name="compact ? 'i-lucide-rows-3' : 'i-lucide-rows-2'"
+          class="size-4"
+        />
+      </button>
+    </UTooltip>
     <SectionMenu
       v-if="!renaming"
       :section="section"
@@ -112,15 +135,15 @@ function cancel() {
     >
       <button
         type="button"
-        class="relative flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
-        :class="{ 'hover:bg-side-hover': side }"
+        class="relative flex h-8 w-8.5 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
+        :class="side ? 'hover:bg-side-hover' : 'hover:bg-hover'"
         aria-label="Новая страница"
         data-new-page
         @click="emit('add')"
       >
         <UIcon
           name="i-lucide-plus"
-          class="size-5"
+          class="size-4.75"
         />
       </button>
     </UTooltip>

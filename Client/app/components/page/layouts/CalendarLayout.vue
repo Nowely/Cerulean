@@ -112,9 +112,9 @@ const dayLabel = (d: string) => {
       />
     </div>
 
-    <!-- Phone: one surface card without inner lines; the selected day filled, today ringed, a dot under days with records -->
+    <!-- Phone: one crisp surface card without inner lines; the selected day filled, today ringed, a dot under days with records -->
     <template v-if="!isDesktop">
-      <div class="mx-4 mt-1 grid grid-cols-7 rounded-card bg-card px-1 py-1.5 tabular-nums">
+      <div class="mx-4 mt-1 grid grid-cols-7 rounded-2xl border border-line bg-card px-1.5 py-2 tabular-nums">
         <span
           v-for="w in WEEK"
           :key="w"

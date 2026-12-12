@@ -135,7 +135,7 @@ export default [
       expected: getComputedStyle(document.documentElement).getPropertyValue('--elev').trim()
     }))
     expect(fills.veil.includes('6px'), `veil blur: ${fills.veil}`)
-    expect(fills.card === 'rgb(26, 35, 41)' && fills.expected.toLowerCase() === '#1a2329', `dark lifted surface: ${JSON.stringify(fills)}`)
+    expect(fills.card === 'rgb(28, 39, 49)' && fills.expected.toLowerCase() === '#1c2731', `dark lifted surface: ${JSON.stringify(fills)}`)
   } },
   { id: 'mf3-home-hold-actions', device: MOBILE, run: async (p) => {
     await open(p, '/', false)

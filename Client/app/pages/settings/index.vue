@@ -190,20 +190,20 @@ onMounted(() => {
       <TitleHeader title="Настройки" />
     </template>
 
-    <!-- Desktop: the rows' buttons sit in the raised chip fill, as on Settings in the mockup -->
-    <div class="mx-auto w-full pb-8 lg:max-w-196 lg:px-8 lg:pb-16 lg:raised">
-      <h1 class="px-4 pt-1 text-title text-highlighted lg:hidden">
+    <!-- Clean grouped settings cards on phone and desktop -->
+    <div class="mx-auto w-full px-3.5 pb-8 lg:max-w-196 lg:px-8 lg:pb-16 lg:raised">
+      <h1 class="px-1 pt-3 text-title text-highlighted lg:hidden">
         Настройки
       </h1>
       <StoreWarning
         v-if="data.storageError"
         place="settings"
-        class="mx-4 mt-2 lg:mx-0 lg:mt-0"
+        class="mt-2.5 lg:mt-0"
       />
-      <!-- The data state and its one action; no copy yet is a faint dot, never the ok green (v23, B6, M11) -->
+      <!-- The data state and its one action; no copy yet is a faint dot, never the ok green -->
       <div
         v-else
-        class="flex items-start gap-2 px-4 pt-1.5 pb-0.5 text-sm leading-5 text-toned lg:px-0 lg:pt-0 lg:pb-0"
+        class="mt-2.5 flex items-start gap-2.5 rounded-2xl border border-line bg-card px-3.5 py-2.5 text-sm leading-5 text-toned lg:mt-0"
         role="status"
       >
         <span
@@ -216,119 +216,120 @@ onMounted(() => {
         <span v-else>Работает офлайн, всё в этом браузере · <span class="whitespace-nowrap">{{ copyState }}<template v-if="copyNeeded"> · <CopyMenu align="start">
           <button
             type="button"
-            class="hit-44 cursor-pointer text-accent-ink hover:underline"
+            class="hit-44 cursor-pointer font-medium text-accent-ink hover:underline"
             aria-label="Сохранить копию"
           >Сохранить</button>
         </CopyMenu></template></span></span>
       </div>
 
-      <!-- Авто -->
+      <!-- ИИ -->
       <section aria-labelledby="s-auto">
         <h2
           id="s-auto"
-          class="px-4 pt-4 text-cap leading-6 text-toned lg:px-0 lg:pt-7.5 lg:pb-0.5 lg:leading-5"
+          class="px-1.5 pt-5 pb-1.5 text-cap leading-5 text-toned lg:pt-6"
         >
           ИИ
         </h2>
-        <!-- Desktop: line 2 is the real state with its dot (S10); «Без ключа…» only without a key -->
-        <SettingRow
-          label="Подключение"
-          icon="i-lucide-key-round"
-          :hint="keyStatus.text"
-          :hint-tone="keyStatus.tone"
-          :dot="key ? keyStatus.dot : undefined"
-          :value="key ? undefined : 'Добавить'"
-          opens
-          @open="keyEditor?.open()"
-        >
-          <div class="flex items-center gap-3">
-            <UButton
-              :class="{ 'text-accent-ink': !key }"
-              @click="keyEditor?.open()"
-            >
-              {{ key ? 'Изменить' : 'Добавить ключ' }}
-            </UButton>
-          </div>
-        </SettingRow>
-        <SettingRow
-          v-if="key && !data.settings.modelId && data.settings.provider !== 'custom'"
-          label="Модель"
-          icon="i-lucide-gauge"
-          hint="Точная медленнее, зато лучше с непонятными записями"
-          below
-        >
-          <SegmentedControl
-            v-model="model"
-            label="Модель"
-            :options="[{ value: 'fast', label: 'Быстрая' }, { value: 'exact', label: 'Точная' }]"
-            class="lg:w-57"
-          />
-        </SettingRow>
-        <div
-          v-for="feature in aiFeatures"
-          :key="feature.id"
-          class="flex min-h-12 items-center gap-3 px-4 py-1.5 lg:flex-wrap lg:gap-x-5 lg:gap-y-2 lg:border-t lg:border-default lg:px-0 lg:py-3"
-        >
-          <UIcon
-            :name="feature.icon"
-            class="size-5 shrink-0"
-            :class="feature.needsKey && !key ? 'text-dimmed' : 'text-toned'"
-          />
-          <span class="min-w-0 flex-1 lg:flex-[1_1_16rem]">
-            <span
-              class="block text-base lg:text-15 lg:font-medium"
-              :class="feature.needsKey && !key ? 'text-dimmed' : 'text-highlighted'"
-            >{{ feature.label }}</span>
-            <span class="mt-0.5 block text-13 leading-snug text-toned lg:text-sm">{{ feature.needsKey && !key ? 'Нужен ключ модели' : !key && !feature.needsKey ? 'Пока по простым правилам' : feature.hint }}</span>
-          </span>
-          <USwitch
-            :model-value="(!feature.needsKey || !!key) && data.settings[feature.id] !== false"
-            :disabled="feature.needsKey && !key"
-            :aria-label="feature.label"
-            @update:model-value="v => data.setSettings({ [feature.id]: v })"
-          />
-        </div>
-        <SettingRow
-          label="Сначала простые правила"
-          icon="i-lucide-text"
-          hint="Понятное разбирается на устройстве, в модель уходит только остальное"
-        >
-          <USwitch
-            v-model="rulesFirst"
-            aria-label="Сначала простые правила"
-          />
-        </SettingRow>
-        <SettingRow
-          label="Что класть на страницы"
-          icon="i-lucide-lightbulb"
-          hint="По этим словам решается, куда положить запись"
-          :value="`${described} из ${userPages.length}`"
-          opens
-          @open="router.push('/settings/descriptions')"
-        >
-          <UButton
-            variant="ghost"
-            trailing-icon="i-lucide-chevron-right"
-            :aria-expanded="descOpen"
-            aria-controls="desc-table"
-            :ui="{ trailingIcon: `size-4 text-dimmed transition-transform ${descOpen ? 'rotate-90' : ''}` }"
-            class="text-15"
-            @click="descOpen = !descOpen"
+        <div class="overflow-hidden rounded-2xl border border-line bg-elev">
+          <SettingRow
+            label="Подключение"
+            icon="i-lucide-key-round"
+            :hint="keyStatus.text"
+            :hint-tone="keyStatus.tone"
+            :dot="key ? keyStatus.dot : undefined"
+            :value="key ? undefined : 'Добавить'"
+            opens
+            @open="keyEditor?.open()"
           >
-            {{ described }} из {{ userPages.length }}
-          </UButton>
-          <template
-            v-if="descOpen"
-            #after
-          >
-            <div
-              id="desc-table"
-              class="w-full"
-            >
-              <DescriptionList variant="table" />
+            <div class="flex items-center gap-3">
+              <UButton
+                :class="{ 'text-accent-ink': !key }"
+                @click="keyEditor?.open()"
+              >
+                {{ key ? 'Изменить' : 'Добавить ключ' }}
+              </UButton>
             </div>
-          </template>
-        </SettingRow>
+          </SettingRow>
+          <SettingRow
+            v-if="key && !data.settings.modelId && data.settings.provider !== 'custom'"
+            label="Модель"
+            icon="i-lucide-gauge"
+            hint="Точная медленнее, зато лучше с непонятными записями"
+            below
+          >
+            <SegmentedControl
+              v-model="model"
+              label="Модель"
+              :options="[{ value: 'fast', label: 'Быстрая' }, { value: 'exact', label: 'Точная' }]"
+              class="lg:w-57"
+            />
+          </SettingRow>
+          <div
+            v-for="feature in aiFeatures"
+            :key="feature.id"
+            class="flex min-h-12 items-center gap-3 border-t border-line px-3.5 py-2 lg:flex-wrap lg:gap-x-5 lg:gap-y-2 lg:px-4 lg:py-3"
+          >
+            <UIcon
+              :name="feature.icon"
+              class="size-4.5 shrink-0 lg:hidden"
+              :class="feature.needsKey && !key ? 'text-dimmed' : 'text-toned'"
+            />
+            <span class="min-w-0 flex-1 lg:flex-[1_1_16rem]">
+              <span
+                class="block text-15 font-medium"
+                :class="feature.needsKey && !key ? 'text-dimmed' : 'text-highlighted'"
+              >{{ feature.label }}</span>
+              <span class="mt-0.5 block text-13 leading-snug text-toned lg:text-sm">{{ feature.needsKey && !key ? 'Нужен ключ модели' : !key && !feature.needsKey ? 'Пока по простым правилам' : feature.hint }}</span>
+            </span>
+            <USwitch
+              :model-value="(!feature.needsKey || !!key) && data.settings[feature.id] !== false"
+              :disabled="feature.needsKey && !key"
+              :aria-label="feature.label"
+              @update:model-value="v => data.setSettings({ [feature.id]: v })"
+            />
+          </div>
+          <SettingRow
+            label="Сначала простые правила"
+            icon="i-lucide-text"
+            hint="Понятное разбирается на устройстве, в модель уходит только остальное"
+          >
+            <USwitch
+              v-model="rulesFirst"
+              aria-label="Сначала простые правила"
+            />
+          </SettingRow>
+          <SettingRow
+            label="Что класть на страницы"
+            icon="i-lucide-lightbulb"
+            hint="По этим словам решается, куда положить запись"
+            :value="`${described} из ${userPages.length}`"
+            opens
+            @open="router.push('/settings/descriptions')"
+          >
+            <UButton
+              variant="ghost"
+              trailing-icon="i-lucide-chevron-right"
+              :aria-expanded="descOpen"
+              aria-controls="desc-table"
+              :ui="{ trailingIcon: `size-4 text-dimmed transition-transform ${descOpen ? 'rotate-90' : ''}` }"
+              class="text-15"
+              @click="descOpen = !descOpen"
+            >
+              {{ described }} из {{ userPages.length }}
+            </UButton>
+            <template
+              v-if="descOpen"
+              #after
+            >
+              <div
+                id="desc-table"
+                class="w-full"
+              >
+                <DescriptionList variant="table" />
+              </div>
+            </template>
+          </SettingRow>
+        </div>
       </section>
 
       <!-- Данные -->
@@ -339,126 +340,123 @@ onMounted(() => {
       >
         <h2
           id="s-data"
-          class="px-4 pt-4 text-cap leading-6 text-toned lg:px-0 lg:pt-7.5 lg:pb-0.5 lg:leading-5"
+          class="px-1.5 pt-5 pb-1.5 text-cap leading-5 text-toned lg:pt-6"
         >
           Данные
         </h2>
-        <!-- Off: a grey «Подключить ›» like «Подключение»'s «Добавить ›»; stopped by an error: «Исправить ›» in accent -->
-        <SettingRow
-          v-if="!data.storageError"
-          label="Синхронизация"
-          icon="i-lucide-cloud"
-          :hint="syncState.text"
-          :hint-tone="syncState.warn ? 'warn' : undefined"
-          :dot="syncState.warn ? 'warn' : undefined"
-          :warn-dot="syncState.warn"
-          :value="!cloud.on ? 'Подключить' : cloud.meta?.error ? 'Исправить' : undefined"
-          :value-tone="cloud.meta?.error ? 'accent' : undefined"
-          opens
-          @open="syncEditor?.open()"
-        >
-          <UButton
-            :class="{ 'text-accent-ink': cloud.meta?.error }"
-            @click="syncEditor?.open()"
+        <div class="overflow-hidden rounded-2xl border border-line bg-elev">
+          <SettingRow
+            v-if="!data.storageError"
+            label="Синхронизация"
+            icon="i-lucide-cloud"
+            :hint="syncState.text"
+            :hint-tone="syncState.warn ? 'warn' : undefined"
+            :dot="syncState.warn ? 'warn' : undefined"
+            :warn-dot="syncState.warn"
+            :value="!cloud.on ? 'Подключить' : cloud.meta?.error ? 'Исправить' : undefined"
+            :value-tone="cloud.meta?.error ? 'accent' : undefined"
+            opens
+            @open="syncEditor?.open()"
           >
-            {{ !cloud.on ? 'Подключить' : cloud.meta?.error ? 'Исправить' : 'Открыть' }}
-          </UButton>
-        </SettingRow>
-        <SettingRow
-          v-if="data.persisted !== null && !data.storageError"
-          label="Не удалять при нехватке места"
-          icon="i-lucide-shield"
-          :hint="data.persisted ? 'Браузер не удалит записи сам' : 'Без этого браузер может очистить данные сам'"
-          :value="data.persisted ? 'Включено' : 'Включить'"
-          :value-tone="data.persisted ? undefined : 'accent'"
-          :opens="!data.persisted"
-          acts
-          @open="persist"
-        >
-          <!-- A phone says it in the value -->
-          <template v-if="isDesktop">
-            <p
-              v-if="data.persisted"
-              class="flex items-center gap-2 text-sm text-default"
-            >
-              <span
-                class="size-2 rounded-full bg-ok"
-                aria-hidden="true"
-              />Включено
-            </p>
             <UButton
-              v-else
-              class="text-accent-ink"
-              @click="persist"
+              :class="{ 'text-accent-ink': cloud.meta?.error }"
+              @click="syncEditor?.open()"
             >
-              Включить
+              {{ !cloud.on ? 'Подключить' : cloud.meta?.error ? 'Исправить' : 'Открыть' }}
             </UButton>
-          </template>
-        </SettingRow>
-        <SettingRow
-          label="Сохранить копию"
-          icon="i-lucide-download"
-          :hint="copyHint"
-          :value="data.storageError ? 'Сейчас' : undefined"
-          value-tone="accent"
-          opens
-          @open="copying = true"
-        >
-          <!-- Desktop: one row too, the same two formats at its right end; while nothing is kept «Сейчас» says it in
-               accent words (SettingsNoStore) -->
-          <CopyMenu align="end">
-            <UButton
-              variant="ghost"
-              trailing-icon="i-lucide-chevron-right"
-              aria-label="Сохранить копию"
-              :class="data.storageError ? 'text-accent-ink' : 'text-dimmed'"
-            >
-              {{ data.storageError ? 'Сейчас' : '' }}
-            </UButton>
-          </CopyMenu>
-        </SettingRow>
-        <SettingRow
-          label="Загрузить копию"
-          icon="i-lucide-upload"
-          hint="Добавить к текущим или заменить всё"
-          opens
-          @open="fileInput?.click()"
-        >
-          <UButton @click="fileInput?.click()">
-            Выбрать файл
-          </UButton>
-        </SettingRow>
-        <SettingRow
-          label="Корзина"
-          icon="i-lucide-trash-2"
-          hint="Удалённое хранится 30 дней"
-          :value="trashCount ? `${trashCount}` : undefined"
-          opens
-          @open="router.push('/settings/trash')"
-        >
-          <!-- Desktop: the button alone, as drawn; the phone's line keeps the count as its value -->
-          <UButton to="/settings/trash">
-            Открыть
-          </UButton>
-        </SettingRow>
-        <SettingRow
-          label="Удалить всё"
-          icon="i-lucide-triangle-alert"
-          hint="Попросит подтверждения"
-          desk-hint="Страницы, записи и ключ из этого браузера"
-          tone="warn"
-          opens
-          @open="wipe"
-        >
-          <UButton
-            color="error"
-            variant="outline"
-            @click="wipe"
+          </SettingRow>
+          <SettingRow
+            v-if="data.persisted !== null && !data.storageError"
+            label="Не удалять при нехватке места"
+            icon="i-lucide-shield"
+            :hint="data.persisted ? 'Браузер не удалит записи сам' : 'Без этого браузер может очистить данные сам'"
+            :value="data.persisted ? 'Включено' : 'Включить'"
+            :value-tone="data.persisted ? undefined : 'accent'"
+            :opens="!data.persisted"
+            acts
+            @open="persist"
           >
-            Удалить всё
-          </UButton>
-        </SettingRow>
-        <p class="px-5 pt-3.5 text-13 leading-normal text-toned lg:px-0 lg:pt-4.5 lg:text-sm">
+            <template v-if="isDesktop">
+              <p
+                v-if="data.persisted"
+                class="flex items-center gap-2 text-sm text-default"
+              >
+                <span
+                  class="size-2 rounded-full bg-ok"
+                  aria-hidden="true"
+                />Включено
+              </p>
+              <UButton
+                v-else
+                class="text-accent-ink"
+                @click="persist"
+              >
+                Включить
+              </UButton>
+            </template>
+          </SettingRow>
+          <SettingRow
+            label="Сохранить копию"
+            icon="i-lucide-download"
+            :hint="copyHint"
+            :value="data.storageError ? 'Сейчас' : undefined"
+            value-tone="accent"
+            opens
+            @open="copying = true"
+          >
+            <CopyMenu align="end">
+              <UButton
+                variant="ghost"
+                trailing-icon="i-lucide-chevron-right"
+                aria-label="Сохранить копию"
+                :class="data.storageError ? 'text-accent-ink' : 'text-dimmed'"
+              >
+                {{ data.storageError ? 'Сейчас' : '' }}
+              </UButton>
+            </CopyMenu>
+          </SettingRow>
+          <SettingRow
+            label="Загрузить копию"
+            icon="i-lucide-upload"
+            hint="Добавить к текущим или заменить всё"
+            opens
+            @open="fileInput?.click()"
+          >
+            <UButton @click="fileInput?.click()">
+              Выбрать файл
+            </UButton>
+          </SettingRow>
+          <SettingRow
+            label="Корзина"
+            icon="i-lucide-trash-2"
+            hint="Удалённое хранится 30 дней"
+            :value="trashCount ? `${trashCount}` : undefined"
+            opens
+            @open="router.push('/settings/trash')"
+          >
+            <UButton to="/settings/trash">
+              Открыть
+            </UButton>
+          </SettingRow>
+          <SettingRow
+            label="Удалить всё"
+            icon="i-lucide-triangle-alert"
+            hint="Попросит подтверждения"
+            desk-hint="Страницы, записи и ключ из этого браузера"
+            tone="warn"
+            opens
+            @open="wipe"
+          >
+            <UButton
+              color="error"
+              variant="outline"
+              @click="wipe"
+            >
+              Удалить всё
+            </UButton>
+          </SettingRow>
+        </div>
+        <p class="px-1.5 pt-2.5 text-13 leading-normal text-toned lg:pt-3 lg:text-sm">
           Ключи хранятся только в этом браузере: в копию и в бакет они не попадают.
         </p>
       </section>
@@ -467,32 +465,34 @@ onMounted(() => {
       <section aria-labelledby="s-look">
         <h2
           id="s-look"
-          class="px-4 pt-4 text-cap leading-6 text-toned lg:px-0 lg:pt-7.5 lg:pb-0.5 lg:leading-5"
+          class="px-1.5 pt-5 pb-1.5 text-cap leading-5 text-toned lg:pt-6"
         >
           Оформление
         </h2>
-        <SettingRow
-          label="Тема"
-          icon="i-lucide-moon"
-          below
-        >
-          <SegmentedControl
-            v-model="theme"
+        <div class="overflow-hidden rounded-2xl border border-line bg-elev">
+          <SettingRow
             label="Тема"
-            :options="[{ value: 'light', label: 'Светлая' }, { value: 'dark', label: 'Тёмная' }, { value: 'system', label: 'Как в системе' }]"
-            class="lg:w-90"
-          />
-        </SettingRow>
-        <SettingRow
-          label="Компактные строки"
-          icon="i-lucide-rows-3"
-          hint="На Главной только названия страниц"
-        >
-          <USwitch
-            v-model="compactRows"
-            aria-label="Компактные строки"
-          />
-        </SettingRow>
+            icon="i-lucide-moon"
+            below
+          >
+            <SegmentedControl
+              v-model="theme"
+              label="Тема"
+              :options="[{ value: 'light', label: 'Светлая' }, { value: 'dark', label: 'Тёмная' }, { value: 'system', label: 'Как в системе' }]"
+              class="lg:w-90"
+            />
+          </SettingRow>
+          <SettingRow
+            label="Компактные строки"
+            icon="i-lucide-rows-3"
+            hint="На Главной только названия страниц"
+          >
+            <USwitch
+              v-model="compactRows"
+              aria-label="Компактные строки"
+            />
+          </SettingRow>
+        </div>
       </section>
     </div>
 

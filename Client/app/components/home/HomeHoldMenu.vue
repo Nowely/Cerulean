@@ -117,7 +117,7 @@ onBeforeUnmount(() => {
         v-if="!offset"
         role="menu"
         :aria-label="`Действия: ${page.title || 'Без названия'}`"
-        class="absolute w-64 overflow-y-auto rounded-[14px] border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+        class="absolute w-64 overflow-y-auto rounded-2xl border border-line bg-elev p-1.5 shadow-float dark:border-line2"
         :style="menuStyle"
         data-home-hold-menu
       >

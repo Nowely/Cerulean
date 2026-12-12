@@ -10,7 +10,7 @@
 // grey cloud-off after 10 minutes offline with changes unsent, a warn cloud with «!» when sync stopped. A tap opens
 // Настройки with the sync sheet.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import { useRouter } from '#imports'
+import { useRoute, useRouter } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
 import { useFind } from '~/composables/useFind'
@@ -23,12 +23,14 @@ import TitleHeader from '../shell/TitleHeader.vue'
 
 const emit = defineEmits<{ newSection: [], top: [] }>()
 const data = useDataStore()
+const route = useRoute()
 const router = useRouter()
 const find = useFind()
 const cloud = useCloudStore()
 const now = useNow()
 const side = useSide()
 
+const onSettings = computed(() => side && route.path.startsWith('/settings'))
 const sign = computed(() => cloud.sign(now.value))
 const signLabel = computed(() => sign.value === 'warn' ? 'Синхронизация остановлена' : `Синхронизация ждёт сети: ${pendingWords(cloud.pending.count)}`)
 /** Настройки first, the sheet over them: closing it stays in Настройки */
@@ -57,7 +59,7 @@ const items = computed<MenuItem[][]>(() => [
   go.map(g => ({ label: g.label, icon: g.icon, onSelect: g.run }))
 ])
 
-// ---------- the phone's popover ----------
+// ---------- the header's popover ----------
 
 const open = ref(false)
 const button = useTemplateRef<HTMLButtonElement>('button')
@@ -122,16 +124,22 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
     </ActionMenu>
   </TitleHeader>
   <header
-    class="relative box-content flex h-13 shrink-0 items-center pr-1 pl-4"
-    :class="side ? 'pt-2' : 'pt-[env(safe-area-inset-top)] lg:hidden'"
+    class="relative box-content flex h-13 shrink-0 items-center border-b border-line pr-1.5 pl-4"
+    :class="side ? 'pl-3.5' : 'pt-[env(safe-area-inset-top)] lg:hidden'"
   >
     <h1 class="min-w-0 flex-1">
       <button
         type="button"
-        class="max-w-full cursor-pointer truncate text-left text-title font-semibold text-highlighted"
+        class="inline-flex max-w-full cursor-pointer items-center gap-2 truncate text-left text-title font-semibold text-highlighted"
         @click="emit('top')"
       >
-        Главная
+        <span
+          class="flex size-5.5 shrink-0 items-center justify-center rounded-tile bg-accent-soft text-accent"
+          aria-hidden="true"
+        >
+          <span class="size-2 rounded-full bg-accent" />
+        </span>
+        <span class="truncate">Главная</span>
       </button>
     </h1>
     <UTooltip
@@ -141,15 +149,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
     >
       <button
         type="button"
-        class="flex size-11 cursor-pointer items-center justify-center rounded-item active:bg-pressed"
-        :class="[sign === 'warn' ? 'text-warn-ink' : 'text-toned', { 'hover:bg-side-hover': side }]"
+        class="flex size-10 cursor-pointer items-center justify-center rounded-chip transition-colors active:bg-pressed"
+        :class="[sign === 'warn' ? 'text-warn-ink' : 'text-toned', side ? 'hover:bg-side-hover' : 'hover:bg-hover']"
         :aria-label="signLabel"
         data-sync-sign
         @click="openSync"
       >
         <UIcon
           :name="sign === 'warn' ? 'i-lucide-cloud-alert' : 'i-lucide-cloud-off'"
-          class="size-5"
+          class="size-4.5"
         />
       </button>
     </UTooltip>
@@ -160,16 +168,34 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
     >
       <button
         type="button"
-        class="hit-44 relative flex size-11 cursor-pointer items-center justify-center rounded-item text-toned active:bg-pressed"
-        :class="{ 'hover:bg-side-hover hover:text-highlighted': side }"
+        class="hit-44 relative flex size-10 cursor-pointer items-center justify-center rounded-chip text-toned transition-colors active:bg-pressed"
+        :class="side ? 'hover:bg-side-hover hover:text-highlighted' : 'hover:bg-hover hover:text-highlighted'"
         aria-label="Найти"
         @click="find.open()"
       >
         <UIcon
           name="i-lucide-search"
-          class="size-5"
+          class="size-4.75"
         />
       </button>
+    </UTooltip>
+    <UTooltip
+      text="Настройки"
+      :disabled="!side"
+    >
+      <NuxtLink
+        to="/settings"
+        class="hit-44 relative flex size-10 cursor-pointer items-center justify-center rounded-chip transition-colors active:bg-pressed"
+        :class="onSettings ? 'bg-side-sel text-highlighted' : side ? 'text-toned hover:bg-side-hover hover:text-highlighted' : 'text-toned hover:bg-hover hover:text-highlighted'"
+        aria-label="Настройки"
+        :aria-current="onSettings ? 'page' : undefined"
+        data-header-settings
+      >
+        <UIcon
+          name="i-lucide-settings"
+          class="size-4.75"
+        />
+      </NuxtLink>
     </UTooltip>
     <UTooltip
       text="Меню Главной"
@@ -178,8 +204,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
       <button
         ref="button"
         type="button"
-        class="flex size-11 cursor-pointer items-center justify-center rounded-item text-toned active:bg-pressed"
-        :class="{ 'hover:bg-side-hover hover:text-highlighted': side }"
+        class="hit-44 relative flex size-10 cursor-pointer items-center justify-center rounded-chip text-toned transition-colors active:bg-pressed"
+        :class="side ? 'hover:bg-side-hover hover:text-highlighted' : 'hover:bg-hover hover:text-highlighted'"
         aria-label="Меню Главной"
         aria-haspopup="menu"
         :aria-expanded="open"
@@ -202,8 +228,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
       />
       <div
         ref="menu"
-        class="absolute right-4 z-21 w-58 rounded-[14px] border border-line bg-elev p-1.5 shadow-float dark:border-line2"
-        :class="side ? 'top-14' : 'top-[calc(env(safe-area-inset-top)+48px)]'"
+        class="absolute right-3 z-21 w-58 rounded-2xl border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+        :class="side ? 'top-13.5' : 'top-[calc(env(safe-area-inset-top)+50px)]'"
         role="menu"
         aria-label="Меню Главной"
         data-home-menu
@@ -218,7 +244,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
           v-for="v in VIEWS"
           :key="v.value"
           type="button"
-          class="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[10px] px-2.5 text-left text-base text-highlighted outline-none focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
+          class="flex h-10.5 w-full cursor-pointer items-center gap-3 rounded-chip px-2.5 text-left text-15 text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
           role="menuitemradio"
           :aria-checked="view === v.value"
           @click="pick(() => setView(v.value))"
@@ -238,11 +264,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
           v-for="g in go"
           :key="g.label"
           type="button"
-          class="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[10px] px-2.5 text-left text-base text-highlighted outline-none focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
+          class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
           role="menuitem"
           @click="pick(g.run)"
         >
-          {{ g.label }}
+          <UIcon
+            :name="g.icon"
+            class="size-4.25 shrink-0 text-toned"
+          />
+          <span>{{ g.label }}</span>
         </button>
       </div>
     </template>

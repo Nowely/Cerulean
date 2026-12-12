@@ -641,11 +641,10 @@ defineExpose({
       :fill="textual && !taken"
     />
 
-    <!-- Views: underlined tabs; search and «Настроить вид» on the right. A page with no records yet has none (main flow,
-         item 2): views come from «⋯ → Настроить вид» -->
+    <!-- Views: underlined tabs with crisp baseline; search and filter/sort on the right -->
     <div
       v-if="bar"
-      class="mt-1 flex items-end pr-0.5 pl-1 lg:px-0"
+      class="mt-2 flex items-end border-b border-line pr-0.5 pl-1 lg:px-0"
       :class="!full ? 'lg:mx-4' : ''"
     >
       <ViewTabs
@@ -748,12 +747,12 @@ defineExpose({
 
     <div
       v-if="bar && !today && full && filterChips.length"
-      class="flex flex-wrap gap-2 px-4 pt-2 lg:px-0"
+      class="flex flex-wrap gap-1.5 px-4 pt-2.5 lg:px-0"
     >
       <div
         v-for="chip in filterChips"
         :key="chip.key"
-        class="inline-flex h-8 max-w-full items-center rounded-item bg-accent-soft text-sm text-accent-ink"
+        class="inline-flex h-7.5 max-w-full items-center rounded-full bg-accent-soft text-13 font-medium text-accent-ink"
       >
         <button
           type="button"
@@ -764,13 +763,13 @@ defineExpose({
         </button>
         <button
           type="button"
-          class="flex size-8 shrink-0 cursor-pointer items-center justify-center"
+          class="flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-accent/10"
           :aria-label="`Убрать фильтр ${chip.label}`"
           @click="removeFilter(chip.field)"
         >
           <UIcon
             name="i-lucide-x"
-            class="size-4"
+            class="size-3.5"
           />
         </button>
       </div>

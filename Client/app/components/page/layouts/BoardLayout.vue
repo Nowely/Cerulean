@@ -170,14 +170,14 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
         <span class="text-toned tabular-nums">{{ c.records.length }}</span>
       </button>
     </div>
-    <div class="flex flex-col gap-2 px-4 pt-1.5 lg:flex-row lg:items-start lg:gap-3 lg:overflow-x-auto lg:px-0 lg:pt-3.5 lg:pb-2">
+    <div class="flex flex-col gap-2 px-4 pt-2 lg:flex-row lg:items-start lg:gap-3 lg:overflow-x-auto lg:px-0 lg:pt-3.5 lg:pb-2">
       <section
         v-for="c in shown"
         :key="c.id"
-        class="flex min-w-0 flex-col gap-2 lg:w-66 lg:shrink-0 lg:gap-1.5 lg:rounded-card lg:bg-card lg:p-2"
+        class="flex min-w-0 flex-col gap-2 lg:w-66 lg:shrink-0 lg:gap-2 lg:rounded-2xl lg:border lg:border-line lg:bg-card lg:p-2.5"
         :aria-label="`${c.name}, ${c.records.length}`"
       >
-        <h3 class="hidden min-h-6 items-center gap-2 px-1.5 pb-0.5 text-xs font-medium tracking-wide text-toned lg:flex">
+        <h3 class="hidden min-h-6 items-center gap-2 px-1 pb-0.5 text-xs font-medium tracking-wide text-toned lg:flex">
           <OptionPill
             v-if="c.color"
             :name="c.name"
@@ -191,7 +191,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
         <article
           v-for="r in c.records"
           :key="r.id"
-          class="group/card flex min-h-16 flex-wrap items-center rounded-card bg-card py-1 pr-1 lg:min-h-0 lg:raised lg:items-start lg:border lg:border-default lg:bg-default lg:p-0"
+          class="group/card flex min-h-16 flex-wrap items-center rounded-card border border-line bg-elev py-1 pr-1 shadow-card transition-colors lg:min-h-0 lg:raised lg:items-start lg:p-0"
         >
           <RecordMark
             :rec="r"

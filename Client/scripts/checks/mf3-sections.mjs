@@ -25,7 +25,8 @@ async function exercise(p) {
   expect(await shows(home.getByRole('button', { name: 'Новая страница' })), 'section has no add button')
   await home.getByRole('button', { name: /^Дом/ }).click()
   expect(await shows(home.getByRole('button', { name: 'Дом · 2' })), 'folded count missing')
-  expect(!(await shows(home.getByText('Покупки', { exact: true }))), 'folded pages visible')
+  await home.getByText('Покупки', { exact: true }).waitFor({ state: 'hidden', timeout: 2000 })
+  expect(!(await home.getByText('Покупки', { exact: true }).count()), 'folded pages visible')
   await home.getByRole('button', { name: /^Дом/ }).click()
 
   await menu(p, 'Дом')
@@ -75,7 +76,9 @@ async function exercise(p) {
 
   await caption(p, 'Дом').getByRole('button', { name: 'Новая страница' }).click()
   const title = p.getByRole('textbox', { name: 'Название страницы' })
+  await p.waitForFunction(() => document.title.startsWith('Без названия ·'))
   await title.waitFor()
+  await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Название страницы')
   expect(await title.evaluate(el => document.activeElement === el), 'new page title is not focused')
   await title.fill('Дача')
   await title.blur()

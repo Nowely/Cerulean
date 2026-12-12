@@ -109,21 +109,28 @@ function startNaming() {
 <template>
   <div
     ref="box"
-    class="absolute z-5 w-58 overflow-y-auto overscroll-contain rounded-[14px] border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+    class="absolute z-20 w-62 overflow-y-auto overscroll-contain rounded-2xl border border-line bg-elev p-1.5 shadow-float dark:border-line2"
     :class="[
-      below ? (up ? 'right-1 bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)] right-1') : 'bottom-[calc(100%+8px)] lg:bottom-[calc(100%+6px)]',
-      below ? '' : end ? 'right-0.5' : 'left-0.5'
+      below ? (up ? 'right-1 bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)] right-1') : 'bottom-[calc(100%+6px)]',
+      below ? '' : end ? 'right-0.5' : 'left-0'
     ]"
     :style="room ? { maxHeight: `${room}px` } : undefined"
     role="dialog"
     :aria-label="label"
     data-places
   >
+    <div
+      v-if="!below"
+      class="px-2.5 pt-1 pb-1 text-xs font-medium text-dimmed"
+      aria-hidden="true"
+    >
+      {{ label }}
+    </div>
     <button
       v-if="auto"
       type="button"
-      class="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[10px] px-2.5 text-left text-base text-highlighted active:bg-pressed lg:hover:bg-hover"
-      :class="{ 'bg-sel': auto.on }"
+      class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 text-highlighted transition-colors active:bg-pressed lg:hover:bg-hover"
+      :class="{ 'bg-accent-soft text-accent-ink': auto.on }"
       :aria-current="auto.on || undefined"
       data-place-auto
       @pointerdown.prevent
@@ -145,7 +152,7 @@ function startNaming() {
       v-for="r in rows"
       :key="r.page.id"
       type="button"
-      class="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[10px] px-2.5 text-left text-base active:bg-pressed lg:hover:bg-hover"
+      class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 transition-colors active:bg-pressed lg:hover:bg-hover"
       :class="r.sug ? 'bg-accent-soft text-accent-ink' : r.on ? 'bg-sel text-highlighted' : 'text-highlighted'"
       :aria-current="r.on || undefined"
       @pointerdown.prevent
@@ -166,7 +173,7 @@ function startNaming() {
     </button>
     <!-- One element for the row and its name field: the tap focuses it natively, so the keyboard never drops -->
     <label
-      class="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[10px] px-2.5 text-base text-toned"
+      class="mt-0.5 flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-15 text-toned transition-colors"
       :class="naming ? 'cursor-text inset-ring inset-ring-line2' : 'active:bg-pressed lg:hover:bg-hover'"
       data-place-new
     >

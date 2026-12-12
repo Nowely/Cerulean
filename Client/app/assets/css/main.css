@@ -100,6 +100,8 @@
   --radius-tile-lg: 10px;
   --radius-opt: 6px;
   --radius-sheet: 20px;
+  --radius-composer: 20px;
+  --radius-tray: 24px;
   --radius-pill: 22px;
   --radius-pill-grown: 20px;
 
@@ -175,6 +177,7 @@
 @theme inline {
   --color-canvas: var(--bg);
   --color-card: var(--surface);
+  --color-tray: var(--tray);
   --color-elev: var(--elev);
   --color-panel: var(--panel);
   --color-chip: var(--chip);
@@ -190,6 +193,7 @@
   --color-pressed: var(--pressed);
   --color-sel: var(--sel);
   --color-fresh: var(--fresh);
+  --color-active-ctx: var(--active-ctx);
   --color-line: var(--line);
   --color-line2: var(--line2);
   --color-ring: var(--ring);
@@ -232,6 +236,7 @@
   --color-page-gray-bg: var(--b-gray);
   --color-page-teal-bg: var(--b-teal);
 
+  --shadow-card: var(--card-shadow);
   --shadow-float: var(--float);
   --shadow-seg: var(--seg-shadow);
 }

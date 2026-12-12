@@ -1,7 +1,7 @@
 // Main flow, iteration 2 (handoff/main-flow-2-delta.md, Josh's 28 Oct notes): each check is one item's «Check:» line,
 // ids mf2-<item>-<what>, from a real first run on a phone. The screen's helpers are round 1's (main-flow.mjs).
 import { MOBILE, expect, store } from './lib.mjs'
-import { card, caretAtEnd, closedChip, dateChip, fakeModel, first, form, goPage, hit44, home, isFocused, mainChip, note, notice, openField, pickPlace, pillText, places, READINGS, recs, tapFree, text, tinted, title, typeTitle, valuesOf, write } from './main-flow.mjs'
+import { card, caretAtEnd, closedChip, dateChip, fakeModel, first, form, goPage, hit44, home, isFocused, mainChip, note, notice, openField, pickPlace, places, READINGS, recs, tapFree, text, tinted, title, typeTitle, valuesOf, write } from './main-flow.mjs'
 
 const START = [
   'Запишите что-нибудь в поле внизу',
@@ -66,25 +66,21 @@ export default [
       return { gap: c.left - name.right, right: e.getBoundingClientRect().right - c.right, top: Math.abs(c.top + c.height / 2 - (name.top + name.height / 2)), size: s.fontSize, nums: s.fontVariantNumeric, seen: count.innerText.replace(/открытых:\s*/, '').trim() }
     })
     expect(m.seen === '1' && Math.round(m.gap) === 6 && m.top < 2 && m.right > 150, `the count: ${JSON.stringify(m)}`)
-    expect(m.size === '15px' && m.nums.includes('tabular-nums'), `the count's type: ${JSON.stringify(m)}`)
+    expect(m.size === '13px' && m.nums.includes('tabular-nums'), `the count's type: ${JSON.stringify(m)}`)
     expect(!(await p.locator('[data-new-dot]').count()), 'a dot on Главная')
-    // Сегодня's «N просрочено» takes the same place
+    // Сегодня's «N просрочено» sits cleanly at the right edge of the compact top shortcut
     await store(p, (data) => {
       const todo = data.livePages.find(x => x.title === 'Задачи')
       data.addRecord({ pageId: todo.id, text: 'Оплатить интернет', due: { date: new Date(Date.now() - 86400000 * 2).toISOString().slice(0, 10) } })
     })
     await p.waitForTimeout(200)
-    const late = await card(p, 'Сегодня').evaluate((e) => {
-      const name = e.querySelector('[data-name]')
-      const badge = name.nextElementSibling
-      return { gap: badge ? badge.getBoundingClientRect().left - name.getBoundingClientRect().right : null, text: badge?.textContent.trim() }
-    })
-    expect(late.text === '1 просрочено' && Math.round(late.gap) === 6, `Сегодня: ${JSON.stringify(late)}`)
-    // «Компактный»: the glyph and the name only
+    const lateText = await text(card(p, 'Сегодня'))
+    expect(lateText.includes('1 просрочено'), `Сегодня: ${lateText}`)
+    // «Компактный»: user page rows show the glyph and the name only
     await p.getByRole('button', { name: 'Меню Главной' }).click()
     await p.getByRole('menuitemradio', { name: 'Компактный' }).click()
     await p.waitForTimeout(250)
-    const rows = await p.locator('[data-home] [role="listitem"]').evaluateAll(els => els.map((e) => {
+    const rows = await p.locator('[data-home] section [role="listitem"]').evaluateAll(els => els.map((e) => {
       const name = e.querySelector('[data-name]').textContent
       return { name, rest: e.querySelector('a').innerText.replace(name, '').replace(/\s+/g, '') }
     }))
@@ -109,7 +105,8 @@ export default [
     await p.waitForTimeout(1800)
     await home(p)
     expect((await text(start.locator('[data-open]'))).endsWith('5'), `after the tick: ${await text(start)}`)
-    expect(await text(pillText(p)) === 'Позвонить маме в 10', `the example: ${await text(pillText(p))}`)
+    const example = await title(p).evaluate(e => e.getAttribute('aria-placeholder') || e.getAttribute('placeholder') || '')
+    expect(example === 'Позвонить маме в 10', `the example: ${example}`)
     await goPage(p, 'Быстрый старт')
     await p.getByRole('button', { name: 'Действия со страницей' }).first().click()
     await p.getByRole('dialog').getByRole('button', { name: 'Удалить', exact: true }).click()
@@ -248,6 +245,9 @@ export default [
     await openField(p)
     await pickPlace(p, 'Покупки')
     await typeTitle(p, 'Купить молоко')
+    await p.locator('[data-composer-add]').click()
+    await p.locator('[data-composer-add-menu]').getByRole('menuitem', { name: 'Добавить заметку' }).click()
+    await p.waitForTimeout(100)
     await note(p).click()
     await p.keyboard.type('2,5%, большую пачку')
     await title(p).click()

@@ -60,32 +60,32 @@ function closed(event: Event) {
   <UPopover
     v-model:open="open"
     :content="{ side: 'bottom', align: 'end', alignOffset: 36, sideOffset: 2, collisionPadding: 8, onCloseAutoFocus: closed }"
-    :ui="{ content: 'w-58 rounded-[14px] border border-line bg-elev shadow-float dark:border-line2' }"
+    :ui="{ content: 'w-58 rounded-2xl border border-line bg-elev shadow-float dark:border-line2' }"
   >
     <button
       type="button"
-      class="relative flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
+      class="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:bg-hover hover:text-highlighted active:bg-pressed"
       :aria-label="`Действия с секцией «${name}»`"
       :title="`Действия с секцией «${name}»`"
     >
       <UIcon
         name="i-lucide-ellipsis"
-        class="size-4.5"
+        class="size-4.25"
       />
     </button>
     <template #content>
-      <div class="p-1">
+      <div class="p-1.5">
         <button
           v-for="item in items"
           :key="item.label"
           type="button"
-          class="flex h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-15 hover:bg-muted active:bg-pressed"
-          :class="item.danger ? 'mt-1 text-warn-ink' : 'text-default'"
+          class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 transition-colors hover:bg-hover active:bg-pressed"
+          :class="item.danger ? 'mt-1 text-warn-ink' : 'text-highlighted'"
           @click="select(item.run)"
         >
           <UIcon
             :name="item.icon"
-            class="size-4.5 shrink-0"
+            class="size-4.25 shrink-0"
             :class="item.danger ? '' : 'text-toned'"
           />
           {{ item.label }}

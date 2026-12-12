@@ -94,7 +94,7 @@ defineExpose({ scroller })
 <template>
   <div
     class="flex h-full min-h-0 min-w-0 flex-1 flex-col"
-    :class="{ 'bg-side': home }"
+    :class="side ? 'bg-side' : 'bg-canvas'"
   >
     <slot name="header" />
     <div
@@ -115,14 +115,14 @@ defineExpose({ scroller })
       v-if="$slots.dock"
       class="relative shrink-0 pt-1.5"
       :class="[
-        side ? 'px-3 pb-4' : 'px-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] max-lg:[[data-keyboard]_&]:pb-2 lg:px-8 lg:pb-5',
+        side ? 'px-3 pb-3.5' : 'px-3.5 pb-[max(env(safe-area-inset-bottom),0.875rem)] max-lg:[[data-keyboard]_&]:pb-2 lg:px-8 lg:pb-5',
         dockLine ? 'z-3 -mt-1.5' : covering ? 'z-3' : ''
       ]"
     >
       <div
         v-if="covering && cover"
         class="pointer-events-none absolute inset-x-0"
-        :class="[side || home ? 'bg-side' : 'bg-canvas', dockLine ? 'bottom-[calc(100%-6px)]' : 'bottom-full']"
+        :class="[side ? 'bg-side' : 'bg-canvas', dockLine ? 'bottom-[calc(100%-6px)]' : 'bottom-full']"
         :style="{ height: `${cover}px` }"
         aria-hidden="true"
         data-dock-cover

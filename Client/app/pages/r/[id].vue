@@ -62,22 +62,22 @@ const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.
       ref="screen"
     >
       <template #header>
-        <header class="relative box-content flex h-11 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 lg:hidden">
+        <header class="relative box-content flex h-12 shrink-0 items-center border-b border-line pt-[env(safe-area-inset-top)] pr-1.5 pl-1 lg:hidden">
           <BackLink
             v-slot="{ label }"
             :to="back.to"
             :label="back.label"
-            class="flex h-11 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-base text-accent-ink active:bg-pressed"
+            class="flex h-11 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors active:bg-pressed"
             :class="collapsed ? 'max-w-[118px]' : 'max-w-60'"
           >
             <UIcon
               name="i-lucide-chevron-left"
-              class="size-6 shrink-0"
+              class="size-5.5 shrink-0"
             /><span class="truncate">{{ label }}</span>
           </BackLink>
           <span class="flex-1" />
           <span
-            class="pointer-events-none absolute left-1/2 max-w-40 -translate-x-1/2 truncate text-base font-semibold text-highlighted"
+            class="pointer-events-none absolute left-1/2 max-w-44 -translate-x-1/2 truncate text-15 font-semibold text-highlighted"
             :class="{ invisible: !collapsed }"
             aria-hidden="true"
           >{{ nb(rec.text) }}</span>
@@ -86,30 +86,31 @@ const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.
         <!-- Computer: «‹ <page>» at the column's top-left, «⋯» in the window's top-right corner; past the title the header
              names the record -->
         <header
-          class="relative hidden h-17 shrink-0 lg:block lg:px-8"
+          class="relative hidden h-15 shrink-0 transition-colors lg:block lg:px-8"
+          :class="collapsed ? 'border-b border-line' : ''"
           :data-slim="collapsed || undefined"
         >
-          <div class="mx-auto flex h-full w-full max-w-188 items-start pt-3">
+          <div class="mx-auto flex h-full w-full max-w-188 items-center">
             <BackLink
               v-slot="{ label }"
               :to="back.to"
               :label="back.label"
-              class="flex h-11 min-w-0 max-w-60 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-base text-accent-ink hover:bg-hover active:bg-pressed"
+              class="flex h-10 min-w-0 max-w-60 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
               data-record-back
             >
               <UIcon
                 name="i-lucide-chevron-left"
-                class="size-5.5 shrink-0"
+                class="size-5 shrink-0"
               /><span class="truncate">{{ label }}</span>
             </BackLink>
           </div>
           <span
             v-if="collapsed"
-            class="pointer-events-none absolute top-3 left-1/2 flex h-11 max-w-90 -translate-x-1/2 items-center text-base font-semibold text-highlighted"
+            class="pointer-events-none absolute top-2 left-1/2 flex h-11 max-w-90 -translate-x-1/2 items-center text-15 font-semibold text-highlighted"
             aria-hidden="true"
           ><span class="truncate">{{ nb(rec.text) }}</span></span>
           <span
-            class="absolute top-3 right-3 flex size-11 items-center justify-center"
+            class="absolute top-2.5 right-3 flex size-11 items-center justify-center"
             data-page-dots
           >
             <RecordMenu :rec="rec" />
