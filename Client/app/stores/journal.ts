@@ -498,7 +498,9 @@ export const useJournalStore = defineStore('journal', () => {
     if (!entry || !rec || !into) return
     const prop = qtyProp(data.pages[rec.pageId])
     if (prop) {
-      const qty = addQty(into.values[prop.id], rec.values[prop.id])
+      const a = into.values[prop.id]
+      const b = rec.values[prop.id]
+      const qty = addQty(typeof a === 'boolean' ? null : a, typeof b === 'boolean' ? null : b)
       if (qty !== (into.values[prop.id] ?? null)) data.updateRecord(into.id, { values: { ...into.values, [prop.id]: qty } })
     }
     data.purgeRecords([rec.id])

@@ -123,6 +123,7 @@ async function newPropertyCheck(p) {
   const table = p.locator('[data-phone-table]')
   await table.getByRole('button', { name: 'Новое свойство', exact: true }).click()
   const editor = p.getByRole('dialog', { name: 'Новое свойство' })
+  await editor.getByRole('button', { name: /^Текст/ }).click()
   await editor.getByRole('textbox', { name: 'Название', exact: true }).fill('Магазин теста')
   await editor.getByRole('button', { name: 'Создать', exact: true }).click()
   await table.getByRole('columnheader', { name: 'Магазин теста', exact: true }).waitFor()

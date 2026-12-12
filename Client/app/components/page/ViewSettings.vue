@@ -117,21 +117,19 @@ const filterStacked = computed(() => !isDesktop.value && textW(filterText.value,
 const SORTS = [
   { label: 'Вручную', value: 'manual' },
   { label: 'По сроку', value: 'due' },
-  { label: 'По названию', value: 'name' }
+  { label: 'По названию', value: 'name' },
+  { label: 'Сначала новые', value: 'created' },
+  { label: 'По изменению', value: 'updated' }
 ]
 const sort = computed({ get: () => props.view.sort, set: (v: ViewDef['sort']) => patch({ sort: v }) })
 
-const shownRows = computed(() => [
-  ...propList(props.page).map(p => ({
-    key: p.key,
-    name: p.name,
-    type: TYPE_NAMES[p.type],
-    icon: p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type],
-    builtin: p.builtin,
-    systemOnly: false
-  })),
-  { key: 'added', name: 'Добавлено', type: 'системное', icon: 'i-lucide-clock-3', builtin: true, systemOnly: true }
-])
+const shownRows = computed(() => propList(props.page).map(p => ({
+  key: p.key,
+  name: p.name,
+  type: TYPE_NAMES[p.type],
+  icon: p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type],
+  builtin: p.builtin
+})))
 
 const propDrag = useDragSort({
   onDrop: (id, _group, index) => data.moveProp(props.page.id, id, index),
@@ -153,6 +151,10 @@ function toggleShown(key: string, on: boolean) {
   }
   const shown = props.view.shown.filter(k => k !== key)
   patch({ shown: on ? [...shown, key] : shown })
+}
+
+function togglePageHasDone(on: boolean) {
+  data.setPageHasDone(props.page.id, on)
 }
 
 function removeView() {
@@ -333,7 +335,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       </template>
     </div>
 
-    <!-- Unified Properties: visibility toggle + direct edit + drag reorder -->
+    <!-- Unified Properties: visibility toggle + in-place edit drill-down + drag reorder -->
     <div class="flex items-center justify-between pt-3.5 pb-1">
       <p class="text-cap text-toned">
         Поля и свойства
@@ -350,7 +352,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       <li
         v-for="r in shownRows"
         :key="r.key"
-        v-bind="r.systemOnly ? {} : propDrag.item(r.key)"
+        v-bind="propDrag.item(r.key)"
         class="flex min-h-11.5 items-center gap-2 rounded-item lg:min-h-10.5"
         :class="LIFTED"
       >
@@ -392,7 +394,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
           :aria-label="r.name"
           @update:model-value="v => toggleShown(r.key, v)"
         />
-        <template v-if="page.kind === 'page' && !r.systemOnly">
+        <template v-if="page.kind === 'page'">
           <button
             type="button"
             class="sr-only"
@@ -413,20 +415,43 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       </li>
     </ul>
 
-    <!-- Actions: new property, stock counter, new view -->
-    <div class="mt-2 flex flex-col gap-0.5 border-t border-line pt-2">
-      <button
+    <button
+      v-if="page.kind === 'page'"
+      type="button"
+      class="-mx-2 mt-0.5 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+      aria-haspopup="dialog"
+      @click="emit('newProp')"
+    >
+      <UIcon
+        name="i-lucide-plus"
+        class="size-4.5 shrink-0 text-toned"
+      />Новое свойство
+    </button>
+
+    <!-- Page-level settings: completion checkboxes, stock tracking, view tabs -->
+    <div class="mt-2 flex flex-col gap-0.5 border-t border-line pt-2.5">
+      <p class="pb-1 text-cap text-toned">
+        Страница и виды
+      </p>
+
+      <div
         v-if="page.kind === 'page'"
-        type="button"
-        class="-mx-2 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        aria-haspopup="dialog"
-        @click="emit('newProp')"
+        class="flex min-h-11 items-center gap-2.5 lg:min-h-10"
       >
         <UIcon
-          name="i-lucide-plus"
+          name="i-lucide-circle-check"
           class="size-4.5 shrink-0 text-toned"
-        />Новое свойство
-      </button>
+        />
+        <span class="flex min-w-0 flex-1 flex-col">
+          <span class="text-15 text-highlighted">Флажки выполнения</span>
+          <span class="text-xs text-toned">Отмечать записи сделанными</span>
+        </span>
+        <USwitch
+          :model-value="page.hasDone"
+          aria-label="Флажки выполнения"
+          @update:model-value="togglePageHasDone"
+        />
+      </div>
 
       <button
         v-if="page.kind === 'page' && !page.stocks?.length"

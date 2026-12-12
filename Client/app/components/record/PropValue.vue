@@ -5,10 +5,11 @@ import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { dueChoices } from '~/domain/dates'
-import { formatValue, hasValue, optionColor, optionOf, readNumber, TYPE_ICONS } from '~/domain/props'
+import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, TYPE_ICONS } from '~/domain/props'
 import { stockUnit, stockView } from '~/domain/stock'
 import { stepperPatch } from './stock-stepper'
 import DueButton from './DueButton.vue'
+import OptionPicker from './OptionPicker.vue'
 import StockEditor from './StockEditor.vue'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
@@ -34,8 +35,11 @@ const stockOpen = ref(false)
 const page = computed(() => data.pages[props.rec.pageId])
 const stock = computed(() => page.value?.stocks?.find(s => s.amountProp === props.prop?.id && s.normProp === props.prop?.normProp))
 
+const system = computed(() => isSystemPropType(props.prop?.type))
 const value = computed(() => props.prop ? props.rec.values[props.prop.id] ?? null : null)
-const text = computed(() => props.prop ? formatValue(props.prop, value.value, now.value) : '')
+const checked = computed(() => value.value === true)
+const text = computed(() => props.prop ? formatRecordProp(props.prop, props.rec, now.value) : '')
+const href = computed(() => props.prop?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
 /** A «Выбор» value reads as its pill, here as on the row */
 const pill = computed(() => optionOf(props.prop, value.value))
 const norm = computed(() => props.prop?.normProp ? props.rec.values[props.prop.normProp] : null)
@@ -46,11 +50,16 @@ const display = computed(() => hasNorm.value
   : text.value)
 const canStepNumber = computed(() => props.table && !props.readonly && props.prop?.type === 'number' && typeof value.value === 'number' && Number.isFinite(value.value))
 
-function setValue(v: string | number | null) {
+function setValue(v: string | number | boolean | null) {
   const before = props.rec.values[props.prop!.id]
   const { [props.prop!.id]: _old, ...rest } = props.rec.values
   data.updateRecord(props.rec.id, { values: hasValue(v) ? { ...rest, [props.prop!.id]: v } : rest })
   if (props.prop?.type === 'select') data.teachDepartment(props.rec.id, props.prop.id, before, v)
+}
+
+function toggleCheckbox() {
+  if (props.readonly || props.prop?.type !== 'checkbox') return
+  setValue(checked.value ? null : true)
 }
 
 function stepNumber(direction: -1 | 1) {
@@ -70,12 +79,12 @@ function stepNumber(direction: -1 | 1) {
 }
 
 async function edit() {
-  if (props.readonly) return
+  if (props.readonly || system.value) return
   if (stock.value) {
     stockOpen.value = true
     return
   }
-  draft.value = value.value === null ? '' : String(value.value).replace(/^(-?\d+)\.(\d+)$/, '$1,$2')
+  draft.value = value.value === null ? '' : props.prop?.type === 'number' ? String(value.value).replace(/^(-?\d+)\.(\d+)$/, '$1,$2') : String(value.value)
   editing.value = true
   await nextTick()
   input.value?.focus()
@@ -99,13 +108,12 @@ function choose(v: string | number | null) {
   choosing.value = false
 }
 
-const options = computed(() => (props.prop?.options ?? []).map(o => ({ ...o, dot: optionColor(props.prop!.options!, o) })))
 const days = computed(() => dueChoices(now.value))
 const sheeted = computed(() => props.prop?.type === 'select' || props.prop?.type === 'date')
 
 defineExpose({
   open: () => {
-    if (props.readonly) return
+    if (props.readonly || system.value || props.prop?.type === 'checkbox') return
     if (props.due) dueButton.value?.show()
     else if (sheeted.value) choosing.value = true
     else void edit()
@@ -124,11 +132,49 @@ defineExpose({
     @closed="emit('closed')"
   />
 
-  <!-- «Выбор» and Дата: a sheet of the options (with their colour) or of the days -->
+  <!-- System timestamps («Время создания», «Время изменения»): always read-only -->
+  <span
+    v-else-if="system"
+    class="flex min-w-0 items-center gap-1.5 truncate text-15 text-toned tabular-nums"
+    :class="table ? 'min-h-8' : 'min-h-7'"
+  >
+    <UIcon
+      v-if="!table"
+      :name="TYPE_ICONS[prop!.type]"
+      class="size-4 shrink-0"
+    />
+    <span class="truncate">{{ text }}</span>
+  </span>
+
+  <!-- Checkbox: instant 1-tap toggle right in the property value column -->
+  <button
+    v-else-if="prop?.type === 'checkbox'"
+    type="button"
+    role="checkbox"
+    :aria-checked="checked"
+    :aria-label="prop.name"
+    :disabled="readonly"
+    class="hit-44 relative inline-flex cursor-pointer items-center gap-2 rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
+    :class="table ? '-ml-2 min-h-8 px-2' : 'min-h-7 px-0.5'"
+    @click="toggleCheckbox"
+  >
+    <span
+      class="flex size-4.5 shrink-0 items-center justify-center rounded-[5px] border transition-colors"
+      :class="checked ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
+    >
+      <UIcon
+        v-if="checked"
+        name="i-lucide-check"
+        class="size-3.25 stroke-[2.5]"
+      />
+    </span>
+  </button>
+
+  <!-- «Выбор»: shared Notion OptionPicker with search, inline create, and color/rename/delete -->
   <AdaptiveOverlay
-    v-else-if="sheeted && !readonly"
+    v-else-if="prop?.type === 'select' && !readonly"
     v-model:open="choosing"
-    :title="prop!.name"
+    :title="prop.name"
     :subtitle="rec.text"
     width="w-72"
     align="start"
@@ -138,7 +184,7 @@ defineExpose({
       <button
         type="button"
         class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed"
-        :aria-label="`${prop!.name}: ${text || 'Добавить'}`"
+        :aria-label="`${prop.name}: ${text || 'Выбрать'}`"
         :class="[
           text ? 'text-highlighted' : 'text-toned',
           table ? '-ml-2 min-h-8 px-2' : 'min-h-7'
@@ -154,51 +200,64 @@ defineExpose({
           class="flex items-center gap-1.5"
         ><UIcon
           v-if="!table"
-          :name="TYPE_ICONS[prop!.type]"
+          :name="TYPE_ICONS[prop.type]"
           class="size-4 shrink-0"
-        />{{ text || (prop!.type === 'select' ? 'Выбрать' : 'Добавить') }}</span>
+        />Выбрать</span>
+      </button>
+    </template>
+    <OptionPicker
+      v-if="page"
+      :page="page"
+      :prop="prop"
+      :value="typeof value === 'string' ? value : null"
+      @pick="choose"
+    />
+  </AdaptiveOverlay>
+
+  <!-- «Дата»: sheet of the days -->
+  <AdaptiveOverlay
+    v-else-if="prop?.type === 'date' && !readonly"
+    v-model:open="choosing"
+    :title="prop.name"
+    :subtitle="rec.text"
+    width="w-72"
+    align="start"
+    @closed="emit('closed')"
+  >
+    <template #trigger>
+      <button
+        type="button"
+        class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed"
+        :aria-label="`${prop.name}: ${text || 'Добавить'}`"
+        :class="[
+          text ? 'text-highlighted' : 'text-toned',
+          table ? '-ml-2 min-h-8 px-2' : 'min-h-7'
+        ]"
+        :aria-expanded="choosing"
+      >
+        <span class="flex items-center gap-1.5"><UIcon
+          v-if="!table"
+          :name="TYPE_ICONS[prop.type]"
+          class="size-4 shrink-0"
+        />{{ text || 'Добавить' }}</span>
       </button>
     </template>
     <div class="flex flex-col pb-1">
-      <template v-if="prop!.type === 'select'">
-        <button
-          v-for="o in options"
-          :key="o.id"
-          type="button"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-          :aria-pressed="o.id === value"
-          @click="choose(o.id)"
-        >
-          <span class="flex min-w-0 flex-1">
-            <OptionPill
-              :name="o.name"
-              :color="o.dot"
-            />
-          </span>
-          <UIcon
-            v-if="o.id === value"
-            name="i-lucide-check"
-            class="size-4.5 text-accent"
-          />
-        </button>
-      </template>
-      <template v-else>
-        <button
-          v-for="d in days"
-          :key="d.key"
-          type="button"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-          :aria-pressed="d.key === value"
-          @click="choose(d.key)"
-        >
-          <span class="min-w-0 flex-1 truncate">{{ d.label }}</span>
-          <UIcon
-            v-if="d.key === value"
-            name="i-lucide-check"
-            class="size-4.5 text-accent"
-          />
-        </button>
-      </template>
+      <button
+        v-for="d in days"
+        :key="d.key"
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
+        :aria-pressed="d.key === value"
+        @click="choose(d.key)"
+      >
+        <span class="min-w-0 flex-1 truncate">{{ d.label }}</span>
+        <UIcon
+          v-if="d.key === value"
+          name="i-lucide-check"
+          class="size-4.5 text-accent"
+        />
+      </button>
       <button
         v-if="hasValue(value)"
         type="button"
@@ -222,18 +281,63 @@ defineExpose({
     class="size-4 shrink-0"
   />{{ text }}</span>
 
-  <!-- Text, and a number being edited: inline field -->
+  <!-- Text, URL, and a number being edited: inline field -->
   <input
     v-else-if="editing"
     ref="input"
     v-model="draft"
-    class="-mx-1.5 h-8.5 min-w-0 flex-1 rounded-item bg-default px-2 text-input text-highlighted ring ring-accent outline-none"
-    :inputmode="prop?.type === 'number' ? 'decimal' : undefined"
+    :type="prop?.type === 'url' ? 'url' : 'text'"
+    class="-mx-1.5 h-8.5 min-w-0 flex-1 rounded-item bg-default px-2 text-input text-highlighted ring ring-accent outline-none placeholder:text-dimmed"
+    :inputmode="prop?.type === 'number' ? 'decimal' : prop?.type === 'url' ? 'url' : undefined"
+    :placeholder="prop?.type === 'url' ? 'https://…' : undefined"
     :aria-label="prop?.name"
     @keydown.enter.prevent="saveText"
     @keydown.esc="cancelEdit"
     @blur="saveText"
   >
+
+  <!-- Filled URL: 1-tap external link + subtle edit button -->
+  <div
+    v-else-if="prop?.type === 'url' && typeof value === 'string' && value.trim()"
+    class="group/url flex min-h-8 min-w-0 items-center gap-1"
+    :class="table ? '-ml-2' : ''"
+  >
+    <a
+      v-if="href"
+      :href="href"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-item px-2 text-accent-ink underline decoration-accent/40 underline-offset-2 transition-colors hover:bg-hover active:bg-pressed"
+      :aria-label="`${prop.name}: ${shortUrl(value)}`"
+    >
+      <span class="truncate">{{ shortUrl(value) }}</span>
+      <UIcon
+        name="i-lucide-external-link"
+        class="size-3.5 shrink-0 opacity-75"
+      />
+    </a>
+    <button
+      v-else
+      type="button"
+      class="flex min-h-8 min-w-0 cursor-pointer items-center truncate rounded-item px-2 text-left text-highlighted hover:bg-hover active:bg-pressed"
+      :disabled="readonly"
+      @click="edit"
+    >
+      {{ value }}
+    </button>
+    <button
+      v-if="!readonly"
+      type="button"
+      class="hit-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:opacity-0 lg:group-hover/url:opacity-100 lg:focus-visible:opacity-100"
+      :aria-label="`Изменить «${prop.name}»`"
+      @click="edit"
+    >
+      <UIcon
+        name="i-lucide-pencil"
+        class="size-3.5"
+      />
+    </button>
+  </div>
 
   <!-- Number or stock in Notion property table: inline − / value / + controls flush with value column -->
   <div
@@ -280,7 +384,7 @@ defineExpose({
       table ? '-ml-2 min-h-8 px-2' : '-mx-0.5 min-h-7 px-0.5'
     ]"
     :disabled="readonly"
-    :aria-label="`${prop?.name}: ${display || 'Добавить'}`"
+    :aria-label="`${prop?.name}: ${display || (prop?.type === 'url' ? 'Добавить ссылку' : 'Добавить')}`"
     @click="edit"
   >
     <UIcon
@@ -288,7 +392,7 @@ defineExpose({
       :name="hasNorm ? 'i-lucide-package' : TYPE_ICONS[prop!.type]"
       class="size-4 shrink-0"
     />
-    {{ display || 'Добавить' }}
+    {{ display || (prop?.type === 'url' ? 'Добавить ссылку' : 'Добавить') }}
   </button>
   <StockEditor
     v-if="page && stock"

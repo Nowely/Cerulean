@@ -6,10 +6,11 @@ import type { Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { dueChoices, formatDue, isOverdue } from '~/domain/dates'
-import { formatValue, hasValue, optionColor, optionOf, readNumber } from '~/domain/props'
+import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
 import DueButton from './DueButton.vue'
+import OptionPicker from './OptionPicker.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
@@ -24,7 +25,11 @@ const props = defineProps<{
 const data = useDataStore()
 const now = useNow()
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
+const system = computed(() => isSystemPropType(props.prop?.type))
+const isCheckbox = computed(() => props.prop?.type === 'checkbox')
 const value = computed(() => props.prop ? current.value.values[props.prop.id] ?? null : null)
+const checked = computed(() => value.value === true)
+const href = computed(() => props.prop?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
 const pill = computed(() => optionOf(props.prop, value.value))
 const late = computed(() => !current.value.done && isOverdue(current.value.due, now.value))
 const text = computed(() => {
@@ -35,13 +40,16 @@ const text = computed(() => {
     if (!props.day) return formatDue(due, now.value)
     return due.time ?? ''
   }
-  if (!props.prop || !hasValue(value.value)) return ''
+  if (!props.prop) return ''
+  if (system.value) return formatRecordProp(props.prop, current.value, now.value)
+  if (!hasValue(value.value)) return ''
   if (props.prop.type === 'date' && typeof value.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.value)) {
     return formatDue({ date: value.value }, now.value)
   }
-  return formatValue(props.prop, value.value, now.value)
+  return formatRecordProp(props.prop, current.value, now.value)
 })
 const canStartEmptyNumber = computed(() => !props.readonly && !current.value.done && !current.value.parentId && props.prop?.type === 'number' && !text.value)
+const showChip = computed(() => !!text.value || canStartEmptyNumber.value || (isCheckbox.value && (!props.readonly || checked.value)))
 
 const choosing = ref(false)
 const stepOpen = ref(false)
@@ -50,16 +58,20 @@ const draft = ref('')
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
 let timer: ReturnType<typeof setTimeout> | undefined
 
-const options = computed(() => (props.prop?.options ?? []).map(o => ({ ...o, dot: optionColor(props.prop!.options!, o) })))
 const days = computed(() => dueChoices(now.value))
 
-function setValue(v: string | number | null) {
+function setValue(v: string | number | boolean | null) {
   if (!props.prop) return
   const rec = current.value
   const before = rec.values[props.prop.id]
   const { [props.prop.id]: _old, ...rest } = rec.values
   data.updateRecord(rec.id, { values: hasValue(v) ? { ...rest, [props.prop.id]: v } : rest })
   if (props.prop.type === 'select') data.teachDepartment(rec.id, props.prop.id, before, v)
+}
+
+function toggleCheckbox() {
+  if (props.readonly || !isCheckbox.value) return
+  setValue(checked.value ? null : true)
 }
 
 function choose(v: string | null) {
@@ -130,7 +142,7 @@ onBeforeUnmount(closeStep)
 
 <template>
   <span
-    v-if="text || canStartEmptyNumber"
+    v-if="showChip"
     v-bind="$attrs"
     class="inline-flex shrink-0 items-center gap-0.5"
     @click.stop
@@ -150,7 +162,37 @@ onBeforeUnmount(closeStep)
       />
     </template>
 
-    <!-- Select option pill: 1-tap option picker -->
+    <!-- System timestamps («Время создания», «Время изменения»): quiet read-only metadata -->
+    <span
+      v-else-if="system"
+      class="inline-flex h-6.5 items-center text-13 text-toned tabular-nums"
+    >{{ text }}</span>
+
+    <!-- Checkbox property: 1-tap inline checkbox toggle -->
+    <button
+      v-else-if="isCheckbox && prop"
+      type="button"
+      role="checkbox"
+      :aria-checked="checked"
+      :aria-label="`${prop.name} — ${rec.text}`"
+      :disabled="readonly"
+      class="hit-44 relative inline-flex size-6.5 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
+      data-inline-prop
+      @click="toggleCheckbox"
+    >
+      <span
+        class="flex size-4 items-center justify-center rounded-[4px] border transition-colors"
+        :class="checked ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
+      >
+        <UIcon
+          v-if="checked"
+          name="i-lucide-check"
+          class="size-3 stroke-[2.5]"
+        />
+      </span>
+    </button>
+
+    <!-- Select option pill: 1-tap shared Notion OptionPicker -->
     <template v-else-if="prop?.type === 'select' && pill">
       <OptionPill
         v-if="readonly"
@@ -181,37 +223,43 @@ onBeforeUnmount(closeStep)
             />
           </button>
         </template>
-        <div class="flex flex-col pb-1">
-          <button
-            v-for="o in options"
-            :key="o.id"
-            type="button"
-            class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-            :aria-pressed="o.id === value"
-            @click="choose(o.id)"
-          >
-            <span class="flex min-w-0 flex-1">
-              <OptionPill
-                :name="o.name"
-                :color="o.dot"
-              />
-            </span>
-            <UIcon
-              v-if="o.id === value"
-              name="i-lucide-check"
-              class="size-4.5 text-accent"
-            />
-          </button>
-          <button
-            v-if="hasValue(value)"
-            type="button"
-            class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-            @click="choose(null)"
-          >
-            Убрать
-          </button>
-        </div>
+        <OptionPicker
+          :page="page"
+          :prop="prop"
+          :value="typeof value === 'string' ? value : null"
+          @pick="choose"
+        />
       </AdaptiveOverlay>
+    </template>
+
+    <!-- URL property: 1-tap external link chip -->
+    <template v-else-if="prop?.type === 'url' && typeof value === 'string' && value.trim()">
+      <a
+        v-if="href"
+        :href="href"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="hit-44 relative inline-flex h-6.5 max-w-36 items-center gap-1 rounded-item px-1.5 text-13 text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+        :aria-label="`${prop.name}: ${shortUrl(value)} — ${rec.text}`"
+        data-inline-prop
+      >
+        <UIcon
+          name="i-lucide-link-2"
+          class="size-3.5 shrink-0 opacity-75"
+        />
+        <span class="truncate">{{ shortUrl(value) }}</span>
+      </a>
+      <button
+        v-else
+        type="button"
+        class="hit-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center truncate rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        :disabled="readonly"
+        :aria-label="`${prop.name}: ${text} — ${rec.text}`"
+        data-inline-prop
+        @click="openTextEdit"
+      >
+        {{ text }}
+      </button>
     </template>
 
     <!-- Number property: 1-tap inline −/+ stepper (plus quiet +1 starter when empty on top-level rows) -->
@@ -333,9 +381,9 @@ onBeforeUnmount(closeStep)
     </template>
   </span>
 
-  <!-- Shared compact editor dialog for exact number or text editing -->
+  <!-- Shared compact editor dialog for exact number, text, or URL editing -->
   <AdaptiveOverlay
-    v-if="prop && (prop.type === 'number' || prop.type === 'text') && (text || editOpen)"
+    v-if="prop && (prop.type === 'number' || prop.type === 'text' || prop.type === 'url') && (text || editOpen)"
     v-model:open="editOpen"
     :title="prop.name"
     :subtitle="rec.text"
@@ -349,9 +397,9 @@ onBeforeUnmount(closeStep)
       <input
         ref="draftInput"
         v-model="draft"
-        type="text"
-        :inputmode="prop.type === 'number' ? 'decimal' : undefined"
-        :placeholder="prop.name"
+        :type="prop.type === 'url' ? 'url' : 'text'"
+        :inputmode="prop.type === 'number' ? 'decimal' : prop.type === 'url' ? 'url' : undefined"
+        :placeholder="prop.type === 'url' ? 'https://…' : prop.name"
         class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
       >
       <div class="flex items-center justify-between gap-2">

@@ -16,7 +16,10 @@ export interface Due {
   time?: string // HH:MM
 }
 
-export type PropType = 'text' | 'number' | 'select' | 'date' | 'relation'
+export type PropType = 'text' | 'number' | 'select' | 'date' | 'checkbox' | 'url' | 'created' | 'updated' | 'relation'
+
+/** Visibility of a property on a record card (Notion-style) */
+export type PropDisplay = 'always' | 'nonEmpty' | 'never'
 
 export interface PropOption {
   id: Id
@@ -36,6 +39,8 @@ export interface PropDef {
   normProp?: Id
   /** Unit shown after a number («шт», «л») */
   unit?: string
+  /** How this property shows on a record card; defaults to 'always' for system/checkbox and 'nonEmpty' for others */
+  display?: PropDisplay
 }
 
 /** The built-in properties every page has: Срок (`rec.due`) and Заметка (the body, `rec.body`) */
@@ -67,7 +72,7 @@ export interface ViewDef {
   layout: Layout
   filter: FilterRule[]
   groupBy: GroupBy
-  sort: 'manual' | 'due' | 'name'
+  sort: 'manual' | 'due' | 'name' | 'created' | 'updated'
   /** «Справа в строке»: what a row shows on its right */
   shown: (Id | 'due' | 'note')[]
   /** Group captions folded in this view (group keys), kept per page and view */
@@ -204,7 +209,7 @@ export interface Rec {
   body?: BodyDoc | null
   /** Records and pages the body mentions, read out of it on every change: «Связано» on both sides, apart from `links` */
   mentions?: Id[]
-  values: Record<Id, string | number | null>
+  values: Record<Id, string | number | boolean | null>
   /** Per-record unit overrides and explicit requests to buy, keyed by amount property ID. */
   stockUnits?: Record<Id, string>
   stockBuy?: Record<Id, boolean>

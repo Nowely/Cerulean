@@ -61,6 +61,7 @@ export default [
 
     // Adding a second view on a single-view page reveals tabs; deleting it hides tabs again
     await p.locator('[data-home] [data-name]', { hasText: /^Идеи$/ }).first().click()
+    await p.waitForFunction(() => (document.querySelector('main [aria-label="Название страницы"]')?.value ?? '') === 'Идеи')
     await p.locator('[data-page-bar]').waitFor()
     expect(!(await p.locator('[data-page-bar] [role="tablist"]').count()), 'Идеи should not show tabs with 1 view')
     await p.locator('[data-page-customize]').click()
@@ -169,7 +170,7 @@ export default [
   { id: 'np-8-flat-shop-no-auto-dept', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     await p.locator('[data-home] [data-name]', { hasText: /^Покупки$/ }).first().click()
-    await p.locator('[data-composer] textarea').first().click()
+    await p.getByRole('textbox', { name: 'Запись' }).first().click()
     await p.keyboard.type('Хлеб')
     await p.keyboard.press('Enter')
     await p.waitForTimeout(150)
@@ -183,5 +184,121 @@ export default [
       return data.recordsOf(shop.id).map(r => r.values[dept.id] ?? null)
     })
     expect(assigned.every(v => v === null), `department auto-assigned without AI: ${JSON.stringify(assigned)}`)
+  } },
+
+  // 9. 1-tap property catalog with System types («Время создания») & Checkbox directly on RecordView
+  { id: 'np-9-system-props-1tap', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    const appleId = await store(p, data => data.liveRecords.find(r => r.text === 'Яблоки')?.id)
+    await p.goto(`http://localhost:3000/r/${appleId}`)
+    const propsBlock = p.locator('[data-record-values]')
+    await propsBlock.waitFor()
+    await propsBlock.locator('[data-add-prop]').click()
+    const dlg = p.getByRole('dialog', { name: 'Новое свойство' })
+    await dlg.waitFor()
+    expect(await dlg.getByText('Системные').isVisible(), 'system property group missing')
+    // 1-tap instant creation of Время создания
+    await dlg.getByRole('button', { name: /Время создания/ }).click()
+    await dlg.waitFor({ state: 'hidden' })
+    expect((await propsBlock.innerText()).includes('Создано'), 'Создано did not appear immediately on record')
+    // 1-tap instant creation of Флажок + 1-tap toggle
+    await propsBlock.locator('[data-add-prop]').click()
+    await dlg.waitFor()
+    await dlg.getByRole('button', { name: /Флажок/ }).click()
+    await dlg.waitFor({ state: 'hidden' })
+    const cb = propsBlock.getByRole('checkbox', { name: 'Флажок' })
+    await cb.waitFor()
+    expect(await cb.getAttribute('aria-checked') === 'false', 'new checkbox should start unchecked')
+    await cb.click()
+    expect(await cb.getAttribute('aria-checked') === 'true', 'checkbox did not toggle in 1 tap')
+  } },
+
+  // 10. Inline Select option creation inside OptionPicker with Enter
+  { id: 'np-10-inline-option-create', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    await p.locator('[data-home] [data-name]', { hasText: /^Цели$/ }).first().click()
+    const goalRow = rowOf(p, 'Полумарафон к маю')
+    await goalRow.waitFor()
+    await goalRow.locator('[data-inline-prop]').first().click()
+    const sheet = p.getByRole('dialog', { name: 'Статус', exact: true })
+    await sheet.waitFor()
+    const search = sheet.getByRole('textbox', { name: 'Найти или создать вариант' })
+    await search.fill('На паузе')
+    await p.keyboard.press('Enter')
+    await sheet.waitFor({ state: 'hidden' })
+    expect((await goalRow.innerText()).includes('На паузе'), 'inline created select option not applied to row')
+  } },
+
+  // 11. Clickable record property label menu (card visibility) & inline collapsible «Ещё N свойств»
+  { id: 'np-11-record-label-visibility', device: DESKTOP, run: async (p) => {
+    await open(p, '/', true)
+    const appleId = await store(p, data => data.liveRecords.find(r => r.text === 'Яблоки')?.id)
+    await p.goto(`http://localhost:3000/r/${appleId}`)
+    const propsBlock = p.locator('[data-record-values]')
+    await propsBlock.waitFor()
+    // Click «Осталось» label → set to «Всегда скрывать»
+    await propsBlock.locator('[data-prop-label]', { hasText: 'Осталось' }).click()
+    const menu = p.getByRole('dialog', { name: /Осталось/ })
+    await menu.waitFor()
+    await menu.getByRole('button', { name: 'Всегда скрывать' }).click()
+    await menu.waitFor({ state: 'hidden' })
+    expect(!(await propsBlock.locator('[data-prop-label]', { hasText: 'Осталось' }).count()), 'hidden property stayed visible')
+    // Expand inline hidden properties via «Ещё N свойств»
+    const toggle = propsBlock.locator('[data-toggle-hidden-props]')
+    await toggle.waitFor()
+    expect(await toggle.getAttribute('aria-expanded') === 'false', 'hidden props should start collapsed')
+    await toggle.click()
+    expect(await toggle.getAttribute('aria-expanded') === 'true', 'hidden props did not expand inline')
+    expect((await toggle.innerText()).includes('Скрыть пустые'), `unexpected expanded toggle label: ${await toggle.innerText()}`)
+    expect(await propsBlock.locator('[data-prop-label]', { hasText: 'Осталось' }).isVisible(), 'hidden property missing after inline expand')
+  } },
+
+  // 12. Unified in-place drill-down in ViewSettings + «Флажки выполнения» toggle
+  { id: 'np-12-settings-drilldown-and-hasdone', device: DESKTOP, run: async (p) => {
+    await open(p, '/', true)
+    await p.locator('[data-home] [data-name]', { hasText: /^Задачи$/ }).first().click()
+    await p.locator('[data-page-customize]').click()
+    const dlg = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
+    await dlg.waitFor()
+    // Drill into «Новое свойство» inside the same overlay and 1-tap create «Время изменения»
+    await dlg.getByRole('button', { name: 'Новое свойство' }).click()
+    const createDlg = p.getByRole('dialog', { name: 'Новое свойство', exact: true })
+    await createDlg.waitFor()
+    await createDlg.getByRole('button', { name: /Время изменения/ }).click()
+    // Returns smoothly to «Настроить вид» with «Изменено» toggled ON
+    await dlg.waitFor()
+    expect(await dlg.getByRole('switch', { name: 'Изменено' }).getAttribute('aria-checked') === 'true', 'new system property not enabled in view')
+    // Toggle «Флажки выполнения» OFF → checkboxes disappear from rows
+    const hasDoneSwitch = dlg.getByRole('switch', { name: 'Флажки выполнения' })
+    expect(await hasDoneSwitch.getAttribute('aria-checked') === 'true', 'Задачи should start with hasDone=true')
+    await hasDoneSwitch.click()
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(150)
+    expect(await p.locator('main [role="checkbox"]').count() === 0, 'turning off Флажки выполнения left checkboxes on rows')
+  } },
+
+  // 13. Notion TableLayout: no hardcoded «Добавлено», bottom «+ Новая запись», and column menu «Скрыть в таблице»
+  { id: 'np-13-table-menu-and-add', device: DESKTOP, run: async (p) => {
+    await open(p, '/', true)
+    await p.locator('[data-home] [data-name]', { hasText: /^Покупки$/ }).first().click()
+    await p.locator('[data-page-customize]').click()
+    const pop = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
+    await pop.getByRole('radio', { name: 'Таблица' }).click()
+    await p.keyboard.press('Escape')
+    const table = p.locator('[data-phone-table]')
+    await table.waitFor()
+    expect(!(await table.getByRole('columnheader', { name: 'Добавлено' }).count()), 'hardcoded Добавлено column still present')
+    // Bottom «+ Новая запись» row inside table
+    await table.locator('[data-table-add-row]').click()
+    await table.getByRole('textbox', { name: 'Новая запись в таблице' }).fill('Сыр Гауда')
+    await p.keyboard.press('Enter')
+    await table.locator('tbody').getByText('Сыр Гауда', { exact: true }).waitFor()
+    // Column header menu → Скрыть в таблице
+    await table.locator('[data-table-col]', { hasText: 'Количество' }).click()
+    const colMenu = p.getByRole('dialog', { name: 'Количество', exact: true })
+    await colMenu.waitFor()
+    await colMenu.getByRole('button', { name: 'Скрыть в таблице' }).click()
+    await colMenu.waitFor({ state: 'hidden' })
+    expect(!(await table.getByRole('columnheader', { name: 'Количество' }).count()), 'column menu hide did not remove column')
   } }
 ]

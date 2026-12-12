@@ -122,6 +122,8 @@ export function sortRecords(records: Rec[], sort: ViewDef['sort']): Rec[] {
       return da === db ? byOrder(a, b) : da < db ? -1 : 1
     })
   }
+  if (sort === 'created') return list.sort((a, b) => b.addedAt - a.addedAt || byOrder(a, b))
+  if (sort === 'updated') return list.sort((a, b) => (b.updatedAt ?? b.addedAt) - (a.updatedAt ?? a.addedAt) || byOrder(a, b))
   return list.sort(byOrder)
 }
 

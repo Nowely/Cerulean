@@ -1,19 +1,16 @@
 <script setup lang="ts">
-// «Свойство»: the name, the type and for a «Выбор» its options (each the pill it is on a row with its name typed
-// inside, v23; a tap opens its 8 colours; × to delete, a long press to reorder). A saved property changes at once, like «Настроить вид»: renaming, colours, order
-// and adding are quiet; deleting an option and a type change that drops values toast with «Отменить», and
-// deleting a property asks first, here in the sheet, only when records have values. A new property is a draft
-// until «Создать», which waits for a name and, for a «Выбор», a named option (B12).
-import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
-import type { Id, Page, PageColor, PropDef, PropOption, PropType } from '~/domain/types'
+// «Свойство»: 1-tap type catalog when creating (quick-creating system & checkbox fields immediately),
+// clean type switcher, record-card visibility («Всегда / Если заполнено / Скрывать»), unit presets, and inline options.
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef } from 'vue'
+import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType } from '~/domain/types'
 import { COLOR_NAMES, PAGE_COLORS } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { canCreate, isStockProperty, nextColor, optionColor } from '~/domain/props'
+import { canCreate, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
-import SegmentedControl from '../common/SegmentedControl.vue'
+import PropTypePicker from './PropTypePicker.vue'
 
 /** `footer`: the dialog's footer has «Удалить свойство» (desktop) */
 const props = defineProps<{ page: Page, propId: Id | null, type?: PropType, footer?: boolean }>()
@@ -23,32 +20,64 @@ const confirming = defineModel<boolean>('confirming', { default: false })
 const data = useDataStore()
 const notify = useNotify()
 
-const TYPES: { value: PropType, label: string }[] = [
-  { value: 'text', label: 'Текст' },
-  { value: 'number', label: 'Число' },
-  { value: 'select', label: 'Выбор' },
-  { value: 'date', label: 'Дата' }
-]
 const UNDO_MS = 8000
+const UNIT_PRESETS = ['шт', 'кг', 'г', 'л', 'уп', 'мин', '₽'] as const
+const DISPLAY_MODES: { value: PropDisplay, label: string }[] = [
+  { value: 'always', label: 'Всегда' },
+  { value: 'nonEmpty', label: 'Если заполнено' },
+  { value: 'never', label: 'Скрывать' }
+]
 
 const isNew = computed(() => !props.propId)
 const saved = computed(() => props.propId ? props.page.props.find(p => p.id === props.propId) : undefined)
 const stockProperty = computed(() => !!props.propId && isStockProperty(props.page, props.propId))
 const stockExplanation = 'Свойство используется для запасов: его нельзя удалить или изменить его тип. Название и значения можно менять.'
-const draft = reactive<{ name: string, type: PropType, options: PropOption[], unit: string }>({ name: '', type: props.type ?? 'text', options: [], unit: '' })
-const UNIT_PRESETS = ['шт', 'кг', 'г', 'л', 'уп', 'мин', '₽'] as const
-const kind = computed({
-  get: () => saved.value?.type ?? draft.type,
-  set: retype
+
+// When creating without a preset type, lead with the Notion-style 1-tap type catalog
+const pickingType = ref(isNew.value && !props.type)
+const draft = reactive<{ name: string, type: PropType, options: PropOption[], unit: string, display?: PropDisplay }>({
+  name: props.type ? uniquePropName(props.page, TYPE_CATALOG.find(t => t.type === props.type)?.defaultName ?? 'Свойство') : '',
+  type: props.type ?? 'text',
+  options: [],
+  unit: '',
+  display: undefined
 })
+const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
+
+const kind = computed<PropType>(() => saved.value?.type ?? draft.type)
+const kindMeta = computed(() => TYPE_CATALOG.find(t => t.type === kind.value))
+const isSystem = computed(() => isSystemPropType(kind.value))
+const displayMode = computed<PropDisplay>(() => saved.value ? propDisplayOf(saved.value) : (draft.display ?? (isSystem.value || kind.value === 'checkbox' ? 'always' : 'nonEmpty')))
 const options = computed(() => kind.value === 'select' ? (saved.value ? saved.value.options ?? [] : draft.options) : [])
-const named = computed(() => options.value.filter(o => o.name.trim()))
 const ready = computed(() => canCreate(draft))
 
-// Names are typed into drafts; a saved property takes a name at once unless it is empty, so an emptied name comes back
-const name = ref(saved.value?.name ?? '')
+const name = ref(saved.value?.name ?? draft.name)
 const unit = ref(saved.value?.unit ?? '')
 const optionNames = reactive<Record<Id, string>>({})
+
+async function pickCatalogType(meta: PropTypeMeta) {
+  if (isNew.value) {
+    // 1-tap instant creation for system properties (Created time, Last edited time) and Checkbox
+    if (meta.quickCreate) {
+      const prop = data.addProp(props.page.id, {
+        name: uniquePropName(props.page, meta.defaultName),
+        type: meta.type
+      })
+      if (prop) emit('created', prop)
+      return
+    }
+    draft.type = meta.type
+    draft.name = uniquePropName(props.page, meta.defaultName)
+    name.value = draft.name
+    pickingType.value = false
+    await nextTick()
+    nameInput.value?.focus()
+    nameInput.value?.select()
+    return
+  }
+  pickingType.value = false
+  retype(meta.type)
+}
 
 function onName(v: string) {
   name.value = v
@@ -63,6 +92,11 @@ function onUnit(v: string) {
   else data.updateProp(props.page.id, props.propId!, { unit: clean })
 }
 
+function setDisplay(mode: PropDisplay) {
+  if (isNew.value) draft.display = mode
+  else data.updateProp(props.page.id, props.propId!, { display: mode })
+}
+
 function setOptions(next: PropOption[]) {
   if (isNew.value) draft.options = next
   else data.updateProp(props.page.id, props.propId!, { options: next })
@@ -73,7 +107,6 @@ function onOptionName(o: PropOption, v: string) {
   if (isNew.value || v.trim()) setOptions(options.value.map(x => x.id === o.id ? { ...x, name: isNew.value ? v : v.trim() } : x))
 }
 
-/** «+ Вариант»: an empty option with the next free colour, the caret in it */
 async function addOption() {
   const o: PropOption = { id: uid('o'), name: '', color: nextColor(options.value) }
   setOptions([...options.value, o])
@@ -83,7 +116,6 @@ async function addOption() {
 
 const colorFor = ref<Id | null>(null)
 const dot = (o: PropOption) => optionColor(options.value, o)
-/** A tap on the pill or the row around it: the caret goes in and the colours open under it */
 function editOption(o: PropOption) {
   colorFor.value = o.id
   const field = document.getElementById(`opt-${o.id}`)
@@ -94,12 +126,8 @@ function setColor(o: PropOption, color: PageColor) {
   colorFor.value = null
 }
 
-/** The last named option of a saved «Выбор» stays: an empty one would offer an empty menu (B12). Its × is dimmed */
-const keeps = (o: PropOption) => !isNew.value && named.value.length === 1 && !!o.name.trim()
-
 function removeOption(o: PropOption) {
   colorFor.value = null
-  if (keeps(o)) return
   if (isNew.value || !o.name.trim()) {
     setOptions(options.value.filter(x => x.id !== o.id))
     return
@@ -123,8 +151,6 @@ function retype(t: PropType) {
   colorFor.value = null
   if (isNew.value) {
     draft.type = t
-    // «Выбор» opens on an empty option with the caret in it; «Создать» waits for a name and one option (acceptance 1)
-    if (t === 'select' && !draft.options.length) void addOption()
     return
   }
   const page = data.pages[props.page.id]
@@ -142,7 +168,6 @@ function retype(t: PropType) {
   }
 }
 
-// Deleting: at once without values, after the question with them; either way «Отменить» brings it all back
 const usage = ref(0)
 function removeProp() {
   const page = data.pages[props.page.id]
@@ -170,13 +195,13 @@ function create() {
   const prop = data.addProp(props.page.id, {
     name: draft.name.trim(),
     type: draft.type,
+    ...(draft.display ? { display: draft.display } : {}),
     ...(draft.type === 'number' && draft.unit.trim() ? { unit: draft.unit.trim() } : {}),
     ...(draft.type === 'select' ? { options: draft.options.filter(o => o.name.trim()).map(o => ({ ...o, name: o.name.trim() })) } : {})
   })
   if (prop) emit('created', prop)
 }
 
-/** On the way out an option that never got a name goes, and emptied names come back */
 function tidy() {
   for (const k of Object.keys(optionNames)) delete optionNames[k]
   const prop = saved.value
@@ -219,38 +244,105 @@ defineExpose({ tidy, removeProp })
     </UButton>
   </div>
 
+  <!-- 1-tap Notion property type catalog (for new properties or changing an existing type) -->
+  <div
+    v-else-if="pickingType"
+    class="flex flex-col"
+  >
+    <button
+      v-if="!isNew"
+      type="button"
+      class="mx-2 mb-1 inline-flex h-8 w-fit cursor-pointer items-center gap-1 rounded-item px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted"
+      @click="pickingType = false"
+    >
+      <UIcon
+        name="i-lucide-chevron-left"
+        class="size-4"
+      />
+      <span>Назад к свойству</span>
+    </button>
+    <PropTypePicker
+      :current="isNew ? undefined : kind"
+      @pick="pickCatalogType"
+    />
+  </div>
+
   <div
     v-else
     class="flex flex-col px-3 pb-1"
   >
     <label
       for="prop-name"
-      class="block px-1 pt-2 pb-2 text-cap text-toned"
+      class="block px-1 pt-2 pb-1.5 text-cap text-toned"
     >Название</label>
-    <UInput
+    <input
       id="prop-name"
-      :model-value="name"
+      ref="nameInput"
+      :value="name"
+      type="text"
       placeholder="Например, Магазин"
       autocomplete="off"
-      class="w-full"
-      :autofocus="isNew"
-      @update:model-value="v => onName(String(v))"
-    />
+      class="h-10.5 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9.5 lg:text-15"
+      @input="e => onName((e.target as HTMLInputElement).value)"
+      @keydown.enter.prevent="isNew && create()"
+    >
 
-    <p class="px-1 pt-3.5 pb-2 text-cap text-toned">
+    <p class="px-1 pt-3.5 pb-1.5 text-cap text-toned">
       Тип
     </p>
-    <SegmentedControl
-      v-model="kind"
-      :options="TYPES"
-      label="Тип"
-    />
+    <button
+      type="button"
+      class="flex min-h-10.5 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9.5"
+      :class="stockProperty ? 'cursor-default opacity-75' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
+      :disabled="stockProperty"
+      :aria-label="`Тип свойства: ${kindMeta?.label ?? kind}. Изменить`"
+      @click="pickingType = true"
+    >
+      <UIcon
+        :name="kindMeta?.icon ?? TYPE_ICONS[kind]"
+        class="size-4 shrink-0 text-toned"
+      />
+      <span class="min-w-0 flex-1 truncate text-15 text-highlighted">{{ kindMeta?.label ?? kind }}</span>
+      <UIcon
+        v-if="!stockProperty"
+        name="i-lucide-chevron-right"
+        class="size-4 shrink-0 text-dimmed"
+      />
+    </button>
     <p
       v-if="stockProperty"
       class="px-1 pt-2 text-sm text-toned"
     >
       {{ stockExplanation }}
     </p>
+    <p
+      v-else-if="isSystem"
+      class="px-1 pt-2 text-sm text-toned"
+    >
+      Системное свойство заполняется автоматически и доступно в карточке, списке, таблице и сортировке.
+    </p>
+
+    <p class="px-1 pt-3.5 pb-1.5 text-cap text-toned">
+      На карточке записи
+    </p>
+    <div
+      class="grid grid-cols-3 gap-1 rounded-item bg-card p-1"
+      role="radiogroup"
+      aria-label="Показ на карточке записи"
+    >
+      <button
+        v-for="m in DISPLAY_MODES"
+        :key="m.value"
+        type="button"
+        role="radio"
+        :aria-checked="displayMode === m.value"
+        class="flex min-h-8 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium transition-colors"
+        :class="displayMode === m.value ? 'bg-elev text-highlighted ring-1 ring-inset ring-line' : 'text-toned hover:text-highlighted'"
+        @click="setDisplay(m.value)"
+      >
+        {{ m.label }}
+      </button>
+    </div>
 
     <template v-if="kind === 'number'">
       <label
@@ -295,8 +387,6 @@ defineExpose({ tidy, removeProp })
           :class="LIFTED"
         >
           <div class="flex min-h-12 items-center border-b border-default lg:min-h-10">
-            <!-- The option reads as on a row: its pill, the name typed inside; like a title edited in place, the caret is
-                 the only sign of editing. A hidden copy of the name sizes the pill -->
             <span
               class="flex min-w-0 flex-1 cursor-text items-center self-stretch pl-0.5"
               @click="editOption(o)"
@@ -324,9 +414,8 @@ defineExpose({ tidy, removeProp })
             </span>
             <button
               type="button"
-              class="-mr-3 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-chip text-dimmed hover:bg-muted active:bg-pressed aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+              class="-mr-3 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-chip text-dimmed hover:bg-muted active:bg-pressed"
               :aria-label="`Удалить вариант «${o.name || 'Новый вариант'}»`"
-              :aria-disabled="keeps(o)"
               @click="removeOption(o)"
             >
               <UIcon
@@ -378,7 +467,7 @@ defineExpose({ tidy, removeProp })
       </ul>
       <button
         type="button"
-        class="flex min-h-12.5 w-full cursor-pointer items-center gap-3 rounded-chip px-1 text-left text-base text-toned hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-1 text-left text-base text-toned hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
         @click="addOption"
       >
         <UIcon
@@ -386,12 +475,15 @@ defineExpose({ tidy, removeProp })
           class="size-4.5 shrink-0"
         />Вариант
       </button>
+      <p class="px-1 pt-1 text-xs text-dimmed">
+        Новые варианты можно создавать и прямо при выборе значения.
+      </p>
     </template>
 
     <button
-      v-if="!isNew && !footer"
+      v-if="!isNew && !footer && !stockProperty"
       type="button"
-      class="mt-2.5 flex min-h-12.5 w-full cursor-pointer items-center gap-3 rounded-chip px-1 text-left text-base text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+      class="mt-3 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-1 text-left text-base text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
       @click="removeProp"
     >
       <UIcon

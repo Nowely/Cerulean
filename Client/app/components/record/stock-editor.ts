@@ -8,7 +8,7 @@ export interface StockDraft {
 }
 
 export function stockDraft(rec: Rec, stock: StockConfig): StockDraft {
-  const text = (value: string | number | null | undefined) => value == null ? '' : String(value).replace('.', ',')
+  const text = (value: Rec['values'][string] | undefined) => (value == null || typeof value === 'boolean') ? '' : String(value).replace('.', ',')
   return {
     amount: text(rec.values[stock.amountProp]),
     norm: text(rec.values[stock.normProp]),

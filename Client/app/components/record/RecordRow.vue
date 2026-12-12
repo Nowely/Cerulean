@@ -21,7 +21,7 @@ import { useNotify } from '~/composables/useNotify'
 import { usePlaces } from '~/composables/usePlaces'
 import { isOverdue } from '~/domain/dates'
 import { into, nb } from '~/domain/text'
-import { hasValue, optionOf } from '~/domain/props'
+import { hasValue, isSystemPropType, optionOf } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { stockLow } from '~/domain/stock'
 import RecordMark from '../common/RecordMark.vue'
@@ -119,7 +119,15 @@ const right = computed(() => {
     const prop = props.page.props.find(p => p.id === key)
     if (!prop) continue
     if (prop.type === 'number' && prop.normProp) continue // shown via StockStepper
+    if (isSystemPropType(prop.type)) {
+      out.push({ key, prop })
+      continue
+    }
     const value = props.rec.values[key]
+    if (prop.type === 'checkbox') {
+      if (!props.readonly || value === true) out.push({ key, prop })
+      continue
+    }
     if (!hasValue(value)) {
       // Top-level open rows offer a quiet +1 starter for shown regular number counters
       if (prop.type === 'number' && !props.readonly && !props.rec.done && !props.rec.parentId) out.push({ key, prop })

@@ -15,7 +15,9 @@ const data = useDataStore()
 const SORTS = [
   { label: 'Вручную', value: 'manual' },
   { label: 'По сроку', value: 'due' },
-  { label: 'По названию', value: 'name' }
+  { label: 'По названию', value: 'name' },
+  { label: 'Сначала новые', value: 'created' },
+  { label: 'По изменению', value: 'updated' }
 ]
 
 function patch(p: Partial<ViewDef>) {
