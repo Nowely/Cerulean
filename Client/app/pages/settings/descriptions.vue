@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { useHead } from '#imports'
 import { useDataStore } from '~/stores/data'
 import AppScreen from '~/components/shell/AppScreen.vue'
+import BackHeader from '~/components/shell/BackHeader.vue'
 import DeskHeader from '~/components/shell/DeskHeader.vue'
 import DescriptionList from '~/components/settings/DescriptionList.vue'
 import { useScreen } from '~/composables/useScreen'
@@ -17,17 +18,10 @@ const empty = computed(() => !data.livePages.some(p => p.kind === 'page'))
 <template>
   <AppScreen>
     <template #header>
-      <header class="box-content flex h-11 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 lg:hidden">
-        <NuxtLink
-          to="/settings"
-          class="flex h-11 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-base text-accent-ink active:bg-pressed"
-        >
-          <UIcon
-            name="i-lucide-chevron-left"
-            class="size-6"
-          />Настройки
-        </NuxtLink>
-      </header>
+      <BackHeader
+        to="/settings"
+        label="Настройки"
+      />
       <DeskHeader>
         <nav
           aria-label="Путь"
@@ -43,16 +37,16 @@ const empty = computed(() => !data.livePages.some(p => p.kind === 'page'))
       </DeskHeader>
     </template>
 
-    <div class="mx-auto w-full pb-8 lg:max-w-180 lg:px-8 lg:pt-7">
-      <h1 class="px-5 pt-1 text-title text-highlighted lg:px-0 lg:pt-0">
+    <div class="mx-auto w-full pb-8 lg:max-w-196 lg:px-8 lg:pt-7">
+      <h1 class="px-4 pt-2 text-title text-highlighted lg:px-0 lg:pt-0">
         Что класть на страницы
       </h1>
-      <p class="px-5 pt-1.5 pb-3 text-15 leading-snug text-toned lg:px-0 lg:pt-2 lg:pb-5 lg:text-sm">
+      <p class="px-4 pt-1.5 pb-3 text-15 leading-snug text-toned lg:px-0 lg:pt-2 lg:pb-5 lg:text-sm">
         По этим словам решается, куда положить запись. Пиши, что класть на страницу, можно с примерами.
       </p>
       <p
         v-if="empty"
-        class="px-5 py-4 text-meta text-toned lg:px-0"
+        class="px-4 py-4 text-meta text-toned lg:px-0"
       >
         Страниц пока нет. Строка появится вместе с первой страницей.
       </p>

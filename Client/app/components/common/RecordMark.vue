@@ -60,18 +60,18 @@ const box = computed(() => props.area === 'row' ? 'size-11' : 'size-10 lg:size-9
       ><path d="M20 6 9 17l-5-5" /></svg>
     </span>
   </button>
-  <!-- A record with its own page: its neutral tile, 30 on a phone and 36 on desktop, with no hit box around it -->
+  <!-- A record with its own glyph: bare glyph matching page headers, no grey plate -->
   <span
     v-else
     class="flex shrink-0 items-center justify-center"
-    :class="kind === 'tile' && size === 'lg' ? '' : box"
+    :class="kind === 'tile' && size === 'lg' ? 'size-7.5 lg:size-7' : box"
     aria-hidden="true"
   >
     <PageTile
       v-if="kind === 'tile'"
       :glyph="rec.glyph"
-      :size="size === 'lg' ? 'page' : 18"
-      :tile="size === 'lg'"
+      :size="size === 'lg' ? 22 : 18"
+      tint
     />
     <span
       v-else

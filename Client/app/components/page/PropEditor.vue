@@ -300,24 +300,26 @@ defineExpose({ tidy, removeProp })
           </div>
           <div
             v-if="colorFor === o.id"
-            class="-ml-1.5 flex border-b border-default pt-0.5 pb-2"
+            class="border-b border-default pt-0.5 pb-2"
             role="group"
             :aria-label="`Цвет варианта «${o.name || 'Новый вариант'}»`"
           >
-            <button
-              v-for="c in PAGE_COLORS"
-              :key="c"
-              type="button"
-              class="flex size-10 shrink-0 cursor-pointer items-center justify-center"
-              :aria-label="COLOR_NAMES[c]"
-              :aria-pressed="dot(o) === c"
-              @click="setColor(o, c)"
-            >
-              <span
-                class="size-5.5 rounded-full"
-                :style="{ background: `var(--c-${c})`, boxShadow: dot(o) === c ? `0 0 0 2px var(--elev), 0 0 0 4px var(--c-${c})` : undefined }"
-              />
-            </button>
+            <div class="-mx-1.5 flex">
+              <button
+                v-for="c in PAGE_COLORS"
+                :key="c"
+                type="button"
+                class="flex size-10 shrink-0 cursor-pointer items-center justify-center"
+                :aria-label="COLOR_NAMES[c]"
+                :aria-pressed="dot(o) === c"
+                @click="setColor(o, c)"
+              >
+                <span
+                  class="size-5.5 rounded-full"
+                  :style="{ background: `var(--c-${c})`, boxShadow: dot(o) === c ? `0 0 0 2px var(--elev), 0 0 0 4px var(--c-${c})` : undefined }"
+                />
+              </button>
+            </div>
           </div>
           <button
             type="button"

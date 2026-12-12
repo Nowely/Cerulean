@@ -23,7 +23,7 @@ defineProps<{
 <template>
   <template v-if="system">
     <span
-      class="relative flex size-5.5 shrink-0 items-center justify-center"
+      class="relative flex size-5 shrink-0 items-center justify-center"
       data-home-glyph
     >
       <PageTile
@@ -51,21 +51,6 @@ defineProps<{
   </template>
   <template v-else>
     <span
-      v-if="!compact"
-      class="flex size-6 shrink-0 items-center justify-center"
-      data-home-glyph
-    >
-      <PageTile
-        :glyph="glyph"
-        :color="pageColor(page)"
-        :size="20"
-        tint
-        :accent="side && freshGlyph"
-        :class="{ 'transition-colors duration-1000': side && fading }"
-      />
-    </span>
-    <span
-      v-else
       class="relative flex size-5 shrink-0 items-center justify-center"
       data-home-glyph
     >
@@ -78,7 +63,7 @@ defineProps<{
         :class="{ 'transition-colors duration-1000': side && fading }"
       />
       <span
-        v-if="late"
+        v-if="compact && late"
         class="absolute -top-0.5 -right-0.75 size-2 rounded-full bg-warn ring-2"
         :class="side ? 'ring-side' : 'ring-canvas'"
         role="img"

@@ -19,6 +19,7 @@
   --side-sel: #E6ECF2;
   --rail: #ECEEF1;
   --trk: #ECEEF1;
+  --sunk-btn: #ECEEF1;
   --seg-on: #FFFFFF;
   --seg-shadow: 0 1px 2px rgba(15,23,42,.10);
 
@@ -109,12 +110,13 @@
   --side-sel: #1E2C38;
   --rail: #0D141A;
   --trk: #10181F;
+  --sunk-btn: #1D2933;
   --seg-on: #263440;
   --seg-shadow: none;
 
   --hover: #1B2630;
   --pressed: #23303C;
-  --sel: #1F2D39;
+  --sel: #253543;
   --fresh: #163146;
   --active-ctx: #152C3F;
   --bubble: #18222B;

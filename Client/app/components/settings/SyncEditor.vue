@@ -313,7 +313,7 @@ defineExpose({ open: () => open.value = true })
           color="primary"
           variant="solid"
           size="lg"
-          :class="checking && 'disabled:opacity-100'"
+          :class="checking ? 'disabled:opacity-100' : 'disabled:bg-btn disabled:text-toned disabled:opacity-100'"
           :loading="checking"
           :disabled="!complete"
         >

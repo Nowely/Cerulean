@@ -32,7 +32,7 @@ function choose(c: Choice) {
 
 <template>
   <div
-    class="flex flex-col rounded-card border-[1.5px] border-accent bg-card"
+    class="flex flex-col rounded-card border border-line bg-accent-soft/45 dark:border-line2"
     :class="float ? 'gap-2 px-3 py-2.5 shadow-float' : 'gap-2.5 p-3'"
   >
     <p

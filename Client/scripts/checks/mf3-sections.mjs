@@ -55,9 +55,10 @@ async function exercise(p) {
   expect(state.sections.join(',') === 'Дом,Личное', 'undo changed section order')
   expect(state.pages.includes('Покупки') && state.pages.includes('Задачи'), 'undo did not restore both pages')
 
-  await menu(p, 'Мои страницы')
-  expect(!(await shows(p.getByRole('button', { name: 'Удалить секцию', exact: true }))), 'system section has delete')
-  await p.getByRole('button', { name: 'Новая секция', exact: true }).click()
+  // System sections (Мои страницы, Избранное) intentionally omit ⋯; new sections are created from Меню Главной or a section's ⋯
+  expect(await dots(p, 'Мои страницы').count() === 0, 'system section Мои страницы still shows redundant ⋯')
+  await p.getByRole('button', { name: 'Меню Главной' }).click()
+  await p.getByRole('menuitem', { name: 'Новая секция', exact: true }).click()
   const input = p.getByRole('textbox', { name: 'Название секции' })
   await input.waitFor()
   const selected = await input.evaluate(el => el === document.activeElement && el.selectionStart === 0 && el.selectionEnd === el.value.length)
@@ -65,14 +66,14 @@ async function exercise(p) {
   await input.fill('Работа')
   await input.press('Enter')
   const names = await store(p, data => data.sectionList.map(s => s.name))
-  expect(names.join(',') === 'Работа,Дом,Личное', 'new section not first')
+  expect(names.join(',') === 'Дом,Личное,Работа', `new section order: ${names}`)
 
   await menu(p, 'Дом')
   await p.getByRole('button', { name: 'Новая секция', exact: true }).click()
   await input.waitFor()
   await input.press('Escape')
   const namesAfterEscape = await store(p, data => data.sectionList.map(s => s.name))
-  expect(namesAfterEscape.join(',') === 'Работа,Дом,Новая секция,Личное', 'new section position or Escape changed')
+  expect(namesAfterEscape.join(',') === 'Дом,Новая секция,Личное,Работа', `new section position or Escape changed: ${namesAfterEscape}`)
 
   await caption(p, 'Дом').getByRole('button', { name: 'Новая страница' }).click()
   const title = p.getByRole('textbox', { name: 'Название страницы' })
@@ -88,8 +89,7 @@ async function exercise(p) {
 async function favorites(p) {
   await open(p, '/', false)
   await store(p, data => data.toggleFavorite({ kind: 'page', id: data.livePages.find(x => x.title === 'Идеи').id }))
-  await menu(p, 'Избранное')
-  await p.keyboard.press('Escape')
+  expect(await dots(p, 'Избранное').count() === 0, 'system section Избранное still shows redundant ⋯')
   await caption(p, 'Избранное').getByRole('button', { name: 'Новая страница' }).click()
   const title = p.getByRole('textbox', { name: 'Название страницы' })
   await title.waitFor()

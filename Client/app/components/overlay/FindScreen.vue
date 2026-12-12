@@ -54,7 +54,7 @@ function choose(id: Id | null) {
     @keydown.esc="emit('close')"
   >
     <div class="flex h-15 shrink-0 items-center gap-1 pr-1 pl-4">
-      <label class="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-chip bg-trk pl-3 text-toned">
+      <label class="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-chip border border-line bg-card pl-3 text-toned dark:border-line2">
         <UIcon
           name="i-lucide-search"
           class="size-4.5 shrink-0"
@@ -97,8 +97,8 @@ function choose(id: Id | null) {
         <template #trigger>
           <button
             type="button"
-            class="hit-44 relative inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-item pr-2.5 pl-3 text-sm ring ring-inset"
-            :class="section ? 'bg-accent-soft text-accent-ink ring-accent' : 'bg-chip text-highlighted ring-default active:bg-chip-pressed dark:bg-chip-elev dark:ring-0'"
+            class="hit-44 relative inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-chip pr-2.5 pl-3 text-sm ring-1 ring-inset transition-colors"
+            :class="section ? 'bg-accent-soft text-accent-ink ring-accent/40' : 'bg-card text-toned ring-line active:bg-pressed dark:ring-line2'"
             aria-haspopup="dialog"
             :aria-expanded="where"
           >
@@ -152,21 +152,20 @@ function choose(id: Id | null) {
           <li
             v-for="h in g.hits"
             :key="h.kind === 'page' ? h.page.id : h.rec.id"
-            class="flex items-center rounded-card active:bg-pressed"
+            class="flex items-start rounded-card active:bg-pressed"
           >
             <template v-if="h.kind === 'page'">
               <button
                 type="button"
-                class="flex min-h-13 min-w-0 flex-1 cursor-pointer items-center gap-3 px-2 text-left"
+                class="flex min-h-12 min-w-0 flex-1 cursor-pointer items-start gap-3 px-2 py-2 text-left"
                 @click="emit('pick', h)"
               >
-                <span class="flex size-4.5 shrink-0 items-center justify-center">
+                <span class="mt-0.5 flex size-4.5 shrink-0 items-center justify-center">
                   <PageTile :glyph="h.page.glyph" />
                 </span>
                 <span class="flex min-w-0 flex-1 flex-col">
-                  <!-- A found name stays whole at full ink, the match set 600 (v23, F15) -->
                   <span class="truncate text-base leading-5.5 font-medium text-highlighted">
-                    <template v-if="query && parts(h.page.title).mid">{{ parts(h.page.title).pre }}<b class="font-semibold">{{ parts(h.page.title).mid }}</b>{{ parts(h.page.title).post }}</template>
+                    <template v-if="query && parts(h.page.title).mid">{{ parts(h.page.title).pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ parts(h.page.title).mid }}</mark>{{ parts(h.page.title).post }}</template>
                     <template v-else>{{ h.page.title || 'Без названия' }}</template>
                   </span>
                   <span
@@ -176,7 +175,7 @@ function choose(id: Id | null) {
                   <span
                     v-if="h.snippet"
                     class="truncate text-13 text-toned"
-                  >{{ h.snippet.pre }}<b class="font-semibold text-highlighted">{{ h.snippet.mid }}</b>{{ h.snippet.post }}</span>
+                  >{{ h.snippet.pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ h.snippet.mid }}</mark>{{ h.snippet.post }}</span>
                 </span>
               </button>
             </template>
@@ -185,20 +184,20 @@ function choose(id: Id | null) {
                 :rec="h.rec"
                 :page="data.pages[h.rec.pageId]"
                 size="sm"
-                class="-ml-1.5"
+                area="tight"
+                class="-ml-1"
                 @toggle="data.toggleDone(h.rec.id)"
               />
               <button
                 type="button"
-                class="flex min-w-0 flex-1 cursor-pointer flex-col justify-center pr-2 text-left"
-                :class="recLine(h.rec) ? 'min-h-13' : 'min-h-9'"
+                class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center py-2 pr-2 text-left"
                 @click="emit('pick', h)"
               >
                 <span
                   class="truncate text-base leading-5.5"
                   :class="[h.rec.done ? 'text-dimmed line-through' : 'text-highlighted', asPage(h.rec) ? 'font-medium' : '']"
                 >
-                  <template v-if="query && parts(h.rec.text).mid">{{ parts(h.rec.text).pre }}<b class="font-semibold">{{ parts(h.rec.text).mid }}</b>{{ parts(h.rec.text).post }}</template>
+                  <template v-if="query && parts(h.rec.text).mid">{{ parts(h.rec.text).pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ parts(h.rec.text).mid }}</mark>{{ parts(h.rec.text).post }}</template>
                   <template v-else>{{ h.rec.text }}</template>
                 </span>
                 <span
@@ -209,11 +208,10 @@ function choose(id: Id | null) {
                   v-else-if="recLine(h.rec)"
                   class="truncate text-13 text-toned"
                 >{{ recLine(h.rec) }}</span>
-                <!-- Found in the body: a snippet from a word before the match, the match in ink 600 (v23, A7) -->
                 <span
                   v-if="h.snippet"
                   class="truncate text-13 text-toned"
-                >{{ h.snippet.pre }}<b class="font-semibold text-highlighted">{{ h.snippet.mid }}</b>{{ h.snippet.post }}</span>
+                >{{ h.snippet.pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ h.snippet.mid }}</mark>{{ h.snippet.post }}</span>
               </button>
             </template>
           </li>

@@ -99,7 +99,7 @@ defineExpose({ showing: computed(() => !!notice.value) })
             data-notice
             data-body-keep
             data-vaul-no-drag
-            class="pointer-events-auto relative flex min-h-12 min-w-0 flex-1 touch-pan-y items-center gap-1 overflow-hidden rounded-2xl bg-inverted py-0.5 text-sm text-canvas shadow-float"
+            class="pointer-events-auto relative flex min-h-12 min-w-0 flex-1 touch-pan-y items-center gap-1 overflow-hidden rounded-card bg-inverted py-0.5 text-sm text-canvas shadow-float"
             :class="[notice.action ? 'pr-1 pl-3.5' : 'px-3.5', { 'motion-safe:transition-[transform,opacity] motion-safe:duration-150': !swipe.dragging.value }]"
             :style="swipe.style.value"
             @pointerdown="swipe.down"

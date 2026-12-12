@@ -124,13 +124,13 @@ const dayLabel = (d: string) => {
           v-for="d in days"
           :key="d"
           type="button"
-          class="relative flex h-11 cursor-pointer flex-col items-center justify-center"
+          class="relative flex h-11.5 cursor-pointer flex-col items-center justify-center pb-1.5"
           :aria-label="dayLabel(d)"
           :aria-pressed="picked === d"
           @click="pick(d)"
         >
           <span
-            class="flex size-7.5 items-center justify-center rounded-full text-15"
+            class="flex size-7 items-center justify-center rounded-full text-15"
             :class="picked === d
               ? 'bg-accent font-medium text-on-accent'
               : d === today
@@ -139,7 +139,7 @@ const dayLabel = (d: string) => {
           >{{ keyToDate(d).getDate() }}</span>
           <span
             v-if="byDay.get(d)?.length"
-            class="absolute bottom-0.5 size-1 rounded-full"
+            class="absolute bottom-1 size-1 rounded-full"
             :class="late(d) ? 'bg-warn' : 'bg-ring'"
           />
         </button>
@@ -182,34 +182,39 @@ const dayLabel = (d: string) => {
     <!-- Desktop: the records are written into the days -->
     <div
       v-else
-      class="grid grid-cols-7 gap-px overflow-hidden rounded-card border border-default bg-line tabular-nums"
+      class="grid grid-cols-7 gap-px overflow-hidden rounded-card border border-line bg-line tabular-nums"
     >
       <span
         v-for="w in WEEK"
         :key="w"
-        class="bg-default py-1 text-center text-xs text-toned"
+        class="bg-side/70 py-1.5 text-center text-xs font-medium text-toned"
       >{{ w }}</span>
       <button
         v-for="d in days"
         :key="d"
         type="button"
-        class="flex min-h-24 cursor-pointer flex-col items-stretch gap-0.5 bg-default p-1 text-left hover:bg-muted"
-        :class="d.slice(0, 7) !== month ? 'opacity-50' : ''"
+        class="flex min-h-26 cursor-pointer flex-col items-stretch gap-1 p-1.5 text-left transition-colors hover:bg-hover"
+        :class="d.slice(0, 7) !== month ? 'bg-side/70 text-dimmed' : 'bg-canvas'"
         :aria-label="dayLabel(d)"
         :aria-pressed="picked === d"
         @click="pick(d)"
       >
         <span
-          class="flex size-7 items-center justify-center rounded-full text-13"
+          class="flex size-6.5 items-center justify-center rounded-full text-13"
           :class="picked === d
             ? 'bg-accent font-semibold text-on-accent'
-            : d === today ? 'font-semibold text-accent-ink ring-[1.5px] ring-accent ring-inset' : 'text-highlighted'"
+            : d === today
+              ? 'font-semibold text-accent-ink ring-[1.5px] ring-accent ring-inset'
+              : d.slice(0, 7) !== month ? 'text-dimmed' : 'text-highlighted'"
         >{{ keyToDate(d).getDate() }}</span>
         <span
           v-for="r in (byDay.get(d) ?? []).slice(0, 3)"
           :key="r.id"
-          class="truncate rounded-[4px] bg-elevated px-1 text-xs text-highlighted"
-          :class="{ 'line-through opacity-60': r.done }"
+          class="line-clamp-2 rounded-opt px-1.5 py-0.5 text-xs leading-tight transition-colors"
+          :class="[
+            !r.done && isOverdue(r.due, now) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-highlighted',
+            { 'line-through opacity-60': r.done }
+          ]"
           @click.stop="emit('open', r)"
         >{{ r.text }}</span>
         <span
@@ -220,7 +225,7 @@ const dayLabel = (d: string) => {
     </div>
 
     <template v-if="undated.length">
-      <h3 class="px-4 pt-4 text-cap leading-6 text-toned lg:px-2.5 lg:pb-1">
+      <h3 class="px-4 pt-4 text-cap leading-6 text-toned lg:px-0 lg:pb-1">
         Без срока
       </h3>
       <RecordRow

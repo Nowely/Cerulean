@@ -30,6 +30,8 @@ withDefaults(defineProps<{
   below?: boolean
   /** Phone: the line is the dangerous action, in warn ink */
   tone?: 'warn'
+  /** Row is unavailable right now (e.g. needs a model key) */
+  dimmed?: boolean
 }>(), { hint: undefined, deskHint: undefined, hintTone: undefined, dot: undefined, value: undefined, valueTone: undefined, tone: undefined })
 defineEmits<{ open: [] }>()
 const { isDesktop } = useScreen()
@@ -38,11 +40,14 @@ const { isDesktop } = useScreen()
 <template>
   <div
     v-if="isDesktop"
-    class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-4 py-3 first-of-type:border-t-0"
+    class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line py-3 first-of-type:border-t-0"
   >
     <div class="min-w-0 flex-[1_1_16rem]">
       <!-- The name stays ink; on desktop the warning is the button's («Удалить всё») -->
-      <div class="text-15 font-medium text-highlighted">
+      <div
+        class="text-15 font-medium"
+        :class="dimmed ? 'text-dimmed' : 'text-highlighted'"
+      >
         {{ label }}
       </div>
       <p
@@ -66,14 +71,14 @@ const { isDesktop } = useScreen()
     <component
       :is="opens ? 'button' : 'div'"
       :type="opens ? 'button' : undefined"
-      class="flex min-h-12 w-full items-center gap-3 border-t border-line px-3.5 py-2 text-left transition-colors first:border-t-0"
-      :class="[opens ? 'cursor-pointer hover:bg-hover active:bg-pressed' : '', tone === 'warn' ? 'text-warn-ink' : 'text-highlighted']"
+      class="flex min-h-12 w-full items-start gap-3 border-t border-line px-4 py-2.5 text-left transition-colors first:border-t-0"
+      :class="[opens ? 'cursor-pointer hover:bg-hover active:bg-pressed' : '', tone === 'warn' ? 'text-warn-ink' : dimmed ? 'text-dimmed' : 'text-highlighted']"
       @click="opens && $emit('open')"
     >
       <UIcon
         :name="icon"
-        class="size-4.5 shrink-0"
-        :class="tone === 'warn' ? '' : 'text-toned'"
+        class="mt-0.5 size-4.5 shrink-0"
+        :class="tone === 'warn' ? '' : dimmed ? 'text-dimmed' : 'text-toned'"
       />
       <span
         class="min-w-0 flex-1"
@@ -98,19 +103,24 @@ const { isDesktop } = useScreen()
       </span>
       <span
         v-if="value && !valueWraps"
-        class="max-w-[45%] shrink-0 truncate text-sm"
+        class="max-w-[45%] shrink-0 self-center truncate text-sm"
         :class="valueTone === 'accent' ? 'font-medium text-accent-ink' : 'text-toned'"
       >{{ value }}</span>
-      <slot v-if="!opens && !below" />
+      <span
+        v-if="!opens && !below && $slots.default"
+        class="self-center"
+      >
+        <slot />
+      </span>
       <UIcon
         v-if="opens && !acts && tone !== 'warn'"
         name="i-lucide-chevron-right"
-        class="size-4 shrink-0 text-dimmed"
+        class="size-4 shrink-0 self-center text-dimmed"
       />
     </component>
     <div
       v-if="below && !opens"
-      class="px-3.5 pb-3"
+      class="px-4 pb-3"
     >
       <slot />
     </div>

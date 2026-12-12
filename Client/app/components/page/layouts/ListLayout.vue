@@ -311,7 +311,7 @@ function clearDone() {
   <div ref="root">
     <h3
       v-if="doneCaption"
-      class="flex min-h-9 items-center px-4 pt-3 text-cap leading-6 text-toned lg:px-2.5 lg:pb-1 lg:leading-5"
+      class="flex min-h-9 items-center px-4 pt-3 text-cap leading-6 text-toned lg:px-0 lg:pb-1 lg:leading-5"
     >
       Сделано
     </h3>
@@ -327,7 +327,7 @@ function clearDone() {
       >
         <button
           type="button"
-          class="flex min-h-9 w-full cursor-pointer items-center gap-1 px-4 pt-3 text-left text-cap leading-6 lg:px-2.5 lg:pb-1 lg:leading-5"
+          class="flex min-h-9 w-full cursor-pointer items-center gap-1 px-4 pt-3 text-left text-cap leading-6 lg:px-0 lg:pb-1 lg:leading-5"
           :class="g.tone === 'warn' ? 'text-warn' : drag.joining.value === g.key && !pillOf(g) ? 'text-accent-ink' : 'text-toned hover:text-highlighted'"
           :aria-expanded="!folded.has(g.key)"
           @click="toggleFold(g.key)"

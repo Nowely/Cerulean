@@ -301,7 +301,7 @@ function moveTo(to: Id | { name: string }) {
     >
       <div
         ref="el"
-        class="group/row relative mx-1 flex min-h-11 items-center rounded-chip pr-3 lg:mx-0 lg:min-h-10 lg:pr-1.5"
+        class="group/row relative mx-1 flex min-h-11 items-start rounded-chip pr-3 lg:mx-0 lg:min-h-10 lg:pr-1.5"
         :class="[
           dropTarget ? 'bg-accent-soft ring-2 ring-inset ring-accent' : selected ? 'bg-sel' : lifted ? '' : 'bg-[var(--row-bg,var(--bg))] lg:hover:bg-hover',
           // A computer marks «new» with a bar at the left edge, as a filled row means «open» there (computer delta, item 13)
@@ -325,7 +325,7 @@ function moveTo(to: Id | { name: string }) {
         >
           <span
             v-bind="grip"
-            class="absolute top-1/2 -left-6.5 h-8 w-6 -translate-y-1/2 items-center justify-center rounded-item"
+            class="absolute top-1 -left-6.5 h-8 w-6 items-center justify-center rounded-item"
             :class="lifted ? 'flex text-toned' : 'hidden text-dimmed group-hover/row:flex group-focus-within/row:flex hover:bg-hover hover:text-highlighted'"
             aria-hidden="true"
           >
@@ -350,44 +350,30 @@ function moveTo(to: Id | { name: string }) {
           :rec="rec"
           :page="page"
           :tabbable="readonly"
-          class="lg:size-9"
+          class="lg:mt-0.5 lg:size-9"
           @toggle="toggle"
         />
         <span
           v-else
           class="w-2.5 shrink-0 lg:w-2"
         />
-        <!-- The name and its values. On a phone, values that would leave the name under 8rem go to line 2 -->
-        <div class="flex min-w-0 flex-1 items-center gap-x-1.5 max-lg:flex-wrap">
+        <!-- The name and its values. Titles wrap naturally up to 3 lines instead of clipping mid-sentence -->
+        <div class="flex min-w-0 flex-1 items-start gap-x-2 max-lg:flex-wrap">
           <button
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-px rounded-item py-1 pr-1 pl-0.5 text-left max-lg:basis-32 lg:min-h-10"
+            class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-2 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
             @click="emit('open')"
             @keydown="onKey"
           >
-            <!-- The quantity is never cut: on one line the name gives way to it (acceptance F1, canvas 78) -->
             <span
-              v-if="qty && !wrap"
-              class="flex min-w-0 items-baseline text-record"
-            >
-              <span
-                class="min-w-0 truncate"
-                :class="rec.done ? 'text-dimmed line-through' : 'text-highlighted'"
-              >{{ nb(rec.text) }}</span><span
-                class="ml-1.5 shrink-0 text-toned"
-                :class="{ 'line-through': rec.done }"
-                data-row-qty
-              >{{ qty }}</span>
-            </span>
-            <span
-              v-else
-              class="text-record"
-              :class="[wrap ? 'line-clamp-3' : 'truncate', rec.done ? 'text-dimmed line-through' : 'text-highlighted']"
+              class="line-clamp-3 break-words text-record"
+              :class="rec.done ? 'text-dimmed line-through' : 'text-highlighted'"
             >{{ nb(rec.text) }}<span
               v-if="qty"
-              class="ml-1.5 text-toned"
+              class="ml-1.5 whitespace-nowrap text-toned"
+              :class="{ 'line-through': rec.done }"
               data-row-qty
             >{{ qty }}</span></span>
             <span
@@ -409,13 +395,14 @@ function moveTo(to: Id | { name: string }) {
 
           <span
             v-if="waiting || subs.length || right.length"
-            class="flex shrink-0 items-center gap-2.5 pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-7"
+            class="flex shrink-0 items-center gap-2.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-7 lg:mt-2"
+            :class="{ 'mt-2.5': !noteLine }"
           >
             <span v-if="waiting">ждёт сети</span>
             <button
               v-if="subs.length && treeFold"
               type="button"
-              class="flex h-11 cursor-pointer items-center gap-1 rounded-item text-toned"
+              class="hit-44 relative flex cursor-pointer items-center gap-1 rounded-item text-toned"
               :aria-label="`Подпункты ${rec.text}: ${subsDone} из ${subs.length}`"
               :aria-expanded="!subsFolded"
               @pointerdown.stop
@@ -456,12 +443,12 @@ function moveTo(to: Id | { name: string }) {
         >
           <span
             v-if="readonly || (leaving && purchase && view?.stock?.mode === 'buy')"
-            class="ml-1 shrink-0 text-15 tabular-nums"
+            class="mt-2.5 ml-1 shrink-0 text-15 tabular-nums lg:mt-2"
             :class="stockLow(rec, config) ? 'text-warn-ink' : 'text-toned'"
           >{{ stepperText(rec, page, config, false) }}</span>
           <StockStepper
             v-else
-            class="ml-1"
+            class="ml-1 self-start"
             :page="page"
             :rec="rec"
             :stock="config"
@@ -472,7 +459,7 @@ function moveTo(to: Id | { name: string }) {
         <!-- Older pages without an explicit stock configuration keep their existing stepper. -->
         <span
           v-if="stock"
-          class="ml-1 flex shrink-0 items-center gap-1.5"
+          class="mt-1.5 ml-1 flex shrink-0 items-center gap-1.5 lg:mt-1"
         >
           <button
             type="button"
@@ -506,7 +493,7 @@ function moveTo(to: Id | { name: string }) {
              on keyboard focus and while its list is open (computer delta, item 19) -->
         <span
           v-if="moving"
-          class="relative -mr-2 ml-0.5 flex shrink-0 lg:mr-0"
+          class="relative -mr-2 ml-0.5 flex shrink-0 lg:mt-0.5 lg:mr-0"
         >
           <component
             :is="later.ready.value && isDesktop && !movePop ? LazyUTooltip : Bare"
@@ -541,10 +528,11 @@ function moveTo(to: Id | { name: string }) {
           />
         </span>
 
-        <!-- Desktop: the actions on hover, after the values; on touch they live in the swipe and in «⋯» -->
+        <!-- Desktop: the actions on hover, after the values; zero idle dead-zone at rest -->
         <span
           v-if="!readonly && isDesktop && !lifted"
-          class="ml-1 hidden shrink-0 items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex"
+          class="mt-1 ml-1 shrink-0 items-center gap-0.5"
+          :class="menuOpen ? 'flex' : 'hidden group-hover/row:flex group-focus-within/row:flex'"
         >
           <!-- In Входящие the move button is the row's own, so it is not offered twice -->
           <component
@@ -576,31 +564,28 @@ function moveTo(to: Id | { name: string }) {
               @click="actions.remove([rec.id])"
             />
           </component>
-        </span>
-        <component
-          :is="later.ready.value ? LazyUDropdownMenu : Bare"
-          v-if="!readonly && isDesktop"
-          v-model:open="menuOpen"
-          :items="menu"
-          :content="{ align: 'end', onCloseAutoFocus: backToRow }"
-        >
           <component
-            :is="later.ready.value ? LazyUTooltip : Bare"
-            text="Все действия"
+            :is="later.ready.value ? LazyUDropdownMenu : Bare"
+            v-model:open="menuOpen"
+            :items="menu"
+            :content="{ align: 'end', onCloseAutoFocus: backToRow }"
           >
-            <UButton
-              icon="i-lucide-ellipsis"
-              variant="ghost"
-              square
-              size="sm"
-              tabindex="-1"
-              :aria-label="`Действия: ${rec.text}`"
-              class="opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 aria-expanded:opacity-100"
-              :class="{ invisible: lifted }"
-              @click="!later.ready.value && openMenu()"
-            />
+            <component
+              :is="later.ready.value ? LazyUTooltip : Bare"
+              text="Все действия"
+            >
+              <UButton
+                icon="i-lucide-ellipsis"
+                variant="ghost"
+                square
+                size="sm"
+                tabindex="-1"
+                :aria-label="`Действия: ${rec.text}`"
+                @click="!later.ready.value && openMenu()"
+              />
+            </component>
           </component>
-        </component>
+        </span>
         <!-- Phone: «⋯» is a sheet, opened by a long press that lets go without moving, and by screen readers -->
         <template v-else-if="!readonly && !isDesktop">
           <button

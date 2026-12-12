@@ -89,7 +89,7 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
     v-if="isDesktop && dialog"
     v-model:open="open"
     :title="title"
-    :ui="{ content: windowed ? 'max-w-110 sm:max-w-110 top-40 translate-y-0 rounded-[16px] dark:ring-line2' : 'max-w-md' }"
+    :ui="{ content: windowed ? 'max-w-110 sm:max-w-110 top-40 translate-y-0 rounded-[16px] dark:ring-line2' : 'max-w-md dark:ring-line2' }"
     :content="{ ...role, onCloseAutoFocus: () => emit('closed'), onPointerDownOutside: notice.keep, onFocusOutside: notice.keep }"
   >
     <template #content>
@@ -107,12 +107,12 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
       >
         <div
           class="flex min-h-11 shrink-0 items-center gap-2"
-          :class="windowed ? 'px-6 pt-5 pb-2' : ['pt-3 pl-5', $slots.close ? 'pr-2' : 'pr-5']"
+          :class="windowed ? 'px-6 pt-5 pb-2' : ['pt-3.5 pl-5', $slots.close ? 'pr-2' : 'pr-5']"
         >
           <div class="min-w-0 flex-1">
             <h2
-              class="truncate text-highlighted"
-              :class="windowed ? 'text-xl font-semibold tracking-[-.015em]' : 'text-sheet'"
+              class="truncate font-semibold text-highlighted"
+              :class="windowed ? 'text-xl tracking-[-.015em]' : 'text-17'"
             >
               {{ title }}
             </h2>
@@ -127,14 +127,14 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
         </div>
         <div
           class="min-h-0 flex-1 overflow-y-auto"
-          :class="windowed ? 'px-4 pb-4' : ['px-3', $slots.footer ? 'pb-1' : 'pb-3']"
+          :class="windowed ? 'px-4 pb-4' : ['px-3', $slots.footer ? 'pb-2' : 'pb-3']"
         >
           <slot />
         </div>
         <!-- Desktop only: what ends the dialog stays in view however long its content is (ListPropEdit) -->
         <div
           v-if="$slots.footer"
-          class="flex shrink-0 items-center justify-between gap-2 px-5 pt-2 pb-4"
+          class="flex shrink-0 items-center justify-between gap-2 border-t border-line px-5 pt-3 pb-4"
         >
           <slot name="footer" />
         </div>
@@ -154,7 +154,7 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
         :class="width ?? 'w-96'"
       >
         <div
-          class="flex shrink-0 items-start gap-2 pt-2.5 pr-4"
+          class="flex shrink-0 items-center gap-1.5 pt-2.5 pb-1 pr-4"
           :class="back ? 'pl-2' : 'pl-4'"
         >
           <UButton
@@ -162,11 +162,12 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
             icon="i-lucide-chevron-left"
             variant="ghost"
             square
+            size="sm"
             aria-label="Назад"
-            class="mt-1.5 shrink-0 text-toned"
+            class="shrink-0 text-toned"
             @click="back"
           />
-          <div class="min-w-0 flex-1 py-1">
+          <div class="min-w-0 flex-1 py-0.5">
             <h2 class="truncate text-15 font-semibold text-highlighted">
               {{ title }}
             </h2>
@@ -202,8 +203,8 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
       <template #content>
         <div class="flex max-h-[85dvh] flex-col">
           <div
-            class="flex min-h-11 shrink-0 items-center gap-2 pt-1 pl-6"
-            :class="$slots.close ? 'pr-2' : 'pr-6'"
+            class="flex min-h-11 shrink-0 items-center gap-2 pt-1 pl-5"
+            :class="$slots.close ? 'pr-2' : 'pr-5'"
           >
             <div
               v-if="stacked"
@@ -233,7 +234,7 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
             <slot name="close" />
           </div>
           <div
-            class="min-h-0 flex-1 overflow-y-auto px-2"
+            class="min-h-0 flex-1 overflow-y-auto px-3"
             :class="sheetNotice?.showing ? 'fade-foot pb-6' : 'pb-[max(env(safe-area-inset-bottom),1rem)]'"
           >
             <slot />

@@ -5,6 +5,7 @@ import { useHead } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useFind } from '~/composables/useFind'
+import { useTitleCollapse } from '~/composables/useTitleCollapse'
 import { dayKey, formatDay } from '~/domain/dates'
 import AppScreen from '~/components/shell/AppScreen.vue'
 import BackHeader from '~/components/shell/BackHeader.vue'
@@ -20,6 +21,7 @@ const now = useNow()
 const find = useFind()
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
 const composer = useTemplateRef<InstanceType<typeof AppComposer>>('composer')
+const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-journal-title]', 'bottom', () => 'journal')
 
 const days = computed(() => {
   const out: { key: string, label: string, entries: typeof data.entries }[] = []
@@ -42,7 +44,7 @@ const EXAMPLES = ['хлеб и молоко', 'позвонить маме в 7'
 async function toBottom() {
   await nextTick()
   const el = screen.value?.scroller
-  if (el) el.scrollTop = el.scrollHeight
+  if (el && days.value.length) el.scrollTop = el.scrollHeight
 }
 onMounted(toBottom)
 watch(() => data.entries.length, toBottom)
@@ -57,7 +59,8 @@ watch(() => data.entries.length, toBottom)
       <BackHeader
         to="/"
         label="Главная"
-        title="Журнал"
+        :title="collapsed ? 'Журнал' : undefined"
+        :bordered="collapsed"
       >
         <UButton
           icon="i-lucide-search"
@@ -86,14 +89,20 @@ watch(() => data.entries.length, toBottom)
       </TitleHeader>
     </template>
 
-    <div class="mx-auto flex min-h-full w-full flex-col px-4 pt-1 pb-3 lg:max-w-160 lg:px-0">
-      <h1 class="px-1 pb-1 text-title text-highlighted lg:hidden">
+    <div class="mx-auto flex min-h-full w-full flex-col px-4 pt-2 pb-3 lg:max-w-160 lg:px-0">
+      <h1
+        class="pb-1 text-title text-highlighted lg:hidden"
+        data-journal-title
+      >
         Журнал
       </h1>
-      <span class="flex-1" />
+      <span
+        v-if="days.length"
+        class="flex-1"
+      />
       <section
         v-if="!days.length"
-        class="flex flex-col gap-2.5 px-1 pt-3 pb-2"
+        class="flex flex-col gap-2.5 pt-3 pb-2"
         aria-labelledby="chat-empty"
       >
         <h2

@@ -40,7 +40,6 @@ onBeforeUnmount(() => {
 })
 
 const compact = computed(() => data.settings.homeRows === 'compact')
-const toggleDensity = () => data.setSettings({ homeRows: compact.value ? 'summary' : 'compact' })
 const onJournal = computed(() => side && route.path === '/journal')
 const activeContextId = computed<Id | null>(() => field.value?.activePageId ?? ui.homePlace ?? data.inbox.id)
 function targetPage(page: Page) {
@@ -220,7 +219,7 @@ function toTop() {
         class="mx-2 mt-0.5 mb-2"
         :class="{ 'lg:mx-0 lg:mt-0 lg:mb-2': !side }"
       />
-      <!-- Compact top shortcuts: Входящие, Сегодня, Журнал (like Antigravity's upper shortcuts) -->
+      <!-- Top shortcuts: Входящие, Сегодня, Журнал -->
       <div
         role="list"
         class="space-y-0.5"
@@ -247,7 +246,7 @@ function toTop() {
             class="flex min-h-10.5 w-full select-none items-center gap-2.5 rounded-card px-2.5 py-1.5 text-left active:bg-pressed"
             data-home-journal
           >
-            <span class="flex size-5.5 shrink-0 items-center justify-center text-toned">
+            <span class="flex size-5 shrink-0 items-center justify-center text-toned">
               <UIcon
                 name="cer:journal"
                 class="size-4.5"
@@ -289,11 +288,6 @@ function toTop() {
                 :page="f.page"
                 :compact="compact"
                 :active-ctx="activeContextId === f.page.id"
-                :dragging="dragging === f.page.id"
-                @drag-start="startDrag"
-                @drag-move="moveDrag"
-                @drag-end="endDrag"
-                @drag-cancel="cancelDrag"
                 @target="targetPage"
               />
               <HomeRow
@@ -306,8 +300,9 @@ function toTop() {
         </Transition>
       </section>
 
-      <!-- Мои страницы: pages without a section, newest first, five rows and «Ещё N» -->
+      <!-- Мои страницы: unsectioned pages (hidden when empty and user already organizes in sections) -->
       <section
+        v-if="recent.length || !sections.length"
         aria-labelledby="cap-recent"
         data-home-section=""
       >
@@ -317,9 +312,7 @@ function toTop() {
           :folded="folded('recent')"
           :count="recent.length"
           :compact="compact"
-          show-density
           @toggle="data.toggleFolded('recent')"
-          @toggle-density="toggleDensity"
           @add="create()"
         />
         <Transition
@@ -335,6 +328,7 @@ function toTop() {
                 :page="p"
                 :compact="compact"
                 :active-ctx="activeContextId === p.id"
+                draggable
                 :dragging="dragging === p.id"
                 :drag-shift="shifts[p.id]"
                 @drag-start="startDrag"
@@ -347,8 +341,7 @@ function toTop() {
             <button
               v-if="recent.length > RECENT_SHOWN"
               type="button"
-              class="flex min-h-8 w-full cursor-pointer items-center gap-1 rounded-card pr-2 pl-11 text-left text-sm text-toned transition-colors hover:bg-hover active:bg-pressed"
-              :class="{ 'pl-9.5': compact }"
+              class="flex min-h-8 w-full cursor-pointer items-center gap-1 rounded-card pr-2 pl-10 text-left text-sm text-toned transition-colors hover:bg-hover active:bg-pressed"
               :aria-expanded="recentOpen"
               @click="data.toggleFolded('recent:expanded')"
             >
@@ -396,6 +389,7 @@ function toTop() {
               :page="p"
               :compact="compact"
               :active-ctx="activeContextId === p.id"
+              draggable
               :dragging="dragging === p.id"
               :drag-shift="shifts[p.id]"
               @drag-start="startDrag"
@@ -413,10 +407,12 @@ function toTop() {
                 class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left text-15 text-toned transition-colors hover:bg-hover active:bg-pressed"
                 @click="create({ sectionId: s.id })"
               >
-                <UIcon
-                  name="i-lucide-plus"
-                  class="size-4.5 shrink-0 text-dimmed"
-                />Новая страница
+                <span class="flex size-5 shrink-0 items-center justify-center text-dimmed">
+                  <UIcon
+                    name="i-lucide-plus"
+                    class="size-4"
+                  />
+                </span>Новая страница
               </button>
             </div>
           </div>

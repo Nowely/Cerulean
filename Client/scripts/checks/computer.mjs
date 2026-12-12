@@ -168,9 +168,9 @@ export default [
     await p.waitForTimeout(250)
     expect(await bg(card(p, 'Быстрый старт')) === hex(c.sel), 'the open card changed under the pointer')
     expect(await bg(glyph(p, 'Покупки')) === 'rgba(0, 0, 0, 0)', 'the home icon has a plate')
-    // The inner composer card stays --elev
+    // The single-surface composer card stays --elev
     const elev = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--elev').trim())
-    expect(await bg(form(p).locator('form')) === hex(elev), `the field: ${await bg(form(p).locator('form'))}`)
+    expect(await bg(form(p)) === hex(elev), `the field: ${await bg(form(p))}`)
   } })),
 
   // 4 (Д5, Д7, КК2, КК3). No «‹ Главная» on a computer; «⋯» at the window's top-right; a record has «‹ <its page>»
@@ -180,7 +180,7 @@ export default [
     await openCard(p, 'Покупки')
     expect(!(await right(p).getByRole('link', { name: /Главная/ }).filter({ visible: true }).count()), 'a page has a way back')
     const dots = await box(p.locator('main [data-page-dots]').filter({ visible: true }).first())
-    expect(Math.abs(dots.r - (1440 - 12)) <= 1 && Math.round(dots.y) <= 12 && dots.w === 44, `the page «⋯»: ${JSON.stringify(dots)}`)
+    expect(Math.abs(dots.r - (1440 - 12)) <= 1 && Math.round(dots.y) <= 12 && dots.w === 36, `the page «⋯»: ${JSON.stringify(dots)}`)
     await rowOf(p, 'Молоко').locator('[data-row-text]').click()
     await p.waitForURL(/\/r\//)
     await p.waitForTimeout(300)
@@ -216,7 +216,7 @@ export default [
 
   // 6 retired (2026-12-12): desktop composer context now follows the open page on the right (covered by ag-6-desktop-context-follow)
 
-  // 7 (Д1, Д5, ДГ1). Context-aware prompt after the first record; the page's row keeps «+ Новая запись»; no mic, send enabled with words
+  // 7 (Д1, Д5, ДГ1). Calm prompt after the first record; the page's row keeps «+ Новая запись»; no mic, send enabled with words
   { id: 'pc-7-words', device: DESKTOP, run: async (p) => {
     // A browser that can dictate: the computer still shows no mic
     await p.addInitScript(() => {
@@ -233,7 +233,7 @@ export default [
     expect(await right(p).getByRole('button', { name: 'Новая запись' }).isVisible(), 'the page has no «+ Новая запись»')
     expect(!(await p.getByRole('button', { name: /^Надиктовать/ }).count()), 'a mic on the closed field')
     await openField(p)
-    expect((await promptOf()) === 'Записать в «Задачи»…', `open prompt: ${await promptOf()}`)
+    expect((await promptOf()) === 'Записать…', `open prompt: ${await promptOf()}`)
     expect(!(await p.getByRole('button', { name: /^Надиктовать/ }).count()), 'a mic on the open field')
     const sendBtn = form(p).getByRole('button', { name: 'Записать', exact: true })
     expect(await sendBtn.isDisabled(), 'send enabled before any words')
@@ -241,14 +241,14 @@ export default [
     expect(await sendBtn.isEnabled(), 'send still disabled after a letter')
   } },
 
-  // 8 (Д2). Always-ready layered card, focus as a --ring border on the inner card, Enter sends, field stays empty and focused; nothing dims
+  // 8 (Д2). Always-ready single-surface card, focus as a --ring border, Enter sends, field stays empty and focused; nothing dims
   { id: 'pc-8-in-place', device: DESKTOP, run: async (p) => {
     await first(p)
     await pick(p, 'Входящие')
     await openField(p)
     expect(!(await p.locator('.field-wash').count()), 'a wash behind the field')
     const ring = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ring').trim())
-    const border = await form(p).locator('form').evaluate(e => getComputedStyle(e).borderTopColor)
+    const border = await form(p).evaluate(e => getComputedStyle(e).borderTopColor)
     expect(border === hex(ring), `focus border ${border}, --ring ${ring}`)
     expect(await mainChip(p).isVisible() && await form(p).locator('[data-composer-add]').isVisible(), 'no chip or + menu button')
     await p.keyboard.type('Позвонить в банк')
@@ -422,10 +422,9 @@ export default [
     expect(note.includes('2,5%, большую пачку') && note.includes('если нет, то 3,2%') && note.includes('bulletList'), `the text: ${note}`)
   } },
 
-  // 18 (Д9, КК2). «+» makes a page on the right with the caret in the title, «Начать с» under it; the field stays
+  // 18 (Д9, КК2). «+» makes a page on the right with the caret in the title, «Начать с» under it; composer follows the new page
   { id: 'pc-18-new-page', device: DESKTOP, run: async (p) => {
     await first(p)
-    const field = await text(pill(p))
     await side(p).getByRole('button', { name: 'Новая страница' }).click()
     await p.waitForURL(/\/p\//)
     await p.waitForTimeout(400)
@@ -436,7 +435,7 @@ export default [
     const tb = await box(t)
     const sb = await box(starters)
     expect(sb.y >= tb.b && sb.y - tb.b <= 24, `«Начать с» is not under the title: ${JSON.stringify([tb, sb])}`)
-    expect(!(await side(p).locator('[data-starters]').count()) && await text(pill(p)) === field, 'the field changed')
+    expect(!(await side(p).locator('[data-starters]').count()) && await text(mainChip(p)) === 'Без названия', `composer chip: ${await text(mainChip(p))}`)
     await p.keyboard.type('Книги')
     await starters.getByRole('button', { name: 'Список', exact: true }).click()
     await p.waitForTimeout(300)
@@ -542,11 +541,10 @@ export default [
     expect(/Показать ключ|Скрыть ключ/.test(await tip(p, eye)), 'the eye has no name on hover')
   } },
 
-  // 21 (ДС1). Settings on the right from Главная's «⋯»; the left column stays; no back
+  // 21 (ДС1). Settings on the right from Главная's direct header icon; the left column stays; no back
   { id: 'pc-21-settings', device: DESKTOP, run: async (p) => {
     await first(p)
-    await side(p).getByRole('button', { name: 'Меню Главной' }).click()
-    await p.getByRole('menuitem', { name: 'Настройки' }).click()
+    await side(p).locator('[data-header-settings]').click()
     await p.waitForURL(/\/settings/)
     await p.waitForTimeout(300)
     expect(await side(p).isVisible() && await p.locator('[data-home]').isVisible(), 'Главная left the left column')

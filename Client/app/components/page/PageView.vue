@@ -265,18 +265,21 @@ function removeFilter(field: FilterField) {
 }
 /** Desktop: the page «⋯» it was opened from, where the 420px popover stands (D1); else the view bar's button */
 const settingsAnchor = ref<HTMLElement | null>(null)
+const settingsAlign = ref<'start' | 'end'>('end')
 const menuSlot = useTemplateRef<HTMLElement>('menuSlot')
 const settingsButton = useTemplateRef<{ $el?: HTMLElement }>('settingsButton')
 
 function openTabSettings() {
   settingsLevel.value = 'main'
   settingsAnchor.value = tabs.value?.currentTab() ?? null
+  settingsAlign.value = 'start'
   settingsOpen.value = true
 }
 
 /** «Настроить вид» from the page «⋯»: on desktop at that «⋯», which has focus back once its menu is gone */
 async function openSettingsFromMenu() {
   settingsLevel.value = 'main'
+  settingsAlign.value = 'end'
   if (isDesktop.value) {
     await nextTick()
     const el = document.activeElement
@@ -294,6 +297,7 @@ function openFilter() {
 
 async function openFilterDirect(event: Event, field: FilterField | null = null) {
   settingsAnchor.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  settingsAlign.value = field ? 'start' : 'end'
   filterFromSettings.value = false
   filterField.value = field
   settingsLevel.value = 'filter'
@@ -377,8 +381,8 @@ function removeView() {
     if (props.page.id === pageId) viewId.value = gone.id
   } })
 }
-/** Board and table want the whole width of the main column on desktop */
-const wide = computed(() => view.value.layout === 'board' || view.value.layout === 'table')
+/** Board, table, and calendar want the whole width of the main column on desktop */
+const wide = computed(() => view.value.layout === 'board' || view.value.layout === 'table' || view.value.layout === 'calendar')
 /** What the header names once the title block has scrolled under it (v23, B2, F14): the open tab too, as the tabs went with it */
 const heading = computed(() => nb(`${props.page.title || 'Без названия'}${!today.value && hasOwn.value && views.value.length > 1 ? ` · ${view.value.name}` : ''}`))
 
@@ -418,10 +422,13 @@ function toggleWeek() {
 // Title: edited in place on the full page; a new page opens with it focused
 const titleInput = useTemplateRef<InstanceType<typeof TitleField>>('titleInput')
 const titleFocused = ref(false)
+const addRowOpen = ref(false)
+watch([titleFocused, addRowOpen, undecided], () => {
+  // Split title focus and AddRow open state so TitleField blur never clobbers an active AddRow
+  emit('editing', Boolean(addRowOpen.value || (titleFocused.value && undecided.value)))
+})
 function onTitleFocus(v: boolean) {
   titleFocused.value = v
-  // A focused title keeps the field under it (v23, Q1); on a page with no kind yet «Начать с» stands in for it
-  if (undecided.value || !v) emit('editing', v)
 }
 /** Enter in the title goes on to the page's text (Notion); a list with nothing in it goes on to its first record */
 function titleEnter() {
@@ -485,12 +492,12 @@ const emptyText = computed(() => {
   return ''
 })
 
-// ---------- «+ Новая запись» (main flow, item 11): the last row of the open view ----------
+// ---------- «+ Новая запись»: inline on desktop (phone keeps the docked FlowField without duplicating an add row) ----------
 
 const adder = useTemplateRef<InstanceType<typeof AddRow>>('adder')
 const note = useTemplateRef<InstanceType<typeof PageNote>>('note')
 const openView = computed(() => !view.value.filter.some(r => r.field === 'done' && r.value === true))
-const canAdd = computed(() => full.value && !glance.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value && !textual.value)))
+const canAdd = computed(() => isDesktop.value && full.value && !glance.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value && !textual.value)))
 /** On the page, at the end of its list; on Сегодня into Задачи, due today, so it shows where it was written */
 /**
  * «+ Новая запись» reads the line as the field does (acceptance 1): the date becomes Срок, a quantity the quantity, a
@@ -565,13 +572,17 @@ defineExpose({
             />
           </button>
         </GlyphPicker>
-        <PageTile
+        <span
           v-else-if="page.glyph"
-          :glyph="page.glyph"
-          :color="pageColor(page)"
-          size="page"
-          tile
-        />
+          class="flex size-7.5 shrink-0 items-center justify-center lg:size-7"
+        >
+          <PageTile
+            :glyph="page.glyph"
+            :color="pageColor(page)"
+            :size="22"
+            tint
+          />
+        </span>
         <TitleField
           v-if="full && page.kind === 'page'"
           ref="titleInput"
@@ -615,7 +626,7 @@ defineExpose({
         </button>
       </p>
       <p
-        v-else-if="late"
+        v-else-if="late && !today"
         class="mt-0.5 text-meta font-medium text-warn lg:mt-1.5 lg:text-sm"
       >
         {{ late }} просрочено
@@ -632,7 +643,7 @@ defineExpose({
     />
 
     <!-- The page's text (v23 «Заметка к странице»): between the title block and the tabs, drawn once it has text. A page
-         with no records and no kind is its text, which fills the screen with no placeholder (main flow, item 16) -->
+         with no records and no kind is its text, which fills the screen -->
     <PageNote
       v-if="page.kind === 'page'"
       ref="note"
@@ -644,7 +655,7 @@ defineExpose({
     <!-- Views: underlined tabs with crisp baseline; search and filter/sort on the right -->
     <div
       v-if="bar"
-      class="mt-2 flex items-end border-b border-line pr-0.5 pl-1 lg:px-0"
+      class="mt-2 flex items-end border-b border-line pr-1.5 pl-4 lg:px-0"
       :class="!full ? 'lg:mx-4' : ''"
     >
       <ViewTabs
@@ -660,7 +671,7 @@ defineExpose({
       />
       <div
         v-else
-        class="flex h-11 min-w-0 flex-1 items-center gap-2 pl-3 lg:h-10 lg:pl-0.5"
+        class="flex h-11 min-w-0 flex-1 items-center gap-2 lg:h-10"
       >
         <UIcon
           name="i-lucide-search"
@@ -699,6 +710,7 @@ defineExpose({
         v-model:open="barSettings"
         :title="settingsLevel === 'filter' ? filterTitle : 'Настроить вид'"
         width="w-105"
+        :align="settingsAlign"
         :anchor="settingsAnchor"
         :back="filterBackAvailable ? filterBack : undefined"
         @closed="settingsClosed"
@@ -712,7 +724,7 @@ defineExpose({
             variant="ghost"
             square
             aria-label="Назад"
-            class="order-first -ml-4"
+            class="order-first -mr-2.5 -ml-3"
             @click="filterBack"
           />
         </template>
@@ -739,6 +751,7 @@ defineExpose({
         v-if="!today && full"
         v-model:open="newViewOpen"
         title="Новый вид"
+        align="start"
         :anchor="newViewAnchor"
       >
         <NewViewTiles @select="addView" />
@@ -787,7 +800,7 @@ defineExpose({
           :aria-label="g.label"
         >
           <h3
-            class="px-4 pt-3 text-cap leading-6 lg:px-2.5 lg:pt-4 lg:pb-1 lg:leading-5"
+            class="px-4 pt-3 text-cap leading-6 lg:px-0 lg:pt-4 lg:pb-1 lg:leading-5"
             :class="g.tone === 'warn' ? 'text-warn' : 'text-toned'"
           >
             {{ g.label }}
@@ -806,7 +819,7 @@ defineExpose({
           v-if="week.length"
           aria-label="На неделе"
         >
-          <h3 class="px-4 pt-3 text-cap leading-6 lg:px-2.5 lg:pt-4 lg:pb-1 lg:leading-5">
+          <h3 class="px-4 pt-3 text-cap leading-6 lg:px-0 lg:pt-4 lg:pb-1 lg:leading-5">
             <button
               type="button"
               class="hit-44 flex cursor-pointer items-center gap-1 text-toned hover:text-highlighted"
@@ -852,7 +865,7 @@ defineExpose({
         />
         <p
           v-if="!collectedRows.length"
-          class="px-5 py-6 text-meta text-toned lg:px-2.5"
+          class="px-5 py-6 text-meta text-toned lg:px-0"
         >
           {{ query.trim() ? 'Ничего не нашлось' : 'Под этот фильтр пока ничего не подходит.' }}
         </p>
@@ -872,7 +885,7 @@ defineExpose({
           <template #empty>
             <p
               v-if="emptyText"
-              class="px-5 py-6 text-meta text-toned lg:px-2.5"
+              class="px-5 py-6 text-meta text-toned lg:px-0"
             >
               {{ emptyText }}
             </p>
@@ -909,7 +922,7 @@ defineExpose({
         label="Новая запись"
         :class="today ? 'pt-1' : hasOwn ? '' : 'pt-1.5'"
         @add="addHere"
-        @open="v => emit('editing', v)"
+        @open="v => addRowOpen = v"
       />
     </div>
   </div>

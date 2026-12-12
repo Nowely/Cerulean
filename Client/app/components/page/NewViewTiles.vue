@@ -16,14 +16,14 @@ const layouts: { value: Layout, name: string, icon: string }[] = [
       v-for="layout in layouts"
       :key="layout.value"
       type="button"
-      class="flex h-22 min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl bg-muted text-14 text-default hover:bg-pressed"
+      class="flex h-21 min-w-0 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-chip bg-btn px-1 text-center text-13 leading-tight text-default transition-colors hover:bg-btn-pressed active:bg-btn-pressed"
       @click="emit('select', layout.value)"
     >
       <UIcon
         :name="layout.icon"
-        class="size-7 text-toned"
+        class="size-6 shrink-0 text-toned"
       />
-      {{ layout.name }}
+      <span class="max-w-full truncate">{{ layout.name }}</span>
     </button>
   </div>
 </template>

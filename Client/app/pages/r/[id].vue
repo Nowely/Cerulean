@@ -26,8 +26,8 @@ const rec = computed(() => data.records[route.params.id as string])
 const page = computed(() => rec.value ? data.pages[rec.value.pageId] : undefined)
 const parent = computed(() => rec.value?.parentId ? data.records[rec.value.parentId] : undefined)
 const live = computed(() => rec.value && !rec.value.deletedAt && page.value && !page.value.deletedAt)
-/** A computer goes back to the page the record was opened from (Сегодня, a page that collects), else to its own */
-const from = computed(() => isDesktop.value ? recordFrom(rec.value) : page.value)
+/** Goes back to the page the record was opened from (Сегодня, a page that collects), else to its own */
+const from = computed(() => recordFrom(rec.value))
 const back = computed(() => parent.value ? { to: `/r/${parent.value.id}`, label: parent.value.text } : { to: `/p/${from.value?.id}`, label: from.value?.title || 'Без названия' })
 const body = useBodyEditing()
 const editing = computed(() => body.on('main'))
@@ -62,7 +62,10 @@ const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.
       ref="screen"
     >
       <template #header>
-        <header class="relative box-content flex h-12 shrink-0 items-center border-b border-line pt-[env(safe-area-inset-top)] pr-1.5 pl-1 lg:hidden">
+        <header
+          class="relative box-content flex h-12 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 transition-colors lg:hidden"
+          :class="collapsed ? 'border-b border-line' : ''"
+        >
           <BackLink
             v-slot="{ label }"
             :to="back.to"
@@ -153,7 +156,7 @@ const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.
     </AppScreen>
     <div
       v-else
-      class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
+      class="sunk flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
     >
       <p class="text-base text-highlighted">
         Запись удалена или её нет

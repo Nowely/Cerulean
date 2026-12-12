@@ -7,6 +7,7 @@
 // Входящие's move list (Josh 28 Oct, 10) is the same list under a row's move button: the model's place first, tinted.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useBackLayer } from '~/composables/useBackLayer'
+import { useScreen } from '~/composables/useScreen'
 import type { Id, Page } from '~/domain/types'
 import { pageColor } from '~/domain/look'
 import PageTile from '../common/PageTile.vue'
@@ -26,7 +27,8 @@ const props = withDefaults(defineProps<{
   label?: string
 }>(), { current: null, end: false, auto: null, below: false, suggested: null, label: 'Куда записать' })
 const emit = defineEmits<{ pick: [Id], auto: [], create: [name: string], back: [], close: [] }>()
-useBackLayer(() => true, () => emit('close'))
+const { isDesktop } = useScreen()
+useBackLayer(() => !isDesktop.value, () => emit('close'))
 
 const box = useTemplateRef<HTMLElement>('box')
 /** Room above the field, so the list scrolls instead of running under the status bar (item 26) */
@@ -83,7 +85,7 @@ const rows = computed(() => {
 const nameEl = useTemplateRef<HTMLInputElement>('nameEl')
 /** The row is a name field: it got the focus from a tap, so a phone's keyboard stays up */
 const naming = ref(false)
-useBackLayer(() => naming.value, back, 2)
+useBackLayer(() => !isDesktop.value && naming.value, back, 2)
 const name = ref('')
 function back() {
   naming.value = false
@@ -109,9 +111,9 @@ function startNaming() {
 <template>
   <div
     ref="box"
-    class="absolute z-20 w-62 overflow-y-auto overscroll-contain rounded-2xl border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+    class="absolute z-20 w-62 overflow-y-auto overscroll-contain rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
     :class="[
-      below ? (up ? 'right-1 bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)] right-1') : 'bottom-[calc(100%+6px)]',
+      below ? (up ? 'right-1 bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)] right-1') : 'bottom-[calc(100%+8px)]',
       below ? '' : end ? 'right-0.5' : 'left-0'
     ]"
     :style="room ? { maxHeight: `${room}px` } : undefined"

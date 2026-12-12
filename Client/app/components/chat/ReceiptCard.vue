@@ -267,10 +267,8 @@ const quiet = 'flex h-8 shrink-0 cursor-pointer items-center rounded-item text-s
           <span class="min-w-0 flex-1 truncate">
             {{ title }} → <b class="font-medium text-highlighted">{{ several ? places.map(p => p.title || 'Без названия').join(', ') : page?.title || 'Без названия' }}</b>
           </span>
-          <!-- A phone card's head goes to its page; desktop's head is a link to the page in the panel, no chevron
-               (Home), and a one-line receipt has none either: a tap opens it (v23, M13) -->
           <UIcon
-            v-if="!several && !oneLine"
+            v-if="!several && !oneLine && !wrongShown"
             name="i-lucide-chevron-right"
             class="size-4 shrink-0 text-dimmed lg:hidden"
           />
@@ -304,11 +302,11 @@ const quiet = 'flex h-8 shrink-0 cursor-pointer items-center rounded-item text-s
           <li
             v-for="(row, i) in rows"
             :key="row.key"
-            class="flex min-h-9 items-center gap-3 pr-1.5 pl-3"
+            class="flex min-h-9 items-start gap-3 pr-1.5 pl-3"
             :class="{ 'bg-fresh': joined && fresh && lastIds.has(row.key) }"
           >
             <span
-              class="flex w-4.5 shrink-0 justify-center"
+              class="mt-3 flex w-4.5 shrink-0 justify-center"
               aria-hidden="true"
             >
               <PageTile
@@ -321,10 +319,10 @@ const quiet = 'flex h-8 shrink-0 cursor-pointer items-center rounded-item text-s
                 class="size-1.5 rounded-full bg-toned"
               />
             </span>
-            <div class="flex min-w-0 flex-1 flex-col py-0.5">
+            <div class="flex min-w-0 flex-1 flex-col py-1.5">
               <button
                 type="button"
-                class="min-w-0 cursor-pointer truncate text-left text-15 text-highlighted"
+                class="line-clamp-2 min-w-0 cursor-pointer break-words text-left text-15 leading-snug text-highlighted"
                 :class="{ 'text-dimmed line-through': row.rec.done }"
                 @click="peek({ kind: 'record', id: row.rec.id })"
               >
@@ -347,7 +345,7 @@ const quiet = 'flex h-8 shrink-0 cursor-pointer items-center rounded-item text-s
             </div>
             <span
               v-if="!isDesktop && row.rec.due && !row.rec.done && !offline"
-              class="ml-2 shrink-0"
+              class="mt-0.5 ml-2 shrink-0"
             >
               <DueButton
                 :rec="row.rec"

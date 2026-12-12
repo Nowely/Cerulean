@@ -190,20 +190,20 @@ onMounted(() => {
       <TitleHeader title="Настройки" />
     </template>
 
-    <!-- Clean grouped settings cards on phone and desktop -->
-    <div class="mx-auto w-full px-3.5 pb-8 lg:max-w-196 lg:px-8 lg:pb-16 lg:raised">
-      <h1 class="px-1 pt-3 text-title text-highlighted lg:hidden">
+    <!-- Calm Notion-style borderless settings sections aligned to one left axis -->
+    <div class="mx-auto w-full pb-8 lg:max-w-196 lg:px-8 lg:pb-16 lg:raised">
+      <h1 class="px-4 pt-2 text-title text-highlighted lg:hidden">
         Настройки
       </h1>
       <StoreWarning
         v-if="data.storageError"
         place="settings"
-        class="mt-2.5 lg:mt-0"
+        class="mx-4 mt-2.5 lg:mx-0 lg:mt-0"
       />
       <!-- The data state and its one action; no copy yet is a faint dot, never the ok green -->
       <div
         v-else
-        class="mt-2.5 flex items-start gap-2.5 rounded-2xl border border-line bg-card px-3.5 py-2.5 text-sm leading-5 text-toned lg:mt-0"
+        class="mx-4 mt-2.5 flex items-start gap-2.5 rounded-card bg-card px-3.5 py-2.5 text-sm leading-5 text-toned lg:mx-0 lg:mt-0"
         role="status"
       >
         <span
@@ -226,11 +226,11 @@ onMounted(() => {
       <section aria-labelledby="s-auto">
         <h2
           id="s-auto"
-          class="px-1.5 pt-5 pb-1.5 text-cap leading-5 text-toned lg:pt-6"
+          class="px-4 pt-6 pb-2 text-cap leading-5 text-toned lg:px-0 lg:pt-7"
         >
           ИИ
         </h2>
-        <div class="overflow-hidden rounded-2xl border border-line bg-elev">
+        <div class="border-t border-line">
           <SettingRow
             label="Подключение"
             icon="i-lucide-key-round"
@@ -267,11 +267,11 @@ onMounted(() => {
           <div
             v-for="feature in aiFeatures"
             :key="feature.id"
-            class="flex min-h-12 items-center gap-3 border-t border-line px-3.5 py-2 lg:flex-wrap lg:gap-x-5 lg:gap-y-2 lg:px-4 lg:py-3"
+            class="flex min-h-12 items-start gap-3 border-t border-line px-4 py-2.5 lg:flex-wrap lg:items-center lg:gap-x-5 lg:gap-y-2 lg:px-0 lg:py-3"
           >
             <UIcon
               :name="feature.icon"
-              class="size-4.5 shrink-0 lg:hidden"
+              class="mt-0.5 size-4.5 shrink-0 lg:hidden"
               :class="feature.needsKey && !key ? 'text-dimmed' : 'text-toned'"
             />
             <span class="min-w-0 flex-1 lg:flex-[1_1_16rem]">
@@ -282,6 +282,7 @@ onMounted(() => {
               <span class="mt-0.5 block text-13 leading-snug text-toned lg:text-sm">{{ feature.needsKey && !key ? 'Нужен ключ модели' : !key && !feature.needsKey ? 'Пока по простым правилам' : feature.hint }}</span>
             </span>
             <USwitch
+              class="self-center"
               :model-value="(!feature.needsKey || !!key) && data.settings[feature.id] !== false"
               :disabled="feature.needsKey && !key"
               :aria-label="feature.label"
@@ -291,10 +292,12 @@ onMounted(() => {
           <SettingRow
             label="Сначала простые правила"
             icon="i-lucide-text"
-            hint="Понятное разбирается на устройстве, в модель уходит только остальное"
+            :hint="key ? 'Понятное разбирается на устройстве, в модель уходит только остальное' : 'Нужен ключ модели'"
+            :dimmed="!key"
           >
             <USwitch
               v-model="rulesFirst"
+              :disabled="!key"
               aria-label="Сначала простые правила"
             />
           </SettingRow>
@@ -340,11 +343,11 @@ onMounted(() => {
       >
         <h2
           id="s-data"
-          class="px-1.5 pt-5 pb-1.5 text-cap leading-5 text-toned lg:pt-6"
+          class="px-4 pt-6 pb-2 text-cap leading-5 text-toned lg:px-0 lg:pt-7"
         >
           Данные
         </h2>
-        <div class="overflow-hidden rounded-2xl border border-line bg-elev">
+        <div class="border-t border-line">
           <SettingRow
             v-if="!data.storageError"
             label="Синхронизация"
@@ -406,12 +409,11 @@ onMounted(() => {
           >
             <CopyMenu align="end">
               <UButton
-                variant="ghost"
-                trailing-icon="i-lucide-chevron-right"
+                trailing-icon="i-lucide-chevron-down"
                 aria-label="Сохранить копию"
-                :class="data.storageError ? 'text-accent-ink' : 'text-dimmed'"
+                :class="data.storageError ? 'text-accent-ink' : ''"
               >
-                {{ data.storageError ? 'Сейчас' : '' }}
+                {{ data.storageError ? 'Сейчас' : 'Сохранить' }}
               </UButton>
             </CopyMenu>
           </SettingRow>
@@ -434,9 +436,15 @@ onMounted(() => {
             opens
             @open="router.push('/settings/trash')"
           >
-            <UButton to="/settings/trash">
-              Открыть
-            </UButton>
+            <div class="flex items-center gap-2.5">
+              <span
+                v-if="trashCount"
+                class="text-sm text-toned tabular-nums"
+              >{{ trashCount }}</span>
+              <UButton to="/settings/trash">
+                Открыть
+              </UButton>
+            </div>
           </SettingRow>
           <SettingRow
             label="Удалить всё"
@@ -456,7 +464,7 @@ onMounted(() => {
             </UButton>
           </SettingRow>
         </div>
-        <p class="px-1.5 pt-2.5 text-13 leading-normal text-toned lg:pt-3 lg:text-sm">
+        <p class="px-4 pt-2.5 text-13 leading-normal text-toned lg:px-0 lg:pt-3 lg:text-sm">
           Ключи хранятся только в этом браузере: в копию и в бакет они не попадают.
         </p>
       </section>
@@ -465,11 +473,11 @@ onMounted(() => {
       <section aria-labelledby="s-look">
         <h2
           id="s-look"
-          class="px-1.5 pt-5 pb-1.5 text-cap leading-5 text-toned lg:pt-6"
+          class="px-4 pt-6 pb-2 text-cap leading-5 text-toned lg:px-0 lg:pt-7"
         >
           Оформление
         </h2>
-        <div class="overflow-hidden rounded-2xl border border-line bg-elev">
+        <div class="border-t border-line">
           <SettingRow
             label="Тема"
             icon="i-lucide-moon"

@@ -15,6 +15,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useSide } from '~/composables/useSide'
 import { useOpenCard } from '~/composables/useRightPage'
 import { cardLine, type CardLine } from '~/domain/summary'
+import { onlyCollects } from '~/domain/collect'
 import { lowerFirst } from '~/domain/text'
 import DotsButton from '../common/DotsButton.vue'
 import PageMenu from '../page/PageMenu.vue'
@@ -28,6 +29,7 @@ const props = defineProps<{
   compact?: boolean
   system?: boolean
   activeCtx?: boolean
+  draggable?: boolean
   dragShift?: number
   dragging?: boolean
 }>()
@@ -47,7 +49,7 @@ const side = useSide()
 const openCard = useOpenCard()
 /** The page or favourite record open on the right is marked, and stays so under the pointer */
 const selected = computed(() => side && openCard.value === (props.page?.id ?? props.rec?.id))
-const canTarget = computed(() => !!props.page && props.page.kind !== 'today')
+const canTarget = computed(() => !!props.page && props.page.kind !== 'today' && !onlyCollects(props.page))
 
 const to = computed(() => props.page ? `/p/${props.page.id}` : `/r/${props.rec!.id}`)
 const name = computed(() => props.page ? props.page.title || 'Без названия' : props.rec!.text)
@@ -92,6 +94,10 @@ function moveSection() {
   sectionSheetUsed.value = true
   moving.value = true
 }
+function targetFromHold() {
+  holdOpen.value = false
+  if (props.page && canTarget.value) emit('target', props.page)
+}
 let timer: ReturnType<typeof setTimeout> | undefined
 let pressed = false
 let start: { x: number, y: number } | null = null
@@ -115,7 +121,7 @@ function move(e: PointerEvent) {
   const dy = e.clientY - start.y
   const distance = Math.hypot(dx, dy)
   if (!pressed && distance > 8) clearTimeout(timer)
-  if (!pressed || props.page?.kind !== 'page' || (distance <= 6 && !offset.value)) return
+  if (!pressed || !props.draggable || props.page?.kind !== 'page' || (distance <= 6 && !offset.value)) return
   if (!offset.value) emit('dragStart', props.page, e.clientX, e.clientY, holdRect.value?.height ?? 0)
   offset.value = { x: dx, y: dy }
   emit('dragMove', e.clientX, e.clientY)
@@ -152,14 +158,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- Lit by hover, keyboard focus, desktop open page, or mobile active writing context -->
+  <!-- Calm Notion-like list item: clean at rest, hover-revealed actions on desktop, long-press menu on touch -->
   <div
     role="listitem"
     class="group/row relative flex items-center rounded-card transition-colors motion-safe:transition-[transform,background-color] motion-safe:duration-180"
     :class="[
       compact || system ? '' : 'not-first:mt-0.5',
       !side
-        ? (activeCtx ? 'bg-active-ctx' : 'hover:bg-hover has-focus-visible:bg-hover')
+        ? 'hover:bg-hover has-focus-visible:bg-hover'
         : selected
           ? 'bg-side-sel'
           : 'hover:bg-side-hover has-focus-visible:bg-side-hover',
@@ -174,7 +180,7 @@ onBeforeUnmount(() => {
     <a
       :href="to"
       class="flex min-w-0 flex-1 select-none items-center gap-2.5 rounded-card px-2.5 text-left [-webkit-touch-callout:none] active:bg-pressed"
-      :class="system ? 'min-h-10.5 py-1.5' : compact ? 'min-h-10.5 py-1.5' : 'min-h-13.5 py-2'"
+      :class="system || compact ? 'min-h-10.5 py-1.5' : 'min-h-13.5 py-2'"
       @click="click"
       @pointerdown="down"
       @pointermove="move"
@@ -196,12 +202,14 @@ onBeforeUnmount(() => {
         :fading="fading"
       />
     </a>
+    <!-- Desktop hover/focus actions: zero reserved dead-zone at rest so text reads edge to edge -->
     <div
-      v-if="page && (isDesktop || canTarget)"
-      class="flex shrink-0 items-center gap-0.5 pr-1"
+      v-if="page && isDesktop && (page.kind !== 'today' || canTarget)"
+      class="shrink-0 items-center gap-0.5 pr-1"
+      :class="menuOpen ? 'flex' : 'hidden group-hover/row:flex group-has-focus-visible/row:flex'"
     >
       <PageMenu
-        v-if="page.kind !== 'today' && isDesktop"
+        v-if="page.kind !== 'today'"
         v-model:open="menuOpen"
         :page="page"
         home
@@ -209,18 +217,16 @@ onBeforeUnmount(() => {
       >
         <DotsButton
           label="Действия со страницей"
-          class="opacity-0 transition-opacity group-hover/row:opacity-100 group-has-focus-visible/row:opacity-100 aria-expanded:opacity-100"
           :class="!side ? 'hover:bg-hover' : selected ? 'hover:bg-side-sel' : 'hover:bg-side-hover'"
         />
       </PageMenu>
       <UTooltip
         v-if="canTarget"
         :text="`Записать в «${name}»`"
-        :disabled="!side"
       >
         <button
           type="button"
-          class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors active:bg-pressed lg:size-7.5"
+          class="flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors active:bg-pressed"
           :class="activeCtx
             ? 'bg-accent-soft text-accent-ink'
             : side
@@ -232,8 +238,8 @@ onBeforeUnmount(() => {
           @click.stop="emit('target', page)"
         >
           <UIcon
-            name="i-lucide-plus"
-            class="size-4.25"
+            name="i-lucide-pen-line"
+            class="size-4"
           />
         </button>
       </UTooltip>
@@ -244,9 +250,11 @@ onBeforeUnmount(() => {
       :rect="holdRect"
       :to="to"
       :compact="compact || system"
+      :can-target="canTarget"
       :offset="offset"
       @close="holdOpen = false"
       @move="moveSection"
+      @target="targetFromHold"
     >
       <HomeRowContent
         :page="page"

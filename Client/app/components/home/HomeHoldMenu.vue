@@ -8,8 +8,8 @@ import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 
-const props = defineProps<{ page: Page, rect: DOMRect, to: string, compact?: boolean, offset?: { x: number, y: number } | null }>()
-const emit = defineEmits<{ close: [], move: [] }>()
+const props = defineProps<{ page: Page, rect: DOMRect, to: string, compact?: boolean, canTarget?: boolean, offset?: { x: number, y: number } | null }>()
+const emit = defineEmits<{ close: [], move: [], target: [] }>()
 useBackLayer(() => true, () => emit('close'))
 const router = useRouter()
 const data = useDataStore()
@@ -106,8 +106,8 @@ onBeforeUnmount(() => {
       />
       <a
         :href="to"
-        class="held-card absolute flex select-none items-center gap-3 rounded-card bg-elev px-2 text-left shadow-float inset-ring inset-ring-line [-webkit-touch-callout:none]"
-        :class="compact ? 'min-h-11' : 'min-h-15 py-2'"
+        class="held-card absolute flex select-none items-center gap-2.5 rounded-card bg-elev px-2.5 text-left shadow-float inset-ring inset-ring-line [-webkit-touch-callout:none]"
+        :class="compact ? 'min-h-10.5 py-1.5' : 'min-h-13.5 py-2'"
         :style="cardStyle"
         data-home-hold-card
         @click.prevent="openPage"
@@ -117,10 +117,23 @@ onBeforeUnmount(() => {
         v-if="!offset"
         role="menu"
         :aria-label="`Действия: ${page.title || 'Без названия'}`"
-        class="absolute w-64 overflow-y-auto rounded-2xl border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+        class="absolute w-64 overflow-y-auto rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
         :style="menuStyle"
         data-home-hold-menu
       >
+        <button
+          v-if="canTarget"
+          type="button"
+          role="menuitem"
+          class="text-highlighted"
+          :class="itemClass"
+          @click="emit('target')"
+        >
+          <UIcon
+            name="i-lucide-pen-line"
+            class="size-4.5 shrink-0 text-dimmed"
+          />Записать сюда
+        </button>
         <button
           v-if="own"
           type="button"

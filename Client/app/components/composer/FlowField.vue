@@ -17,7 +17,6 @@ import { useUiStore } from '~/stores/ui'
 import { UNDO_MS, useNotify } from '~/composables/useNotify'
 import { applyUpdate, bannerHidden, keepDraft, takeDraft, updateStale, useUpdateHold } from '~/composables/useAppUpdate'
 import { useNow } from '~/composables/useNow'
-import { useFind } from '~/composables/useFind'
 import { useSpeech } from '~/composables/useSpeech'
 import { useScreen } from '~/composables/useScreen'
 import { useTemplates } from '~/composables/useTemplates'
@@ -27,7 +26,7 @@ import { useBackLayer } from '~/composables/useBackLayer'
 import { useRecordFrom } from '~/composables/useRightPage'
 import { askModel, ModelError, type ModelResult } from '~/domain/model'
 import { fieldDate, readLine, readModel, type LineContext, type LineDraft } from '~/domain/auto'
-import { cleanRecordText, isSearch, readDue } from '~/domain/parse'
+import { cleanRecordText, readDue } from '~/domain/parse'
 import { dayAim, dayKey, dueChoices, formatDue } from '~/domain/dates'
 import { into } from '~/domain/text'
 import { pageColor } from '~/domain/look'
@@ -57,7 +56,6 @@ const journal = useJournalStore()
 const ui = useUiStore()
 const notify = useNotify()
 const now = useNow()
-const find = useFind()
 const online = useOnline()
 const templates = useTemplates()
 const recordFrom = useRecordFrom()
@@ -93,6 +91,8 @@ const noModelDue = ref<string | null>(null)
  * and across visits; on a page it holds for one record, as the page is the place there.
  */
 const picked = ref<Id | null>(props.mode === 'home' ? ui.homePlace : null)
+/** True only when the user explicitly overrode the destination (via PlacesPopover or row quick-target) */
+const manualPin = ref(false)
 /** On desktop when «Сегодня» is open on the right, new notes get due today like on mobile «Сегодня» */
 const desktopToday = ref(false)
 watch(picked, (id) => {
@@ -128,7 +128,10 @@ if (kept) {
   note.value = kept.note
   noteOpen.value = !!kept.note
   links.value = kept.links
-  if (kept.picked && data.pages[kept.picked]) picked.value = kept.picked
+  if (kept.picked && data.pages[kept.picked]) {
+    picked.value = kept.picked
+    manualPin.value = true
+  }
 }
 function update() {
   if (title.value.trim() || note.value.trim()) keepDraft({ where: draftAt, title: title.value, note: note.value, links: links.value, picked: picked.value })
@@ -136,14 +139,15 @@ function update() {
 }
 /** Places picked on rows of the list, by the row's title */
 const rows = ref<Record<string, Id>>({})
-/** The places popover: over the context header, or over multi-record row `i`'s chip */
+/** The places popover: over the chip, or over multi-record row `i`'s chip */
 const pop = ref<'main' | number | null>(null)
 /** Progressive-disclosure «+» popover inside the card */
 const addMenu = ref(false)
-useBackLayer(() => addMenu.value, () => {
+useBackLayer(() => !isDesktop.value && addMenu.value, () => {
   addMenu.value = false
 }, 1)
-useBackLayer(() => open.value, close, 0, () => isDesktop.value && props.mode === 'home')
+// Only mobile pushes a history layer for field focus; desktop uses Escape directly without mutating browser history
+useBackLayer(() => !isDesktop.value && open.value, close, 0)
 
 watch(open, v => emit('open', v))
 watch(title, (t) => {
@@ -162,7 +166,11 @@ const page = computed(() => props.pageId ? data.pages[props.pageId] : undefined)
 const collecting = useCollecting()
 const collectView = computed(() => {
   const c = collecting.value
-  if (props.mode !== 'page' || !c || c.pageId !== props.pageId) return null
+  if (!c) return null
+  const activeId = props.mode === 'page'
+    ? props.pageId
+    : (isDesktop.value && props.mode === 'home' && !manualPin.value ? rightPage.value?.id : undefined)
+  if (!activeId || c.pageId !== activeId) return null
   const v = data.pages[c.pageId]?.views.find(x => x.id === c.viewId)
   return v && collects(v) ? v : null
 })
@@ -171,9 +179,12 @@ const calendar = useCalendarDay()
 const day = computed(() => {
   if (collectView.value) return firstDay(collectView.value, now.value)
   const c = calendar.value
-  return props.mode === 'page' && c && c.pageId === props.pageId && !picked.value ? c.date : null
+  if (!c) return null
+  if (props.mode === 'page' && c.pageId === props.pageId && !picked.value) return c.date
+  if (isDesktop.value && props.mode === 'home' && c.pageId === rightPage.value?.id && pickedLive.value === c.pageId) return c.date
+  return null
 })
-/** The place the screen gives: the page itself, Задачи on Сегодня, none on Главная */
+/** The place the screen gives: the page itself, Задачи on Сегодня, single collected page, or none on Главная */
 const home = computed<{ pageId: Id, by: 'page' } | null>(() => {
   const v = collectView.value
   if (v) return v.from === 'pick' && v.pages?.length === 1 ? { pageId: v.pages[0]!, by: 'page' } : null
@@ -182,7 +193,11 @@ const home = computed<{ pageId: Id, by: 'page' } | null>(() => {
   return null
 })
 /** A page picked by hand that was deleted meanwhile is no place: the chip is back to Входящие (or Авто) */
-const pickedLive = computed(() => picked.value && data.pages[picked.value] && !data.pages[picked.value]!.deletedAt ? picked.value : null)
+const pickedLive = computed(() => {
+  const id = picked.value
+  const p = id ? data.pages[id] : undefined
+  return p && !p.deletedAt && !onlyCollects(p) ? id : null
+})
 const place = computed<LineContext['place']>(() => pickedLive.value ? { pageId: pickedLive.value, by: 'user' } : home.value)
 
 /** The places on offer: Входящие, then the pages as Главная lists them */
@@ -200,6 +215,7 @@ watch(templates.aim, (a) => {
   if (props.mode === 'home') {
     desktopToday.value = false
     picked.value = a.pageId
+    manualPin.value = true
   }
   byTemplate.value = a.id
   openField()
@@ -208,12 +224,18 @@ watch(templates.aim, (a) => {
 const modelOn = computed(() => journal.hasModel() && online.value)
 const effectiveToday = computed(() => props.mode === 'today' || desktopToday.value)
 
-watch(() => [isDesktop.value, rightPage.value?.id] as const, ([desk]) => {
+watch(() => [isDesktop.value, rightPage.value?.id, route.path] as const, ([desk]) => {
   if (!desk || props.mode !== 'home') return
-  const p = rightPage.value
-  if (!p) return
   if (title.value.trim() || note.value.trim()) return
+  const p = rightPage.value
   byTemplate.value = null
+  manualPin.value = false
+  // On non-page routes (/settings, /journal) or collecting-only pages (На неделе), reset cleanly to default/collecting
+  if (!p || onlyCollects(p)) {
+    desktopToday.value = false
+    picked.value = null
+    return
+  }
   if (p.kind === 'today') {
     desktopToday.value = true
     picked.value = todo.value?.id ?? null
@@ -257,7 +279,7 @@ const modelDrafts = computed(() => reading.value ? readModel(reading.value.resul
 
 watch(title, (t) => {
   clearTimeout(timer)
-  if (!modelOn.value || !t.trim() || isSearch(t)) {
+  if (!modelOn.value || !t.trim()) {
     reader?.abort()
     if (!t.trim()) reading.value = null
     return
@@ -268,7 +290,7 @@ watch([modelOn, () => data.settings.aiRoute, () => data.settings.aiSplit, () => 
   clearTimeout(timer)
   reader?.abort()
   reading.value = null
-  if (modelOn.value && title.value.trim() && !isSearch(title.value)) timer = setTimeout(() => void read(title.value), 650)
+  if (modelOn.value && title.value.trim()) timer = setTimeout(() => void read(title.value), 650)
 })
 async function read(t: string) {
   reader?.abort()
@@ -321,9 +343,9 @@ const single = computed<LineDraft | null>(() => {
 const chipPage = computed(() => place.value?.pageId ?? single.value?.pageId ?? data.inbox.id)
 const chipPageObj = computed(() => data.pages[chipPage.value])
 const chipAuto = computed(() => !place.value && chipPage.value !== data.inbox.id)
-const chipSparkles = computed(() => props.mode === 'home' && modelOn.value && !place.value && chipPage.value === data.inbox.id && !template.value)
+const chipSparkles = computed(() => props.mode === 'home' && modelOn.value && !place.value && chipPage.value === data.inbox.id && !template.value && !desktopToday.value)
 /** With a model, Главная's list starts with «Авто»; it carries the tick while the model chooses */
-const autoRow = computed(() => props.mode === 'home' && modelOn.value && pop.value === 'main' ? { on: !place.value } : null)
+const autoRow = computed(() => props.mode === 'home' && modelOn.value && pop.value === 'main' ? { on: !place.value && !desktopToday.value } : null)
 const template = computed(() => {
   const of = page.value ?? (pickedLive.value ? data.pages[pickedLive.value] : undefined)
   return byTemplate.value ? of?.templates?.find(t => t.id === byTemplate.value) ?? null : null
@@ -331,17 +353,12 @@ const template = computed(() => {
 const targetTemplates = computed(() => chipPageObj.value?.templates ?? [])
 const chipName = computed(() => {
   if (template.value) return template.value.name
-  if (desktopToday.value) return 'Сегодня'
+  if (desktopToday.value || props.mode === 'today') return 'Сегодня'
   if (chipSparkles.value) return 'Авто'
   return chipPageObj.value?.title || 'Без названия'
 })
-const chipGlyph = computed(() => desktopToday.value ? 'cal' : chipPageObj.value?.glyph ?? null)
-const chipColor = computed(() => desktopToday.value ? null : pageColor(chipPageObj.value))
-const showReset = computed(() => {
-  if (props.mode !== 'home') return false
-  if (modelOn.value) return !!place.value || desktopToday.value
-  return desktopToday.value || (!!pickedLive.value && pickedLive.value !== data.inbox.id)
-})
+const chipGlyph = computed(() => (desktopToday.value || props.mode === 'today') ? 'cal' : chipPageObj.value?.glyph ?? null)
+const chipColor = computed(() => (desktopToday.value || props.mode === 'today') ? null : pageColor(chipPageObj.value))
 
 /** The date in the title line, explicit manual due, or the model's own; null once cleared */
 const date = computed(() => fieldDate(title.value, now.value, noDate.value))
@@ -351,7 +368,7 @@ const dueText = computed(() => due.value ? formatDue(due.value, now.value) : '')
 const marks = computed(() => date.value?.spans ?? [])
 const quickDues = computed(() => dueChoices(now.value))
 
-/** Detected shopping department for the adaptive lower tray */
+/** Detected shopping department for the adaptive interior footer */
 const detectedDept = computed(() => {
   if (list.value || !hasWords.value) return null
   const target = chipPageObj.value
@@ -361,31 +378,27 @@ const detectedDept = computed(() => {
   if (!prop) return null
   return optionOf(prop, d.values[prop.id])?.name ?? null
 })
-/** Screen-derived day (Сегодня, calendar selection, collecting view) when no explicit due date is set */
+/** Calendar or collecting-view day when no explicit due date is set (Сегодня already shows itself on the chip) */
 const screenDay = computed(() => {
-  if (due.value || list.value) return null
-  if (effectiveToday.value) return 'сегодня'
+  if (due.value || list.value || effectiveToday.value) return null
   return day.value ? dayAim(day.value, now.value) : null
 })
-/** Adaptive lower sub-context tray: appears only when useful context is active */
+/** Adaptive interior metadata footer: appears only when useful active context is present */
 const showTray = computed(() => !list.value && !!(due.value || detectedDept.value || template.value || screenDay.value || (modelOn.value && chipAuto.value && hasWords.value)))
 
 /**
- * An example until the person's own first record exists anywhere, then a calm context-aware prompt.
+ * Calm Notion-minimal prompt: shows an example until the person's first record exists (only on Inbox / Quick Start),
+ * then a crisp short prompt without echoing the target page name already shown on the chip.
  */
 const anyRecord = computed(() => data.liveRecords.some(r => !r.seed))
 const hasWords = computed(() => !!title.value.trim())
 const placeholder = computed(() => {
-  if (props.mode === 'home' && !anyRecord.value) {
+  const onStarter = !pickedLive.value || pickedLive.value === data.inbox.id || chipPageObj.value?.title === 'Быстрый старт'
+  if (props.mode === 'home' && !anyRecord.value && onStarter && !desktopToday.value) {
     return modelOn.value ? 'Купить хлеб и позвонить маме завтра' : 'Позвонить маме в 10'
   }
-  if (props.mode === 'home') {
-    if (desktopToday.value) return 'Записать на сегодня…'
-    if (pickedLive.value && pickedLive.value !== data.inbox.id) return `Записать в «${chipName.value}»…`
-    return isDesktop.value ? 'Записать…' : 'Новая запись…'
-  }
-  if (props.mode === 'today') return 'Записать на сегодня…'
-  return `Записать в «${chipName.value}»…`
+  if (effectiveToday.value) return 'Записать на сегодня…'
+  return isDesktop.value ? 'Записать…' : 'Новая запись…'
 })
 
 // ---------- open, close, target ----------
@@ -413,13 +426,8 @@ function target(id: Id | null) {
   pop.value = null
   addMenu.value = false
   picked.value = id
+  manualPin.value = !!id
   openField()
-}
-function resetContext() {
-  desktopToday.value = false
-  byTemplate.value = null
-  picked.value = null
-  focusTitle()
 }
 function focusOut(e: FocusEvent) {
   const to = e.relatedTarget as Node | null
@@ -433,8 +441,20 @@ function outsideAddMenu(e: PointerEvent) {
   if (addMenuBox.value?.contains(t) || t?.closest('[data-composer-add]')) return
   addMenu.value = false
 }
-onMounted(() => document.addEventListener('pointerdown', outsideAddMenu, true))
-onBeforeUnmount(() => document.removeEventListener('pointerdown', outsideAddMenu, true))
+function addMenuKey(e: KeyboardEvent) {
+  if (!addMenu.value || e.key !== 'Escape') return
+  e.stopPropagation()
+  e.preventDefault()
+  addMenu.value = false
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', outsideAddMenu, true)
+  document.addEventListener('keydown', addMenuKey, true)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', outsideAddMenu, true)
+  document.removeEventListener('keydown', addMenuKey, true)
+})
 
 defineExpose({
   close,
@@ -442,7 +462,7 @@ defineExpose({
   focus: () => openField(),
   target,
   isOpen: open,
-  activePageId: computed(() => chipSparkles.value ? null : chipPage.value)
+  activePageId: computed(() => chipSparkles.value ? null : (desktopToday.value ? null : chipPage.value))
 })
 
 // The note line grows to five lines, then scrolls
@@ -475,6 +495,7 @@ function pick(id: Id) {
     desktopToday.value = false
     byTemplate.value = null
     picked.value = home.value?.pageId === id ? null : id
+    manualPin.value = props.mode === 'home' && id !== rightPage.value?.id
   }
   focusTitle()
 }
@@ -484,6 +505,7 @@ function pickAuto() {
   desktopToday.value = false
   byTemplate.value = null
   picked.value = null
+  manualPin.value = true
   focusTitle()
 }
 /** «Новая страница» in the list: a plain list under «Мои страницы» (or the page of that name), picked for the record */
@@ -508,6 +530,12 @@ async function toggleNoteField() {
   noteOpen.value = true
   await nextTick()
   noteEl.value?.focus()
+}
+function dismissNote() {
+  note.value = ''
+  noteOpen.value = false
+  noteBy.value = null
+  focusTitle()
 }
 function pickQuickDue(dateKey: string) {
   addMenu.value = false
@@ -562,10 +590,14 @@ onBeforeUnmount(() => {
 
 // ---------- send ----------
 
-/** The record shows where it was written: on this page, or on Сегодня when it is due today */
+/** The record shows visibly where it was written: on this page, on Сегодня when due today, or on desktop's open right page */
 function here(d: LineDraft): boolean {
   if (props.mode === 'page') return !collectView.value && d.pageId === props.pageId
   if (props.mode === 'today') return !!d.due && d.due.date <= dayKey(Date.now())
+  if (isDesktop.value && props.mode === 'home' && rightPage.value && !collectView.value) {
+    if (rightPage.value.kind === 'today') return !!d.due && d.due.date <= dayKey(Date.now())
+    return d.pageId === rightPage.value.id && !onlyCollects(rightPage.value)
+  }
   return false
 }
 
@@ -590,6 +622,7 @@ interface Typed {
   noDate: string | null
   noModelDue: string | null
   picked: Id | null
+  manualPin: boolean
   desktopToday: boolean
   byTemplate: Id | null
 }
@@ -624,6 +657,7 @@ function undoSend(f: Filed, typed: Typed) {
   noDate.value = typed.noDate
   noModelDue.value = typed.noModelDue
   picked.value = typed.picked
+  manualPin.value = typed.manualPin
   desktopToday.value = typed.desktopToday
   byTemplate.value = typed.byTemplate
   open.value = true
@@ -648,12 +682,6 @@ function send(stay = true) {
   speech.stop()
   pop.value = null
   addMenu.value = false
-  // Only an explicit search goes to Поиск («найди…», «где…»): everything else is written down
-  if (isSearch(t)) {
-    find.open(t.replace(/^\S+\s*/, ''))
-    reset()
-    return
-  }
   const m = modelDrafts.value
   const ready = !!m?.length && fresh.value
   let drafts: LineDraft[]
@@ -681,6 +709,7 @@ function send(stay = true) {
     noDate: noDate.value,
     noModelDue: noModelDue.value,
     picked: picked.value,
+    manualPin: manualPin.value,
     desktopToday: desktopToday.value,
     byTemplate: byTemplate.value
   }
@@ -701,12 +730,58 @@ function send(stay = true) {
   focusTitle()
 }
 
-// «Записать «гараж»» in Поиск: Главная's field sends the words like any send
+// «Записать «гараж»» in Поиск: writes a standalone record to Авто / Входящие without touching any unsent draft or desktop page/collecting context
+function sendOutbox(raw: string) {
+  const t = raw.trim()
+  if (!t) return
+  data.clearWriteFailed()
+  const outboxCtx: LineContext = {
+    pages: journal.targets(),
+    inboxId: data.inbox.id,
+    learned: data.learned,
+    recent: data.recent,
+    now: now.value,
+    place: null,
+    rows: {},
+    noDate: null,
+    today: false,
+    day: null,
+    sort: modelOn.value,
+    route: modelOn.value && data.settings.aiRoute !== false,
+    split: modelOn.value && data.settings.aiSplit !== false,
+    department: data.settings.aiDepartment !== false
+  }
+  const drafts = readLine(t, '', outboxCtx).drafts
+  if (!drafts.length) return
+  const typed: Typed = {
+    title: t,
+    links: [],
+    note: '',
+    noteOpen: false,
+    noteBy: null,
+    manualDue: null,
+    noDate: null,
+    noModelDue: null,
+    picked: null,
+    manualPin: false,
+    desktopToday: false,
+    byTemplate: null
+  }
+  const filed = journal.write(t, drafts, { here, links: [] })
+  last = { text: t, links: [], ids: filed.ids, entryId: filed.entryId }
+  landed(filed, drafts, typed)
+  if (modelOn.value) {
+    void journal.lateRead(filed, t, '', outboxCtx, { here, keepTitle: d => d }, (again) => {
+      const read = again.ids.map(id => data.records[id]).filter(r => !!r).map(r => ({ pageId: r!.pageId, due: r!.due } as LineDraft))
+      landed(again, read, typed, true)
+    })
+  }
+}
+
 watch(() => ui.outbox, (t) => {
   if (!t || props.mode !== 'home') return
   ui.outbox = null
-  title.value = t
-  send(false)
+  sendOutbox(t)
 }, { immediate: true })
 
 function reset() {
@@ -737,7 +812,19 @@ watch(() => data.writeFailed, (f) => {
 })
 
 function noteKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') close()
+  if (e.key === 'Escape') {
+    if (addMenu.value) {
+      e.stopPropagation()
+      addMenu.value = false
+      return
+    }
+    close()
+    return
+  }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) {
+    e.preventDefault()
+    send()
+  }
 }
 function titleKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
@@ -770,37 +857,13 @@ function titleKey(e: KeyboardEvent) {
       @update="update"
     />
 
-    <!-- Context header RIGHT ABOVE the layered composer card (Antigravity: ☁ Project ⌄) -->
+    <!-- Single-surface Notion-minimal chat composer card (zero double-border tray shell) -->
     <div
-      v-if="!list"
-      class="relative flex items-center justify-between gap-2 px-1 pb-1"
-      data-context-bar
+      class="relative rounded-2xl border border-line bg-elev shadow-card transition-colors focus-within:border-ring dark:border-line2 dark:focus-within:border-ring"
+      :data-field="open ? 'open' : 'closed'"
+      data-composer
     >
-      <PlaceChip
-        :name="chipName"
-        :glyph="chipGlyph"
-        :color="chipColor"
-        :sparkles="chipSparkles"
-        :auto="chipAuto && !template"
-        data-places-chip
-        data-chip="main"
-        :aria-label="`Куда: ${chipName}. Выбрать другое место`"
-        :aria-expanded="pop === 'main'"
-        @click="togglePlaces('main')"
-      />
-      <button
-        v-if="showReset"
-        type="button"
-        class="hit-44 relative shrink-0 cursor-pointer rounded-item px-1.5 py-0.5 text-xs text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-        :aria-label="modelOn ? 'Вернуть в Авто' : 'Сбросить во Входящие'"
-        data-context-reset
-        @pointerdown.prevent
-        @mousedown.prevent
-        @click="resetContext"
-      >
-        {{ modelOn ? 'Авто' : 'сброс' }}
-      </button>
-
+      <!-- Popovers anchored cleanly above the whole composer card so they never cover the input -->
       <PlacesPopover
         v-if="pop === 'main'"
         :pages="places"
@@ -812,16 +875,114 @@ function titleKey(e: KeyboardEvent) {
         @back="focusTitle"
         @close="pop = null"
       />
-    </div>
 
-    <!-- Soft outer layered tray housing the crisp elevated composer card -->
-    <div
-      class="relative rounded-tray border border-line bg-tray p-0.75 transition-colors dark:border-line2/70"
-      :data-field="open ? 'open' : 'closed'"
-      data-composer
-    >
+      <div
+        v-if="addMenu"
+        ref="addMenuBox"
+        class="absolute bottom-[calc(100%+8px)] left-0 z-20 w-56 rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+        role="menu"
+        aria-label="Дополнительно к записи"
+        data-composer-add-menu
+      >
+        <button
+          type="button"
+          role="menuitem"
+          class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="toggleNoteField"
+        >
+          <UIcon
+            name="i-lucide-align-left"
+            class="size-4 shrink-0 text-toned"
+          />
+          <span class="min-w-0 flex-1 truncate">{{ noteOpen && !note.trim() ? 'Убрать заметку' : noteOpen ? 'К заметке' : 'Добавить заметку' }}</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="insertMention"
+        >
+          <UIcon
+            name="i-lucide-at-sign"
+            class="size-4 shrink-0 text-toned"
+          />
+          <span class="min-w-0 flex-1 truncate">Упомянуть</span>
+        </button>
+        <div
+          class="mx-1 my-1 h-px bg-line"
+          role="separator"
+        />
+        <div
+          class="px-2.5 pt-0.5 pb-1 text-xs font-medium text-dimmed"
+          aria-hidden="true"
+        >
+          Срок
+        </div>
+        <button
+          v-for="c in quickDues"
+          :key="c.key"
+          type="button"
+          role="menuitem"
+          class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed"
+          :class="due?.date === c.key ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="pickQuickDue(c.key)"
+        >
+          <UIcon
+            name="i-lucide-calendar"
+            class="size-4 shrink-0"
+            :class="due?.date === c.key ? 'text-accent' : 'text-toned'"
+          />
+          <span class="min-w-0 flex-1 truncate">{{ c.label }}</span>
+          <UIcon
+            v-if="due?.date === c.key"
+            name="i-lucide-check"
+            class="size-4 shrink-0 text-accent"
+          />
+        </button>
+        <template v-if="targetTemplates.length">
+          <div
+            class="mx-1 my-1 h-px bg-line"
+            role="separator"
+          />
+          <div
+            class="px-2.5 pt-0.5 pb-1 text-xs font-medium text-dimmed"
+            aria-hidden="true"
+          >
+            Шаблон
+          </div>
+          <button
+            v-for="tpl in targetTemplates"
+            :key="tpl.id"
+            type="button"
+            role="menuitem"
+            class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed"
+            :class="byTemplate === tpl.id ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="pickTemplate(tpl.id)"
+          >
+            <UIcon
+              name="cer:stamp"
+              class="size-4 shrink-0 text-toned"
+            />
+            <span class="min-w-0 flex-1 truncate">{{ tpl.name }}</span>
+            <UIcon
+              v-if="byTemplate === tpl.id"
+              name="i-lucide-check"
+              class="size-4 shrink-0 text-accent"
+            />
+          </button>
+        </template>
+      </div>
+
       <form
-        class="relative flex flex-col gap-0.5 rounded-composer border border-line bg-elev px-3 pt-2.25 pb-1.75 shadow-card transition-colors focus-within:border-ring dark:border-line2"
+        class="relative flex flex-col gap-0.5 px-3 pt-2 pb-1.5"
         @submit.prevent="send()"
       >
         <ComposerField
@@ -840,21 +1001,39 @@ function titleKey(e: KeyboardEvent) {
         />
 
         <!-- Progressive-disclosure note field -->
-        <textarea
+        <div
           v-if="!list && (noteOpen || note)"
-          ref="noteEl"
-          v-model="note"
-          rows="1"
-          class="no-scrollbar mt-0.5 block max-h-27.5 min-h-6 w-full resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-sm leading-5 text-toned outline-none placeholder:text-dimmed"
-          style="caret-color: var(--accent)"
-          placeholder="Подробности или заметка…"
-          aria-label="Заметка"
-          autocomplete="off"
-          autocapitalize="sentences"
-          @input="noteBy = null"
-          @focus="open = true"
-          @keydown="noteKey"
-        />
+          class="mt-0.5 flex items-start gap-1"
+        >
+          <textarea
+            ref="noteEl"
+            v-model="note"
+            rows="1"
+            class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-sm leading-5 text-toned outline-none placeholder:text-dimmed"
+            style="caret-color: var(--accent)"
+            placeholder="Подробности или заметка…"
+            aria-label="Заметка"
+            autocomplete="off"
+            autocapitalize="sentences"
+            @input="noteBy = null"
+            @focus="open = true"
+            @keydown="noteKey"
+          />
+          <button
+            v-if="!note.trim()"
+            type="button"
+            class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted"
+            aria-label="Скрыть заметку"
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="dismissNote"
+          >
+            <UIcon
+              name="i-lucide-x"
+              class="size-3.5"
+            />
+          </button>
+        </div>
 
         <!-- Multi-record AI split preview -->
         <ul
@@ -897,13 +1076,13 @@ function titleKey(e: KeyboardEvent) {
           </li>
         </ul>
 
-        <!-- Inner card bottom action bar: + · optional AI pill · mic / accent send -->
-        <div class="relative mt-1.5 flex items-center gap-1">
+        <!-- Compact bottom action bar: + · destination context chip · mic / accent send -->
+        <div class="relative mt-1 flex items-center gap-1">
           <button
             v-if="!list"
             type="button"
-            class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-hover active:bg-pressed"
-            :class="addMenu || noteOpen ? 'bg-accent-soft text-accent-ink' : 'text-toned'"
+            class="hit-44 relative flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
+            :class="addMenu ? 'bg-accent-soft text-accent-ink' : 'text-toned'"
             aria-label="Дополнительно"
             aria-haspopup="menu"
             :aria-expanded="addMenu"
@@ -914,133 +1093,23 @@ function titleKey(e: KeyboardEvent) {
           >
             <UIcon
               name="i-lucide-plus"
-              class="size-4.5"
+              class="size-4.25"
             />
           </button>
 
-          <button
-            v-if="modelOn && mode === 'home' && !list"
-            type="button"
-            class="relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-medium transition-colors"
-            :class="!place ? 'bg-accent-soft text-accent-ink' : 'text-toned hover:bg-hover hover:text-highlighted'"
-            :aria-pressed="!place"
-            data-composer-ai
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="!place ? togglePlaces('main') : pickAuto()"
-          >
-            <UIcon
-              name="i-lucide-sparkles"
-              class="size-3.5 text-accent"
-            />
-            <span>{{ !place ? 'Авто-раскладка' : 'Включить Авто' }}</span>
-          </button>
-
-          <!-- Progressive disclosure popover for «+» -->
-          <div
-            v-if="addMenu"
-            ref="addMenuBox"
-            class="absolute bottom-[calc(100%+10px)] left-0 z-20 w-56 rounded-2xl border border-line bg-elev p-1.5 shadow-float dark:border-line2"
-            role="menu"
-            aria-label="Дополнительно к записи"
-            data-composer-add-menu
-          >
-            <button
-              type="button"
-              role="menuitem"
-              class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-              @pointerdown.prevent
-              @mousedown.prevent
-              @click="toggleNoteField"
-            >
-              <UIcon
-                name="i-lucide-align-left"
-                class="size-4 shrink-0 text-toned"
-              />
-              <span class="min-w-0 flex-1 truncate">{{ noteOpen && !note.trim() ? 'Скрыть заметку' : 'Добавить заметку' }}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-              @pointerdown.prevent
-              @mousedown.prevent
-              @click="insertMention"
-            >
-              <UIcon
-                name="i-lucide-at-sign"
-                class="size-4 shrink-0 text-toned"
-              />
-              <span class="min-w-0 flex-1 truncate">Упомянуть страницу</span>
-            </button>
-            <div
-              class="mx-1 my-1 h-px bg-line"
-              role="separator"
-            />
-            <div
-              class="px-2.5 pt-0.5 pb-1 text-xs font-medium text-dimmed"
-              aria-hidden="true"
-            >
-              Срок
-            </div>
-            <button
-              v-for="c in quickDues"
-              :key="c.key"
-              type="button"
-              role="menuitem"
-              class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed"
-              :class="due?.date === c.key ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
-              @pointerdown.prevent
-              @mousedown.prevent
-              @click="pickQuickDue(c.key)"
-            >
-              <UIcon
-                name="i-lucide-calendar"
-                class="size-4 shrink-0"
-                :class="due?.date === c.key ? 'text-accent' : 'text-toned'"
-              />
-              <span class="min-w-0 flex-1 truncate">{{ c.label }}</span>
-              <UIcon
-                v-if="due?.date === c.key"
-                name="i-lucide-check"
-                class="size-4 shrink-0 text-accent"
-              />
-            </button>
-            <template v-if="targetTemplates.length">
-              <div
-                class="mx-1 my-1 h-px bg-line"
-                role="separator"
-              />
-              <div
-                class="px-2.5 pt-0.5 pb-1 text-xs font-medium text-dimmed"
-                aria-hidden="true"
-              >
-                Шаблон
-              </div>
-              <button
-                v-for="tpl in targetTemplates"
-                :key="tpl.id"
-                type="button"
-                role="menuitem"
-                class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed"
-                :class="byTemplate === tpl.id ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
-                @pointerdown.prevent
-                @mousedown.prevent
-                @click="pickTemplate(tpl.id)"
-              >
-                <UIcon
-                  name="cer:stamp"
-                  class="size-4 shrink-0 text-toned"
-                />
-                <span class="min-w-0 flex-1 truncate">{{ tpl.name }}</span>
-                <UIcon
-                  v-if="byTemplate === tpl.id"
-                  name="i-lucide-check"
-                  class="size-4 shrink-0 text-accent"
-                />
-              </button>
-            </template>
-          </div>
+          <PlaceChip
+            v-if="!list"
+            :name="chipName"
+            :glyph="chipGlyph"
+            :color="chipColor"
+            :sparkles="chipSparkles"
+            :auto="chipAuto && !template"
+            data-places-chip
+            data-chip="main"
+            :aria-label="`Куда: ${chipName}. Выбрать другое место`"
+            :aria-expanded="pop === 'main'"
+            @click="togglePlaces('main')"
+          />
 
           <span class="flex-1" />
 
@@ -1048,7 +1117,7 @@ function titleKey(e: KeyboardEvent) {
           <button
             v-if="speech.supported && !isDesktop && (!hasWords || speech.listening.value)"
             type="button"
-            class="hit-44 relative flex size-8.5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors active:bg-pressed"
+            class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors active:bg-pressed"
             :class="speech.listening.value ? 'bg-accent-soft text-accent-ink' : online ? 'text-toned hover:bg-hover' : 'text-dimmed'"
             :aria-label="speech.listening.value ? 'Остановить диктовку' : online ? 'Надиктовать' : 'Надиктовать: без сети не работает'"
             :aria-disabled="!online || undefined"
@@ -1059,14 +1128,14 @@ function titleKey(e: KeyboardEvent) {
           >
             <UIcon
               name="i-lucide-mic"
-              class="size-4.5"
+              class="size-4.25"
             />
           </button>
 
           <button
             type="submit"
-            class="hit-44 relative flex size-8.5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default"
-            :class="hasWords ? 'bg-accent text-on-accent hover:bg-accent/90 active:bg-accent/85' : 'bg-tray text-dimmed'"
+            class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default"
+            :class="hasWords ? 'bg-accent text-on-accent hover:bg-accent/90 active:bg-accent/85' : 'bg-hover text-dimmed'"
             :disabled="!hasWords"
             aria-label="Записать"
             @pointerdown.prevent
@@ -1074,7 +1143,7 @@ function titleKey(e: KeyboardEvent) {
           >
             <UIcon
               name="i-lucide-arrow-right"
-              class="size-4.5"
+              class="size-4.25"
             />
           </button>
         </div>
@@ -1093,10 +1162,10 @@ function titleKey(e: KeyboardEvent) {
         />
       </form>
 
-      <!-- Adaptive lower sub-context tray (like Antigravity's Repo default strip, hidden when empty) -->
+      <!-- Adaptive interior metadata footer inside the single card (hidden when empty) -->
       <div
         v-if="showTray"
-        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-1.5 text-xs"
+        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-b-2xl border-t border-line bg-card/55 px-3 py-1.5 text-xs dark:border-line2/80"
         data-composer-tray
       >
         <div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">

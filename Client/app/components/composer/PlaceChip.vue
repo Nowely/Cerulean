@@ -34,7 +34,7 @@ watch(() => props.name, (now, before) => {
     :class="[
       small
         ? 'h-7.5 max-w-33 rounded-full pr-1.5 pl-2.25 text-sm after:-inset-y-1.75'
-        : 'h-7 max-w-60 rounded-item pr-1.5 pl-1.5 text-13 after:-inset-y-2',
+        : 'h-7.5 max-w-48 rounded-item pr-1.5 pl-2 text-13 after:-inset-y-1.75',
       auto
         ? 'bg-accent-soft text-accent-ink'
         : 'text-toned hover:bg-hover hover:text-highlighted active:bg-pressed',
@@ -47,7 +47,7 @@ watch(() => props.name, (now, before) => {
     <UIcon
       v-if="!small && sparkles"
       name="i-lucide-sparkles"
-      class="size-3.75 shrink-0 text-accent"
+      class="size-3.5 shrink-0 text-accent"
     />
     <PageTile
       v-else-if="!small && glyph !== undefined"

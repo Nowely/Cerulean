@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { UPopover } from '#components'
 import { useBackLayer } from '~/composables/useBackLayer'
+import { useSide } from '~/composables/useSide'
 import type { Section } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
@@ -14,6 +15,7 @@ const emit = defineEmits<{ rename: [] }>()
 const data = useDataStore()
 const ui = useUiStore()
 const notify = useNotify()
+const side = useSide()
 const open = ref(false)
 useBackLayer(() => open.value, () => {
   open.value = false
@@ -60,11 +62,12 @@ function closed(event: Event) {
   <UPopover
     v-model:open="open"
     :content="{ side: 'bottom', align: 'end', alignOffset: 36, sideOffset: 2, collisionPadding: 8, onCloseAutoFocus: closed }"
-    :ui="{ content: 'w-58 rounded-2xl border border-line bg-elev shadow-float dark:border-line2' }"
+    :ui="{ content: 'w-58 rounded-card border border-line bg-elev shadow-float dark:border-line2' }"
   >
     <button
       type="button"
-      class="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:bg-hover hover:text-highlighted active:bg-pressed"
+      class="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
+      :class="side ? 'hover:bg-side-hover' : 'hover:bg-hover'"
       :aria-label="`Действия с секцией «${name}»`"
       :title="`Действия с секцией «${name}»`"
     >
