@@ -478,7 +478,8 @@ describe('properties (v22 item 30)', () => {
     done.undo()
     expect(page().props.find(p => p.id === qty.id)!.type).toBe('text')
     expect(rec('Молоко').values[qty.id]).toBe('2 л')
-    // «Купить» is grouped by Отдел: as text it loses the groups, as «Выбор» again it finds the same options
+    // When «Купить» is grouped by Отдел: as text it loses the groups, as «Выбор» again it finds the same options
+    data.updatePage(id, { views: page().views.map((v, i) => i === 0 ? { ...v, groupBy: dept.id } : v) })
     const t = data.retypeProp(id, dept.id, 'text')!
     expect(t.dropped).toBe(0)
     expect(page().views[0]!.groupBy).toBeNull()
@@ -526,6 +527,7 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     const texts = (key: string) => groups().find(g => g.key === key)!.records.map(r => r.text)
     const rec = (text: string) => Object.values(data.records).find(r => r.text === text && !r.deletedAt)!
     const dept = page().props.find(p => p.name === 'Отдел')!
+    data.updatePage(page().id, { views: page().views.map((v, i) => i === 0 ? { ...v, groupBy: dept.id } : v) })
     const option = (name: string) => dept.options!.find(o => o.name === name)!.id
     return { data, page, view, groups, texts, rec, dept, option }
   }

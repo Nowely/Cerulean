@@ -21,7 +21,7 @@ import { weekday } from '~/domain/dates'
 import { bodyOf, docText } from '~/domain/body'
 import { asListed, filterRecords, groupByDue, matchesChips, matchesQuery } from '~/domain/views'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
-import { LAYOUT_NAMES, listView } from '~/domain/templates'
+import { listView } from '~/domain/templates'
 import { removePageView, undoPageView } from '~/domain/stock'
 import { readLine } from '~/domain/auto'
 import { pageNamed } from '~/domain/rules'
@@ -181,13 +181,6 @@ const doneView = computed(() => doneViewOf(props.page))
 const glance = computed(() => props.container === 'glance')
 /** What the records area draws: a glance shows any view as a list */
 const layout = computed(() => glance.value ? 'list' : view.value.layout)
-const LAYOUT_ICONS: Record<Layout, string> = {
-  list: 'i-lucide-sliders-horizontal',
-  table: 'i-lucide-table-2',
-  board: 'i-lucide-columns-3',
-  calendar: 'i-lucide-calendar'
-}
-const singleViewButtonLabel = computed(() => view.value.layout === 'list' ? 'Настроить' : LAYOUT_NAMES[view.value.layout])
 const activeGroupLabel = computed(() => {
   if (!view.value.groupBy || view.value.layout !== 'list') return ''
   if (view.value.groupBy === 'due') return 'По сроку'
@@ -570,7 +563,7 @@ function addHere(text: string) {
     place: { pageId: to.id, by: 'page' },
     today: today.value,
     split: modelOn && data.settings.aiSplit !== false,
-    department: data.settings.aiDepartment !== false
+    department: modelOn && data.settings.aiDepartment !== false
   })
   let order = data.recordsOf(to.id).reduce((m, r) => Math.max(m, r.order), -1) + 1
   for (const d of drafts) data.addRecord({ pageId: to.id, text: d.text, due: d.due, values: d.values, order: order++, addedAt: now })
@@ -733,21 +726,6 @@ defineExpose({
           class="flex min-w-0 flex-1 items-center gap-1.5"
         >
           <button
-            ref="customizeButton"
-            type="button"
-            class="hit-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-13 font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-            aria-label="Настроить вид"
-            :aria-expanded="barSettings && settingsLevel === 'main'"
-            data-page-customize
-            @click="openSettingsDirect($event, 'start')"
-          >
-            <UIcon
-              :name="LAYOUT_ICONS[view.layout]"
-              class="size-3.75 shrink-0"
-            />
-            <span>{{ singleViewButtonLabel }}</span>
-          </button>
-          <button
             v-if="activeGroupLabel"
             type="button"
             class="inline-flex h-6.5 max-w-32 cursor-pointer items-center truncate rounded-opt bg-card px-2 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted"
@@ -813,7 +791,8 @@ defineExpose({
         />
       </button>
       <button
-        v-if="!today && full && multiView"
+        v-if="!today && full"
+        ref="customizeButton"
         type="button"
         class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         aria-label="Настроить вид"

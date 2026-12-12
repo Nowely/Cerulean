@@ -92,7 +92,7 @@ export function demo(now = Date.now()): Dataset {
   const left = shop.find(p => p.name === 'Осталось')!
   const norm = shop.find(p => p.id === left.normProp)!
   const opt = (name: string) => dept.options!.find(o => o.name === name)!.id
-  const buyView = listView('Купить', { filter: [{ field: 'done', op: 'is', value: false }], groupBy: dept.id, shown: [qty.id, left.id], stock: { mode: 'buy', amountProp: left.id, normProp: norm.id } })
+  const buyView = listView('Купить', { filter: [{ field: 'done', op: 'is', value: false }], shown: [qty.id, left.id], stock: { mode: 'buy', amountProp: left.id, normProp: norm.id } })
   const stockView = listView('Запасы', { filter: [{ field: left.id, op: 'notEmpty' }], shown: [left.id], stock: { mode: 'stock', amountProp: left.id, normProp: norm.id } })
   const products = newPage({
     title: 'Покупки',

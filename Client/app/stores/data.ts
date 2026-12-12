@@ -471,11 +471,12 @@ export const useDataStore = defineStore('data', () => {
         for (const at of Object.values(gone.value[kind])) see(at)
       }
       if (loaded.pages.length) {
-        const migrated = migrateDataset(loaded)
+        const storedVersion = Number(loaded.meta.get('schemaVersion') ?? 0)
+        const migrated = migrateDataset(loaded, storedVersion)
         apply(migrated.data)
         if (migrated.changedPages.length) void storage.value.putMany('pages', migrated.changedPages)
         if (migrated.changedRecords.length) void storage.value.putMany('records', migrated.changedRecords)
-        if (loaded.meta.get('schemaVersion') !== MIGRATION_VERSION) void storage.value.setMeta('schemaVersion', MIGRATION_VERSION)
+        if (storedVersion !== MIGRATION_VERSION) void storage.value.setMeta('schemaVersion', MIGRATION_VERSION)
         purgeOld()
       } else {
         const data = opts.demo ? demo() : firstRun(Date.now(), madeOnDesk())

@@ -52,6 +52,7 @@ const cols = computed(() => propList(props.page).filter(p =>
   && !(props.view.hiddenCols ?? []).includes(p.key)
 ))
 const showNote = computed(() => !props.view.noteOff)
+const showAdded = computed(() => !(props.view.hiddenCols ?? []).includes('added'))
 
 function width(col: ListedProp): number {
   if (col.key === 'due' || col.type === 'date') return 160
@@ -71,7 +72,7 @@ function width(col: ListedProp): number {
   >
     <table
       class="w-full table-fixed border-separate border-spacing-0 text-15 tabular-nums"
-      :style="{ minWidth: `${176 + cols.reduce((sum, col) => sum + width(col), 0) + (showNote ? 176 : 0) + 132 + (readonly ? 0 : 44)}px` }"
+      :style="{ minWidth: `${176 + cols.reduce((sum, col) => sum + width(col), 0) + (showNote ? 176 : 0) + (showAdded ? 132 : 0) + (readonly ? 0 : 44)}px` }"
     >
       <colgroup>
         <col>
@@ -81,7 +82,10 @@ function width(col: ListedProp): number {
           :style="{ width: `${width(c)}px` }"
         >
         <col v-if="showNote">
-        <col style="width: 132px">
+        <col
+          v-if="showAdded"
+          style="width: 132px"
+        >
         <col
           v-if="!readonly"
           style="width: 44px"
@@ -140,7 +144,10 @@ function width(col: ListedProp): number {
               Заметка
             </span>
           </th>
-          <th class="h-9 min-w-33 whitespace-nowrap border-b border-line bg-side px-3 font-medium">
+          <th
+            v-if="showAdded"
+            class="h-9 min-w-33 whitespace-nowrap border-b border-line bg-side px-3 font-medium"
+          >
             <span class="inline-flex items-center gap-1.5">
               <UIcon
                 name="i-lucide-clock-3"
@@ -216,7 +223,10 @@ function width(col: ListedProp): number {
               @open="emit('open', r)"
             />
           </td>
-          <td class="h-11 whitespace-nowrap border-b border-default px-3 text-toned group-last/trow:border-b-0">
+          <td
+            v-if="showAdded"
+            class="h-11 whitespace-nowrap border-b border-default px-3 text-toned group-last/trow:border-b-0"
+          >
             {{ formatAdded(r.addedAt, now) }}
           </td>
           <td

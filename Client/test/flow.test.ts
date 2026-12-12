@@ -42,7 +42,7 @@ describe('the field without a model (Josh 28 Oct, 4 and 9)', () => {
     expect(read('Подарок Пете', ctx({ learned }))).toEqual([['Подарок Пете', 'Входящие', 'auto', null]])
   })
 
-  it('never splits a line: one line is one record, and Покупки still drops «купить» and reads the department', () => {
+  it('never splits a line: one line is one record, and Покупки drops «купить» without guessing a department', () => {
     const { by, ctx } = day()
     const shop = by('Покупки')
     expect(read('Купить сыр, кофе, чай', ctx({ place: { pageId: shop.id, by: 'user' } }))).toEqual([['Сыр, кофе, чай', 'Покупки', 'user', null]])
@@ -50,7 +50,7 @@ describe('the field without a model (Josh 28 Oct, 4 and 9)', () => {
     expect(read('Купить молоко и позвонить маме', ctx({ live: true }))).toHaveLength(1)
     const dept = shop.props.find(p => p.type === 'select')!
     const [milk] = readLine('Купить молоко', '', ctx({ place: { pageId: shop.id, by: 'user' } })).drafts
-    expect(dept.options!.find(o => o.id === milk!.values[dept.id])?.name).toBe('Молочное')
+    expect(milk!.values[dept.id]).toBeUndefined()
   })
 })
 

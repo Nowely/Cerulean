@@ -393,7 +393,7 @@ async function submit(opts: { record?: boolean } = {}) {
       ? [{ text: capitalize(t), due: null, values: {} }]
       : onDay(draftsFor(t, p, Date.now(), {
           split: data.settings.aiSplit !== false,
-          department: data.settings.aiDepartment !== false
+          department: journal.hasModel() && data.settings.aiDepartment !== false
         }), onCalendar.value)
     const ids = [...drafts].reverse().map(d => data.addRecord({ pageId: p.id, text: d.text, due: d.due, values: d.values, via: 'manual' }).id)
     if (by) for (const id of ids) data.fillFromTemplate(id, by)

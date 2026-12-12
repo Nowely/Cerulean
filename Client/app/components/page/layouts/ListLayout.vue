@@ -115,10 +115,6 @@ const doneCaption = computed(() => !isListPage(props.page) && total.value > 0 &&
 const groupProp = computed(() => props.page.props.find(p => p.id === props.view.groupBy && p.type === 'select'))
 /** A group of an option has its pill as the caption (v23); «Без отдела» stays a plain caption */
 const pillOf = (g: Group) => optionOf(groupProp.value, g.key === 'none' ? null : g.key)
-const hideDepartmentCaptions = computed(() => props.page.template === 'shop' && !!groupProp.value
-  && groupProp.value.id === props.page.props.find(p => p.type === 'select')?.id
-  && !props.view.filter.some(rule => rule.field === 'done' && rule.value === true)
-  && groups.value.filter(group => group.key !== 'none').length < 2)
 
 function visibleTree(records: Rec[]) {
   const rows: { rec: Rec, depth: number }[] = []
@@ -342,7 +338,7 @@ function clearInlineDone() {
       v-bind="drag.group(g.key)"
     >
       <h3
-        v-if="g.label && !hideDepartmentCaptions"
+        v-if="g.label"
         class="sticky top-0 z-1 bg-[var(--row-bg,var(--bg))]"
       >
         <button
@@ -379,7 +375,7 @@ function clearInlineDone() {
         @before-enter="enableEntering"
         @before-leave="disableLeaving"
       >
-        <ul v-if="hideDepartmentCaptions || !folded.has(g.key)">
+        <ul v-if="!folded.has(g.key)">
           <li
             v-for="row in visibleTree(g.records)"
             :key="row.rec.id"

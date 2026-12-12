@@ -44,7 +44,7 @@ describe('mf3 department memory', () => {
     const { shop, prop, other, grocery, change, rec, ctx } = setup()
     change(rec.id, other)
     expect(draftsFor('кофе в зёрнах', shop, now)[0]!.values[prop.id]).toBe(other)
-    expect(readLine('кофе в зёрнах', '', ctx()).drafts[0]!.values[prop.id]).toBe(other)
+    expect(readLine('кофе в зёрнах', '', ctx({ department: true })).drafts[0]!.values[prop.id]).toBe(other)
     const result: ModelResult = { kind: 'record', items: [{ text: 'Кофе в зёрнах', pageId: shop.id, option: 'Бакалея', qty: null, date: null, time: null, note: '' }] }
     for (const split of [true, false]) {
       expect(readModel(result, 'кофе в зёрнах', '', ctx({ split }))[0]!.values[prop.id]).toBe(other)
@@ -90,6 +90,7 @@ describe('mf3 department memory', () => {
 
   it.each(['ordinary', 'tree'] as const)('learns %s group moves and safely undoes', (mode) => {
     const { data, shop, prop, rec, other, grocery, change } = setup()
+    data.updatePage(shop.id, { views: shop.views.map((v, i) => i === 0 ? { ...v, groupBy: prop.id } : v) })
     const view = shop.views[0]!
     const groups = () => applyView(shop, data.recordsOf(shop.id), view, now)
     data.addRecord({ pageId: shop.id, text: 'Якорь', values: { [prop.id]: other } })
@@ -113,8 +114,9 @@ describe('mf3 department memory', () => {
     expect(rec.values[prop.id]).toBe(other)
   })
 
-  it('applies the final title at write/refile and leaves a bought record unchanged', () => {
+  it('applies the final title at write/refile when AI is connected and leaves a bought record unchanged', () => {
     const { data, shop, prop, rec, other, grocery, change } = setup()
+    data.setSettings({ apiKey: 'sk-test-dept' })
     const journal = useJournalStore()
     change(rec.id, other)
     const draft = (text: string) => ({ pageId: shop.id, text, due: null, values: { [prop.id]: grocery }, note: '', by: 'page' as const })

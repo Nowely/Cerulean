@@ -262,7 +262,7 @@ const ctx = computed<LineContext>(() => ({
   sort: modelOn.value,
   route: modelOn.value && data.settings.aiRoute !== false,
   split: modelOn.value && data.settings.aiSplit !== false,
-  department: data.settings.aiDepartment !== false
+  department: modelOn.value && data.settings.aiDepartment !== false
 }))
 
 /** The rules' reading, at once on every key; the word being typed is not a detail word yet */
@@ -767,7 +767,7 @@ function sendOutbox(raw: string) {
     sort: modelOn.value,
     route: modelOn.value && data.settings.aiRoute !== false,
     split: modelOn.value && data.settings.aiSplit !== false,
-    department: data.settings.aiDepartment !== false
+    department: modelOn.value && data.settings.aiDepartment !== false
   }
   const drafts = readLine(t, '', outboxCtx).drafts
   if (!drafts.length) return

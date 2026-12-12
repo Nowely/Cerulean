@@ -10,8 +10,12 @@ export default [
     await p.locator('[data-home] [data-name]', { hasText: /^Быстрый старт$/ }).first().click()
     await p.locator('[data-page-bar]').waitFor()
     expect(!(await p.locator('[data-page-bar] [role="tablist"]').count()), 'single-view page still renders forced tablist')
-    expect(await p.locator('[data-page-customize]').isVisible(), 'unified customize button missing')
-    await p.locator('[data-page-customize]').click()
+    const custBtn = p.locator('[data-page-customize]')
+    expect(await custBtn.isVisible(), 'unified customize button missing')
+    expect((await custBtn.innerText()).trim() === '', `customize control should be icon-only, got: ${await custBtn.innerText()}`)
+    const custBox = await custBtn.boundingBox()
+    expect(!!custBox && custBox.x > 250, `customize icon should sit on the right side: ${JSON.stringify(custBox)}`)
+    await custBtn.click()
     const sheet = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
     await sheet.waitFor()
     expect(await sheet.getByRole('radio', { name: 'Таблица' }).isVisible(), 'visual layout switcher missing')
@@ -21,7 +25,6 @@ export default [
     await sheet.getByRole('radio', { name: 'Таблица' }).click()
     await p.keyboard.press('Escape')
     await p.locator('[data-phone-table]').waitFor()
-    expect(await p.locator('[data-page-customize]').innerText() === 'Таблица', 'single-view button did not reflect Table layout')
   } },
 
   // 2. Completed items fold into collapsible «Сделано» / «Куплено» at the bottom instead of a permanent tab
@@ -130,7 +133,7 @@ export default [
     await p.waitForTimeout(150)
     expect((await propsBlock.innerText()).includes('1 из 3'), `expected 1 из 3 after stepping on record view: ${await propsBlock.innerText()}`)
     expect(await propsBlock.getByRole('button', { name: 'Добавить свойство' }).isVisible(), 'add property row missing')
-    expect(await p.locator('[data-record-added]').isVisible(), 'record footer missing')
+    expect(!(await p.locator('[data-record-added]').count()), 'hardcoded Добавлено footer should not clutter record by default')
   } },
 
   // 7. Desktop inline QuantityChip editor stays in-viewport, Table hides toggled columns & preserves Купить name
@@ -160,5 +163,25 @@ export default [
     await p.waitForTimeout(150)
     expect(!(await p.getByRole('columnheader', { name: 'Количество' }).count()), 'toggling Количество off did not hide table column')
     await p.keyboard.press('Escape')
+  } },
+
+  // 8. Покупки starts flat with no unexpected grouping and does not auto-assign Отдел without AI
+  { id: 'np-8-flat-shop-no-auto-dept', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    await p.locator('[data-home] [data-name]', { hasText: /^Покупки$/ }).first().click()
+    await p.locator('[data-composer] textarea').first().click()
+    await p.keyboard.type('Хлеб')
+    await p.keyboard.press('Enter')
+    await p.waitForTimeout(150)
+    await p.keyboard.type('Молоко')
+    await p.keyboard.press('Enter')
+    await p.waitForTimeout(200)
+    expect(!(await p.locator('main h3').count()), 'unexpected group headings appeared on Покупки')
+    const assigned = await store(p, (data) => {
+      const shop = data.livePages.find(x => x.title === 'Покупки')
+      const dept = shop.props.find(x => x.name === 'Отдел')
+      return data.recordsOf(shop.id).map(r => r.values[dept.id] ?? null)
+    })
+    expect(assigned.every(v => v === null), `department auto-assigned without AI: ${JSON.stringify(assigned)}`)
   } }
 ]

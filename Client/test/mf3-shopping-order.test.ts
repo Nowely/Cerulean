@@ -21,13 +21,12 @@ describe('shopping starter property order', () => {
     ]
     for (const page of pages) {
       expect(names(page)).toEqual(ordered)
-      const dept = page.props.find(p => p.name === 'Отдел')!
       const qty = page.props.find(p => p.name === 'Количество')!
       const left = page.props.find(p => p.name === 'Осталось')!
       const norm = page.props.find(p => p.id === left.normProp)!
       const buy = page.views.find(v => v.name === 'Купить')!
       const stock = page.views.find(v => v.name === 'Запасы')!
-      expect(buy.groupBy).toBe(dept.id)
+      expect(buy.groupBy).toBeNull()
       expect(buy.shown).toEqual([qty.id, left.id])
       expect(page.stocks).toEqual([{ amountProp: left.id, normProp: norm.id, buyViewId: buy.id, stockViewId: stock.id }])
       const low = newRecord({ pageId: page.id, text: 'Тест', values: { [left.id]: 1, [norm.id]: 2 } }, now)
@@ -37,14 +36,16 @@ describe('shopping starter property order', () => {
     }
   })
 
-  it('maps rules and a fake model answer to the correct property IDs', () => {
+  it('maps rules (with AI enabled) and a fake model answer to the correct property IDs, and skips department without AI', () => {
     const pages = firstRun(now).pages
     const page = pages.find(p => p.template === 'shop')!
     const inbox = pages.find(p => p.kind === 'inbox')!
     const qty = page.props.find(p => p.name === 'Количество')!
     const dept = page.props.find(p => p.name === 'Отдел')!
     const dairy = dept.options!.find(o => o.name === 'Молочное')!
-    const ctx = { pages, inboxId: inbox.id, learned: {}, recent: [], now, sort: true, place: { pageId: page.id, by: 'page' as const } }
+    const noAiCtx = { pages, inboxId: inbox.id, learned: {}, recent: [], now, sort: false, place: { pageId: page.id, by: 'page' as const } }
+    expect(readLine('молоко 2 л', '', noAiCtx).drafts[0]!.values).toEqual({ [qty.id]: '2 л' })
+    const ctx = { ...noAiCtx, sort: true }
     const local = readLine('молоко 2 л', '', ctx).drafts[0]!
     expect(local.values).toMatchObject({ [qty.id]: '2 л', [dept.id]: dairy.id })
     const result = { kind: 'record' as const, items: [{ text: 'Молоко', pageId: page.id, option: 'Молочное', qty: '2 л', note: '', date: null, time: null }] }

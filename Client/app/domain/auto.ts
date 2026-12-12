@@ -217,8 +217,9 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
   const page = (id: Id | null | undefined) => id ? ctx.pages.find(p => p.id === id) : undefined
   const inbox = page(ctx.inboxId)!
   const out: LineDraft[] = []
+  const department = ctx.department ?? !!ctx.sort
   const put = (line: string, to: Page, by: PlaceBy) => {
-    const d = draftOf(line, to, ctx.now, dates, ctx.department !== false)
+    const d = draftOf(line, to, ctx.now, dates, department)
     if (d) out.push({ ...d, pageId: to.id, by, note: '' })
   }
 
@@ -226,7 +227,7 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
   const route = ctx.route ?? !!ctx.sort
   const split = ctx.split ?? !!ctx.sort
   if (!route && !split) {
-    // One line, one record, as typed: a list of things still drops «купить», the page says it (and the department is read)
+    // One line, one record, as typed: a list of things still drops «купить», the page says it (no department guessing without AI)
     const to = chosen ?? inbox
     put(isListPage(to) ? dropListVerb(dropPrefix(text)) : text, to, chosen ? ctx.place!.by : 'auto')
   } else if (chosen || !route) {
@@ -271,7 +272,7 @@ function finish(drafts: LineDraft[], note: string, ctx: LineContext): LineDraft[
 function retarget(d: LineDraft, pageId: Id, ctx: LineContext): Pick<Draft, 'values'> {
   const to = ctx.pages.find(p => p.id === pageId)
   if (!to) return { values: {} }
-  const again = draftOf(d.text, to, ctx.now, false, ctx.department !== false)
+  const again = draftOf(d.text, to, ctx.now, false, ctx.department ?? !!ctx.sort)
   return { values: again?.values ?? {} }
 }
 

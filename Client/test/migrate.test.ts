@@ -53,6 +53,7 @@ describe('startup data migration and view visibility', () => {
     expect(upgraded.props.map(p => p.id)).toEqual(['f-qty', 'f-dept', 'f-left', 'f-norm'])
     expect(upgraded.views.map(v => v.name)).toEqual(['Купить', 'Запасы', 'Сделано'])
     expect(upgraded.stocks).toEqual([{ amountProp: 'f-left', normProp: 'f-norm', buyViewId: 'v-buy', stockViewId: 'v-stock' }])
+    expect(upgraded.views[0]!.groupBy).toBeNull()
     expect(upgraded.views[0]!.shown).toEqual(['f-qty', 'f-left'])
     expect(upgraded.views[0]!.stock).toEqual({ mode: 'buy', amountProp: 'f-left', normProp: 'f-norm' })
 
@@ -61,10 +62,19 @@ describe('startup data migration and view visibility', () => {
     expect(rec.values).toEqual({ 'f-qty': '2 л', 'f-dept': 'o-1', 'f-left': 1, 'f-norm': 2 })
     expect(rec.tags).toEqual([])
 
-    // Idempotent on second run
-    const second = migrateDataset(res.data)
+    // Idempotent on second run at current schemaVersion
+    const second = migrateDataset(res.data, MIGRATION_VERSION)
     expect(second.changedPages).toHaveLength(0)
     expect(second.changedRecords).toHaveLength(0)
+
+    // Re-enabling grouping manually after v3 is preserved across reloads
+    const regrouped = {
+      ...res.data,
+      pages: [{ ...upgraded, views: upgraded.views.map((v, i) => i === 0 ? { ...v, groupBy: 'f-dept' } : v) }]
+    }
+    const third = migrateDataset(regrouped, MIGRATION_VERSION)
+    expect(third.changedPages).toHaveLength(0)
+    expect(third.data.pages[0]!.views[0]!.groupBy).toBe('f-dept')
   })
 
   it('persists migrated data in IndexedDB on store init without losing existing records', async () => {

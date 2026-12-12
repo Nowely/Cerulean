@@ -121,13 +121,17 @@ const SORTS = [
 ]
 const sort = computed({ get: () => props.view.sort, set: (v: ViewDef['sort']) => patch({ sort: v }) })
 
-const shownRows = computed(() => propList(props.page).map(p => ({
-  key: p.key,
-  name: p.name,
-  type: TYPE_NAMES[p.type],
-  icon: p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type],
-  builtin: p.builtin
-})))
+const shownRows = computed(() => [
+  ...propList(props.page).map(p => ({
+    key: p.key,
+    name: p.name,
+    type: TYPE_NAMES[p.type],
+    icon: p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type],
+    builtin: p.builtin,
+    systemOnly: false
+  })),
+  { key: 'added', name: 'Добавлено', type: 'системное', icon: 'i-lucide-clock-3', builtin: true, systemOnly: true }
+])
 
 const propDrag = useDragSort({
   onDrop: (id, _group, index) => data.moveProp(props.page.id, id, index),
@@ -346,7 +350,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       <li
         v-for="r in shownRows"
         :key="r.key"
-        v-bind="propDrag.item(r.key)"
+        v-bind="r.systemOnly ? {} : propDrag.item(r.key)"
         class="flex min-h-11.5 items-center gap-2 rounded-item lg:min-h-10.5"
         :class="LIFTED"
       >
@@ -388,7 +392,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
           :aria-label="r.name"
           @update:model-value="v => toggleShown(r.key, v)"
         />
-        <template v-if="page.kind === 'page'">
+        <template v-if="page.kind === 'page' && !r.systemOnly">
           <button
             type="button"
             class="sr-only"

@@ -6,7 +6,7 @@ import type { Dataset } from './seed'
 import { defaultViews, readPage } from './templates'
 import { clearMissingStockViews } from './stock'
 
-export const MIGRATION_VERSION = 2
+export const MIGRATION_VERSION = 3
 
 const CANONICAL_DONE_NAMES = new Set(['сделано', 'куплено', 'готово'])
 
@@ -69,7 +69,7 @@ export function showsInlineDone(page: Page, view: ViewDef): boolean {
  * - upgrades pre-mf3 `template === 'shop'` pages that had `Осталось`+`Норма` and canonical `Купить`/`Запасы`
  *   views before `page.stocks` existed, without overriding user `shown` toggles or arbitrary `normProp` pages.
  */
-export function migratePage(raw: Page): { page: Page, changed: boolean } {
+export function migratePage(raw: Page, opts: { resetDefaultShopGrouping?: boolean } = {}): { page: Page, changed: boolean } {
   let page = readPage(raw)
   let changed = page !== raw
 
@@ -150,6 +150,26 @@ export function migratePage(raw: Page): { page: Page, changed: boolean } {
     }
   }
 
+  // One-time upgrade (schemaVersion < 3): remove legacy default «Отдел» grouping on shop «Купить» views
+  // so shopping lists stay flat and predictable; manual grouping enabled afterwards is preserved.
+  if (opts.resetDefaultShopGrouping && page.template === 'shop') {
+    const dept = page.props.find(p => p.type === 'select' && p.name === 'Отдел')
+    if (dept) {
+      let reset = false
+      const views = page.views.map((v) => {
+        if ((v.stock?.mode === 'buy' || v.name === 'Купить') && v.groupBy === dept.id) {
+          reset = true
+          return { ...v, groupBy: null }
+        }
+        return v
+      })
+      if (reset) {
+        page = { ...page, views }
+        changed = true
+      }
+    }
+  }
+
   return { page, changed }
 }
 
@@ -192,15 +212,16 @@ export function migrateRecord(raw: Rec): { rec: Rec, changed: boolean } {
 
 /**
  * Runs lossless startup migration across all stored pages and records.
- * Returns only the actually upgraded pages/records so persistence can write minimally
- * without touching `updatedAt` or discarding any user data.
+ * `fromVersion` controls one-time schema transitions (such as clearing legacy default shop grouping
+ * on upgrade to v3 without overriding grouping a user turns back on later).
  */
-export function migrateDataset(input: Dataset): { data: Dataset, changedPages: Page[], changedRecords: Rec[] } {
+export function migrateDataset(input: Dataset, fromVersion = 0): { data: Dataset, changedPages: Page[], changedRecords: Rec[] } {
   const changedPages: Page[] = []
   const changedRecords: Rec[] = []
+  const resetDefaultShopGrouping = fromVersion < 3
 
   const pages = input.pages.map((raw) => {
-    const res = migratePage(raw)
+    const res = migratePage(raw, { resetDefaultShopGrouping })
     if (res.changed) changedPages.push(res.page)
     return res.page
   })

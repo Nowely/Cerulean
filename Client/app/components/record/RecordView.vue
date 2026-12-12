@@ -84,6 +84,8 @@ const rows = computed(() => listed.value.filter((p) => {
 }))
 /** «+ Свойство» lists what the record does not show yet; Заметка has its own row, «Норма» goes with its number */
 const addable = computed(() => listed.value.filter(p => p.key !== 'note' && !rows.value.includes(p) && !(p.prop && isNorm(page.value!, p.prop))))
+/** System «Добавлено» row appears inside the property table only when the user explicitly enables it in view properties */
+const showAdded = computed(() => !!page.value?.views.some(v => v.shown.includes('added')))
 
 const values: Record<string, InstanceType<typeof PropValue> | null> = {}
 const keepValue = (key: string, el: unknown) => {
@@ -275,11 +277,25 @@ function openPlace() {
             >уточнить</span>
           </div>
         </div>
+        <div
+          v-if="showAdded"
+          class="flex min-h-8.5 items-center gap-3 py-0.5"
+          data-record-added
+        >
+          <span class="flex w-28 shrink-0 items-center gap-2 text-13 text-toned sm:w-34">
+            <UIcon
+              name="i-lucide-clock-3"
+              class="size-3.75 shrink-0 text-dimmed"
+            />
+            <span class="truncate">Добавлено</span>
+          </span>
+          <span class="min-w-0 flex-1 truncate text-15 text-toned">{{ formatAdded(rec.addedAt, now) }}</span>
+        </div>
       </div>
 
       <div
         v-if="!glance && (addable.length || page?.kind === 'page')"
-        :class="rows.length || rec.tags.includes('clarify') ? 'mt-0.5' : ''"
+        :class="rows.length || rec.tags.includes('clarify') || showAdded ? 'mt-0.5' : ''"
       >
         <!-- Only values absent from the card, and «Новое свойство…» -->
         <AdaptiveOverlay
@@ -476,12 +492,5 @@ function openPlace() {
         @add="addSub"
       />
     </section>
-    <p
-      class="mt-5 border-t border-line/60 pt-3 text-xs text-dimmed"
-      :class="!full ? 'mx-4' : 'mx-4 lg:mx-0'"
-      data-record-added
-    >
-      Добавлено {{ formatAdded(rec.addedAt, now) }}
-    </p>
   </div>
 </template>

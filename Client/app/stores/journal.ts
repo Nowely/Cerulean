@@ -47,13 +47,14 @@ export const useJournalStore = defineStore('journal', () => {
   /** A key is set and the service refused it: Авто files by the simple rules and the receipt says so */
   const keyRefused = () => isConnected(data.settings) && data.settings.keyState === 'bad'
   const endOf = (pageId: Id) => data.recordsOf(pageId).reduce((last, r) => Math.max(last, r.order), -1) + 1
+  const autoDepartment = () => hasModel() && data.settings.aiDepartment !== false
   const drafts = (text: string, page: Page, now: number) => draftsFor(text, page, now, {
     split: data.settings.aiSplit !== false,
-    department: data.settings.aiDepartment !== false
+    department: autoDepartment()
   })
 
   function departmentValues(page: Page, text: string, values: Rec['values']) {
-    if (data.settings.aiDepartment !== false) return applyDepartment(page, text, values)
+    if (autoDepartment()) return applyDepartment(page, text, values)
     const prop = departmentProp(page)
     if (!prop || !(prop.id in values)) return values
     const next = { ...values }
@@ -302,7 +303,7 @@ export const useJournalStore = defineStore('journal', () => {
 
   /** What Авто reads a line against: the pages it files to, what it learned, the pages written to lately */
   function lineContext(now: number): LineContext {
-    return { pages: targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now, route: data.settings.aiRoute !== false, split: data.settings.aiSplit !== false, department: data.settings.aiDepartment !== false }
+    return { pages: targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now, route: data.settings.aiRoute !== false, split: data.settings.aiSplit !== false, department: autoDepartment() }
   }
 
   /**
