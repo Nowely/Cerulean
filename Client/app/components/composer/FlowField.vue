@@ -383,8 +383,12 @@ const screenDay = computed(() => {
   if (due.value || list.value || effectiveToday.value) return null
   return day.value ? dayAim(day.value, now.value) : null
 })
-/** Adaptive interior metadata footer: appears only when useful active context is present */
-const showTray = computed(() => !list.value && !!(due.value || detectedDept.value || template.value || screenDay.value || (modelOn.value && chipAuto.value && hasWords.value)))
+/** Composer input is actively focused or interacting with its menus/dictation (hides selected page chip at rest) */
+const inputActive = computed(() => open.value || pop.value !== null || addMenu.value || speech.listening.value)
+/** Stacked multi-row form layout while active, showing a split list, or holding an unsent note */
+const expanded = computed(() => inputActive.value || !!list.value || !!(noteOpen.value || note.value.trim()))
+/** Adaptive interior metadata footer: appears only during active input when useful context is present */
+const showTray = computed(() => inputActive.value && !list.value && !!(due.value || detectedDept.value || template.value || screenDay.value || (modelOn.value && chipAuto.value && hasWords.value)))
 
 /**
  * Calm Notion-minimal prompt: shows an example until the person's first record exists (only on Inbox / Quick Start),
@@ -409,6 +413,11 @@ function openField(opts: { places?: boolean } = {}) {
   if (opts.places) pop.value = 'main'
   focusTitle()
 }
+function tapResting(e: MouseEvent) {
+  if (inputActive.value) return
+  if ((e.target as Element | null)?.closest('button')) return
+  openField()
+}
 function focusTitle() {
   field.value?.focus()
   void nextTick(() => field.value?.focus())
@@ -419,6 +428,12 @@ function close() {
   addMenu.value = false
   field.value?.blur()
   noteEl.value?.blur()
+}
+function closePop() {
+  pop.value = null
+  void nextTick(() => {
+    if (!shell.value?.contains(document.activeElement) && !addMenu.value) open.value = false
+  })
 }
 function target(id: Id | null) {
   desktopToday.value = false
@@ -440,6 +455,9 @@ function outsideAddMenu(e: PointerEvent) {
   const t = e.target as Element | null
   if (addMenuBox.value?.contains(t) || t?.closest('[data-composer-add]')) return
   addMenu.value = false
+  void nextTick(() => {
+    if (!shell.value?.contains(document.activeElement) && pop.value === null) open.value = false
+  })
 }
 function addMenuKey(e: KeyboardEvent) {
   if (!addMenu.value || e.key !== 'Escape') return
@@ -857,25 +875,8 @@ function titleKey(e: KeyboardEvent) {
       @update="update"
     />
 
-    <!-- Single-surface Notion-minimal chat composer card (zero double-border tray shell) -->
-    <div
-      class="relative rounded-2xl border border-line bg-elev shadow-card transition-colors focus-within:border-ring dark:border-line2 dark:focus-within:border-ring"
-      :data-field="open ? 'open' : 'closed'"
-      data-composer
-    >
-      <!-- Popovers anchored cleanly above the whole composer card so they never cover the input -->
-      <PlacesPopover
-        v-if="pop === 'main'"
-        :pages="places"
-        :current="popCurrent"
-        :auto="autoRow"
-        @pick="pick"
-        @auto="pickAuto"
-        @create="pickNew"
-        @back="focusTitle"
-        @close="pop = null"
-      />
-
+    <!-- Wrapper keeps addMenu anchored cleanly above both the active context bar and the composer card -->
+    <div class="relative">
       <div
         v-if="addMenu"
         ref="addMenuBox"
@@ -981,270 +982,303 @@ function titleKey(e: KeyboardEvent) {
         </template>
       </div>
 
-      <form
-        class="relative flex flex-col gap-0.5 px-3 pt-2 pb-1.5"
-        @submit.prevent="send()"
+      <!-- Antigravity-style selected page header directly above the card, visible only while input is active -->
+      <div
+        v-if="inputActive && !list"
+        class="relative mb-1.5 flex items-center px-0.5"
+        data-context-bar
       >
-        <ComposerField
-          ref="field"
-          v-model="title"
-          v-model:links="links"
-          label="Запись"
-          :placeholder="placeholder"
-          mentions
-          field-class="px-0.5 py-0.5"
-          text-class="text-base leading-6"
-          :marks="marks"
-          @enter="send()"
-          @keydown="titleKey"
-          @focus="v => v && (open = true)"
+        <PlaceChip
+          :name="chipName"
+          :glyph="chipGlyph"
+          :color="chipColor"
+          :sparkles="chipSparkles"
+          :auto="chipAuto && !template"
+          data-places-chip
+          data-chip="main"
+          :aria-label="`Куда: ${chipName}. Выбрать другое место`"
+          :aria-expanded="pop === 'main'"
+          @click="togglePlaces('main')"
         />
-
-        <!-- Progressive-disclosure note field -->
-        <div
-          v-if="!list && (noteOpen || note)"
-          class="mt-0.5 flex items-start gap-1"
-        >
-          <textarea
-            ref="noteEl"
-            v-model="note"
-            rows="1"
-            class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-sm leading-5 text-toned outline-none placeholder:text-dimmed"
-            style="caret-color: var(--accent)"
-            placeholder="Подробности или заметка…"
-            aria-label="Заметка"
-            autocomplete="off"
-            autocapitalize="sentences"
-            @input="noteBy = null"
-            @focus="open = true"
-            @keydown="noteKey"
-          />
-          <button
-            v-if="!note.trim()"
-            type="button"
-            class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted"
-            aria-label="Скрыть заметку"
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="dismissNote"
-          >
-            <UIcon
-              name="i-lucide-x"
-              class="size-3.5"
-            />
-          </button>
-        </div>
-
-        <!-- Multi-record AI split preview -->
-        <ul
-          v-if="list"
-          class="mt-1.5 flex flex-col border-t border-line transition-opacity duration-150 dark:border-line2"
-          :class="{ 'pointer-events-none opacity-50': list.stale }"
-          :aria-label="`Будет добавлено: ${list.drafts.length}`"
-        >
-          <li
-            v-for="(d, i) in list.drafts"
-            :key="i"
-            class="rise-in relative flex min-h-11 items-start gap-2.5 py-2 pr-0 pl-0.5 not-first:border-t not-first:border-line dark:not-first:border-line2"
-          >
-            <span
-              class="mx-1 mt-2 size-1.5 shrink-0 rounded-full bg-faint"
-              aria-hidden="true"
-            />
-            <span class="flex min-w-0 flex-1 flex-col gap-px">
-              <span class="text-base leading-5.5 break-words text-highlighted">{{ d.text }}</span>
-              <span
-                v-if="d.due || d.note"
-                class="text-sm leading-4.75 break-words text-toned"
-              ><span
-                v-if="d.due"
-                class="text-accent-ink"
-              >{{ formatDue(d.due, now) }}</span><template v-if="d.due && d.note"> · </template>{{ d.note }}</span>
-            </span>
-            <span class="relative -mt-0.75">
-              <PlaceChip
-                :name="data.pages[d.pageId]?.title || 'Без названия'"
-                :auto="d.by === 'auto' && d.pageId !== data.inbox.id"
-                small
-                data-places-chip
-                data-chip="row"
-                :aria-label="`Куда: ${data.pages[d.pageId]?.title || 'Без названия'}. Выбрать другое место`"
-                :aria-expanded="pop === i"
-                @click="togglePlaces(i)"
-              />
-            </span>
-          </li>
-        </ul>
-
-        <!-- Compact bottom action bar: + · destination context chip · mic / accent send -->
-        <div class="relative mt-1 flex items-center gap-1">
-          <button
-            v-if="!list"
-            type="button"
-            class="hit-44 relative flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
-            :class="addMenu ? 'bg-accent-soft text-accent-ink' : 'text-toned'"
-            aria-label="Дополнительно"
-            aria-haspopup="menu"
-            :aria-expanded="addMenu"
-            data-composer-add
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="toggleAddMenu"
-          >
-            <UIcon
-              name="i-lucide-plus"
-              class="size-4.25"
-            />
-          </button>
-
-          <PlaceChip
-            v-if="!list"
-            :name="chipName"
-            :glyph="chipGlyph"
-            :color="chipColor"
-            :sparkles="chipSparkles"
-            :auto="chipAuto && !template"
-            data-places-chip
-            data-chip="main"
-            :aria-label="`Куда: ${chipName}. Выбрать другое место`"
-            :aria-expanded="pop === 'main'"
-            @click="togglePlaces('main')"
-          />
-
-          <span class="flex-1" />
-
-          <!-- Offline the mic is faint and a tap says why; desktop has no mic -->
-          <button
-            v-if="speech.supported && !isDesktop && (!hasWords || speech.listening.value)"
-            type="button"
-            class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors active:bg-pressed"
-            :class="speech.listening.value ? 'bg-accent-soft text-accent-ink' : online ? 'text-toned hover:bg-hover' : 'text-dimmed'"
-            :aria-label="speech.listening.value ? 'Остановить диктовку' : online ? 'Надиктовать' : 'Надиктовать: без сети не работает'"
-            :aria-disabled="!online || undefined"
-            :aria-pressed="speech.listening.value"
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="dictate"
-          >
-            <UIcon
-              name="i-lucide-mic"
-              class="size-4.25"
-            />
-          </button>
-
-          <button
-            type="submit"
-            class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default"
-            :class="hasWords ? 'bg-accent text-on-accent hover:bg-accent/90 active:bg-accent/85' : 'bg-hover text-dimmed'"
-            :disabled="!hasWords"
-            aria-label="Записать"
-            @pointerdown.prevent
-            @mousedown.prevent
-          >
-            <UIcon
-              name="i-lucide-arrow-right"
-              class="size-4.25"
-            />
-          </button>
-        </div>
-
         <PlacesPopover
-          v-if="typeof pop === 'number'"
+          v-if="pop === 'main'"
           :pages="places"
           :current="popCurrent"
-          end
           :auto="autoRow"
           @pick="pick"
           @auto="pickAuto"
           @create="pickNew"
           @back="focusTitle"
-          @close="pop = null"
+          @close="closePop"
         />
-      </form>
+      </div>
 
-      <!-- Adaptive interior metadata footer inside the single card (hidden when empty) -->
+      <!-- Single-surface Notion-minimal chat composer card (zero double-border tray shell) -->
       <div
-        v-if="showTray"
-        class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-b-2xl border-t border-line bg-card/55 px-3 py-1.5 text-xs dark:border-line2/80"
-        data-composer-tray
+        class="relative rounded-2xl border border-line bg-elev shadow-card transition-colors focus-within:border-ring dark:border-line2 dark:focus-within:border-ring"
+        :data-field="open ? 'open' : 'closed'"
+        data-composer
       >
-        <div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-          <button
-            v-if="due"
-            type="button"
-            class="relative inline-flex cursor-pointer items-center gap-1 rounded-item font-medium whitespace-nowrap text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
-            :aria-label="`Срок: ${dueText}. Убрать срок`"
-            data-date-chip
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="dropDate"
+        <form
+          class="relative flex px-3"
+          :class="expanded ? 'flex-col gap-0.5 pt-2 pb-1.5' : [hasWords ? 'items-end' : 'items-center', 'gap-1.5 py-1.5']"
+          @click="tapResting"
+          @submit.prevent="send()"
+        >
+          <ComposerField
+            ref="field"
+            v-model="title"
+            v-model:links="links"
+            label="Запись"
+            :placeholder="placeholder"
+            mentions
+            :class="expanded ? '' : 'min-w-0 flex-1'"
+            field-class="px-0.5 py-0.5"
+            text-class="text-base leading-6"
+            :marks="marks"
+            @enter="send()"
+            @keydown="titleKey"
+            @focus="v => v && (open = true)"
+          />
+
+          <!-- Progressive-disclosure note field -->
+          <div
+            v-if="!list && (noteOpen || note)"
+            class="mt-0.5 flex items-start gap-1"
           >
-            <UIcon
-              name="i-lucide-calendar"
-              class="size-3.5 shrink-0"
+            <textarea
+              ref="noteEl"
+              v-model="note"
+              rows="1"
+              class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-sm leading-5 text-toned outline-none placeholder:text-dimmed"
+              style="caret-color: var(--accent)"
+              placeholder="Подробности или заметка…"
+              aria-label="Заметка"
+              autocomplete="off"
+              autocapitalize="sentences"
+              @input="noteBy = null"
+              @focus="open = true"
+              @keydown="noteKey"
             />
-            <span>{{ dueText }}</span>
-            <UIcon
-              name="i-lucide-x"
-              class="size-3 shrink-0 opacity-75"
+            <button
+              v-if="!note.trim()"
+              type="button"
+              class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted"
+              aria-label="Скрыть заметку"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="dismissNote"
+            >
+              <UIcon
+                name="i-lucide-x"
+                class="size-3.5"
+              />
+            </button>
+          </div>
+
+          <!-- Multi-record AI split preview -->
+          <ul
+            v-if="list"
+            class="mt-1.5 flex flex-col border-t border-line transition-opacity duration-150 dark:border-line2"
+            :class="{ 'pointer-events-none opacity-50': list.stale }"
+            :aria-label="`Будет добавлено: ${list.drafts.length}`"
+          >
+            <li
+              v-for="(d, i) in list.drafts"
+              :key="i"
+              class="rise-in relative flex min-h-11 items-start gap-2.5 py-2 pr-0 pl-0.5 not-first:border-t not-first:border-line dark:not-first:border-line2"
+            >
+              <span
+                class="mx-1 mt-2 size-1.5 shrink-0 rounded-full bg-faint"
+                aria-hidden="true"
+              />
+              <span class="flex min-w-0 flex-1 flex-col gap-px">
+                <span class="text-base leading-5.5 break-words text-highlighted">{{ d.text }}</span>
+                <span
+                  v-if="d.due || d.note"
+                  class="text-sm leading-4.75 break-words text-toned"
+                ><span
+                  v-if="d.due"
+                  class="text-accent-ink"
+                >{{ formatDue(d.due, now) }}</span><template v-if="d.due && d.note"> · </template>{{ d.note }}</span>
+              </span>
+              <span class="relative -mt-0.75">
+                <PlaceChip
+                  :name="data.pages[d.pageId]?.title || 'Без названия'"
+                  :auto="d.by === 'auto' && d.pageId !== data.inbox.id"
+                  small
+                  data-places-chip
+                  data-chip="row"
+                  :aria-label="`Куда: ${data.pages[d.pageId]?.title || 'Без названия'}. Выбрать другое место`"
+                  :aria-expanded="pop === i"
+                  @click="togglePlaces(i)"
+                />
+              </span>
+            </li>
+          </ul>
+
+          <!-- Action bar: inline at rest (mic/send only); bottom bar (+ on left, mic/send on right) during active input -->
+          <div
+            class="relative flex items-center gap-1"
+            :class="expanded ? 'mt-1' : 'shrink-0'"
+          >
+            <button
+              v-if="inputActive && !list"
+              type="button"
+              class="hit-44 relative flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
+              :class="addMenu ? 'bg-accent-soft text-accent-ink' : 'text-toned'"
+              aria-label="Дополнительно"
+              aria-haspopup="menu"
+              :aria-expanded="addMenu"
+              data-composer-add
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="toggleAddMenu"
+            >
+              <UIcon
+                name="i-lucide-plus"
+                class="size-4.25"
+              />
+            </button>
+
+            <span
+              v-if="expanded"
+              class="flex-1"
             />
-          </button>
+
+            <!-- Offline the mic is faint and a tap says why; desktop has no mic -->
+            <button
+              v-if="speech.supported && !isDesktop && (!hasWords || speech.listening.value)"
+              type="button"
+              class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors active:bg-pressed"
+              :class="speech.listening.value ? 'bg-accent-soft text-accent-ink' : online ? 'text-toned hover:bg-hover' : 'text-dimmed'"
+              :aria-label="speech.listening.value ? 'Остановить диктовку' : online ? 'Надиктовать' : 'Надиктовать: без сети не работает'"
+              :aria-disabled="!online || undefined"
+              :aria-pressed="speech.listening.value"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="dictate"
+            >
+              <UIcon
+                name="i-lucide-mic"
+                class="size-4.25"
+              />
+            </button>
+
+            <button
+              type="submit"
+              class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default"
+              :class="hasWords ? 'bg-accent text-on-accent hover:bg-accent/90 active:bg-accent/85' : 'bg-hover text-dimmed'"
+              :disabled="!hasWords"
+              aria-label="Записать"
+              @pointerdown.prevent
+              @mousedown.prevent
+            >
+              <UIcon
+                name="i-lucide-arrow-right"
+                class="size-4.25"
+              />
+            </button>
+          </div>
+
+          <PlacesPopover
+            v-if="typeof pop === 'number'"
+            :pages="places"
+            :current="popCurrent"
+            end
+            :auto="autoRow"
+            @pick="pick"
+            @auto="pickAuto"
+            @create="pickNew"
+            @back="focusTitle"
+            @close="closePop"
+          />
+        </form>
+
+        <!-- Adaptive interior metadata footer inside the single card (hidden when empty) -->
+        <div
+          v-if="showTray"
+          class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-b-2xl border-t border-line bg-card/55 px-3 py-1.5 text-xs dark:border-line2/80"
+          data-composer-tray
+        >
+          <div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+            <button
+              v-if="due"
+              type="button"
+              class="relative inline-flex cursor-pointer items-center gap-1 rounded-item font-medium whitespace-nowrap text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
+              :aria-label="`Срок: ${dueText}. Убрать срок`"
+              data-date-chip
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="dropDate"
+            >
+              <UIcon
+                name="i-lucide-calendar"
+                class="size-3.5 shrink-0"
+              />
+              <span>{{ dueText }}</span>
+              <UIcon
+                name="i-lucide-x"
+                class="size-3.5 shrink-0 opacity-75"
+              />
+            </button>
+            <span
+              v-else-if="screenDay"
+              class="inline-flex items-center gap-1 text-toned"
+            >
+              <UIcon
+                name="i-lucide-calendar"
+                class="size-3.5 shrink-0 text-dimmed"
+              />
+              <span>На {{ screenDay }}</span>
+            </span>
+            <span
+              v-if="detectedDept"
+              class="inline-flex items-center gap-1 text-toned"
+              data-tray-dept
+            >
+              <UIcon
+                name="i-lucide-tag"
+                class="size-3.5 shrink-0 text-dimmed"
+              />
+              <span>{{ detectedDept }}</span>
+            </span>
+            <button
+              v-if="template"
+              type="button"
+              class="relative inline-flex cursor-pointer items-center gap-1 font-medium text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
+              :aria-label="`Шаблон: ${template.name}. Убрать шаблон`"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="byTemplate = null; focusTitle()"
+            >
+              <UIcon
+                name="cer:stamp"
+                class="size-3.5 shrink-0"
+              />
+              <span>{{ template.name }}</span>
+              <UIcon
+                name="i-lucide-x"
+                class="size-3.5 shrink-0 opacity-75"
+              />
+            </button>
+            <span
+              v-if="modelOn && chipAuto && hasWords && !due && !detectedDept && !template"
+              class="inline-flex items-center gap-1 text-toned"
+            >
+              <UIcon
+                name="i-lucide-sparkles"
+                class="size-3.5 shrink-0 text-accent"
+              />
+              <span>Подобрано ИИ</span>
+            </span>
+          </div>
           <span
-            v-else-if="screenDay"
-            class="inline-flex items-center gap-1 text-toned"
-          >
-            <UIcon
-              name="i-lucide-calendar"
-              class="size-3.5 shrink-0 text-dimmed"
-            />
-            <span>На {{ screenDay }}</span>
-          </span>
-          <span
-            v-if="detectedDept"
-            class="inline-flex items-center gap-1 text-toned"
-            data-tray-dept
-          >
-            <UIcon
-              name="i-lucide-tag"
-              class="size-3.5 shrink-0 text-dimmed"
-            />
-            <span>{{ detectedDept }}</span>
-          </span>
-          <button
-            v-if="template"
-            type="button"
-            class="relative inline-flex cursor-pointer items-center gap-1 font-medium text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
-            :aria-label="`Шаблон: ${template.name}. Убрать шаблон`"
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="byTemplate = null; focusTitle()"
-          >
-            <UIcon
-              name="cer:stamp"
-              class="size-3.5 shrink-0"
-            />
-            <span>{{ template.name }}</span>
-            <UIcon
-              name="i-lucide-x"
-              class="size-3 shrink-0 opacity-75"
-            />
-          </button>
-          <span
-            v-if="modelOn && chipAuto && hasWords && !due && !detectedDept && !template"
-            class="inline-flex items-center gap-1 text-toned"
-          >
-            <UIcon
-              name="i-lucide-sparkles"
-              class="size-3.5 shrink-0 text-accent"
-            />
-            <span>Подобрано ИИ</span>
-          </span>
+            v-if="hasWords"
+            class="hidden shrink-0 text-dimmed lg:inline"
+            aria-hidden="true"
+          >Enter ↵</span>
         </div>
-        <span
-          v-if="hasWords"
-          class="hidden shrink-0 text-dimmed lg:inline"
-          aria-hidden="true"
-        >Enter ↵</span>
       </div>
     </div>
   </div>

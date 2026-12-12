@@ -363,7 +363,7 @@ function moveTo(to: Id | { name: string }) {
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-2 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
+            class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.5 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
             @click="emit('open')"
             @keydown="onKey"
           >

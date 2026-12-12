@@ -2,7 +2,7 @@
 // «Check:» line, ids pc-<item>-<what>. Every check starts from a real first run at 1440×900 with a mouse, no `?demo`, unless
 // it says otherwise; the checks that name colours run in both themes. Item 23's phone half runs at 390×844.
 import { DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
-import { card, closedChip, fakeModel, form, isFocused, mainChip, notice, pill, pillText, places, READINGS, recs, text, title } from './main-flow.mjs'
+import { card, fakeModel, form, isFocused, mainChip, notice, pill, pillText, places, READINGS, recs, text, title } from './main-flow.mjs'
 import { BUCKET, KEY_ID, SECRET, fakeBucket } from './sync.mjs'
 
 const side = p => p.locator('aside[data-side]')
@@ -47,10 +47,10 @@ async function openField(p) {
   await pillText(p).click()
   await p.waitForTimeout(150)
 }
-/** Picks a place on the open field's chip */
+/** Picks a place on the active field's chip */
 async function pick(p, name) {
-  if (!(await pill(p).count())) await mainChip(p).click()
-  else await closedChip(p).click()
+  if (await pill(p).count()) await openField(p)
+  await mainChip(p).click()
   await places(p).getByRole('button', { name, exact: true }).click()
   await p.waitForTimeout(120)
 }
@@ -435,7 +435,7 @@ export default [
     const tb = await box(t)
     const sb = await box(starters)
     expect(sb.y >= tb.b && sb.y - tb.b <= 24, `«Начать с» is not under the title: ${JSON.stringify([tb, sb])}`)
-    expect(!(await side(p).locator('[data-starters]').count()) && await text(mainChip(p)) === 'Без названия', `composer chip: ${await text(mainChip(p))}`)
+    expect(!(await side(p).locator('[data-starters]').count()) && !(await mainChip(p).count()), 'starters or composer chip shown at rest')
     await p.keyboard.type('Книги')
     await starters.getByRole('button', { name: 'Список', exact: true }).click()
     await p.waitForTimeout(300)
@@ -444,6 +444,8 @@ export default [
     await p.waitForTimeout(300)
     expect((await recs(p, 'Книги')).some(r => r.text === 'Мастер и Маргарита'), `Книги: ${JSON.stringify(await recs(p))}`)
     expect((await text(card(p, 'Книги'))).includes('Маргарита'), `the card: ${await text(card(p, 'Книги')).catch(() => 'none')}`)
+    await openField(p)
+    expect(await text(mainChip(p)) === 'Книги', `composer chip: ${await text(mainChip(p))}`)
   } },
 
   // 19 (Д6). Входящие: the move button on hover, focus and while its list is open; Esc or a click outside closes the list

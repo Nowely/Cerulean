@@ -166,7 +166,7 @@ function openPlace() {
           :page="page"
           size="lg"
           area="tight"
-          :class="rec.glyph ? (full ? 'lg:mt-1' : '') : (full ? '-mt-1.25 -ml-2 lg:mt-0 lg:-ml-1.5' : '-mt-1.25 -ml-2 lg:-mt-1.25 lg:-ml-1.5')"
+          :class="rec.glyph ? (full ? '-mt-0.5 lg:mt-1' : '-mt-0.5 lg:mt-0') : (full ? '-mt-1.75 -ml-2 lg:mt-0 lg:-ml-1.5' : '-mt-1.75 -ml-2 lg:-mt-1.25 lg:-ml-1.5')"
           @toggle="data.toggleDone(rec.id)"
         />
         <TitleField

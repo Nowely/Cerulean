@@ -44,16 +44,25 @@ export default [
       expect(await p.locator('[data-header-settings]').isVisible(), 'no direct Settings button in header')
       expect(await p.locator('[data-home-journal]').isVisible(), 'no compact Журнал shortcut on Home')
       expect(await p.locator('[data-composer]').isVisible(), 'no single-surface composer')
-      expect(await mainChip(p).isVisible() && await p.locator('[data-composer-add]').isVisible(), 'composer missing inline chip or + trigger')
+      // Selected page chip and + toolbar stay hidden while composer input is inactive (Antigravity behavior)
+      expect(!(await mainChip(p).count()), 'selected page chip visible at rest')
+      expect(!(await p.locator('[data-composer-add]').count()), '+ trigger visible at rest')
       // Mobile rows keep zero permanent + buttons and no resting active-context fill on Входящие
       expect(!(await p.locator('[data-home] [data-target-context]').count()), 'permanent + target buttons shown on mobile Home rows')
       const inboxBg = await card(p, 'Входящие').evaluate(el => getComputedStyle(el).backgroundColor)
       expect(inboxBg === 'rgba(0, 0, 0, 0)', `resting fill shown on mobile Входящие: ${inboxBg}`)
-      // Focusing composer does not mount a dimming wash over the list
+      // Focusing composer reveals selected page chip ABOVE the card (Antigravity) and + trigger without mounting a dimming wash
       await titleBox(p).click()
       await p.waitForTimeout(150)
+      expect(await mainChip(p).isVisible() && await p.locator('[data-composer-add]').isVisible(), 'composer chip or + trigger missing when input active')
+      const [chipBox, cardBox] = await Promise.all([mainChip(p).boundingBox(), p.locator('[data-composer]').boundingBox()])
+      expect(chipBox.y + chipBox.height <= cardBox.y + 1, `selected page chip not above composer card: ${JSON.stringify({ chipBox, cardBox })}`)
       expect(!(await p.locator('.field-wash').count()), 'dimming wash still mounted over list')
       expect(await card(p, 'Покупки').isVisible(), 'page list obscured while composer focused')
+      // Pressing Escape hides the selected page chip again
+      await p.keyboard.press('Escape')
+      await p.waitForTimeout(120)
+      expect(!(await mainChip(p).count()), 'selected page chip stayed visible after closing input')
     }
   })),
 
@@ -81,11 +90,13 @@ export default [
     expect((await recs(p, 'Входящие')).some(r => r.text === 'Найти нового стоматолога'), `search-like phrase hijacked: ${JSON.stringify(await recs(p))}`)
   } },
 
-  // 3. Progressive disclosure (+) inside single-surface composer, Escape/dismiss/Ctrl+Enter, zero popover overlap
+  // 3. Progressive disclosure (+) inside active composer, Escape/dismiss/Ctrl+Enter, zero popover overlap
   { id: 'ag-3-progressive-disclosure', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     expect(!(await noteBox(p).count()), 'note field visible before requested')
     expect(!(await tray(p).count()), 'adaptive footer visible while empty')
+    await titleBox(p).click()
+    await p.waitForTimeout(120)
     await p.locator('[data-composer-add]').click()
     const addMenu = p.locator('[data-composer-add-menu]')
     await addMenu.waitFor()
@@ -123,6 +134,8 @@ export default [
   // 4. Adaptive interior footer shows detected due date + shopping department
   { id: 'ag-4-adaptive-tray-dept', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
+    await titleBox(p).click()
+    await p.waitForTimeout(120)
     await mainChip(p).click()
     await places(p).getByRole('button', { name: 'Покупки', exact: true }).click()
     await p.waitForTimeout(120)
@@ -159,18 +172,27 @@ export default [
     expect(await rulesSwitch.isDisabled(), 'rulesFirst switch enabled without API key')
   } },
 
-  // 6. Desktop two-column: page-follow context, hover-reveal target button, draft protection, isolated Search outbox, inline new page
+  // 6. Desktop two-column: selected page hidden at rest, follows open page when active, hover-reveal target, draft protection, isolated Search outbox
   { id: 'ag-6-desktop-context-follow', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)
     await p.waitForURL(/\/p\//)
     await p.waitForTimeout(300)
+    expect(!(await mainChip(p).count()), 'desktop composer chip visible at rest')
+    await titleBox(p).click()
+    await p.waitForTimeout(120)
     expect(await text(mainChip(p)) === 'Быстрый старт', `initial desktop context: ${await text(mainChip(p))}`)
-    // Opening Покупки on the right automatically switches composer context to Покупки
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(120)
+    expect(!(await mainChip(p).count()), 'desktop composer chip stayed visible after Escape')
+    // Opening Покупки on the right automatically switches composer context to Покупки (shown once focused)
     await card(p, 'Покупки').locator('a').click()
     await p.waitForFunction(() => document.title.startsWith('Покупки ·'))
     await p.waitForTimeout(200)
+    expect(!(await mainChip(p).count()), 'desktop composer chip visible at rest after navigation')
+    await titleBox(p).click()
+    await p.waitForTimeout(120)
     expect(await text(mainChip(p)) === 'Покупки', `desktop follow context: ${await text(mainChip(p))}`)
-    // Hover-revealing pen-line target button on Задачи aims composer without navigating right pane
+    // Hover-revealing pen-line target button on Задачи aims & activates composer without navigating right pane
     await card(p, 'Задачи').hover()
     await card(p, 'Задачи').locator('[data-target-context]').click()
     await p.waitForTimeout(150)
@@ -186,7 +208,6 @@ export default [
     await card(p, 'Идеи').locator('a').click()
     await p.waitForFunction(() => document.title.startsWith('Идеи ·'))
     await p.waitForTimeout(200)
-    expect(await text(mainChip(p)) === 'Задачи', `context changed mid-draft: ${await text(mainChip(p))}`)
     // Search outbox writes standalone inbox record without stealing draft note/due or wiping draft
     await p.getByRole('button', { name: 'Найти', exact: true }).first().click()
     await p.getByRole('combobox', { name: 'Найти' }).fill('изолированнаямысль')
@@ -195,8 +216,10 @@ export default [
     const outboxRec = (await recs(p, 'Входящие')).find(r => r.text.toLowerCase() === 'изолированнаямысль')
     expect(!!outboxRec && !outboxRec.note && !outboxRec.due, `outbox leaked draft: ${JSON.stringify(outboxRec)}`)
     expect((await text(titleBox(p))) === 'Позвонить мастеру' && (await noteBox(p).inputValue()) === 'Личный черновик', 'outbox wiped unsent draft')
-    // Submit original draft to Задачи
+    // Re-focusing composer confirms Задачи stayed pinned mid-draft, then submit
     await titleBox(p).click()
+    await p.waitForTimeout(120)
+    expect(await text(mainChip(p)) === 'Задачи', `context changed mid-draft: ${await text(mainChip(p))}`)
     await p.keyboard.press('Enter')
     await p.waitForTimeout(250)
     expect((await recs(p, 'Задачи')).some(r => r.text === 'Позвонить мастеру' && r.note === 'Личный черновик'), 'mid-draft record did not go to Задачи')

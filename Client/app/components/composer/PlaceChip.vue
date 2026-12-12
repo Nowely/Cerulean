@@ -34,7 +34,7 @@ watch(() => props.name, (now, before) => {
     :class="[
       small
         ? 'h-7.5 max-w-33 rounded-full pr-1.5 pl-2.25 text-sm after:-inset-y-1.75'
-        : 'h-7.5 max-w-48 rounded-item pr-1.5 pl-2 text-13 after:-inset-y-1.75',
+        : 'h-7.5 max-w-64 rounded-item px-1.5 text-sm after:-inset-y-1.75',
       auto
         ? 'bg-accent-soft text-accent-ink'
         : 'text-toned hover:bg-hover hover:text-highlighted active:bg-pressed',

@@ -58,8 +58,8 @@
   --text-30--line-height: 1.2;
 
   /* Roles from «Шрифт» in the doc: mobile value here, desktop value in the lg block */
-  --text-title: 24px;
-  --text-title--line-height: 30px;
+  --text-title: 20px;
+  --text-title--line-height: 26px;
   --text-title--letter-spacing: -0.015em;
   --text-title--font-weight: 600;
   --text-sheet: 20px;
