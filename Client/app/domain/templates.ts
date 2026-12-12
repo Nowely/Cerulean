@@ -82,12 +82,11 @@ export const TEMPLATES: Template[] = [
       return [
         listView('Купить', {
           filter: [{ field: 'done', op: 'is', value: false }],
-          groupBy: props.find(p => p.name === 'Отдел')?.id ?? null,
           shown: props.filter(p => p.name === 'Количество' || p.name === 'Осталось').map(p => p.id),
           stock: { mode: 'buy', amountProp: left.id, normProp: norm.id }
         }),
         listView('Запасы', { filter: [{ field: left.id, op: 'notEmpty' }], shown: [left.id], stock: { mode: 'stock', amountProp: left.id, normProp: norm.id } }),
-        listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }], shown: [] })
+        listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }, { field: left.id, op: 'empty' }], shown: [] })
       ]
     }
   },

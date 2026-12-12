@@ -11,11 +11,15 @@ export function useSwipe(el: Ref<HTMLElement | null>, width: number, area: Ref<H
   let y0 = 0
   let base = 0
   let axis: 'x' | 'y' | null = null
+  let activePointer: number | null = null
+  let swallowNext = false
 
   const isOpen = () => open.value === id
 
   function onStart(e: PointerEvent) {
+    swallowNext = false
     if (e.pointerType === 'mouse') return
+    activePointer = e.pointerId
     x0 = e.clientX
     y0 = e.clientY
     base = isOpen() ? -width : 0
@@ -24,7 +28,7 @@ export function useSwipe(el: Ref<HTMLElement | null>, width: number, area: Ref<H
   }
 
   function onMove(e: PointerEvent) {
-    if (e.pointerType === 'mouse' || (e.buttons === 0 && e.pointerType !== 'touch')) return
+    if (activePointer !== e.pointerId || e.pointerType === 'mouse' || (e.buttons === 0 && e.pointerType !== 'touch')) return
     const dx = e.clientX - x0
     const dy = e.clientY - y0
     if (!axis) {
@@ -39,12 +43,17 @@ export function useSwipe(el: Ref<HTMLElement | null>, width: number, area: Ref<H
     offset.value = Math.min(0, Math.max(-width - 24, base + dx))
   }
 
-  function onEnd() {
+  function onEnd(e?: PointerEvent) {
     if (axis === 'x') {
       const shouldOpen = offset.value < -width / 2
       offset.value = shouldOpen ? -width : 0
       open.value = shouldOpen ? id : (isOpen() ? null : open.value)
+      if (!shouldOpen) swallowNext = true
+    } else if ((!e || activePointer === e.pointerId) && isOpen()) {
+      close()
+      swallowNext = true
     }
+    activePointer = null
     dragging.value = false
     axis = null
   }
@@ -54,9 +63,10 @@ export function useSwipe(el: Ref<HTMLElement | null>, width: number, area: Ref<H
     if (isOpen()) open.value = null
   }
 
-  /** A tap right after a drag must not open the record */
+  /** A tap right after a drag or a tap that closed the open actions must not open the record */
   function swallowClick(e: MouseEvent) {
-    if (offset.value !== 0) {
+    if (offset.value !== 0 || swallowNext) {
+      swallowNext = false
       e.preventDefault()
       e.stopPropagation()
       close()

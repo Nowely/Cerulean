@@ -52,6 +52,11 @@ async function edit() {
   await nextTick()
   input.value?.focus()
 }
+function stepNumber(delta: -1 | 1) {
+  if (!prop.value || prop.value.type !== 'number') return
+  const cur = typeof value.value === 'number' && Number.isFinite(value.value) ? value.value : 0
+  setValue(Math.round((cur + delta) * 1000) / 1000)
+}
 function save() {
   if (!editing.value || !prop.value) return
   const t = draft.value.trim()
@@ -62,7 +67,7 @@ function save() {
 
 <template>
   <div
-    class="flex h-[43px] min-w-0 items-center overflow-hidden px-3"
+    class="group/cell flex h-[43px] min-w-0 items-center overflow-hidden px-3"
     :class="{ 'whitespace-nowrap': column.key === 'due' || prop?.type === 'date' }"
   >
     <PropValue
@@ -75,7 +80,7 @@ function save() {
     <button
       v-else-if="stock && stockConfig && !readonly"
       type="button"
-      class="h-11 w-full min-w-0 truncate text-left"
+      class="h-11 w-full min-w-0 cursor-pointer truncate text-left transition-colors hover:text-highlighted"
       :class="stockLow(rec, stock) ? 'text-warn' : 'text-toned'"
       :aria-label="`${column.name}: ${stockText || 'Добавить'} — ${rec.text}`"
       @click="stockOpen = true"
@@ -113,7 +118,7 @@ function save() {
           v-for="o in prop.options ?? []"
           :key="o.id"
           type="button"
-          class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+          class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
           :aria-pressed="o.id === value"
           @click="choose(o.id)"
         >
@@ -130,7 +135,7 @@ function save() {
         <button
           v-if="hasValue(value)"
           type="button"
-          class="flex min-h-12 w-full cursor-pointer items-center rounded-chip px-3 text-left text-base text-toned hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+          class="flex min-h-12 w-full cursor-pointer items-center rounded-chip px-3 text-left text-base text-toned hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
           @click="choose(null)"
         >
           Убрать
@@ -145,13 +150,42 @@ function save() {
       v-else-if="editing"
       ref="input"
       v-model="draft"
-      class="h-9 min-w-0 w-full rounded-item bg-default text-input text-highlighted ring ring-accent outline-none"
+      class="h-9 min-w-0 w-full rounded-item bg-default px-1.5 text-input text-highlighted ring ring-accent outline-none"
       :aria-label="`${column.name} — ${rec.text}`"
       :inputmode="prop?.type === 'number' ? 'decimal' : undefined"
       @keydown.enter.prevent="save"
       @keydown.esc="editing = false"
       @blur="save"
     >
+    <div
+      v-else-if="prop?.type === 'number' && !readonly"
+      class="flex h-11 w-full min-w-0 items-center gap-1"
+    >
+      <button
+        type="button"
+        class="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-xs text-highlighted hover:bg-btn-pressed group-hover/cell:flex group-focus-within/cell:flex"
+        :aria-label="`Уменьшить «${column.name}»: ${rec.text}`"
+        @click.stop="stepNumber(-1)"
+      >
+        −
+      </button>
+      <button
+        type="button"
+        class="h-11 min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted tabular-nums"
+        :aria-label="`${column.name}: ${text || 'Добавить'} — ${rec.text}`"
+        @click="edit"
+      >
+        {{ text }}
+      </button>
+      <button
+        type="button"
+        class="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-xs text-highlighted hover:bg-btn-pressed group-hover/cell:flex group-focus-within/cell:flex"
+        :aria-label="`Увеличить «${column.name}»: ${rec.text}`"
+        @click.stop="stepNumber(1)"
+      >
+        +
+      </button>
+    </div>
     <button
       v-else
       type="button"

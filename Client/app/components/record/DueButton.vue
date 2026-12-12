@@ -12,11 +12,13 @@ import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
-  /** row/line: receipt · prop: long record value · card: bare record value */
-  variant?: 'row' | 'line' | 'prop' | 'card'
+  /** row/line: receipt or list row · prop: long record value · card: bare record value · table: Notion property row */
+  variant?: 'row' | 'line' | 'prop' | 'card' | 'table'
+  /** Under a calendar's selected day: show only time when not overdue */
+  day?: boolean
   /** Read, not changed (the preview in Поиск): the date as plain words */
   readonly?: boolean
-}>(), { variant: 'row', readonly: false })
+}>(), { variant: 'row', day: false, readonly: false })
 const emit = defineEmits<{ closed: [] }>()
 
 const data = useDataStore()
@@ -28,13 +30,14 @@ const TIMES = ['9:00', '10:00', '12:00', '19:00']
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const text = computed(() => {
   const due = props.rec.due
-  if (!due) return 'Добавить срок'
-  if (props.variant === 'prop') return late.value ? `было ${formatDue(due, now.value)}` : formatDueLong(due, now.value).split(' · ')[0]!
+  if (!due) return props.variant === 'table' ? 'Пусто' : 'Добавить срок'
+  if (props.variant === 'prop' || props.variant === 'table') return late.value ? `было ${formatDue(due, now.value)}` : formatDueLong(due, now.value).split(' · ')[0]!
+  if (props.day && !late.value) return due.time ?? formatDue(due, now.value)
   return late.value ? `было ${formatDue(due, now.value)}` : formatDue(due, now.value)
 })
 /** «· через 7 месяцев» after the date on the record page (muted on desktop) */
 const after = computed(() => {
-  if (props.variant !== 'prop' || !props.rec.due || late.value) return ''
+  if ((props.variant !== 'prop' && props.variant !== 'table') || !props.rec.due || late.value) return ''
   return formatDueLong(props.rec.due, now.value).split(' · ')[1] ?? ''
 })
 const days = computed(() => dueChoices(now.value))
@@ -46,7 +49,7 @@ const times = computed(() => {
 function set(due: Due | null) {
   data.updateRecord(props.rec.id, { due })
 }
-function day(key: string) {
+function pickDay(key: string) {
   set(props.rec.due?.time ? { date: key, time: props.rec.due.time } : { date: key })
 }
 function none() {
@@ -86,18 +89,19 @@ defineExpose({ show: () => open.value = true })
         type="button"
         class="group/due inline-flex min-w-0 cursor-pointer items-center text-left"
         :class="[
-          late ? 'text-warn' : rec.due ? 'text-accent-ink' : 'text-toned',
+          late ? 'text-warn' : rec.due ? (variant === 'table' ? 'text-highlighted' : 'text-accent-ink') : 'text-toned',
           variant === 'card' ? '-mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : 'gap-1',
+          variant === 'table' ? '-ml-2 min-h-8 max-w-full rounded-item px-2 text-15 transition-colors hover:bg-hover active:bg-pressed' : '',
           variant === 'row' ? 'hit-44 relative -mr-1.5 h-7 shrink-0 rounded-badge px-1.5 text-13 active:bg-pressed' : '',
-          variant === 'line' ? '-mx-1 h-5.5 shrink-0 rounded-badge px-1 text-13 hover:bg-hover' : '',
+          variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-13 hover:bg-hover active:bg-pressed' : '',
           variant === 'prop' ? '-mx-1.5 min-h-10 rounded-item px-1.5 text-base hover:bg-muted lg:text-15' : '',
-          !rec.due || variant === 'card' ? '' : variant === 'prop' ? 'lg:font-medium' : 'font-medium'
+          !rec.due || variant === 'card' || variant === 'table' ? '' : variant === 'prop' ? 'lg:font-medium' : 'font-medium'
         ]"
         :aria-label="rec.due ? `Срок: ${text}. Изменить` : 'Добавить срок'"
         :aria-expanded="open"
       >
         <UIcon
-          v-if="rec.due || variant === 'card'"
+          v-if="(rec.due && variant !== 'table') || variant === 'card'"
           :name="variant === 'card' ? 'i-lucide-calendar' : 'i-lucide-clock-3'"
           class="shrink-0"
           :class="variant === 'card' ? 'size-4' : variant === 'prop' ? 'hidden size-3.5 lg:block' : 'size-3'"
@@ -107,7 +111,7 @@ defineExpose({ show: () => open.value = true })
         <!-- The button's gap is the space before «·» -->
         <span
           v-if="after"
-          class="truncate font-normal lg:text-toned"
+          class="truncate font-normal text-toned"
         >· {{ after }}</span>
       </button>
     </template>
@@ -118,7 +122,7 @@ defineExpose({ show: () => open.value = true })
         type="button"
         class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
         :aria-pressed="rec.due?.date === d.key"
-        @click="day(d.key)"
+        @click="pickDay(d.key)"
       >
         <span class="min-w-0 flex-1 truncate">{{ d.label }}</span>
         <UIcon

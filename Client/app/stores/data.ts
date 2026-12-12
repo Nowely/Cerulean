@@ -14,7 +14,8 @@ import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
 import { learn, learnWord } from '~/domain/rules'
 import { addLeaving, doneIn, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
 import { purchaseStock } from '~/domain/stock'
-import { applyTemplate, readPage, TEMPLATES } from '~/domain/templates'
+import { applyTemplate, TEMPLATES } from '~/domain/templates'
+import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
 import { convertValues, hasValue, isStockProperty, orderFromListed, propKeys, propList } from '~/domain/props'
 import { uid } from '~/domain/ids'
 import { copyDoc, findTemplate, withParagraph } from '~/domain/recordTemplates'
@@ -399,10 +400,10 @@ export const useDataStore = defineStore('data', () => {
 
   function take(kind: Kind, id: Id, value: Page | Rec | Section | Entry | undefined) {
     see(value?.updatedAt)
-    if (kind === 'pages') into(pages.value, id, value && readPage(value as Page))
+    if (kind === 'pages') into(pages.value, id, value && migratePage(value as Page).page)
     else if (kind === 'sections') into(sections.value, id, value as Section | undefined)
     else if (kind === 'records') {
-      const rec = value as Rec | undefined
+      const rec = value ? migrateRecord(value as Rec).rec : undefined
       const here = records.value[id]
       // The record open here waits; a version with no change to its fields goes in quietly
       if (id === holding.value && here && !(rec && same(here, rec, true))) {
@@ -450,9 +451,9 @@ export const useDataStore = defineStore('data', () => {
   }
 
   function apply(data: Dataset) {
-    // Stored pages read as today's shape, with no step over the data (v23: «Готово» → «Сделано»)
-    pages.value = Object.fromEntries(data.pages.map(p => [p.id, readPage(p)]))
-    records.value = Object.fromEntries(data.records.map(r => [r.id, r]))
+    // Stored pages read as today's shape, with lossless migration of legacy structures
+    pages.value = Object.fromEntries(data.pages.map(p => [p.id, migratePage(p).page]))
+    records.value = Object.fromEntries(data.records.map(r => [r.id, migrateRecord(r).rec]))
     sections.value = Object.fromEntries(data.sections.map(s => [s.id, s]))
     entries.value = [...data.entries].sort((a, b) => a.at - b.at)
   }
@@ -470,14 +471,19 @@ export const useDataStore = defineStore('data', () => {
         for (const at of Object.values(gone.value[kind])) see(at)
       }
       if (loaded.pages.length) {
-        apply(loaded)
+        const storedVersion = Number(loaded.meta.get('schemaVersion') ?? 0)
+        const migrated = migrateDataset(loaded, storedVersion)
+        apply(migrated.data)
+        if (migrated.changedPages.length) void storage.value.putMany('pages', migrated.changedPages)
+        if (migrated.changedRecords.length) void storage.value.putMany('records', migrated.changedRecords)
+        if (storedVersion !== MIGRATION_VERSION) void storage.value.setMeta('schemaVersion', MIGRATION_VERSION)
         purgeOld()
       } else {
         const data = opts.demo ? demo() : firstRun(Date.now(), madeOnDesk())
         apply(data)
         // The copy reminder counts records from here
         settings.value = { ...settings.value, startedAt: Date.now() }
-        await storage.value.replaceAll(data, new Map<string, unknown>([['settings', settings.value]]))
+        await storage.value.replaceAll(data, new Map<string, unknown>([['settings', settings.value], ['schemaVersion', MIGRATION_VERSION]]))
       }
       sync = new TabSync(name, change => void receive(change))
       void readPersisted()
@@ -1347,6 +1353,13 @@ export const useDataStore = defineStore('data', () => {
     return { count: ids.length, undo: () => restoreRecords(ids) }
   }
 
+  /** Clears a specific list of ticked records (used by the inline collapsible «Сделано» / «Куплено» section). */
+  function clearDoneIds(ids: Id[]): { count: number, undo: () => void } {
+    const valid = ids.filter(id => records.value[id]?.done && !records.value[id]?.deletedAt)
+    if (valid.length) removeRecords(valid)
+    return { count: valid.length, undo: () => restoreRecords(valid) }
+  }
+
   /** Gone for good: used by «Отменить» in a receipt and by emptying the trash */
   function purgeRecords(ids: Id[]) {
     const all = new Set([...ids, ...descendants(ids).map(r => r.id)])
@@ -1746,7 +1759,7 @@ export const useDataStore = defineStore('data', () => {
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, createFromTemplate, createNamed, updatePage, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, removeOption, retypeProp, removeProp,
-    addRecord, updateRecord, toggleLink, toggleDone, leaving, checkMoveRecords, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, purgeRecords, purgePages, emptyTrash,
+    addRecord, updateRecord, toggleLink, toggleDone, leaving, checkMoveRecords, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
     appendParagraph, templateOf, makeTemplate, updateTemplate, removeTemplate, fillFromTemplate,
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,

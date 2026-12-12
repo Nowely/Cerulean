@@ -109,8 +109,8 @@ const items = computed<MenuItem[][]>(() => {
     first.push({ label: 'Переместить в секцию', icon: 'i-lucide-arrow-right', value: section.value?.name ?? 'Мои страницы', onSelect: () => moving.value = true })
   }
   if (props.page.kind !== 'today' && !props.home) first.push({ label: 'Настроить вид', icon: 'i-lucide-sliders-horizontal', onSelect: () => emit('settings') })
-  // Their number counts Срок and Заметка too, so it matches the rows of the list
-  if (own) first.push({ label: 'Свойства', icon: 'i-lucide-list', value: String(propList(props.page).length), onSelect: () => propSheets.list(props.page.id) })
+  // On Главная (where «Настроить вид» is not offered), keep quick access to «Свойства»
+  if (own && props.home) first.push({ label: 'Свойства', icon: 'i-lucide-list', value: String(propList(props.page).length), onSelect: () => propSheets.list(props.page.id) })
   // v24 (И9): only once the page has a template, right before «Скопировать как текст»; its «+» needs the page's composer
   if (own && !props.home && props.page.templates?.length) first.push({ label: 'Шаблоны', icon: 'cer:stamp', value: String(props.page.templates.length), onSelect: openTemplates })
   first.push({ label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: copy })

@@ -146,9 +146,10 @@ describe('demo summaries match the spec', () => {
     expect(names(bought)).toContain('Молоко')
   })
 
-  it('«Купить» is grouped by Отдел in department order', () => {
+  it('groups «Купить» by Отдел in department order when grouping is enabled', () => {
     const p = page('Покупки')
-    const groups = applyView(p, top('Покупки'), p.views[0]!, NOW)
+    const dept = p.props.find(prop => prop.name === 'Отдел')!
+    const groups = applyView(p, top('Покупки'), { ...p.views[0]!, groupBy: dept.id }, NOW)
     expect(groups.map(g => g.label)).toEqual(['Без отдела', 'Хлеб и выпечка', 'Молочное', 'Овощи и фрукты', 'Бытовая химия'])
     expect(groups[0]!.records.map(r => r.text)).toEqual(expect.arrayContaining(['Яблоки', 'Туалетная бумага']))
     expect(groups[0]!.records).toHaveLength(2)
@@ -397,7 +398,7 @@ describe('properties (v22 item 30)', () => {
 
   it('puts «Без отдела» first, and only while a record is in it', () => {
     const recs = d.records.filter(r => r.pageId === shop.id && !r.parentId)
-    const view = shop.views[0]!
+    const view = { ...shop.views[0]!, groupBy: dept.id }
     const dairy = dept.options!.find(o => o.name === 'Молочное')!.id
     const assigned = recs.map(r => r.values[dept.id] == null ? { ...r, values: { ...r.values, [dept.id]: dairy } } : r)
     const loose = assigned.map(r => r.text === 'Хлеб' ? { ...r, values: { ...r.values, [dept.id]: null } } : r)

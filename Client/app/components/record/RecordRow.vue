@@ -8,7 +8,7 @@
 // places list at the row (Josh 28 Oct, 10). A ticked row leaves its list after a moment, fading (Josh 28 Oct, 12).
 import { computed, nextTick, onMounted, ref, useTemplateRef, type FunctionalComponent } from 'vue'
 import { LazyUContextMenu, LazyUDropdownMenu, LazyUTooltip } from '#components'
-import type { Id, Page, PageColor, Rec, ViewDef } from '~/domain/types'
+import type { Id, Page, PropDef, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import { useNow } from '~/composables/useNow'
@@ -19,16 +19,17 @@ import { useTemplates } from '~/composables/useTemplates'
 import { useLater } from '~/composables/useLater'
 import { useNotify } from '~/composables/useNotify'
 import { usePlaces } from '~/composables/usePlaces'
-import { formatDue, isOverdue } from '~/domain/dates'
+import { isOverdue } from '~/domain/dates'
 import { into, nb } from '~/domain/text'
-import { formatValue, optionOf } from '~/domain/props'
+import { hasValue, optionOf } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { stockLow } from '~/domain/stock'
 import RecordMark from '../common/RecordMark.vue'
-import OptionPill from '../common/OptionPill.vue'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 import PlacesPopover from '../composer/PlacesPopover.vue'
 import StockStepper from './StockStepper.vue'
+import InlinePropChip from './InlinePropChip.vue'
+import QuantityChip from './QuantityChip.vue'
 import { stepperText } from './stock-stepper'
 
 const props = withDefaults(defineProps<{
@@ -98,41 +99,37 @@ const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.valu
 const inbox = computed(() => props.page.kind === 'inbox')
 /** Waiting for the network: a state on the right, not a tag */
 const waiting = computed(() => inbox.value && props.rec.tags.includes('offline'))
-/** The quantity, right after the name: «Яйца 10 шт» */
+/** Quantity property («Количество») when visible in the current view */
 const qtyProp = computed(() => props.page.props.find(p => p.name === 'Количество' && (props.view?.shown ?? []).includes(p.id)))
-const qty = computed(() => {
-  const prop = qtyProp.value
-  const value = prop ? props.rec.values[prop.id] : null
-  return prop && value !== null && value !== undefined && value !== '' ? formatValue(prop, value, now.value) : ''
-})
+const primaryStock = computed(() => (props.page.stocks ?? [])[0])
+const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
 
-/** «Справа в строке»: the view's chosen properties, empty ones hidden; a «Выбор» value is its pill (v23) */
+/** Interactive properties shown on the right of the row */
 const right = computed(() => {
   const shown = props.view?.shown ?? ['due']
-  const out: { key: string, text: string, tone?: 'warn' | 'low', icon?: string, color?: PageColor }[] = []
+  const out: { key: string, due?: boolean, prop?: PropDef }[] = []
   for (const key of shown) {
     if (key === 'due') {
       const due = props.rec.due
       if (!due) continue
-      if (late.value) out.push({ key, text: `было ${formatDue(due, now.value)}`, tone: 'warn' })
-      else if (!props.day) out.push({ key, text: formatDue(due, now.value) })
-      else if (due.time) out.push({ key, text: due.time })
+      if (late.value || !props.day || due.time) out.push({ key, due: true })
       continue
     }
     if (key === 'note' || key === qtyProp.value?.id) continue
     const prop = props.page.props.find(p => p.id === key)
+    if (!prop) continue
+    if (prop.type === 'number' && prop.normProp) continue // shown via StockStepper
     const value = props.rec.values[key]
-    if (!prop || value === null || value === undefined || value === '') continue
+    if (!hasValue(value)) {
+      // Top-level open rows offer a quiet +1 starter for shown regular number counters
+      if (prop.type === 'number' && !props.readonly && !props.rec.done && !props.rec.parentId) out.push({ key, prop })
+      continue
+    }
     if (prop.type === 'select') {
-      // The property the rows are grouped by is the caption already
-      const pill = key === props.view?.groupBy ? null : optionOf(prop, value)
-      if (pill) out.push({ key, text: pill.name, color: pill.color })
-    } else if (prop.type === 'number' && prop.normProp) {
-      continue // shown as a stepper
-    } else if (prop.type === 'date' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      out.push({ key, text: formatDue({ date: value }, now.value) })
+      if (key === props.view?.groupBy) continue
+      if (optionOf(prop, value)) out.push({ key, prop })
     } else {
-      out.push({ key, text: formatValue(prop, value, now.value) })
+      out.push({ key, prop })
     }
   }
   return out
@@ -153,6 +150,10 @@ const configuredStocks = computed(() => (props.stockStepper ? props.page.stocks 
     && typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp])
 }))
 const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
+const showQtyChip = computed(() => !hasStock.value && (
+  (!!qtyProp.value && hasValue(props.rec.values[qtyProp.value.id]))
+  || (!props.readonly && !props.rec.done && !props.rec.parentId && (!!qtyProp.value || !!primaryStockShown.value))
+))
 
 /**
  * The record's text shows under the name, up to two lines and then «…» (main flow, item 12; Josh 28 Oct, 13, as in iOS
@@ -311,10 +312,10 @@ function moveTo(to: Id | { name: string }) {
           readonly ? '' : 'touch-pan-y'
         ]"
         :style="swipe.offset.value ? { paddingRight: `${12 - swipe.offset.value}px` } : undefined"
-        @pointerdown="!readonly && swipe.onStart($event)"
+        @pointerdown.capture="!readonly && swipe.onStart($event)"
         @pointermove="!readonly && !lifted && swipe.onMove($event)"
-        @pointerup="swipe.onEnd()"
-        @pointercancel="swipe.onEnd()"
+        @pointerup="swipe.onEnd($event)"
+        @pointercancel="swipe.onEnd($event)"
         @click.capture="swipe.swallowClick"
       >
         <!-- Desktop: the ⋮⋮ handle in the gutter left of the row, on hover and keyboard focus, so the text never moves -->
@@ -357,7 +358,7 @@ function moveTo(to: Id | { name: string }) {
           v-else
           class="w-2.5 shrink-0 lg:w-2"
         />
-        <!-- The name and its values. Titles wrap naturally up to 3 lines instead of clipping mid-sentence -->
+        <!-- The name and its interactive inline values. Titles wrap naturally up to 3 lines -->
         <div class="flex min-w-0 flex-1 items-start gap-x-2 max-lg:flex-wrap">
           <button
             ref="text"
@@ -370,12 +371,7 @@ function moveTo(to: Id | { name: string }) {
             <span
               class="line-clamp-3 break-words text-record"
               :class="rec.done ? 'text-dimmed line-through' : 'text-highlighted'"
-            >{{ nb(rec.text) }}<span
-              v-if="qty"
-              class="ml-1.5 whitespace-nowrap text-toned"
-              :class="{ 'line-through': rec.done }"
-              data-row-qty
-            >{{ qty }}</span></span>
+            >{{ nb(rec.text) }}</span>
             <span
               v-if="noteLine && !hasStock"
               class="line-clamp-2 text-sm leading-4.75 break-words text-toned"
@@ -395,8 +391,7 @@ function moveTo(to: Id | { name: string }) {
 
           <span
             v-if="waiting || subs.length || right.length"
-            class="flex shrink-0 items-center gap-2.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-7 lg:mt-2"
-            :class="{ 'mt-2.5': !noteLine }"
+            class="mt-2 flex shrink-0 items-center gap-1.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
           >
             <span v-if="waiting">ждёт сети</span>
             <button
@@ -419,23 +414,28 @@ function moveTo(to: Id | { name: string }) {
               v-else-if="subs.length"
               :aria-label="`подпункты: ${subsDone} из ${subs.length}`"
             >{{ subsDone }}/{{ subs.length }}</span>
-            <template
+            <InlinePropChip
               v-for="r in right"
               :key="r.key"
-            >
-              <OptionPill
-                v-if="r.color"
-                :name="r.text"
-                :color="r.color"
-                class="max-w-36"
-              />
-              <span
-                v-else
-                :class="r.tone === 'warn' ? 'text-warn' : ''"
-              >{{ r.text }}</span>
-            </template>
+              :page="page"
+              :rec="rec"
+              :prop="r.prop"
+              :due="r.due"
+              :day="day"
+              :readonly="readonly"
+            />
           </span>
         </div>
+
+        <QuantityChip
+          v-if="showQtyChip"
+          class="ml-1.5 self-start"
+          :page="page"
+          :rec="rec"
+          :prop="qtyProp"
+          :stock="primaryStock"
+          :readonly="readonly"
+        />
 
         <template
           v-for="config in configuredStocks"
@@ -443,12 +443,12 @@ function moveTo(to: Id | { name: string }) {
         >
           <span
             v-if="readonly || (leaving && purchase && view?.stock?.mode === 'buy')"
-            class="mt-2.5 ml-1 shrink-0 text-15 tabular-nums lg:mt-2"
-            :class="stockLow(rec, config) ? 'text-warn-ink' : 'text-toned'"
+            class="mt-2 ml-1.5 inline-flex h-6.5 shrink-0 items-center rounded-item px-2 text-13 font-medium tabular-nums lg:mt-1.75"
+            :class="stockLow(rec, config) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
           >{{ stepperText(rec, page, config, false) }}</span>
           <StockStepper
             v-else
-            class="ml-1 self-start"
+            class="ml-1.5 self-start"
             :page="page"
             :rec="rec"
             :stock="config"

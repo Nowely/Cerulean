@@ -35,7 +35,8 @@ const isNew = computed(() => !props.propId)
 const saved = computed(() => props.propId ? props.page.props.find(p => p.id === props.propId) : undefined)
 const stockProperty = computed(() => !!props.propId && isStockProperty(props.page, props.propId))
 const stockExplanation = 'Свойство используется для запасов: его нельзя удалить или изменить его тип. Название и значения можно менять.'
-const draft = reactive<{ name: string, type: PropType, options: PropOption[] }>({ name: '', type: props.type ?? 'text', options: [] })
+const draft = reactive<{ name: string, type: PropType, options: PropOption[], unit: string }>({ name: '', type: props.type ?? 'text', options: [], unit: '' })
+const UNIT_PRESETS = ['шт', 'кг', 'г', 'л', 'уп', 'мин', '₽'] as const
 const kind = computed({
   get: () => saved.value?.type ?? draft.type,
   set: retype
@@ -46,12 +47,20 @@ const ready = computed(() => canCreate(draft))
 
 // Names are typed into drafts; a saved property takes a name at once unless it is empty, so an emptied name comes back
 const name = ref(saved.value?.name ?? '')
+const unit = ref(saved.value?.unit ?? '')
 const optionNames = reactive<Record<Id, string>>({})
 
 function onName(v: string) {
   name.value = v
   if (isNew.value) draft.name = v
   else if (v.trim()) data.updateProp(props.page.id, props.propId!, { name: v.trim() })
+}
+
+function onUnit(v: string) {
+  unit.value = v
+  const clean = v.trim() || undefined
+  if (isNew.value) draft.unit = v
+  else data.updateProp(props.page.id, props.propId!, { unit: clean })
 }
 
 function setOptions(next: PropOption[]) {
@@ -161,6 +170,7 @@ function create() {
   const prop = data.addProp(props.page.id, {
     name: draft.name.trim(),
     type: draft.type,
+    ...(draft.type === 'number' && draft.unit.trim() ? { unit: draft.unit.trim() } : {}),
     ...(draft.type === 'select' ? { options: draft.options.filter(o => o.name.trim()).map(o => ({ ...o, name: o.name.trim() })) } : {})
   })
   if (prop) emit('created', prop)
@@ -241,6 +251,33 @@ defineExpose({ tidy, removeProp })
     >
       {{ stockExplanation }}
     </p>
+
+    <template v-if="kind === 'number'">
+      <label
+        for="prop-unit"
+        class="block px-1 pt-3.5 pb-1.5 text-cap text-toned"
+      >Единица измерения</label>
+      <UInput
+        id="prop-unit"
+        :model-value="unit"
+        placeholder="Например, шт, л, мин"
+        autocomplete="off"
+        class="w-full"
+        @update:model-value="v => onUnit(String(v))"
+      />
+      <div class="flex flex-wrap gap-1.5 pt-2">
+        <button
+          v-for="u in UNIT_PRESETS"
+          :key="u"
+          type="button"
+          class="inline-flex h-7.5 cursor-pointer items-center rounded-item px-2.5 text-13 transition-colors"
+          :class="unit.trim() === u ? 'bg-accent-soft font-medium text-accent-ink' : 'bg-btn text-toned hover:bg-btn-pressed hover:text-highlighted'"
+          @click="onUnit(unit.trim() === u ? '' : u)"
+        >
+          {{ u }}
+        </button>
+      </div>
+    </template>
 
     <template v-if="kind === 'select'">
       <p class="px-1 pt-4 pb-0.5 text-cap text-toned">
