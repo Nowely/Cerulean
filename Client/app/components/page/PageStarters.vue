@@ -28,7 +28,7 @@ function pick(s: typeof STARTERS[number]) {
 
 <template>
   <div
-    class="flex flex-wrap items-center gap-x-2 gap-y-2 px-1"
+    class="flex flex-wrap items-center gap-x-2 gap-y-2 px-0.5 lg:px-0"
     role="group"
     aria-label="Начать с"
     data-starters

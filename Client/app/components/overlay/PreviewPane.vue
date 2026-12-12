@@ -106,25 +106,39 @@ function openFull() {
   >
     <template #content>
       <div class="flex min-h-0 flex-1 flex-col">
-        <div class="flex shrink-0 items-center gap-1 px-3 pt-1 pb-1">
+        <div class="flex h-12 shrink-0 items-center gap-1.5 border-b border-line pr-2 pl-4">
+          <span class="flex min-w-0 flex-1 items-center gap-2 text-sm text-toned">
+            <template v-if="rec && recPage">
+              <PageTile
+                :glyph="recPage.glyph"
+                :color="recPage.color"
+                :size="16"
+                tint
+              /><span class="truncate">{{ data.placeOf(rec).title }}</span>
+            </template>
+            <template v-else-if="page">Страница</template>
+          </span>
           <UButton
             v-if="!gone"
+            variant="ghost"
+            size="sm"
             icon="i-lucide-maximize-2"
+            class="text-accent-ink"
             @click="openFull"
           >
             Открыть
           </UButton>
-          <span class="flex-1" />
           <UButton
             icon="i-lucide-x"
             variant="ghost"
             square
+            size="sm"
             aria-label="Закрыть"
             @click="peek.close()"
           />
         </div>
         <div
-          class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(env(safe-area-inset-bottom),1rem)]"
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 pb-[max(env(safe-area-inset-bottom),1rem)]"
           data-vaul-no-drag
         >
           <PageView

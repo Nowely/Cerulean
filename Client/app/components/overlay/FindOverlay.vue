@@ -135,7 +135,7 @@ function onKey(e: KeyboardEvent) {
     active.value = Math.max(0, active.value - 1)
   } else if (e.key === 'Enter' && current.value) {
     e.preventDefault()
-    void go(current.value, e.metaKey || e.ctrlKey ? 'peek' : 'full')
+    void go(current.value, 'full')
   }
 }
 
@@ -148,7 +148,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
     v-if="isDesktop"
     v-model:open="open"
     title="Поиск"
-    :ui="{ content: 'max-w-220 top-[10dvh] translate-y-0 sm:max-w-220', overlay: 'bg-scrim' }"
+    :ui="{ content: 'max-w-220 top-[10dvh] translate-y-0 sm:max-w-220 dark:ring-line2', overlay: 'bg-scrim' }"
   >
     <template #content>
       <div
@@ -156,7 +156,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
         @keydown="onKey"
       >
         <div class="shrink-0 px-4 pt-3.5 pb-3">
-          <label class="flex h-11 items-center gap-2.5 rounded-chip bg-trk pl-3 text-toned">
+          <label class="flex h-11 items-center gap-2.5 rounded-chip border border-line bg-card pl-3 text-toned dark:border-line2">
             <UIcon
               name="i-lucide-search"
               class="size-4.5 shrink-0"
@@ -210,7 +210,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
               :key="g.label"
             >
               <li
-                class="px-2.5 pt-2.5 pb-1 text-cap text-toned"
+                class="px-2 pt-2.5 pb-1 text-cap text-toned"
                 role="presentation"
               >
                 {{ g.label }}
@@ -220,19 +220,18 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
                 :key="h.kind + (h.kind === 'page' ? h.page.id : h.rec.id)"
                 role="option"
                 :aria-selected="indexOf(h) === active"
-                class="flex min-h-11 cursor-pointer items-center gap-3 rounded-chip px-3"
+                class="flex min-h-11 cursor-pointer items-start gap-3 rounded-chip px-2"
                 :class="indexOf(h) === active ? 'bg-elevated' : 'hover:bg-muted'"
                 @mouseenter="active = indexOf(h)"
                 @click="pick(h)"
               >
                 <template v-if="h.kind === 'page'">
-                  <span class="flex size-4.5 shrink-0 items-center justify-center">
+                  <span class="mt-2.25 flex size-4.5 shrink-0 items-center justify-center">
                     <PageTile :glyph="h.page.glyph" />
                   </span>
-                  <span class="flex min-w-0 flex-1 flex-col py-1">
-                    <!-- A found name stays whole at full ink, the match set 600 (v23, F15) -->
+                  <span class="flex min-w-0 flex-1 flex-col py-2">
                     <span class="truncate text-sm font-medium text-highlighted">
-                      <template v-if="q.trim() && parts(h.page.title).mid">{{ parts(h.page.title).pre }}<b class="font-semibold">{{ parts(h.page.title).mid }}</b>{{ parts(h.page.title).post }}</template>
+                      <template v-if="q.trim() && parts(h.page.title).mid">{{ parts(h.page.title).pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ parts(h.page.title).mid }}</mark>{{ parts(h.page.title).post }}</template>
                       <template v-else>{{ h.page.title || 'Без названия' }}</template>
                     </span>
                     <span
@@ -242,7 +241,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
                     <span
                       v-if="h.snippet"
                       class="truncate text-13 text-toned"
-                    >{{ h.snippet.pre }}<b class="font-semibold text-highlighted">{{ h.snippet.mid }}</b>{{ h.snippet.post }}</span>
+                    >{{ h.snippet.pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ h.snippet.mid }}</mark>{{ h.snippet.post }}</span>
                   </span>
                 </template>
                 <template v-else>
@@ -255,34 +254,34 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
                     class="-mx-2.75 lg:-mx-2.25"
                     @toggle="data.toggleDone(h.rec.id)"
                   />
-                  <span class="flex min-w-0 flex-1 flex-col py-1">
+                  <span class="flex min-w-0 flex-1 flex-col py-2">
                     <span
                       class="truncate text-sm"
                       :class="h.rec.done ? 'text-dimmed line-through' : 'text-highlighted'"
                     >
-                      <template v-if="q.trim() && parts(h.rec.text).mid">{{ parts(h.rec.text).pre }}<b class="font-semibold">{{ parts(h.rec.text).mid }}</b>{{ parts(h.rec.text).post }}</template>
+                      <template v-if="q.trim() && parts(h.rec.text).mid">{{ parts(h.rec.text).pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ parts(h.rec.text).mid }}</mark>{{ parts(h.rec.text).post }}</template>
                       <template v-else>{{ h.rec.text }}</template>
                     </span>
                     <span
                       v-if="recLine(h.rec)"
                       class="truncate text-13 text-toned"
                     >{{ recLine(h.rec) }}</span>
-                    <!-- Found in the body: a snippet with the match in ink 600 (v23, A7) -->
                     <span
                       v-if="h.snippet"
                       class="truncate text-13 text-toned"
-                    >{{ h.snippet.pre }}<b class="font-semibold text-highlighted">{{ h.snippet.mid }}</b>{{ h.snippet.post }}</span>
+                    >{{ h.snippet.pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ h.snippet.mid }}</mark>{{ h.snippet.post }}</span>
                   </span>
                 </template>
                 <UKbd
                   v-if="indexOf(h) === active"
                   value="enter"
+                  class="self-center"
                 />
               </li>
             </template>
             <li
               v-if="none"
-              class="px-2.5 pt-4"
+              class="px-2 pt-4"
               role="presentation"
             >
               <p class="text-15 text-highlighted">
@@ -311,7 +310,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
             </li>
             <li
               v-else-if="!flat.length"
-              class="px-2.5 py-6 text-meta text-toned"
+              class="px-2 py-6 text-meta text-toned"
             >
               Пока нет записей
             </li>
@@ -325,6 +324,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
               <div class="flex items-center px-4 pb-2">
                 <span class="flex-1 text-cap text-toned">{{ current.kind === 'page' ? 'Страница' : 'Запись' }}</span>
                 <UButton
+                  size="sm"
                   icon="i-lucide-square-arrow-out-up-right"
                   @click="go(current, 'full')"
                 >
@@ -352,10 +352,6 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
             class="-ml-1"
           />выбрать</span>
           <span class="flex items-center gap-1.5"><UKbd value="enter" />открыть</span>
-          <span class="flex items-center gap-1.5"><UKbd value="ctrl" /><UKbd
-            value="enter"
-            class="-ml-1"
-          />открыть справа</span>
           <span class="flex items-center gap-1.5"><UKbd value="Esc" />закрыть</span>
         </footer>
       </div>

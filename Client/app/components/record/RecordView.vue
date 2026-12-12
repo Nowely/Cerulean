@@ -15,6 +15,7 @@ import { useNow } from '~/composables/useNow'
 import { usePeek } from '~/composables/usePeek'
 import { useScreen } from '~/composables/useScreen'
 import { usePropSheets } from '~/composables/usePropSheets'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { useFreshTail } from '~/composables/useTemplates'
 import { formatAdded } from '~/domain/dates'
 import { nb } from '~/domain/text'
@@ -43,6 +44,7 @@ const data = useDataStore()
 const now = useNow()
 const router = useRouter()
 const peek = usePeek()
+const actions = useRecordActions()
 const { isDesktop } = useScreen()
 
 const full = computed(() => props.container === 'full')
@@ -124,8 +126,9 @@ function valueClosed(key: Id) {
   added.value = added.value.filter(id => id !== key)
 }
 
-/** «+ Подпункт»: the subitem goes to the end of the list, with the fresh tint */
+/** «+ Подпункт»: the subitem goes to the end of the list and expands the group if it was folded */
 function addSub(text: string) {
+  subsOpen.value = true
   data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text })
 }
 
@@ -155,14 +158,15 @@ function openPlace() {
         name="status"
       />
       <div
-        class="flex items-center lg:gap-3"
+        class="flex items-start lg:gap-2.5"
         :class="rec.glyph ? 'gap-2.5' : 'gap-2'"
       >
         <RecordMark
           :rec="rec"
           :page="page"
           size="lg"
-          :class="rec.glyph ? '' : '-ml-2.5'"
+          area="tight"
+          :class="rec.glyph ? (full ? '-mt-0.5 lg:mt-1' : '-mt-0.5 lg:mt-0') : (full ? '-mt-1.75 -ml-2 lg:mt-0 lg:-ml-1.5' : '-mt-1.75 -ml-2 lg:-mt-1.25 lg:-ml-1.5')"
           @toggle="data.toggleDone(rec.id)"
         />
         <TitleField
@@ -188,10 +192,11 @@ function openPlace() {
           <slot name="menu" />
         </span>
       </div>
+      <!-- PreviewPane already shows parent breadcrumb in its own header; glance keeps it here -->
       <button
+        v-if="glance"
         type="button"
         class="mt-1 flex cursor-pointer items-center gap-1.5 text-meta text-toned hover:text-highlighted"
-        :class="full ? 'hidden' : ''"
         @click="openPlace"
       >
         <PageTile
@@ -208,9 +213,10 @@ function openPlace() {
       />
     </div>
 
+    <!-- Properties sit flush on the same Notion document left axis as title, body, links, and footer -->
     <div
-      class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 pr-4 pl-14 text-15 lg:mt-3 lg:pr-0 lg:pl-11"
-      :class="!full ? 'lg:pr-4 lg:pl-15' : ''"
+      class="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 px-4 text-15 lg:mt-3 lg:px-0"
+      :class="!full ? 'lg:px-4' : ''"
       data-record-values
     >
       <PropValue
@@ -223,9 +229,18 @@ function openPlace() {
         :readonly="glance"
         @closed="valueClosed(p.key)"
       />
+      <button
+        v-if="rec.tags.includes('clarify') && !glance"
+        type="button"
+        class="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-opt bg-accent-soft px-2 text-13 font-medium text-accent-ink transition-colors hover:bg-accent/15 active:bg-pressed"
+        aria-label="Уточнить страницу записи"
+        @click="actions.move([rec.id])"
+      >
+        <span>уточнить</span>
+      </button>
       <span
-        v-if="rec.tags.includes('clarify')"
-        class="text-accent-ink"
+        v-else-if="rec.tags.includes('clarify')"
+        class="inline-flex h-6.5 items-center rounded-opt bg-card px-2 text-13 text-toned"
       >уточнить</span>
       <div
         v-if="!glance"
@@ -245,14 +260,15 @@ function openPlace() {
           <template #trigger>
             <button
               type="button"
-              class="hit-44 relative z-10 flex size-6 cursor-pointer items-center justify-center text-dimmed hover:text-highlighted"
+              class="hit-44 relative z-10 -mx-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
               aria-label="Добавить свойство"
               :aria-expanded="picking"
             >
               <UIcon
                 name="i-lucide-plus"
-                class="size-6"
+                class="size-3.75 shrink-0"
               />
+              <span>Свойство</span>
             </button>
           </template>
           <div class="flex flex-col pb-1">
@@ -317,40 +333,62 @@ function openPlace() {
       />
     </div>
 
-    <LinkPicker
-      v-if="!full && !glance"
-      :rec="rec"
-    >
-      <button
-        type="button"
-        class="mx-4 flex h-11 cursor-pointer items-center gap-1.5 text-toned hover:text-highlighted"
-      >
-        <UIcon
-          name="i-lucide-link"
-          class="size-4.5"
-        />Связать
-      </button>
-    </LinkPicker>
-
-    <!-- Связано: both ways; on a wide screen the record page shows it in a column instead -->
+    <!-- Связано: both ways; in preview mode «Связать» lives right in this section -->
     <section
-      v-if="links.length"
+      v-if="links.length || (!full && !glance)"
       class="lg:mt-2"
       :class="aside ? 'xl:hidden' : ''"
-      :aria-labelledby="linksTitle"
+      :aria-labelledby="links.length ? linksTitle : undefined"
+      :aria-label="links.length ? undefined : 'Связано'"
     >
-      <h2
-        :id="linksTitle"
-        class="px-4 pt-3 text-cap leading-6 text-toned lg:px-0 lg:pb-1 lg:leading-5"
+      <div
+        v-if="links.length"
+        class="flex items-center justify-between px-4 pt-3 lg:px-0 lg:pb-1"
         :class="!full ? 'lg:px-4' : ''"
       >
-        Связано
-      </h2>
+        <h2
+          :id="linksTitle"
+          class="text-cap leading-6 text-toned lg:leading-5"
+        >
+          Связано
+        </h2>
+        <LinkPicker
+          v-if="!full && !glance"
+          :rec="rec"
+        >
+          <button
+            type="button"
+            class="hit-44 relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          >
+            <UIcon
+              name="i-lucide-link"
+              class="size-3.5"
+            />Связать
+          </button>
+        </LinkPicker>
+      </div>
       <RecordLinks
+        v-if="links.length"
         :rec="rec"
         class="px-2 lg:px-0"
         :class="!full ? 'lg:px-2' : '-ml-1 lg:-ml-2.5'"
       />
+      <div
+        v-else-if="!full && !glance"
+        class="px-4 pt-2"
+      >
+        <LinkPicker :rec="rec">
+          <button
+            type="button"
+            class="-mx-1.5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          >
+            <UIcon
+              name="i-lucide-link"
+              class="size-4"
+            />Связать
+          </button>
+        </LinkPicker>
+      </div>
     </section>
 
     <!-- Подпункты always have the checkbox; the caption only once there are some, then «+ Подпункт» (main flow, item 15) -->
@@ -404,7 +442,7 @@ function openPlace() {
       />
     </section>
     <p
-      class="mt-4 px-4 text-13 text-dimmed lg:px-0"
+      class="mt-6 px-4 text-13 text-dimmed lg:px-0"
       :class="!full ? 'lg:px-4' : ''"
       data-record-added
     >

@@ -88,27 +88,27 @@ function resetFilters() {
 </script>
 
 <template>
-  <div class="flex flex-col px-2 pb-2">
+  <div class="flex flex-col px-2 pb-2 text-15 lg:text-sm">
     <template v-if="!field">
       <div
         v-if="filterCount"
-        class="flex items-center justify-between px-2 text-sm text-toned"
+        class="flex items-center justify-between px-2.5 pb-1 text-13 text-toned"
       >
         <span>{{ filterCount }} {{ plural(filterCount, ['фильтр', 'фильтра', 'фильтров']) }}</span>
         <button
           type="button"
-          class="min-h-11 cursor-pointer text-accent-ink"
+          class="hit-44 relative cursor-pointer text-accent-ink hover:underline"
           @click="resetFilters"
         >
           Сбросить
         </button>
       </div>
-      <p class="px-2 pt-1 pb-2 text-cap text-toned">
+      <p class="px-2.5 pt-1 pb-1.5 text-cap text-toned">
         Сортировка
       </p>
       <div
         v-if="collects(view)"
-        class="flex min-h-11 items-center px-2 text-base text-toned lg:text-15"
+        class="flex min-h-10 items-center px-2.5 text-toned"
         role="group"
         aria-label="Сортировка: По сроку"
         aria-disabled="true"
@@ -117,207 +117,214 @@ function resetFilters() {
       </div>
       <label
         v-else
-        class="flex min-h-11 items-center px-2"
+        class="flex min-h-10 items-center"
       >
         <span class="sr-only">Сортировка</span>
         <USelect
           v-model="sort"
           :items="SORTS"
           variant="ghost"
+          :ui="{ base: 'px-2.5' }"
           class="w-full"
         />
       </label>
-      <p class="px-2 pt-4 pb-1 text-cap text-toned">
+      <p class="px-2.5 pt-3.5 pb-1 text-cap text-toned">
         Фильтр
       </p>
       <button
         v-if="hasDone"
         type="button"
-        class="flex min-h-12 w-full items-center gap-3 px-2 text-left"
+        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'done' })"
       >
-        <span class="flex-1">{{ shop ? 'Куплено' : 'Сделано' }}</span>
+        <span class="flex-1 text-highlighted">{{ shop ? 'Куплено' : 'Сделано' }}</span>
         <span class="text-toned">{{ dones.find(d => d.value === done)?.label }}</span>
         <UIcon
           name="i-lucide-chevron-right"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4 shrink-0 text-dimmed"
         />
       </button>
       <button
         v-for="p in selectProps"
         :key="p.id"
         type="button"
-        class="flex min-h-12 w-full items-center gap-3 px-2 text-left"
+        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'select', id: p.id })"
       >
-        <span class="flex-1">{{ p.name }}</span>
+        <span class="flex-1 text-highlighted">{{ p.name }}</span>
         <span class="min-w-0 truncate text-toned">{{ selectionWords(p.id) }}</span>
         <UIcon
           name="i-lucide-chevron-right"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4 shrink-0 text-dimmed"
         />
       </button>
       <button
         v-for="[id] in orphanFields"
         :key="id"
         type="button"
-        class="flex min-h-12 w-full items-center gap-3 px-2 text-left text-toned"
+        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'select', id })"
       >
         <span class="flex-1">Удалённое свойство: {{ id }}</span>
         <UIcon
           name="i-lucide-chevron-right"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4 shrink-0 text-dimmed"
         />
       </button>
       <button
         type="button"
-        class="flex min-h-12 w-full items-center gap-3 px-2 text-left"
+        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'due' })"
       >
-        <span class="flex-1">Срок</span><span class="min-w-0 truncate text-toned">{{ dueWords }}</span>
+        <span class="flex-1 text-highlighted">Срок</span>
+        <span class="min-w-0 truncate text-toned">{{ dueWords }}</span>
         <UIcon
           name="i-lucide-chevron-right"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4 shrink-0 text-dimmed"
         />
       </button>
-      <label
+      <button
         v-if="page.kind === 'inbox' || collects(view) || view.asking"
-        class="flex min-h-12 cursor-pointer items-center gap-3 px-2"
+        type="button"
+        role="checkbox"
+        :aria-checked="!!view.asking"
+        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        @click="patch({ asking: !view.asking })"
       >
-        <input
-          type="checkbox"
-          :checked="!!view.asking"
-          @change="patch({ asking: !view.asking })"
-        >
-        Ждут уточнения
-      </label>
-      <div class="flex justify-end px-2 pt-3">
-        <button
-          type="button"
-          class="min-h-11 cursor-pointer text-accent-ink"
-          @click="emit('close')"
-        >
-          Готово
-        </button>
-      </div>
+        <span class="flex-1">Ждут уточнения</span>
+        <UIcon
+          v-if="view.asking"
+          name="i-lucide-check"
+          class="size-4 shrink-0 text-accent-ink"
+        />
+      </button>
     </template>
+
     <template v-else-if="field.kind === 'select'">
-      <fieldset
-        class="px-2"
+      <div
+        role="group"
         :aria-label="property?.name ?? `Удалённое свойство: ${fieldId}`"
+        class="flex flex-col"
       >
-        <label
+        <button
           v-for="option in property?.options ?? []"
           :key="option.id"
-          class="flex min-h-11 cursor-pointer items-center gap-3"
+          type="button"
+          role="checkbox"
+          :aria-checked="choices.includes(option.id)"
+          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="toggleChoice(option.id)"
         >
-          <input
-            type="checkbox"
-            :checked="choices.includes(option.id)"
-            @change="toggleChoice(option.id)"
-          >
           <OptionPill
             :name="option.name"
             :color="optionColor(property?.options ?? [], option)"
           />
           <span
-            class="ml-auto text-sm"
+            class="ml-auto text-13 tabular-nums"
             :class="choiceCounts[option.id] ? 'text-toned' : 'text-dimmed'"
           >{{ choiceCounts[option.id] ?? 0 }}</span>
-        </label>
-        <label
+          <span class="flex size-4 shrink-0 items-center justify-center">
+            <UIcon
+              v-if="choices.includes(option.id)"
+              name="i-lucide-check"
+              class="size-4 text-accent-ink"
+            />
+          </span>
+        </button>
+        <button
           v-for="id in staleChoices"
           :key="id"
-          class="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-toned"
+          type="button"
+          role="checkbox"
+          aria-checked="true"
+          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="toggleChoice(id)"
         >
-          <input
-            type="checkbox"
-            checked
-            @change="toggleChoice(id)"
-          >Удалённый вариант: {{ id }}
-        </label>
-      </fieldset>
-      <div class="flex justify-between px-2 pt-3">
+          <span class="min-w-0 flex-1 truncate">Удалённый вариант: {{ id }}</span>
+          <UIcon
+            name="i-lucide-check"
+            class="size-4 shrink-0 text-accent-ink"
+          />
+        </button>
+      </div>
+      <div
+        v-if="choices.length"
+        class="mt-1 border-t border-line px-0.5 pt-1"
+      >
         <button
           type="button"
-          class="min-h-11 cursor-pointer text-accent-ink"
+          class="flex min-h-10 w-full cursor-pointer items-center rounded-item px-2 text-left text-sm text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
           @click="setChoices(fieldId, [])"
         >
-          Очистить
-        </button>
-        <button
-          type="button"
-          class="min-h-11 cursor-pointer text-accent-ink"
-          @click="emit('close')"
-        >
-          Готово
+          Очистить выбор
         </button>
       </div>
     </template>
+
     <template v-else-if="field.kind === 'due'">
-      <fieldset
-        class="px-2"
+      <div
+        role="group"
         aria-label="Срок"
+        class="flex flex-col"
       >
-        <label
+        <button
           v-for="c in DUE_CHIPS"
           :key="c.key"
-          class="flex min-h-11 cursor-pointer items-center gap-3"
+          type="button"
+          role="checkbox"
+          :aria-checked="dues.includes(c.key)"
+          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="toggleDue(c.key)"
         >
-          <input
-            type="checkbox"
-            :checked="dues.includes(c.key)"
-            @change="toggleDue(c.key)"
-          >{{ c.label }}
+          <span class="flex-1">{{ c.label }}</span>
           <span
-            class="ml-auto text-sm"
+            class="text-13 tabular-nums"
             :class="dueCounts[c.key] ? 'text-toned' : 'text-dimmed'"
           >{{ dueCounts[c.key] }}</span>
-        </label>
-      </fieldset>
-      <div class="flex justify-between px-2 pt-3">
+          <span class="flex size-4 shrink-0 items-center justify-center">
+            <UIcon
+              v-if="dues.includes(c.key)"
+              name="i-lucide-check"
+              class="size-4 text-accent-ink"
+            />
+          </span>
+        </button>
+      </div>
+      <div
+        v-if="dues.length"
+        class="mt-1 border-t border-line px-0.5 pt-1"
+      >
         <button
           type="button"
-          class="min-h-11 cursor-pointer text-accent-ink"
+          class="flex min-h-10 w-full cursor-pointer items-center rounded-item px-2 text-left text-sm text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
           @click="patch({ dues: [] })"
         >
-          Очистить
-        </button>
-        <button
-          type="button"
-          class="min-h-11 cursor-pointer text-accent-ink"
-          @click="emit('close')"
-        >
-          Готово
+          Очистить выбор
         </button>
       </div>
     </template>
+
     <template v-else>
-      <fieldset
-        class="px-2"
+      <div
+        role="radiogroup"
         :aria-label="shop ? 'Куплено' : 'Сделано'"
+        class="flex flex-col"
       >
-        <label
+        <button
           v-for="d in dones"
           :key="d.value"
-          class="flex min-h-11 cursor-pointer items-center gap-3"
-        >
-          <input
-            type="radio"
-            name="view-done"
-            :checked="done === d.value"
-            @change="setDone(d.value)"
-          >{{ d.label }}
-        </label>
-      </fieldset>
-      <div class="flex justify-end px-2 pt-3">
-        <button
           type="button"
-          class="min-h-11 cursor-pointer text-accent-ink"
-          @click="emit('close')"
+          role="radio"
+          :aria-checked="done === d.value"
+          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="setDone(d.value)"
         >
-          Готово
+          <span class="flex-1">{{ d.label }}</span>
+          <UIcon
+            v-if="done === d.value"
+            name="i-lucide-check"
+            class="size-4 shrink-0 text-accent-ink"
+          />
         </button>
       </div>
     </template>

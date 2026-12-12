@@ -60,7 +60,7 @@ const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 roun
   >
     <template #content>
       <div :class="reference ? 'w-85 px-1.5 pt-3 pb-1.5' : 'pb-5.5'">
-        <div :class="reference ? 'px-2.5 pb-2' : 'flex min-h-11 flex-col justify-center pt-0.5 pr-2 pl-6'">
+        <div :class="reference ? 'px-2.5 pb-2' : 'flex min-h-11 flex-col justify-center px-5 pt-0.5'">
           <h2
             class="truncate text-highlighted"
             :class="reference ? 'text-15 font-semibold' : 'text-sheet'"
@@ -71,11 +71,11 @@ const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 roun
             {{ name }}
           </p>
         </div>
-        <ul :class="reference ? '' : 'px-2 pt-1'">
+        <ul :class="reference ? '' : 'px-3 pt-1'">
           <li
             v-for="t in rows"
             :key="t.id"
-            class="flex items-center gap-0.5"
+            class="flex items-center gap-1"
           >
             <button
               type="button"
@@ -98,14 +98,14 @@ const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 roun
             >
               <button
                 type="button"
-                class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-chip text-accent-ink hover:bg-muted active:bg-pressed lg:size-9"
+                class="hit-44 relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-item bg-btn px-2.5 text-13 font-medium text-accent-ink transition-colors hover:bg-btn-pressed active:bg-pressed"
                 :aria-label="`Запись по шаблону «${t.name}»`"
                 @click="use(t.id)"
               >
                 <UIcon
                   name="i-lucide-plus"
-                  class="size-5"
-                />
+                  class="size-3.75"
+                />Создать
               </button>
             </component>
           </li>

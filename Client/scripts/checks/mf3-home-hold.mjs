@@ -26,7 +26,7 @@ export default [
     await menu(p).waitFor()
     expect(new URL(p.url()).pathname === '/', 'hold opened the page')
     const labels = await menu(p).getByRole('menuitem').allTextContents()
-    expect(labels.map(x => x.trim()).join('|') === 'Переименовать|Значок и цвет|Добавить в избранное|Переместить в секцию|Скопировать как текст|Удалить', `menu: ${labels}`)
+    expect(labels.map(x => x.trim()).join('|') === 'Записать сюда|Переименовать|Значок и цвет|Добавить в избранное|Переместить в секцию|Скопировать как текст|Удалить', `menu: ${labels}`)
     await p.locator('[data-home-hold-veil]').click({ position: { x: 5, y: 5 } })
     await menu(p).waitFor({ state: 'hidden' })
     await touch(p, row.locator('a'))
@@ -113,7 +113,7 @@ export default [
     await menu(p).waitFor()
     expect(await scroller.evaluate(e => e.scrollTop) === 0, 'list scrolled after the lift')
     const labels = await menu(p).getByRole('menuitem').allTextContents()
-    expect(labels.map(x => x.trim()).join('|') === 'Добавить в избранное|Скопировать как текст', `system menu: ${labels}`)
+    expect(labels.map(x => x.trim()).join('|') === 'Записать сюда|Добавить в избранное|Скопировать как текст', `system menu: ${labels}`)
     const after = await store(p, data => data.livePages.filter(x => ['inbox', 'today'].includes(x.kind)).map(x => ({ id: x.id, section: x.sectionId })))
     expect(JSON.stringify(before) === JSON.stringify(after), 'system page moved')
     await p.locator('[data-home-hold-veil]').click({ position: { x: 5, y: 5 } })
@@ -135,7 +135,7 @@ export default [
       expected: getComputedStyle(document.documentElement).getPropertyValue('--elev').trim()
     }))
     expect(fills.veil.includes('6px'), `veil blur: ${fills.veil}`)
-    expect(fills.card === 'rgb(26, 35, 41)' && fills.expected.toLowerCase() === '#1a2329', `dark lifted surface: ${JSON.stringify(fills)}`)
+    expect(fills.card === 'rgb(28, 39, 49)' && fills.expected.toLowerCase() === '#1c2731', `dark lifted surface: ${JSON.stringify(fills)}`)
   } },
   { id: 'mf3-home-hold-actions', device: MOBILE, run: async (p) => {
     await open(p, '/', false)

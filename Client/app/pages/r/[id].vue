@@ -26,8 +26,8 @@ const rec = computed(() => data.records[route.params.id as string])
 const page = computed(() => rec.value ? data.pages[rec.value.pageId] : undefined)
 const parent = computed(() => rec.value?.parentId ? data.records[rec.value.parentId] : undefined)
 const live = computed(() => rec.value && !rec.value.deletedAt && page.value && !page.value.deletedAt)
-/** A computer goes back to the page the record was opened from (Сегодня, a page that collects), else to its own */
-const from = computed(() => isDesktop.value ? recordFrom(rec.value) : page.value)
+/** Goes back to the page the record was opened from (Сегодня, a page that collects), else to its own */
+const from = computed(() => recordFrom(rec.value))
 const back = computed(() => parent.value ? { to: `/r/${parent.value.id}`, label: parent.value.text } : { to: `/p/${from.value?.id}`, label: from.value?.title || 'Без названия' })
 const body = useBodyEditing()
 const editing = computed(() => body.on('main'))
@@ -62,22 +62,25 @@ const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.
       ref="screen"
     >
       <template #header>
-        <header class="relative box-content flex h-11 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 lg:hidden">
+        <header
+          class="relative box-content flex h-12 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 transition-colors lg:hidden"
+          :class="collapsed ? 'border-b border-line' : ''"
+        >
           <BackLink
             v-slot="{ label }"
             :to="back.to"
             :label="back.label"
-            class="flex h-11 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-base text-accent-ink active:bg-pressed"
+            class="flex h-11 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors active:bg-pressed"
             :class="collapsed ? 'max-w-[118px]' : 'max-w-60'"
           >
             <UIcon
               name="i-lucide-chevron-left"
-              class="size-6 shrink-0"
+              class="size-5.5 shrink-0"
             /><span class="truncate">{{ label }}</span>
           </BackLink>
           <span class="flex-1" />
           <span
-            class="pointer-events-none absolute left-1/2 max-w-40 -translate-x-1/2 truncate text-base font-semibold text-highlighted"
+            class="pointer-events-none absolute left-1/2 max-w-44 -translate-x-1/2 truncate text-15 font-semibold text-highlighted"
             :class="{ invisible: !collapsed }"
             aria-hidden="true"
           >{{ nb(rec.text) }}</span>
@@ -86,30 +89,31 @@ const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.
         <!-- Computer: «‹ <page>» at the column's top-left, «⋯» in the window's top-right corner; past the title the header
              names the record -->
         <header
-          class="relative hidden h-17 shrink-0 lg:block lg:px-8"
+          class="relative hidden h-15 shrink-0 transition-colors lg:block lg:px-8"
+          :class="collapsed ? 'border-b border-line' : ''"
           :data-slim="collapsed || undefined"
         >
-          <div class="mx-auto flex h-full w-full max-w-188 items-start pt-3">
+          <div class="mx-auto flex h-full w-full max-w-188 items-center">
             <BackLink
               v-slot="{ label }"
               :to="back.to"
               :label="back.label"
-              class="flex h-11 min-w-0 max-w-60 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-base text-accent-ink hover:bg-hover active:bg-pressed"
+              class="flex h-10 min-w-0 max-w-60 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
               data-record-back
             >
               <UIcon
                 name="i-lucide-chevron-left"
-                class="size-5.5 shrink-0"
+                class="size-5 shrink-0"
               /><span class="truncate">{{ label }}</span>
             </BackLink>
           </div>
           <span
             v-if="collapsed"
-            class="pointer-events-none absolute top-3 left-1/2 flex h-11 max-w-90 -translate-x-1/2 items-center text-base font-semibold text-highlighted"
+            class="pointer-events-none absolute top-2 left-1/2 flex h-11 max-w-90 -translate-x-1/2 items-center text-15 font-semibold text-highlighted"
             aria-hidden="true"
           ><span class="truncate">{{ nb(rec.text) }}</span></span>
           <span
-            class="absolute top-3 right-3 flex size-11 items-center justify-center"
+            class="absolute top-2.5 right-3 flex size-11 items-center justify-center"
             data-page-dots
           >
             <RecordMenu :rec="rec" />
@@ -152,7 +156,7 @@ const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.
     </AppScreen>
     <div
       v-else
-      class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
+      class="sunk flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
     >
       <p class="text-base text-highlighted">
         Запись удалена или её нет

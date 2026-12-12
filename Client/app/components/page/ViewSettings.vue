@@ -200,7 +200,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       <button
         v-if="hasFilter"
         type="button"
-        class="flex min-h-12.5 w-full cursor-pointer items-center gap-3 px-2 text-left active:bg-pressed lg:min-h-11 lg:hover:bg-muted"
+        class="flex min-h-12.5 w-full cursor-pointer items-center gap-1.5 px-2 text-left active:bg-pressed lg:min-h-11 lg:hover:bg-muted"
         :class="{ 'py-2': filterStacked }"
         aria-haspopup="dialog"
         :aria-label="`Фильтр: ${filterText}`"
@@ -212,28 +212,28 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         >
           <span class="text-base text-highlighted lg:text-15">Фильтр</span>
           <span
-            class="min-w-0 text-base text-toned lg:text-15"
+            class="min-w-0 text-sm text-toned"
             :class="{ 'flex-1 truncate text-right': !filterStacked }"
           >{{ filterText }}</span>
         </span>
         <UIcon
           :name="isDesktop ? 'i-lucide-chevron-right' : 'i-lucide-chevron-down'"
-          class="size-5 shrink-0 text-dimmed"
+          class="size-4 shrink-0 text-dimmed"
         />
       </button>
       <!-- A collecting view sorts by date: «По сроку», fixed, and no manual order (v24 fixes, 14) -->
       <div
         v-if="collecting"
-        class="flex min-h-12.5 items-center gap-3 px-2 lg:min-h-11"
+        class="flex min-h-12.5 items-center gap-1.5 px-2 lg:min-h-11"
         role="group"
         aria-label="Сортировка: По сроку"
         aria-disabled="true"
       >
         <span class="flex-1 text-base text-highlighted lg:text-15">Сортировка</span>
-        <span class="text-base text-toned lg:pr-2.5 lg:text-15">По сроку</span>
+        <span class="text-sm text-toned lg:pr-2.5">По сроку</span>
         <UIcon
           name="i-lucide-chevron-down"
-          class="size-5 shrink-0 text-dimmed lg:hidden"
+          class="size-4 shrink-0 text-dimmed lg:hidden"
         />
       </div>
       <label
@@ -269,60 +269,66 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       </label>
     </div>
 
-    <button
-      v-for="item in missingStockViews"
-      :key="`${item.config.amountProp}:${item.config.normProp}:${item.mode}`"
-      type="button"
-      class="flex min-h-12.5 cursor-pointer items-center gap-3 rounded-chip px-2 text-left text-base text-default hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
-      @click="restore(item.config.amountProp, item.config.normProp, item.mode)"
-    >
-      <UIcon
-        name="i-lucide-list-plus"
-        class="size-5 text-toned"
-      />{{ item.label }}
-    </button>
-    <button
-      v-if="page.kind === 'page' && !page.stocks?.length"
-      type="button"
-      class="flex min-h-12.5 cursor-pointer items-center gap-3 rounded-chip px-2 text-left text-base text-default hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
-      @click="stockSetup = true"
-    >
-      <UIcon
-        name="i-lucide-package"
-        class="size-5 text-toned"
-      />Включить запасы
-    </button>
-    <button
-      type="button"
-      class="flex min-h-12.5 cursor-pointer items-center gap-3 rounded-chip px-2 text-left text-base text-default hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
-      aria-haspopup="dialog"
-      @click="emit('newProp')"
-    >
-      <UIcon
-        name="i-lucide-plus"
-        class="size-5 text-toned"
-      />Новое свойство
-    </button>
-    <button
-      type="button"
-      class="flex min-h-12.5 cursor-pointer items-center gap-3 rounded-chip px-2 text-left text-base text-default hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
-      @click="emit('add')"
-    >
-      <UIcon
-        name="i-lucide-list-plus"
-        class="size-5 text-toned"
-      />Новый вид
-    </button>
-    <button
+    <div class="mt-2 flex flex-col border-t border-line pt-2">
+      <button
+        v-for="item in missingStockViews"
+        :key="`${item.config.amountProp}:${item.config.normProp}:${item.mode}`"
+        type="button"
+        class="flex min-h-11.5 cursor-pointer items-center gap-3 rounded-item px-2 text-left text-base text-default hover:bg-muted active:bg-pressed lg:min-h-9.5 lg:text-15"
+        @click="restore(item.config.amountProp, item.config.normProp, item.mode)"
+      >
+        <UIcon
+          name="i-lucide-list-plus"
+          class="size-4.5 text-toned"
+        />{{ item.label }}
+      </button>
+      <button
+        v-if="page.kind === 'page' && !page.stocks?.length"
+        type="button"
+        class="flex min-h-11.5 cursor-pointer items-center gap-3 rounded-item px-2 text-left text-base text-default hover:bg-muted active:bg-pressed lg:min-h-9.5 lg:text-15"
+        @click="stockSetup = true"
+      >
+        <UIcon
+          name="i-lucide-package"
+          class="size-4.5 text-toned"
+        />Включить запасы
+      </button>
+      <button
+        type="button"
+        class="flex min-h-11.5 cursor-pointer items-center gap-3 rounded-item px-2 text-left text-base text-default hover:bg-muted active:bg-pressed lg:min-h-9.5 lg:text-15"
+        aria-haspopup="dialog"
+        @click="emit('newProp')"
+      >
+        <UIcon
+          name="i-lucide-plus"
+          class="size-4.5 text-toned"
+        />Новое свойство
+      </button>
+      <button
+        type="button"
+        class="flex min-h-11.5 cursor-pointer items-center gap-3 rounded-item px-2 text-left text-base text-default hover:bg-muted active:bg-pressed lg:min-h-9.5 lg:text-15"
+        @click="emit('add')"
+      >
+        <UIcon
+          name="i-lucide-list-plus"
+          class="size-4.5 text-toned"
+        />Новый вид
+      </button>
+    </div>
+    <div
       v-if="page.views.length > 1"
-      type="button"
-      class="flex min-h-12.5 cursor-pointer items-center gap-3 rounded-chip px-2 text-left text-base text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
-      @click="removeView"
+      class="mt-1 border-t border-line pt-1"
     >
-      <UIcon
-        name="i-lucide-trash-2"
-        class="size-5"
-      />Удалить вид
-    </button>
+      <button
+        type="button"
+        class="flex min-h-11.5 w-full cursor-pointer items-center gap-3 rounded-item px-2 text-left text-base text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-9.5 lg:text-15"
+        @click="removeView"
+      >
+        <UIcon
+          name="i-lucide-trash-2"
+          class="size-4.5"
+        />Удалить вид
+      </button>
+    </div>
   </div>
 </template>

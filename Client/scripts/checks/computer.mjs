@@ -2,7 +2,7 @@
 // «Check:» line, ids pc-<item>-<what>. Every check starts from a real first run at 1440×900 with a mouse, no `?demo`, unless
 // it says otherwise; the checks that name colours run in both themes. Item 23's phone half runs at 390×844.
 import { DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
-import { card, closedChip, fakeModel, form, isFocused, mainChip, note, notice, pill, pillText, places, READINGS, recs, text, title } from './main-flow.mjs'
+import { card, fakeModel, form, isFocused, mainChip, notice, pill, pillText, places, READINGS, recs, text, title } from './main-flow.mjs'
 import { BUCKET, KEY_ID, SECRET, fakeBucket } from './sync.mjs'
 
 const side = p => p.locator('aside[data-side]')
@@ -12,7 +12,10 @@ const box = l => l.evaluate((e) => {
   return { x: r.left, y: r.top, w: r.width, h: r.height, r: r.right, b: r.bottom }
 })
 const bg = l => l.evaluate(e => getComputedStyle(e).backgroundColor)
-const hex = h => `rgb(${[1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(', ')})`
+const hex = (h) => {
+  const full = h.length === 4 ? `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}` : h
+  return `rgb(${[1, 3, 5].map(i => parseInt(full.slice(i, i + 2), 16)).join(', ')})`
+}
 const rowOf = (p, name) => p.locator('main [data-rows] .group\\/row').filter({ has: p.locator('[data-row-text]', { hasText: name }) })
 const rowNames = p => p.locator('main [data-rows] [data-row-text]').allInnerTexts().then(t => t.map(x => x.split('\n')[0].replace(/\u00a0/g, ' ').trim()))
 const glyph = (p, name) => card(p, name).locator('[data-home-glyph]')
@@ -44,10 +47,10 @@ async function openField(p) {
   await pillText(p).click()
   await p.waitForTimeout(150)
 }
-/** Picks a place on the open field's chip */
+/** Picks a place on the active field's chip */
 async function pick(p, name) {
-  if (!(await pill(p).count())) await mainChip(p).click()
-  else await closedChip(p).click()
+  if (await pill(p).count()) await openField(p)
+  await mainChip(p).click()
   await places(p).getByRole('button', { name, exact: true }).click()
   await p.waitForTimeout(120)
 }
@@ -147,8 +150,8 @@ export default [
     await p.waitForFunction(() => document.title.startsWith('Входящие ·'))
   } },
 
-  // 3 (Д1, ДГ1, КК1). The left column's own surface; iteration 3 item 4 removes icon plates
-  ...[['light', { side: '#F1F1EF', hover: '#E9E9E7', sel: '#E2E2E0' }], ['dark', { side: '#0B1216', hover: '#131B21', sel: '#1D282F' }]].map(([scheme, c]) => ({ id: `pc-3-surface-${scheme}`, device: { ...DESKTOP, colorScheme: scheme }, run: async (p) => {
+  // 3 (Д1, ДГ1, КК1). The left column's own surface; bare home glyphs with no plates
+  ...[['light', { side: '#F8F9FA', hover: '#EEF0F3', sel: '#E6ECF2' }], ['dark', { side: '#0D141A', hover: '#162028', sel: '#1E2C38' }]].map(([scheme, c]) => ({ id: `pc-3-surface-${scheme}`, device: { ...DESKTOP, colorScheme: scheme }, run: async (p) => {
     await first(p)
     expect(await bg(side(p)) === hex(c.side), `the column: ${await bg(side(p))}`)
     const edge = await side(p).evaluate(e => [getComputedStyle(e).borderRightWidth, getComputedStyle(e).borderRightColor])
@@ -165,9 +168,9 @@ export default [
     await p.waitForTimeout(250)
     expect(await bg(card(p, 'Быстрый старт')) === hex(c.sel), 'the open card changed under the pointer')
     expect(await bg(glyph(p, 'Покупки')) === 'rgba(0, 0, 0, 0)', 'the home icon has a plate')
-    // The field's card stays --elev with its border
+    // The single-surface composer card stays --elev
     const elev = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--elev').trim())
-    expect(await bg(pill(p)) === hex(elev), `the field: ${await bg(pill(p))}`)
+    expect(await bg(form(p)) === hex(elev), `the field: ${await bg(form(p))}`)
   } })),
 
   // 4 (Д5, Д7, КК2, КК3). No «‹ Главная» on a computer; «⋯» at the window's top-right; a record has «‹ <its page>»
@@ -177,7 +180,7 @@ export default [
     await openCard(p, 'Покупки')
     expect(!(await right(p).getByRole('link', { name: /Главная/ }).filter({ visible: true }).count()), 'a page has a way back')
     const dots = await box(p.locator('main [data-page-dots]').filter({ visible: true }).first())
-    expect(Math.abs(dots.r - (1440 - 12)) <= 1 && Math.round(dots.y) === 12 && dots.w === 44, `the page «⋯»: ${JSON.stringify(dots)}`)
+    expect(Math.abs(dots.r - (1440 - 12)) <= 1 && Math.round(dots.y) <= 12 && dots.w === 36, `the page «⋯»: ${JSON.stringify(dots)}`)
     await rowOf(p, 'Молоко').locator('[data-row-text]').click()
     await p.waitForURL(/\/r\//)
     await p.waitForTimeout(300)
@@ -211,51 +214,43 @@ export default [
     expect(Math.abs(t - n) <= 1, `title starts at ${t}, names at ${n}`)
   } },
 
-  // 6 (Д2–Д5). The field is Главная's: its chip never follows the page open on the right
-  { id: 'pc-6-place', device: DESKTOP, run: async (p) => {
-    await first(p)
-    await openCard(p, 'Покупки')
-    expect(await text(closedChip(p)) === 'Входящие', `chip with Покупки open: ${await text(closedChip(p))}`)
-    await write(p, 'Купить хлеб')
-    expect((await recs(p, 'Входящие')).some(r => r.text === 'Купить хлеб'), `not in Входящие: ${JSON.stringify(await recs(p))}`)
-    await write(p, 'Купить сыр', 'Покупки')
-    expect((await recs(p, 'Покупки')).length === 1, `not in Покупки: ${JSON.stringify(await recs(p))}`)
-    await openCard(p, 'Задачи')
-    expect(await text(closedChip(p)) === 'Покупки', `chip after Задачи: ${await text(closedChip(p))}`)
-  } },
+  // 6 retired (2026-12-12): desktop composer context now follows the open page on the right (covered by ag-6-desktop-context-follow)
 
-  // 7 (Д1, Д5, ДГ1). «Записать…» after the first record; the page's row keeps «+ Новая запись»; no mic, ↑ with words
+  // 7 (Д1, Д5, ДГ1). Calm prompt after the first record; the page's row keeps «+ Новая запись»; no mic, send enabled with words
   { id: 'pc-7-words', device: DESKTOP, run: async (p) => {
     // A browser that can dictate: the computer still shows no mic
     await p.addInitScript(() => {
       window.webkitSpeechRecognition = window.SpeechRecognition = class { start() {} stop() {} abort() {} addEventListener() {} }
     })
+    const promptOf = () => title(p).evaluate(e => e.getAttribute('aria-placeholder') || e.getAttribute('placeholder') || '')
     await first(p)
-    expect((await text(pillText(p))).startsWith('Позвонить маме'), `before the first record: ${await text(pillText(p))}`)
-    await write(p, 'Купить молоко')
+    expect((await promptOf()).startsWith('Позвонить маме'), `before the first record: ${await promptOf()}`)
+    await write(p, 'Купить молоко', 'Входящие')
     await p.keyboard.press('Escape')
     await p.waitForTimeout(200)
-    expect(await text(pillText(p)) === 'Записать…', `closed: ${await text(pillText(p))}`)
+    expect(await promptOf() === 'Записать…', `closed: ${await promptOf()}`)
     await openCard(p, 'Задачи')
     expect(await right(p).getByRole('button', { name: 'Новая запись' }).isVisible(), 'the page has no «+ Новая запись»')
     expect(!(await p.getByRole('button', { name: /^Надиктовать/ }).count()), 'a mic on the closed field')
     await openField(p)
-    expect(await title(p).getAttribute('placeholder') === 'Записать…' || (await form(p).innerText()).includes('Записать…'), 'the open field does not say «Записать…»')
+    expect((await promptOf()) === 'Записать…', `open prompt: ${await promptOf()}`)
     expect(!(await p.getByRole('button', { name: /^Надиктовать/ }).count()), 'a mic on the open field')
-    expect(!(await form(p).getByRole('button', { name: 'Записать', exact: true }).isVisible().catch(() => false)), '↑ before any words')
+    const sendBtn = form(p).getByRole('button', { name: 'Записать', exact: true })
+    expect(await sendBtn.isDisabled(), 'send enabled before any words')
     await p.keyboard.type('К')
-    expect(await form(p).getByRole('button', { name: 'Записать', exact: true }).isVisible(), 'no ↑ after a letter')
+    expect(await sendBtn.isEnabled(), 'send still disabled after a letter')
   } },
 
-  // 8 (Д2). Opens in place, focus as a --ring border, Enter sends, the field stays open, empty and focused; nothing dims
+  // 8 (Д2). Always-ready single-surface card, focus as a --ring border, Enter sends, field stays empty and focused; nothing dims
   { id: 'pc-8-in-place', device: DESKTOP, run: async (p) => {
     await first(p)
+    await pick(p, 'Входящие')
     await openField(p)
     expect(!(await p.locator('.field-wash').count()), 'a wash behind the field')
     const ring = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ring').trim())
     const border = await form(p).evaluate(e => getComputedStyle(e).borderTopColor)
     expect(border === hex(ring), `focus border ${border}, --ring ${ring}`)
-    expect(await note(p).isVisible() && await mainChip(p).isVisible(), 'no «Заметка» or chip')
+    expect(await mainChip(p).isVisible() && await form(p).locator('[data-composer-add]').isVisible(), 'no chip or + menu button')
     await p.keyboard.type('Позвонить в банк')
     await p.keyboard.press('Enter')
     await p.waitForTimeout(300)
@@ -266,22 +261,7 @@ export default [
     expect(at === 'MAIN', `the right side is covered: ${at}`)
   } },
 
-  // 9 (Д5). Empty, it closes on a click outside and keeps its chip; with words it stays; Esc closes and keeps the draft
-  { id: 'pc-9-close', device: DESKTOP, run: async (p) => {
-    await first(p)
-    await write(p, 'Купить молоко', 'Покупки')
-    await card(p, 'Задачи').locator('a').click()
-    await p.waitForTimeout(300)
-    expect(await pill(p).isVisible(), 'a click on a card left the empty field open')
-    expect(await text(closedChip(p)) === 'Покупки', `chip: ${await text(closedChip(p))}`)
-    await openField(p)
-    await p.keyboard.type('Купить')
-    await clickRight(p)
-    expect(await form(p).isVisible() && (await title(p).innerText()).trim() === 'Купить', 'a click on the right closed the draft')
-    await p.keyboard.press('Escape')
-    await p.waitForTimeout(200)
-    expect(await pill(p).isVisible() && await text(pillText(p)) === 'Купить', `after Esc: ${await text(pill(p)).catch(() => 'no pill')}`)
-  } },
+  // 9 retired (2026-12-12): composer is always ready without collapsing to a 44 px pill, and desktop context follows the open page unless a draft is present (covered by ag-6-desktop-context-follow and mf3-back-desktop-keep-field)
 
   // 10 (Д3). The places list: Esc closes only the list, the caret back in the title; a click outside closes it
   { id: 'pc-10-places', device: DESKTOP, run: async (p) => {
@@ -303,7 +283,7 @@ export default [
   // 11 (Д4, КК1). The notice: above the field, its full width, 48 px; it stays while cards are opened; «Отменить» works
   { id: 'pc-11-notice', device: DESKTOP, run: async (p) => {
     await first(p)
-    await write(p, 'Позвонить в банк')
+    await write(p, 'Позвонить в банк', 'Входящие')
     const n = notice(p).first()
     await n.waitFor()
     const nb = await box(n)
@@ -323,7 +303,7 @@ export default [
     expect(await form(p).isVisible() && (await title(p).innerText()).trim() === 'Позвонить в банк', 'the words did not come back')
     // Without «Отменить» it is 48 px too, and it goes after 6 s
     await p.keyboard.press('Escape')
-    await write(p, 'Купить хлеб')
+    await write(p, 'Купить хлеб', 'Входящие')
     await p.waitForTimeout(6300)
     expect(!(await notice(p).count()) || !(await n.isVisible()), 'the notice stayed past 6 s')
   } },
@@ -377,7 +357,7 @@ export default [
   // 14 (Д4). «во» before в or ф and a consonant
   { id: 'pc-14-vo', device: DESKTOP, run: async (p) => {
     await first(p)
-    await write(p, 'Позвонить в банк')
+    await write(p, 'Позвонить в банк', 'Входящие')
     expect((await noticeText(p)).startsWith('Добавлено во Входящие'), `notice: ${await noticeText(p)}`)
     await write(p, 'Книга про ветер', 'Идеи')
     expect((await noticeText(p)).startsWith('Добавлено в Идеи'), `notice: ${await noticeText(p)}`)
@@ -442,10 +422,9 @@ export default [
     expect(note.includes('2,5%, большую пачку') && note.includes('если нет, то 3,2%') && note.includes('bulletList'), `the text: ${note}`)
   } },
 
-  // 18 (Д9, КК2). «+» makes a page on the right with the caret in the title, «Начать с» under it; the field stays
+  // 18 (Д9, КК2). «+» makes a page on the right with the caret in the title, «Начать с» under it; composer follows the new page
   { id: 'pc-18-new-page', device: DESKTOP, run: async (p) => {
     await first(p)
-    const field = await text(pill(p))
     await side(p).getByRole('button', { name: 'Новая страница' }).click()
     await p.waitForURL(/\/p\//)
     await p.waitForTimeout(400)
@@ -456,7 +435,7 @@ export default [
     const tb = await box(t)
     const sb = await box(starters)
     expect(sb.y >= tb.b && sb.y - tb.b <= 24, `«Начать с» is not under the title: ${JSON.stringify([tb, sb])}`)
-    expect(!(await side(p).locator('[data-starters]').count()) && await text(pill(p)) === field, 'the field changed')
+    expect(!(await side(p).locator('[data-starters]').count()) && !(await mainChip(p).count()), 'starters or composer chip shown at rest')
     await p.keyboard.type('Книги')
     await starters.getByRole('button', { name: 'Список', exact: true }).click()
     await p.waitForTimeout(300)
@@ -465,13 +444,15 @@ export default [
     await p.waitForTimeout(300)
     expect((await recs(p, 'Книги')).some(r => r.text === 'Мастер и Маргарита'), `Книги: ${JSON.stringify(await recs(p))}`)
     expect((await text(card(p, 'Книги'))).includes('Маргарита'), `the card: ${await text(card(p, 'Книги')).catch(() => 'none')}`)
+    await openField(p)
+    expect(await text(mainChip(p)) === 'Книги', `composer chip: ${await text(mainChip(p))}`)
   } },
 
   // 19 (Д6). Входящие: the move button on hover, focus and while its list is open; Esc or a click outside closes the list
   { id: 'pc-19-inbox', device: DESKTOP, run: async (p) => {
     await first(p)
-    await write(p, 'Купить молоко')
-    await write(p, 'Подарок Оле')
+    await write(p, 'Купить молоко', 'Входящие')
+    await write(p, 'Подарок Оле', 'Входящие')
     await p.keyboard.press('Escape')
     await openCard(p, 'Входящие')
     await p.mouse.move(1000, 860)
@@ -562,11 +543,10 @@ export default [
     expect(/Показать ключ|Скрыть ключ/.test(await tip(p, eye)), 'the eye has no name on hover')
   } },
 
-  // 21 (ДС1). Settings on the right from Главная's «⋯»; the left column stays; no back
+  // 21 (ДС1). Settings on the right from Главная's direct header icon; the left column stays; no back
   { id: 'pc-21-settings', device: DESKTOP, run: async (p) => {
     await first(p)
-    await side(p).getByRole('button', { name: 'Меню Главной' }).click()
-    await p.getByRole('menuitem', { name: 'Настройки' }).click()
+    await side(p).locator('[data-header-settings]').click()
     await p.waitForURL(/\/settings/)
     await p.waitForTimeout(300)
     expect(await side(p).isVisible() && await p.locator('[data-home]').isVisible(), 'Главная left the left column')

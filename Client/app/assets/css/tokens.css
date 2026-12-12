@@ -6,64 +6,68 @@
  * components only use those names.
  */
 :root {
-  /* Canvas and surfaces: bg the canvas; surface the recessed cards lying on it; elev the raised things
-     (composer, sheets, menus, fields, the docked receipt); panel and side the desktop frame */
-  --bg: #FCFCFB;
-  --surface: #F1F1EF;
+  /* Canvas and surfaces: bg the crisp white canvas; surface recessed cards; tray the soft outer shell of the
+     layered composer; elev raised surfaces (composer card, sheets, menus, fields); side the desktop left column */
+  --bg: #FFFFFF;
+  --surface: #F4F5F7;
+  --tray: #F3F4F6;
   --elev: #FFFFFF;
   --panel: #FFFFFF;
-  --side: #F1F1EF;
-  --home-hold-veil: color-mix(in srgb, var(--side) 55%, transparent);
-  --side-hover: #E9E9E7;
-  --side-sel: #E2E2E0;
-  --rail: #EAEAE8;
-  --trk: #EAEAE8;
+  --side: #F8F9FA;
+  --home-hold-veil: color-mix(in srgb, var(--bg) 60%, transparent);
+  --side-hover: #EEF0F3;
+  --side-sel: #E6ECF2;
+  --rail: #ECEEF1;
+  --trk: #ECEEF1;
+  --sunk-btn: #ECEEF1;
   --seg-on: #FFFFFF;
-  --seg-shadow: 0 1px 2px rgba(20,20,25,.12);
+  --seg-shadow: 0 1px 2px rgba(15,23,42,.10);
 
   /* States */
-  --hover: #F4F4F2;
-  --pressed: #E6E6E4;
-  --sel: #ECECEA;
-  --fresh: #E5EDF3;
-  --bubble: #F1F1EF;
+  --hover: #F3F4F6;
+  --pressed: #E6E9EE;
+  --sel: #EBF0F5;
+  --fresh: #E6F0F7;
+  --active-ctx: #EDF4FA;
+  --bubble: #F3F4F6;
 
   /* Chips: buttons inside cards and on bg (chip), the same on raised surfaces (chip-elev), their pressed and open state */
   --chip: #FFFFFF;
-  --chip-pressed: #DEDEDB;
-  --chip-elev: #EAEAE8;
-  --chip-elev-pressed: #D2D2CE;
+  --chip-pressed: #E2E5EA;
+  --chip-elev: #EEF0F3;
+  --chip-elev-pressed: #DCE0E6;
 
   /* Lines and rings */
-  --line: #E4E4E1;
-  --line2: #CDCDC9;
-  --ring: #7C7C79;
+  --line: #E8EAED;
+  --line2: #D4D8DD;
+  --ring: #7A828E;
 
   /* Text */
-  --ink: #161618;
-  --text: #29292C;
-  --muted: #4E4E52;
-  --faint: #67676B;
-  --placeholder-lg: #7E7E82;
+  --ink: #16181D;
+  --text: #2C3038;
+  --muted: #555C68;
+  --faint: #646C78;
+  --placeholder-lg: #747C88;
 
-  /* Accent, warn, ok; warn-soft tints the one warning block in the product (storage unavailable) */
+  /* Accent, warn, ok; warn-soft tints warning blocks and overdue chips */
   --accent: #1F5F8B;
-  --accent-ink: #1A4F75;
+  --accent-ink: #184F75;
   --on-accent: #FFFFFF;
-  --accent-soft: #E5EDF3;
+  --accent-soft: #E6F0F7;
   /* The tint of selected text (v23): at least 1.5:1 on bg and elev, so a selection in a body reads at a glance */
-  --text-sel: #B9D2E6;
-  --warn: #A4401C;
-  --warn-ink: #8E3613;
-  --warn-fill: #A4401C;
-  --warn-soft: #F6EAE4;
+  --text-sel: #BDD7EB;
+  --warn: #B2431B;
+  --warn-ink: #943614;
+  --warn-fill: #B2431B;
+  --warn-soft: #FBECE6;
   --on-warn: #FFFFFF;
-  --ok: #3B6F4B;
+  --ok: #2F7347;
 
-  /* Switch, scrim, float */
+  /* Switch, scrim, card depth and float */
   --knob: #FFFFFF;
-  --scrim: rgba(20,26,33,.32);
-  --float: 0 6px 24px rgba(20,26,33,.08);
+  --scrim: rgba(15,23,42,.30);
+  --card-shadow: 0 1px 3px rgba(15,23,42,.05), 0 2px 10px rgba(15,23,42,.04);
+  --float: 0 10px 30px rgba(15,23,42,.10), 0 2px 6px rgba(15,23,42,.05);
 
   /* Page colours: glyph (--c-*) on its tile (--b-*). No orange, so nothing reads as warn. */
   --c-green: #2E7D55;
@@ -95,57 +99,62 @@
 }
 
 .dark {
-  --bg: #161F26;
-  --surface: #0D151A;
-  --elev: #1A2329;
-  --panel: #1A2329;
-  --side: #0B1216;
-  --side-hover: #131B21;
-  --side-sel: #1D282F;
-  --rail: #0B1216;
-  --trk: #0D151A;
-  --seg-on: #27333B;
+  --bg: #131B22;
+  --surface: #18222B;
+  --tray: #17212A;
+  --elev: #1C2731;
+  --panel: #1C2731;
+  --side: #0D141A;
+  --home-hold-veil: color-mix(in srgb, var(--bg) 60%, transparent);
+  --side-hover: #162028;
+  --side-sel: #1E2C38;
+  --rail: #0D141A;
+  --trk: #10181F;
+  --sunk-btn: #1D2933;
+  --seg-on: #263440;
   --seg-shadow: none;
 
-  --hover: #1B252C;
-  --pressed: #232E36;
-  --sel: #1D282F;
-  --fresh: #153045;
-  --bubble: #0D151A;
+  --hover: #1B2630;
+  --pressed: #23303C;
+  --sel: #253543;
+  --fresh: #163146;
+  --active-ctx: #152C3F;
+  --bubble: #18222B;
 
-  --chip: #212C33;
-  --chip-pressed: #303D46;
-  --chip-elev: #27333B;
-  --chip-elev-pressed: #3A4852;
+  --chip: #202C36;
+  --chip-pressed: #2D3C48;
+  --chip-elev: #263440;
+  --chip-elev-pressed: #364755;
 
-  --line: #232D33;
-  --line2: #33414A;
-  --ring: #7B8990;
+  --line: #23303B;
+  --line2: #334350;
+  --ring: #7A8B97;
 
-  --ink: #E9F0F2;
-  --text: #D3DCE1;
-  --muted: #A5B4BB;
-  --faint: #8B9AA3;
-  --placeholder-lg: #6F7E87;
+  --ink: #EEF3F6;
+  --text: #D4DDE3;
+  --muted: #9EADB9;
+  --faint: #8494A1;
+  --placeholder-lg: #70808C;
 
-  --accent: #78B2DF;
-  --accent-ink: #ADD3F3;
-  --on-accent: #0A1723;
-  --accent-soft: #153045;
-  --text-sel: #27496A;
-  --warn: #EF9F67;
-  --warn-ink: #F4B88D;
-  --warn-fill: #A84A26;
-  --warn-soft: #33241D;
+  --accent: #6EB0E2;
+  --accent-ink: #A6D2F4;
+  --on-accent: #091722;
+  --accent-soft: #162F43;
+  --text-sel: #264B6B;
+  --warn: #F09F67;
+  --warn-ink: #F5BA90;
+  --warn-fill: #B24C26;
+  --warn-soft: #34231B;
   --on-warn: #FFFFFF;
-  --ok: #8EC899;
+  --ok: #83C892;
 
   --knob: #FFFFFF;
   --scrim: rgba(0,0,0,.55);
-  --float: 0 6px 24px rgba(0,0,0,.4);
+  --card-shadow: 0 2px 10px rgba(0,0,0,.28);
+  --float: 0 10px 30px rgba(0,0,0,.46);
 
   --c-green: #6FBF8F;
-  --c-blue: #78B2DF;
+  --c-blue: #6EB0E2;
   --c-brown: #C29A7C;
   --c-yellow: #D9B04E;
   --c-pink: #E07FAE;

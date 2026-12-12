@@ -49,7 +49,7 @@ const rows = computed(() => {
 const cols = computed(() => propList(props.page).filter(p => p.key !== 'note' && (p.key !== 'due' || props.view.shown.includes('due'))))
 
 function width(col: ListedProp): number {
-  if (col.key === 'due' || col.type === 'date') return 116
+  if (col.key === 'due' || col.type === 'date') return 160
   if (col.prop?.normProp) return 80
   if (col.type === 'select') return 156
   if (col.type === 'number') return 108
@@ -60,59 +60,59 @@ function width(col: ListedProp): number {
 
 <template>
   <div
-    class="mt-2 max-w-full overflow-x-auto"
+    class="max-w-full overflow-x-auto border-b border-line"
     data-phone-table
   >
     <table
-      class="table-fixed border-separate border-spacing-0 text-15 tabular-nums"
-      :style="{ width: `${176 + cols.reduce((sum, col) => sum + width(col), 0) + 190 + 108 + (readonly ? 0 : 44)}px` }"
+      class="w-full table-fixed border-separate border-spacing-0 text-15 tabular-nums"
+      :style="{ minWidth: `${176 + cols.reduce((sum, col) => sum + width(col), 0) + 176 + 132 + (readonly ? 0 : 44)}px` }"
     >
       <colgroup>
-        <col style="width: 176px">
+        <col>
         <col
           v-for="c in cols"
           :key="c.key"
           :style="{ width: `${width(c)}px` }"
         >
-        <col style="width: 190px">
-        <col style="width: 108px">
+        <col>
+        <col style="width: 132px">
         <col
           v-if="!readonly"
           style="width: 44px"
         >
       </colgroup>
       <thead>
-        <tr class="text-left text-13 text-toned">
-          <th class="sticky left-0 z-10 h-9 min-w-44 border-r border-b border-default bg-default px-3 font-medium">
+        <tr class="bg-side text-left text-13 text-toned">
+          <th class="sticky left-0 z-10 h-9 min-w-44 border-r border-b border-line bg-side px-3 font-medium">
             Название
           </th>
           <th
             v-for="c in cols"
             :key="c.key"
-            class="h-9 border-r border-b border-default px-3 font-medium"
+            class="h-9 border-r border-b border-line px-3 font-medium"
             :style="{ minWidth: `${width(c)}px` }"
           >
             {{ c.name }}
           </th>
-          <th class="h-9 min-w-47.5 border-r border-b border-default px-3 font-medium">
+          <th class="h-9 min-w-44 border-r border-b border-line px-3 font-medium">
             Заметка
           </th>
-          <th class="h-9 min-w-27 border-b border-default px-3 font-medium">
+          <th class="h-9 min-w-33 whitespace-nowrap border-b border-line px-3 font-medium">
             Добавлено
           </th>
           <th
             v-if="!readonly"
-            class="h-9 border-b border-default p-0"
+            class="h-9 border-b border-line p-0"
           >
             <button
               type="button"
-              class="hit-44 relative flex size-8 cursor-pointer items-center justify-center text-dimmed hover:text-highlighted"
+              class="hit-44 relative mx-auto flex size-8 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:text-highlighted"
               aria-label="Новое свойство"
               @click="propSheets.create(page.id, { from: 'view' })"
             >
               <UIcon
                 name="i-lucide-plus"
-                class="size-5"
+                class="size-4.5"
               />
             </button>
           </th>
@@ -122,10 +122,11 @@ function width(col: ListedProp): number {
         <tr
           v-for="{ rec: r, depth } in rows"
           :key="r.id"
+          class="group/trow"
         >
-          <td class="sticky left-0 z-10 h-11 border-r border-b border-default bg-default p-0">
+          <td class="sticky left-0 z-10 h-11 border-r border-b border-default bg-canvas p-0 group-last/trow:border-b-0">
             <div
-              class="flex w-44 items-center"
+              class="flex w-full min-w-44 items-center"
               :style="{ paddingLeft: `${depth * 20}px` }"
             >
               <RecordMark
@@ -147,7 +148,7 @@ function width(col: ListedProp): number {
           <td
             v-for="c in cols"
             :key="c.key"
-            class="h-11 border-r border-b border-default p-0 align-middle"
+            class="h-11 border-r border-b border-default p-0 align-middle group-last/trow:border-b-0"
           >
             <TableCell
               :page="page"
@@ -156,19 +157,19 @@ function width(col: ListedProp): number {
               :readonly="readonly"
             />
           </td>
-          <td class="h-11 border-r border-b border-default px-3 text-toned">
+          <td class="h-11 border-r border-b border-default px-3 text-toned group-last/trow:border-b-0">
             <TableNoteCell
               :rec="r"
               :readonly="readonly"
               @open="emit('open', r)"
             />
           </td>
-          <td class="h-11 border-b border-default px-3 text-toned">
+          <td class="h-11 whitespace-nowrap border-b border-default px-3 text-toned group-last/trow:border-b-0">
             {{ formatAdded(r.addedAt, now) }}
           </td>
           <td
             v-if="!readonly"
-            class="border-b border-default"
+            class="border-b border-default group-last/trow:border-b-0"
           />
         </tr>
       </tbody>

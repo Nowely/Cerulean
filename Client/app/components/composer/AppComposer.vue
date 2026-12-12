@@ -13,6 +13,7 @@ import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useSpeech } from '~/composables/useSpeech'
+import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
 import { draftsFor } from '~/domain/auto'
 import { onDay } from '~/domain/views'
@@ -56,6 +57,7 @@ const data = useDataStore()
 const journal = useJournalStore()
 const ui = useUiStore()
 const notify = useNotify()
+const { isDesktop } = useScreen()
 const online = useOnline()
 const later = useLater()
 
@@ -548,7 +550,7 @@ defineExpose({
         <span class="size-3.5 rounded-xs bg-current" />
       </button>
       <button
-        v-else-if="canSend || !speech.supported"
+        v-else-if="canSend || !speech.supported || isDesktop"
         type="submit"
         :disabled="!canSend"
         class="hit-44 relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:bg-accent/90 disabled:cursor-default disabled:opacity-40"

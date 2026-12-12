@@ -7,6 +7,7 @@ import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useRecordActions } from '~/composables/useRecordActions'
+import { useRecordFrom } from '~/composables/useRightPage'
 import { useTemplates } from '~/composables/useTemplates'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 import LinkPicker from './LinkPicker.vue'
@@ -16,6 +17,7 @@ const data = useDataStore()
 const ui = useUiStore()
 const router = useRouter()
 const actions = useRecordActions()
+const recordFrom = useRecordFrom()
 const templates = useTemplates()
 const place = computed(() => data.placeOf(props.rec).title)
 
@@ -48,7 +50,8 @@ const items = computed<MenuItem[][]>(() => [
       icon: 'i-lucide-trash-2',
       danger: true,
       onSelect: () => {
-        const back = props.rec.parentId ? `/r/${props.rec.parentId}` : `/p/${props.rec.pageId}`
+        const origin = recordFrom(props.rec)
+        const back = props.rec.parentId ? `/r/${props.rec.parentId}` : `/p/${origin?.id ?? props.rec.pageId}`
         actions.remove([props.rec.id])
         void router.replace(back)
       }

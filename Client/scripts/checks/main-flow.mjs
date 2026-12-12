@@ -11,12 +11,12 @@ const NOW = new Date('2026-10-19T09:14:00+03:00')
 
 const first = p => open(p, '/', false)
 const pill = p => p.locator('[data-field="closed"]')
-const pillText = p => pill(p).locator('button').nth(1)
-const form = p => p.locator('[data-field="open"]')
+const pillText = p => title(p)
+const form = p => p.locator('[data-composer]')
 const title = p => p.getByRole('textbox', { name: 'Запись', exact: true })
 const note = p => p.getByRole('textbox', { name: 'Заметка', exact: true })
 const mainChip = p => p.locator('[data-chip="main"]')
-const closedChip = p => p.locator('[data-chip="closed"]')
+const closedChip = p => p.locator('[data-chip="main"]')
 const dateChip = p => p.locator('[data-date-chip]')
 const sendButton = p => p.getByRole('button', { name: 'Записать', exact: true })
 const places = p => p.locator('[data-places]')
@@ -29,7 +29,7 @@ const pageWords = p => p.evaluate(() => {
   const main = document.querySelector('main')
   const out = []
   const walk = (el) => {
-    if (el.matches('header, [data-field], [data-notice], [data-starters], [aria-hidden="true"], .sr-only') || !el.checkVisibility()) return
+    if (el.matches('header, [data-field], [data-context-bar], [data-notice], [data-starters], [aria-hidden="true"], .sr-only') || !el.checkVisibility()) return
     if (el.matches('textarea, input')) return void (el.value && out.push(el.value))
     for (const n of el.childNodes) {
       if (n.nodeType === 3) n.textContent.trim() && out.push(n.textContent.trim())
@@ -44,29 +44,32 @@ const tinted = l => l.evaluate(e => e.className.includes('bg-accent-soft'))
 const text = l => l.innerText().then(t => t.replace(/\s+/g, ' ').trim())
 
 async function openField(p) {
-  await pillText(p).click()
+  await title(p).click()
   await p.waitForTimeout(150)
 }
-/** Replaces what the title line holds; the field must be open */
+/** Replaces what the title line holds; the field is always ready */
 async function typeTitle(p, words) {
   await title(p).fill('')
   await title(p).click()
   if (words) await p.keyboard.type(words)
   await p.waitForTimeout(120)
 }
-/** Picks a place in the open field's list; it stays for the next records on Главная (delta 2, item 5) */
+/** Picks a place in the context bar's list; it stays for the next records on Главная */
 async function pickPlace(p, name) {
-  if (!(await form(p).evaluate(e => !e.className.includes('opacity-0')))) await openField(p)
   await mainChip(p).click()
   await places(p).getByRole('button', { name, exact: true }).click()
   await p.waitForTimeout(120)
 }
 /** Writes a line from the field and sends it with Enter; `to` picks the place first */
 async function write(p, words, noteText, to) {
-  if (!(await form(p).evaluate(e => !e.className.includes('opacity-0')))) await openField(p)
   if (to) await pickPlace(p, to)
   await typeTitle(p, words)
   if (noteText) {
+    if (!(await note(p).isVisible().catch(() => false))) {
+      await p.locator('[data-composer-add]').click()
+      await p.locator('[data-composer-add-menu]').getByRole('menuitem', { name: 'Добавить заметку' }).click()
+      await p.waitForTimeout(100)
+    }
     await note(p).click()
     await p.keyboard.type(noteText)
     await title(p).click()
@@ -80,12 +83,13 @@ async function tapFree(p) {
   const last = await p.locator('[data-home] [role="listitem"]').last().boundingBox()
   await p.mouse.click(box.x + box.width / 2, Math.min(last.y + last.height + 60, box.y + box.height - 10))
   await p.waitForTimeout(200)
-  expect(await pill(p).isVisible(), 'a tap on the free space left the field open')
+  expect(await pill(p).isVisible(), 'a tap on the free space left the field focused')
 }
 async function goPage(p, name) {
   await card(p, name).locator('a').click()
   await p.waitForURL(/\/p\//)
-  await p.waitForTimeout(400)
+  await p.locator('main [data-rows], main [data-starters], main [data-phone-table]').first().waitFor({ timeout: 5000 }).catch(() => {})
+  await p.waitForTimeout(250)
 }
 async function home(p) {
   await p.getByRole('link', { name: 'Главная' }).first().click()

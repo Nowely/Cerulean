@@ -54,18 +54,17 @@ export default [
     device: { ...device, colorScheme },
     run: async (page) => {
       await open(page, '/', false)
-      const glyphs = page.locator('[data-home] [data-home-glyph]')
+      const glyphs = page.locator('[data-home] section [data-home-glyph]')
       await glyphs.first().waitFor()
       const shapes = await glyphs.evaluateAll(items => items.map((item) => {
         const slot = item.getBoundingClientRect()
         const icon = item.firstElementChild.getBoundingClientRect()
         return { width: slot.width, icon: icon.width, bg: getComputedStyle(item).backgroundColor }
       }))
-      expect(shapes.every(s => s.width === 24 && s.icon === 22 && s.bg === 'rgba(0, 0, 0, 0)'), `glyphs: ${JSON.stringify(shapes)}`)
+      expect(shapes.every(s => s.width === 24 && s.icon === 20 && s.bg === 'rgba(0, 0, 0, 0)'), `glyphs: ${JSON.stringify(shapes)}`)
       await store(page, data => data.setSettings({ homeRows: 'compact' }))
-      expect(await glyphs.count() === 0, 'the compact rows retained the summary glyph slot')
-      const compact = await page.locator('[data-home] [role="listitem"] a > span').first().evaluate(e => e.getBoundingClientRect().width)
-      expect(compact === 18, `compact glyph slot: ${compact}`)
+      const compact = await page.locator('[data-home] section [data-home-glyph]').first().evaluate(e => e.firstElementChild.getBoundingClientRect().width)
+      expect(compact === 18, `compact glyph icon: ${compact}`)
     }
   }))),
   ...[MOBILE, DESKTOP].flatMap((device, index) => ['light', 'dark'].map(colorScheme => ({
@@ -75,8 +74,10 @@ export default [
       await open(page, '/', false)
       const home = page.locator('[data-home]')
       await home.waitFor()
-      const homeColor = colorScheme === 'light' ? 'rgb(241, 241, 239)' : 'rgb(11, 18, 22)'
-      const paper = colorScheme === 'light' ? 'rgb(252, 252, 251)' : 'rgb(22, 31, 38)'
+      const paper = colorScheme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(19, 27, 34)'
+      const homeColor = index
+        ? (colorScheme === 'light' ? 'rgb(248, 249, 250)' : 'rgb(13, 20, 26)')
+        : paper
       const surfaces = await home.evaluate((el) => {
         const screen = el.parentElement.parentElement
         return {

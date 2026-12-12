@@ -100,6 +100,8 @@
   --radius-tile-lg: 10px;
   --radius-opt: 6px;
   --radius-sheet: 20px;
+  --radius-composer: 20px;
+  --radius-tray: 24px;
   --radius-pill: 22px;
   --radius-pill-grown: 20px;
 
@@ -175,6 +177,7 @@
 @theme inline {
   --color-canvas: var(--bg);
   --color-card: var(--surface);
+  --color-tray: var(--tray);
   --color-elev: var(--elev);
   --color-panel: var(--panel);
   --color-chip: var(--chip);
@@ -190,6 +193,7 @@
   --color-pressed: var(--pressed);
   --color-sel: var(--sel);
   --color-fresh: var(--fresh);
+  --color-active-ctx: var(--active-ctx);
   --color-line: var(--line);
   --color-line2: var(--line2);
   --color-ring: var(--ring);
@@ -232,6 +236,7 @@
   --color-page-gray-bg: var(--b-gray);
   --color-page-teal-bg: var(--b-teal);
 
+  --shadow-card: var(--card-shadow);
   --shadow-float: var(--float);
   --shadow-seg: var(--seg-shadow);
 }
@@ -275,7 +280,7 @@
 
 /* A page's body on a phone (Входящие chips, the board's column chips, an empty page): chips sit sunk into it */
 @utility sunk {
-  --btn: var(--trk);
+  --btn: var(--sunk-btn);
 }
 
 @layer base {
@@ -300,7 +305,8 @@
     appearance: none;
   }
 
-  :where(button, a, input, textarea, [tabindex]):focus-visible {
+  /* Inputs and textareas draw their own single focus ring; skip outer outline to prevent double concentric boxes */
+  :where(button, a, [tabindex]):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
@@ -343,15 +349,15 @@
   to { opacity: 0; }
 }
 
-/* A computer's «new» on a record (computer delta, item 13): a 3px accent bar at the row's left edge, inset 10px top and
-   bottom, for the same 4 s and 1 s fade. A filled row means «open» there (Mail, Finder) */
+/* A computer's «new» on a record (computer delta, item 13): a 3px accent bar in the row's outer left gutter, inset 10px
+   top and bottom, for the same 4 s and 1 s fade. A filled row means «open» there (Mail, Finder) */
 @utility fresh-bar {
   &::before {
     content: "";
     position: absolute;
     top: 10px;
     bottom: 10px;
-    left: 2px;
+    left: -6px;
     width: 3px;
     border-radius: 2px;
     background: var(--accent);

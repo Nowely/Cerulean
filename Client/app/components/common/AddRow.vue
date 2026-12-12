@@ -69,19 +69,19 @@ defineExpose({ start, isOpen: open })
     <button
       v-if="!open"
       type="button"
-      class="mx-1 flex min-h-11 w-[calc(100%-8px)] cursor-pointer items-center rounded-chip pr-3 pl-0.5 text-left text-base text-toned active:bg-pressed lg:mx-0 lg:min-h-10 lg:w-full lg:hover:bg-hover"
+      class="mx-1 flex min-h-11 w-[calc(100%-8px)] cursor-pointer items-center rounded-chip pr-3 text-left text-base text-toned active:bg-pressed lg:mx-0 lg:min-h-10 lg:w-full lg:text-15 lg:hover:bg-hover"
       data-add-row
       @click="start"
     >
       <span
-        class="flex w-10.5 shrink-0 items-center justify-center text-dimmed"
+        class="flex size-11 shrink-0 items-center justify-center text-dimmed lg:size-9"
         aria-hidden="true"
       >
         <UIcon
           name="i-lucide-plus"
           class="size-4.5"
         />
-      </span>{{ label }}
+      </span><span class="pl-0.5">{{ label }}</span>
     </button>
     <div
       v-if="line"

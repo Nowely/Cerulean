@@ -51,7 +51,8 @@ function cancel() {
 
 <template>
   <div
-    class="sticky top-0 z-2 mt-4 flex h-8 items-center bg-side"
+    class="group/cap sticky top-0 z-2 mt-4 flex h-8 items-center"
+    :class="side ? 'bg-side' : 'bg-canvas'"
   >
     <input
       v-if="renaming"
@@ -70,7 +71,7 @@ function cancel() {
     >
       <button
         type="button"
-        class="hit-44 relative flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-item px-2 text-left text-cap text-toned hover:text-highlighted"
+        class="hit-44 relative flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-item px-2.5 text-left text-cap text-toned transition-colors hover:text-highlighted"
         :aria-expanded="!folded"
         @click="emit('toggle')"
       >
@@ -100,7 +101,7 @@ function cancel() {
       </button>
     </h2>
     <SectionMenu
-      v-if="!renaming"
+      v-if="!renaming && section"
       :section="section"
       :name="name"
       @rename="rename"
@@ -112,15 +113,15 @@ function cancel() {
     >
       <button
         type="button"
-        class="relative flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
-        :class="{ 'hover:bg-side-hover': side }"
+        class="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
+        :class="side ? 'hover:bg-side-hover' : 'hover:bg-hover'"
         aria-label="Новая страница"
         data-new-page
         @click="emit('add')"
       >
         <UIcon
           name="i-lucide-plus"
-          class="size-5"
+          class="size-4.25"
         />
       </button>
     </UTooltip>

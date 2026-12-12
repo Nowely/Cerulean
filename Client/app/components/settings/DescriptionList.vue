@@ -29,7 +29,7 @@ const open = computed({
     aria-label="Что класть на страницы"
   >
     <div
-      class="grid grid-cols-[12.5rem_minmax(0,1fr)] gap-3 bg-canvas px-3.5 py-2 text-13 font-medium text-toned"
+      class="grid grid-cols-[12.5rem_minmax(0,1fr)] gap-3 bg-card px-3.5 py-2 text-13 font-medium text-toned"
       role="row"
     >
       <span role="columnheader">Страница</span><span role="columnheader">Что сюда класть</span>
@@ -63,15 +63,16 @@ const open = computed({
 
   <ul
     v-else
-    class="flex flex-col"
+    class="flex flex-col border-t border-line"
   >
     <li
       v-for="p in pages"
       :key="p.id"
+      class="border-b border-line"
     >
       <button
         type="button"
-        class="flex min-h-15 w-full cursor-pointer items-center gap-3 px-5 py-2.5 text-left active:bg-pressed"
+        class="flex min-h-14 w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left active:bg-pressed"
         @click="editing = p"
       >
         <PageTile :glyph="p.glyph" />

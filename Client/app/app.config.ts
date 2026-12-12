@@ -4,7 +4,7 @@ import type { AppConfigInput } from 'nuxt/schema'
 // Theme-defined sizes (main.css @theme) that tailwind-merge has to know about,
 // otherwise `text-record` reads as a colour and `rounded-card` never replaces `rounded-md`
 const textRoles = ['11', '13', '15', '17', '28', '30', 'title', 'sheet', 'record', 'row', 'body', 'meta', 'cap', 'caption', 'input', 'opt']
-const radii = ['card', 'chip', 'item', 'badge', 'tile', 'tile-sm', 'tile-lg', 'opt', 'sheet', 'pill', 'pill-grown']
+const radii = ['card', 'chip', 'item', 'badge', 'tile', 'tile-sm', 'tile-lg', 'opt', 'sheet', 'composer', 'tray', 'pill', 'pill-grown']
 
 // Focus is one accent outline everywhere, as in the mockups
 const focus = 'outline-primary focus-visible:outline-2 focus-visible:outline-offset-1'
@@ -26,7 +26,7 @@ export default {
           theme: {
             text: textRoles,
             radius: radii,
-            shadow: ['float', 'seg']
+            shadow: ['float', 'seg', 'card']
           }
         }
       }

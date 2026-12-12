@@ -110,7 +110,7 @@ defineExpose({
     <template #trigger>
       <button
         type="button"
-        class="flex min-h-6 min-w-0 cursor-pointer items-center gap-1.5 text-left"
+        class="flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed"
         :aria-label="`${prop!.name}: ${text || 'Добавить'}`"
         :class="text ? 'text-highlighted' : 'text-toned'"
         :aria-expanded="choosing"
@@ -134,7 +134,7 @@ defineExpose({
           v-for="o in options"
           :key="o.id"
           type="button"
-          class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
           :aria-pressed="o.id === value"
           @click="choose(o.id)"
         >
@@ -156,7 +156,7 @@ defineExpose({
           v-for="d in days"
           :key="d.key"
           type="button"
-          class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
           :aria-pressed="d.key === value"
           @click="choose(d.key)"
         >
@@ -171,7 +171,7 @@ defineExpose({
       <button
         v-if="hasValue(value)"
         type="button"
-        class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-toned hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
         @click="choose(null)"
       >
         Убрать
@@ -205,7 +205,7 @@ defineExpose({
   <button
     v-else
     type="button"
-    class="flex min-h-6 min-w-0 cursor-pointer items-center gap-1.5 text-left disabled:cursor-default"
+    class="-mx-0.5 flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-item px-0.5 text-left transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
     :class="low ? 'text-warn' : text ? 'text-highlighted' : 'text-toned'"
     :disabled="readonly"
     :aria-label="`${prop?.name}: ${display || 'Добавить'}`"

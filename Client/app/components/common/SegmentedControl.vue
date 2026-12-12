@@ -105,8 +105,9 @@ const sheet = computed(() => [props.options.map(o => ({
         role="radio"
         :aria-checked="o.value === model"
         :tabindex="o.value === model ? 0 : -1"
-        class="hit-44 relative flex min-w-0 flex-1 basis-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-0.5 text-sm transition-colors"
+        class="hit-44 relative flex min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-1.5 transition-colors"
         :class="[
+          options.length >= 4 ? 'flex-auto text-13 lg:text-sm' : 'flex-1 basis-0 text-sm',
           size === 'lg' ? 'h-10' : 'h-9 lg:h-8',
           o.value === model ? 'bg-seg-on font-medium text-highlighted shadow-seg' : 'text-toned hover:text-highlighted active:bg-pressed'
         ]"

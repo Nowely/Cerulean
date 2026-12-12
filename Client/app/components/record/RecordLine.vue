@@ -52,7 +52,7 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
 
 <template>
   <div
-    class="flex items-center"
+    class="flex items-start"
     :class="density === 'card' ? 'min-h-11 pr-3 pl-0.5' : 'min-h-11 pr-3'"
   >
     <RecordMark
@@ -60,19 +60,20 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
       :page="page"
       :size="density === 'card' ? 'sm' : 'md'"
       :area="density === 'card' ? 'tight' : 'row'"
+      :class="density === 'list' ? 'lg:mt-0.5 lg:size-9' : ''"
       @toggle="data.toggleDone(rec.id)"
     />
     <button
       type="button"
-      class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-px rounded-item py-1 pr-1.5 text-left"
-      :class="[density === 'card' ? 'text-15' : 'pl-0.5 text-record leading-[1.3]', selected ? 'bg-elevated' : '', { 'lg:py-1.25': aside }]"
+      class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-2 pr-1.5 text-left"
+      :class="[density === 'card' ? 'text-15' : 'pl-0.5 text-record leading-[1.35]', selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
       @click="emit('open')"
     >
       <span
-        class="max-w-full truncate text-highlighted"
+        class="line-clamp-2 max-w-full break-words text-highlighted"
         :class="{ 'text-dimmed line-through': rec.done }"
       >
-        <template v-if="parts.mid">{{ parts.pre }}<mark class="rounded-[3px] bg-accent-soft font-semibold text-highlighted">{{ parts.mid }}</mark>{{ parts.post }}</template>
+        <template v-if="parts.mid">{{ parts.pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ parts.mid }}</mark>{{ parts.post }}</template>
         <template v-else>{{ nb(rec.text) }}</template>
       </span>
       <span
@@ -95,7 +96,7 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
     </button>
     <span
       v-if="end || hasNote"
-      class="ml-2 flex shrink-0 items-center gap-2.5 text-meta text-toned"
+      class="mt-2.5 ml-2 flex shrink-0 items-center gap-2.5 text-meta text-toned lg:mt-2"
       :class="{ 'font-medium': endLate }"
     >
       <UIcon

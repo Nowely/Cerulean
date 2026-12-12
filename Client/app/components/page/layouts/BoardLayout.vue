@@ -141,10 +141,10 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
     </UButton>
   </div>
   <div v-else>
-    <!-- Stage strip: every column with its count, one is open. It wraps, so no column hides off-screen -->
+    <!-- Stage strip: single flat pill per stage with status dot and count (no nested pill-in-pill) -->
     <div
       v-if="!isDesktop"
-      class="flex flex-wrap gap-1.5 px-4 pt-3.5 pb-1.5"
+      class="flex flex-wrap gap-1.5 px-4 pt-3 pb-1.5"
       role="tablist"
       aria-label="Колонки"
     >
@@ -154,30 +154,28 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
         type="button"
         role="tab"
         :aria-selected="stage === c.id"
-        class="inline-flex h-9 max-w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-chip text-sm"
-        :class="[stage === c.id ? 'bg-seg-on text-highlighted shadow-seg' : 'bg-trk text-default active:bg-pressed', c.color ? 'pr-3 pl-1.75' : 'px-3']"
+        class="inline-flex h-8.5 max-w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.75 rounded-chip px-2.75 text-sm transition-colors"
+        :class="stage === c.id ? 'bg-elev font-medium text-highlighted ring-1 ring-inset ring-line2 shadow-card' : 'bg-card text-toned active:bg-pressed'"
         @click="stage = c.id"
       >
-        <!-- The selected column is raised like a segment: an accent fill would swallow the blue option's own pill -->
-        <OptionPill
+        <span
           v-if="c.color"
-          :name="c.name"
-          :color="c.color"
+          class="size-2 shrink-0 rounded-full"
+          :style="{ background: `var(--c-${c.color})` }"
+          aria-hidden="true"
         />
-        <template v-else>
-          {{ c.name }}
-        </template>
-        <span class="text-toned tabular-nums">{{ c.records.length }}</span>
+        <span class="truncate">{{ c.name }}</span>
+        <span class="text-13 text-dimmed tabular-nums">{{ c.records.length }}</span>
       </button>
     </div>
-    <div class="flex flex-col gap-2 px-4 pt-1.5 lg:flex-row lg:items-start lg:gap-3 lg:overflow-x-auto lg:px-0 lg:pt-3.5 lg:pb-2">
+    <div class="flex flex-col gap-2 px-4 pt-2 lg:flex-row lg:items-start lg:gap-3 lg:overflow-x-auto lg:px-0 lg:pt-3.5 lg:pb-2">
       <section
         v-for="c in shown"
         :key="c.id"
-        class="flex min-w-0 flex-col gap-2 lg:w-66 lg:shrink-0 lg:gap-1.5 lg:rounded-card lg:bg-card lg:p-2"
+        class="flex min-w-0 flex-col gap-2 lg:w-68 lg:shrink-0 lg:gap-2 lg:rounded-card lg:bg-card/65 lg:p-2"
         :aria-label="`${c.name}, ${c.records.length}`"
       >
-        <h3 class="hidden min-h-6 items-center gap-2 px-1.5 pb-0.5 text-xs font-medium tracking-wide text-toned lg:flex">
+        <h3 class="hidden min-h-6 items-center gap-2 px-1 pb-0.5 text-xs font-medium tracking-wide text-toned lg:flex">
           <OptionPill
             v-if="c.color"
             :name="c.name"
@@ -191,13 +189,13 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
         <article
           v-for="r in c.records"
           :key="r.id"
-          class="group/card flex min-h-16 flex-wrap items-center rounded-card bg-card py-1 pr-1 lg:min-h-0 lg:raised lg:items-start lg:border lg:border-default lg:bg-default lg:p-0"
+          class="group/card flex min-h-16 flex-wrap items-start rounded-card border border-line bg-elev py-1 pr-1 shadow-card transition-colors lg:min-h-0 lg:raised lg:p-0"
         >
           <RecordMark
             :rec="r"
             :page="page"
             area="tight"
-            class="lg:mt-0.5"
+            class="mt-0.5"
             @toggle="toggle(r)"
           />
           <button
@@ -234,7 +232,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
           </button>
           <span
             v-if="!readonly"
-            class="order-1 lg:pt-1.5 lg:pr-1"
+            class="order-1 pt-1 lg:pt-1 lg:pr-1 lg:opacity-0 lg:transition-opacity lg:group-hover/card:opacity-100 lg:group-focus-within/card:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
           >
             <ActionMenu
               :items="menuFor(r, c.id)"

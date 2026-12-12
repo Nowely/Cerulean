@@ -5,7 +5,7 @@
 // On a computer the page is on the right beside Главная (computer delta, items 4, 5, 17, 18): no way back, only «⋯» at
 // the window's top-right; no field of its own (Главная's is the one), the bar only for a selection, «@» or an address,
 // and «Начать с» sits under the title
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useHead, useRoute } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useScreen } from '~/composables/useScreen'
@@ -34,8 +34,15 @@ const noting = computed(() => body.on('main'))
 const barUp = computed(() => noting.value && (!isDesktop.value || body.face.value !== 'caret'))
 const view = useTemplateRef<InstanceType<typeof PageView>>('view')
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
+const flowField = useTemplateRef<InstanceType<typeof FlowField>>('flowField')
 // Past the title block the header names the page and its tab (v23, B2); on desktop it is the slim 44px header
 const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-rows]', 'top', () => route.params.id)
+
+/** On mobile a starter switches from «Начать с» to the docked FlowField and focuses it so the keyboard stays up */
+async function onStarterPicked() {
+  await nextTick()
+  flowField.value?.focus()
+}
 
 useHead({ title: computed(() => `${page.value?.title || 'Без названия'} · Cerulean`) })
 </script>
@@ -47,22 +54,25 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
       ref="screen"
     >
       <template #header>
-        <header class="relative box-content flex h-11 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 lg:hidden">
+        <header
+          class="relative box-content flex h-12 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 transition-colors lg:hidden"
+          :class="collapsed ? 'border-b border-line' : ''"
+        >
           <BackLink
             v-slot="{ label }"
             to="/"
             label="Главная"
-            class="flex h-11 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-base text-accent-ink active:bg-pressed"
+            class="flex h-11 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors active:bg-pressed"
             :class="{ 'max-w-[118px]': collapsed }"
           >
             <UIcon
               name="i-lucide-chevron-left"
-              class="size-6 shrink-0"
+              class="size-5.5 shrink-0"
             /><span class="truncate">{{ label }}</span>
           </BackLink>
           <span class="flex-1" />
           <span
-            class="pointer-events-none absolute left-1/2 max-w-40 -translate-x-1/2 truncate text-base font-semibold text-highlighted"
+            class="pointer-events-none absolute left-1/2 max-w-44 -translate-x-1/2 truncate text-15 font-semibold text-highlighted"
             :class="{ invisible: !collapsed }"
             aria-hidden="true"
           >{{ view?.heading }}</span>
@@ -81,21 +91,31 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
             @settings="view?.openSettings()"
           />
         </header>
-        <!-- Computer: Главная is beside it, so no way back; «⋯» in the window's top-right corner (Notion, Mail). Past the
-             title block the header names the page and its tab -->
+        <!-- Computer: Главная is beside it, so no way back; «⋯» in the window's top-right corner. Past the
+             title block the header names the page and its tab with a subtle hairline -->
         <header
-          class="relative hidden h-17 shrink-0 lg:block"
+          class="relative hidden h-15 shrink-0 transition-colors lg:block"
+          :class="collapsed ? 'border-b border-line' : ''"
           :data-slim="collapsed || undefined"
         >
           <span
             v-if="collapsed"
-            class="pointer-events-none absolute top-3 left-1/2 flex h-11 max-w-90 -translate-x-1/2 items-center text-base font-semibold text-highlighted"
+            class="pointer-events-none absolute top-2 left-1/2 flex h-11 max-w-90 -translate-x-1/2 items-center text-15 font-semibold text-highlighted"
             aria-hidden="true"
           ><span class="truncate">{{ view?.heading }}</span></span>
           <span
-            class="absolute top-3 right-3 flex size-11 items-center justify-center"
+            class="absolute top-2.5 right-3 flex items-center gap-0.5"
             data-page-dots
           >
+            <UButton
+              v-if="page.kind === 'today'"
+              icon="i-lucide-search"
+              variant="ghost"
+              square
+              aria-label="Найти на странице"
+              class="text-toned"
+              @click="view?.toggleSearch()"
+            />
             <PageMenu
               :page="page"
               @settings="view?.openSettings()"
@@ -123,11 +143,12 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
           <PageStarters
             v-if="view?.undecided && !noting"
             :page="page"
-            @picked="view?.startAdd()"
+            @picked="onStarterPicked"
           />
           <FlowField
             v-else
             v-show="!editing && !noting"
+            ref="flowField"
             :key="page.id"
             :mode="page.kind === 'today' ? 'today' : 'page'"
             :page-id="page.kind === 'today' ? undefined : page.id"
@@ -138,7 +159,7 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
     </AppScreen>
     <div
       v-else
-      class="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
+      class="sunk flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
     >
       <PageTile
         glyph="doc"

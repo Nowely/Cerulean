@@ -6,6 +6,7 @@
 // The phone shows it as its first screen (pages/index.vue); a computer keeps it as the left column beside the open page,
 // on the column's own surface (computer delta, items 1, 3), the same pane with the same field.
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { useRoute } from '#imports'
 import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
@@ -22,22 +23,28 @@ import CopyRow from '~/components/home/CopyRow.vue'
 
 const RECENT_SHOWN = 5
 
+const route = useRoute()
 const data = useDataStore()
 const ui = useUiStore()
 const { create } = useCreatePage()
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
 const field = useTemplateRef<InstanceType<typeof FlowField>>('field')
 const side = useSide()
-// On a computer this field is the only one: a key or a click anywhere can put it away (items 9, 20)
+// On a computer this field is the only one: a key or a click anywhere can put it away or target it
 const homeField = useHomeField()
 watch(field, (f) => {
-  if (side) homeField.value = f ? { close: () => f.close(), isOpen: () => !!f.isOpen } : null
+  if (side) homeField.value = f ? { close: () => f.close(), isOpen: () => !!f.isOpen, focus: () => f.focus(), target: id => f.target(id) } : null
 }, { immediate: true })
 onBeforeUnmount(() => {
   if (side) homeField.value = null
 })
 
 const compact = computed(() => data.settings.homeRows === 'compact')
+const onJournal = computed(() => side && route.path === '/journal')
+const activeContextId = computed<Id | null>(() => field.value?.activePageId ?? ui.homePlace ?? data.inbox.id)
+function targetPage(page: Page) {
+  field.value?.target(page.id)
+}
 const folded = (key: string) => data.settings.folded.includes(key)
 const pagesOf = (sectionId: Id) => data.homePages(sectionId)
 const today = computed(() => data.livePages.find(p => p.kind === 'today'))
@@ -175,14 +182,14 @@ function enableEntering(el: Element) {
   if (el instanceof HTMLElement) el.inert = false
 }
 
-/** A tap on Главная's free space, not on a card, puts the open field away with the keyboard (item 9) */
+/** A tap on Главная's free space, not on a card, puts the focused field away with the keyboard */
 function tapFree(e: MouseEvent) {
   const t = e.target as Element | null
   if (t?.closest('a, button, input, textarea, [role="listitem"], [contenteditable]')) return
   if (field.value?.isOpen) field.value.close()
 }
 
-// A pull down at the top is the browser's own: it reloads the page (Josh 28 Oct, 1). The title scrolls to the top
+// A pull down at the top is the browser's own: it reloads the page. The title scrolls to the top
 function toTop() {
   screen.value?.scroller?.scrollTo({ top: 0, behavior: 'smooth' })
 }
@@ -202,26 +209,52 @@ function toTop() {
     </template>
 
     <div
-      class="mx-auto min-h-full w-full px-2 pb-4"
+      class="mx-auto min-h-full w-full px-2.5 pt-2 pb-4"
       :class="{ 'lg:max-w-196 lg:px-8': !side }"
       data-home
       @click="tapFree"
     >
       <StoreWarning
         v-if="data.storageError"
-        class="mx-3 mt-1 mb-1"
+        class="mx-2 mt-0.5 mb-2"
         :class="{ 'lg:mx-0 lg:mt-0 lg:mb-2': !side }"
       />
-      <div role="list">
+      <!-- Top shortcuts: Входящие, Сегодня, Журнал -->
+      <div
+        role="list"
+        class="space-y-0.5"
+      >
         <HomeRow
           :page="data.inbox"
-          :compact="compact"
+          system
+          :active-ctx="activeContextId === data.inbox.id"
+          @target="targetPage"
         />
         <HomeRow
           v-if="today"
           :page="today"
-          :compact="compact"
+          system
         />
+        <div
+          role="listitem"
+          class="rounded-card transition-colors"
+          :class="!side ? 'hover:bg-hover has-focus-visible:bg-hover' : onJournal ? 'bg-side-sel' : 'hover:bg-side-hover has-focus-visible:bg-side-hover'"
+          :aria-current="onJournal ? 'page' : undefined"
+        >
+          <NuxtLink
+            to="/journal"
+            class="flex min-h-10.5 w-full select-none items-center gap-2.5 rounded-card px-2.5 py-1.5 text-left active:bg-pressed"
+            data-home-journal
+          >
+            <span class="flex size-5 shrink-0 items-center justify-center text-toned">
+              <UIcon
+                name="cer:journal"
+                class="size-4.5"
+              />
+            </span>
+            <span class="min-w-0 flex-1 truncate text-15 leading-5.5 font-normal text-highlighted">Журнал</span>
+          </NuxtLink>
+        </div>
       </div>
 
       <section
@@ -254,11 +287,8 @@ function toTop() {
                 v-if="f.kind === 'page'"
                 :page="f.page"
                 :compact="compact"
-                :dragging="dragging === f.page.id"
-                @drag-start="startDrag"
-                @drag-move="moveDrag"
-                @drag-end="endDrag"
-                @drag-cancel="cancelDrag"
+                :active-ctx="activeContextId === f.page.id"
+                @target="targetPage"
               />
               <HomeRow
                 v-else
@@ -270,8 +300,9 @@ function toTop() {
         </Transition>
       </section>
 
-      <!-- Мои страницы: pages without a section, newest first, five rows and «Ещё N»; «+» makes a page (item 16) -->
+      <!-- Мои страницы: unsectioned pages (hidden when empty and user already organizes in sections) -->
       <section
+        v-if="recent.length || !sections.length"
         aria-labelledby="cap-recent"
         data-home-section=""
       >
@@ -296,19 +327,21 @@ function toTop() {
                 :key="p.id"
                 :page="p"
                 :compact="compact"
+                :active-ctx="activeContextId === p.id"
+                draggable
                 :dragging="dragging === p.id"
                 :drag-shift="shifts[p.id]"
                 @drag-start="startDrag"
                 @drag-move="moveDrag"
                 @drag-end="endDrag"
                 @drag-cancel="cancelDrag"
+                @target="targetPage"
               />
             </div>
             <button
               v-if="recent.length > RECENT_SHOWN"
               type="button"
-              class="flex min-h-8 w-full cursor-pointer items-center gap-1 rounded-card pr-2 pl-15 text-left text-sm text-toned hover:bg-muted active:bg-pressed"
-              :class="{ 'pl-9.5': compact }"
+              class="flex min-h-8 w-full cursor-pointer items-center gap-1 rounded-card pr-2 pl-10 text-left text-sm text-toned transition-colors hover:bg-hover active:bg-pressed"
               :aria-expanded="recentOpen"
               @click="data.toggleFolded('recent:expanded')"
             >
@@ -355,12 +388,15 @@ function toTop() {
               :key="p.id"
               :page="p"
               :compact="compact"
+              :active-ctx="activeContextId === p.id"
+              draggable
               :dragging="dragging === p.id"
               :drag-shift="shifts[p.id]"
               @drag-start="startDrag"
               @drag-move="moveDrag"
               @drag-end="endDrag"
               @drag-cancel="cancelDrag"
+              @target="targetPage"
             />
             <div
               v-if="!pages.length"
@@ -368,20 +404,22 @@ function toTop() {
             >
               <button
                 type="button"
-                class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-card px-2 text-left text-base text-toned hover:bg-muted active:bg-pressed"
+                class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left text-15 text-toned transition-colors hover:bg-hover active:bg-pressed"
                 @click="create({ sectionId: s.id })"
               >
-                <UIcon
-                  name="i-lucide-plus"
-                  class="size-4.5 shrink-0 text-dimmed"
-                />Новая страница
+                <span class="flex size-5 shrink-0 items-center justify-center text-dimmed">
+                  <UIcon
+                    name="i-lucide-plus"
+                    class="size-4"
+                  />
+                </span>Новая страница
               </button>
             </div>
           </div>
         </Transition>
       </section>
 
-      <!-- A month after the last copy, while the browser may clear the data (v22 item 27); never on day one -->
+      <!-- A month after the last copy, while the browser may clear the data; never on day one -->
       <CopyRow :compact="compact" />
     </div>
 

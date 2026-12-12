@@ -87,7 +87,7 @@ defineExpose({ show: () => open.value = true })
         class="group/due inline-flex min-w-0 cursor-pointer items-center text-left"
         :class="[
           late ? 'text-warn' : rec.due ? 'text-accent-ink' : 'text-toned',
-          variant === 'card' ? 'min-h-6 gap-1.5' : 'gap-1',
+          variant === 'card' ? '-mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : 'gap-1',
           variant === 'row' ? 'hit-44 relative -mr-1.5 h-7 shrink-0 rounded-badge px-1.5 text-13 active:bg-pressed' : '',
           variant === 'line' ? '-mx-1 h-5.5 shrink-0 rounded-badge px-1 text-13 hover:bg-hover' : '',
           variant === 'prop' ? '-mx-1.5 min-h-10 rounded-item px-1.5 text-base hover:bg-muted lg:text-15' : '',

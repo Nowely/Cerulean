@@ -61,7 +61,10 @@ function save() {
 </script>
 
 <template>
-  <div class="flex h-[43px] min-w-0 items-center overflow-hidden px-3">
+  <div
+    class="flex h-[43px] min-w-0 items-center overflow-hidden px-3"
+    :class="{ 'whitespace-nowrap': column.key === 'due' || prop?.type === 'date' }"
+  >
     <PropValue
       v-if="column.key === 'due' || prop?.type === 'date'"
       :rec="rec"

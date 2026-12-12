@@ -61,7 +61,7 @@ onBeforeUnmount(close)
 <template>
   <span
     v-if="text"
-    class="inline-flex shrink-0 items-center text-[15px] tabular-nums"
+    class="inline-flex min-h-11 shrink-0 items-center text-15 tabular-nums lg:min-h-10"
     :class="low ? 'text-warn-ink' : 'text-toned'"
     @click.stop
     @pointerdown.stop="touch"
@@ -70,16 +70,16 @@ onBeforeUnmount(close)
     <template v-if="open">
       <button
         type="button"
-        class="h-9 w-11"
+        class="flex h-8 w-9 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Уменьшить остаток: ${rec.text}`"
         @click="step(-1)"
       >
         −
       </button>
-      <span>{{ text }}</span>
+      <span class="min-w-8 px-1.5 text-center">{{ text }}</span>
       <button
         type="button"
-        class="h-9 w-11"
+        class="flex h-8 w-9 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Увеличить остаток: ${rec.text}`"
         @click="step(1)"
       >
@@ -89,12 +89,15 @@ onBeforeUnmount(close)
     <button
       v-else
       type="button"
-      class="min-h-11"
+      class="flex min-h-11 cursor-pointer items-center lg:min-h-10"
       :aria-label="`Осталось ${text}: ${rec.text}`"
       :aria-expanded="false"
       @click="show"
     >
-      {{ text }}
+      <span
+        class="rounded-item px-2 py-0.5 transition-colors hover:bg-hover active:bg-pressed"
+        :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card/80 text-toned'"
+      >{{ text }}</span>
     </button>
   </span>
 </template>

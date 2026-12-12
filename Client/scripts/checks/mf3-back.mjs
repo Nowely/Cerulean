@@ -67,7 +67,7 @@ export default [
   } },
   { id: 'mf3-back-reload-nested', device: MOBILE, run: async (p) => {
     await shopping(p)
-    await closed(p).locator('button').nth(1).click()
+    await title(p).click()
     await title(p).fill('сыр')
     await p.locator('[data-chip="main"]').click()
     await places(p).waitFor()
@@ -79,18 +79,18 @@ export default [
   { id: 'mf3-back-field-draft', device: MOBILE, run: async (p) => {
     await shopping(p)
     const path = new URL(p.url()).pathname
-    await closed(p).locator('button').nth(1).click()
+    await title(p).click()
     await title(p).fill('сыр')
     await p.goBack()
     expect(new URL(p.url()).pathname === path, 'Back left the page instead of closing the field')
     expect(await shows(closed(p)), 'field stayed open')
-    await closed(p).locator('button').nth(1).click()
+    await title(p).click()
     expect(await title(p).innerText() === 'сыр', 'draft was lost')
   } },
   { id: 'mf3-back-places-lifo', device: MOBILE, run: async (p) => {
     await shopping(p)
     const path = new URL(p.url()).pathname
-    await closed(p).locator('button').nth(1).click()
+    await title(p).click()
     await title(p).fill('сыр')
     await p.locator('[data-chip="main"]').click()
     await places(p).waitFor()
@@ -142,17 +142,17 @@ export default [
   { id: 'mf3-back-desktop-escape', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)
     await p.waitForURL(/\/p\//)
-    await closed(p).locator('button').nth(1).click()
+    await title(p).click()
     await title(p).fill('сыр')
     await p.keyboard.press('Escape')
     expect(await shows(closed(p)), 'Escape did not close desktop field')
-    await closed(p).locator('button').nth(1).click()
+    await title(p).click()
     expect(await title(p).innerText() === 'сыр', 'Escape lost the desktop draft')
   } },
   { id: 'mf3-back-desktop-keep-field', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)
     await p.waitForURL(/\/p\//)
-    await closed(p).locator('button').nth(1).click()
+    await title(p).click()
     await title(p).fill('сыр')
     await card(p, 'Задачи').locator('a').click()
     expect(await title(p).isVisible(), 'navigation closed the desktop field')

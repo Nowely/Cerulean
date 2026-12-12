@@ -133,9 +133,9 @@ function empty() {
           class="flex min-w-0 items-center gap-1.5"
         >
           <NuxtLink
-            to="/settings"
+            :to="back.to"
             class="hover:text-highlighted"
-          >Настройки</NuxtLink>
+          >{{ back.label }}</NuxtLink>
           <span class="text-dimmed">/</span>
           <b class="truncate font-medium text-highlighted">Корзина</b>
         </nav>
@@ -153,20 +153,20 @@ function empty() {
       </DeskHeader>
     </template>
 
-    <div class="mx-auto w-full pb-8 lg:max-w-180 lg:px-8 lg:pt-7">
-      <h1 class="px-4 pt-1 text-title text-highlighted lg:px-0 lg:pt-0">
+    <div class="mx-auto w-full pb-8 lg:max-w-196 lg:px-8 lg:pt-7">
+      <h1 class="px-4 pt-2 text-title text-highlighted lg:px-0 lg:pt-0">
         Корзина
       </h1>
       <p
         v-if="items.length"
-        class="px-4 pt-0.5 pb-2 text-sm text-toned lg:px-0 lg:pt-2 lg:pb-4"
+        class="px-4 pt-1 pb-2 text-sm text-toned lg:px-0 lg:pt-2 lg:pb-4"
       >
         Удалённое хранится 30 дней, потом исчезает само
       </p>
 
       <ul
         v-if="items.length"
-        class="px-2 lg:px-0"
+        class="px-2 lg:-mx-2 lg:px-0"
       >
         <li
           v-for="i in items"
@@ -227,10 +227,10 @@ function empty() {
           name="i-lucide-trash-2"
           class="size-8 text-dimmed"
         />
-        <p class="mt-3 text-base text-highlighted">
+        <p class="mt-3 text-base font-medium text-highlighted">
           Корзина пуста
         </p>
-        <p class="mt-1 text-meta text-toned">
+        <p class="mt-1 max-w-xs text-balance text-meta text-toned">
           Удалённые страницы и записи будут здесь 30 дней
         </p>
       </div>
