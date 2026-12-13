@@ -14,7 +14,7 @@ import NoticeSlot from '../shell/NoticeSlot.vue'
 import EditingBar from '../body/EditingBar.vue'
 import { BODY_SURFACE, useBodyEditing } from '~/composables/useBodyEditing'
 
-const props = defineProps<{ target: Target | null, variant: 'sheet' | 'panel' }>()
+const props = defineProps<{ target: Target | null, variant?: 'sheet' }>()
 const data = useDataStore()
 const peek = usePeek()
 const body = useBodyEditing()
@@ -38,68 +38,7 @@ function openFull() {
 </script>
 
 <template>
-  <aside
-    v-if="variant === 'panel'"
-    class="raised flex w-110 shrink-0 flex-col border-l border-default bg-default"
-    aria-label="Превью"
-  >
-    <header class="flex h-12 shrink-0 items-center gap-1.5 border-b border-default pr-2 pl-3.5">
-      <span class="flex min-w-0 flex-1 items-center gap-2 text-sm text-toned">
-        <template v-if="rec && recPage">
-          <PageTile
-            :glyph="recPage.glyph"
-            :color="recPage.color"
-            :size="16"
-          /><span class="truncate">{{ data.placeOf(rec).title }}</span>
-        </template>
-        <template v-else-if="page">Страница</template>
-      </span>
-      <UButton
-        v-if="!gone"
-        icon="i-lucide-square-arrow-out-up-right"
-        @click="openFull"
-      >
-        Открыть
-      </UButton>
-      <UButton
-        icon="i-lucide-x"
-        variant="ghost"
-        square
-        aria-label="Закрыть превью"
-        @click="peek.close()"
-      />
-    </header>
-    <div class="min-h-0 flex-1 overflow-y-auto py-4">
-      <PageView
-        v-if="page && !page.deletedAt"
-        :key="page.id"
-        :page="page"
-        container="preview"
-      />
-      <RecordView
-        v-else-if="rec && !rec.deletedAt"
-        :key="rec.id"
-        :rec="rec"
-        container="preview"
-        edit
-      />
-      <p
-        v-else
-        class="px-4 text-meta text-toned"
-      >
-        Этого больше нет: удалено или перемещено в корзину.
-      </p>
-    </div>
-    <div
-      v-if="editing"
-      class="shrink-0 px-4 pt-1.5 pb-5"
-    >
-      <EditingBar />
-    </div>
-  </aside>
-
   <UDrawer
-    v-else
     v-model:open="open"
     :ui="{ content: 'h-[calc(100dvh-48px)]' }"
     title="Превью"

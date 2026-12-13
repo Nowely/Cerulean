@@ -114,14 +114,50 @@ const filterText = computed(() => {
 })
 const filterStacked = computed(() => !isDesktop.value && textW(filterText.value, 15) > 220)
 
-const SORTS = [
+const sortableProps = computed(() => props.page.props.filter(p => !p.normProp && !props.page.props.some(x => x.normProp === p.id)))
+const sortItems = computed(() => [
   { label: 'Вручную', value: 'manual' },
   { label: 'По сроку', value: 'due' },
   { label: 'По названию', value: 'name' },
   { label: 'Сначала новые', value: 'created' },
-  { label: 'По изменению', value: 'updated' }
-]
-const sort = computed({ get: () => props.view.sort, set: (v: ViewDef['sort']) => patch({ sort: v }) })
+  { label: 'По изменению', value: 'updated' },
+  ...sortableProps.value.map(p => ({ label: p.name, value: `prop:${p.id}` }))
+])
+const sortKey = computed({
+  get: () => props.view.sortProp ? `prop:${props.view.sortProp}` : props.view.sort,
+  set: (v: string) => {
+    if (v.startsWith('prop:')) {
+      const propId = v.slice(5)
+      const p = props.page.props.find(x => x.id === propId)
+      const dir = p?.type === 'created' || p?.type === 'updated' || p?.type === 'checkbox' ? 'desc' : 'asc'
+      patch({ sort: 'manual', sortProp: propId, sortDir: dir })
+    } else {
+      patch({ sort: v as ViewDef['sort'], sortProp: undefined, sortDir: undefined })
+    }
+  }
+})
+const isSorted = computed(() => !!props.view.sortProp || props.view.sort !== 'manual')
+const sortDir = computed<'asc' | 'desc'>(() => props.view.sortDir ?? (props.view.sort === 'created' || props.view.sort === 'updated' ? 'desc' : 'asc'))
+function toggleSortDir() {
+  patch({ sortDir: sortDir.value === 'asc' ? 'desc' : 'asc' })
+}
+
+const numericProps = computed(() => props.page.props.filter(p => p.type === 'number' && !props.page.props.some(x => x.normProp === p.id)))
+const summaryItems = computed(() => [
+  { label: 'Не показывать', value: 'none' },
+  ...numericProps.value.flatMap(p => [
+    { label: `Сумма: ${p.name}`, value: `sum:${p.id}` },
+    { label: `Среднее: ${p.name}`, value: `avg:${p.id}` }
+  ])
+])
+const summaryKey = computed({
+  get: () => props.view.summary ? `${props.view.summary.op}:${props.view.summary.propId}` : 'none',
+  set: (v: string) => {
+    if (v === 'none') return patch({ summary: null })
+    const [op, propId] = v.split(':')
+    if ((op === 'sum' || op === 'avg') && propId) patch({ summary: { op, propId } })
+  }
+})
 
 const shownRows = computed(() => propList(props.page).map(p => ({
   key: p.key,
@@ -231,7 +267,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       />
     </label>
 
-    <!-- Organization: groups, sort, filter, source with aligned right-edge chevrons -->
+    <!-- Organization: groups, sort, filter, summary, source with aligned right-edge chevrons -->
     <div class="mt-2 divide-y divide-default">
       <label class="flex min-h-11.5 items-center gap-3 lg:min-h-10.5">
         <span class="flex-1 text-15 text-highlighted">Группировка</span>
@@ -254,19 +290,33 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         <span class="flex-1 text-15 text-highlighted">Сортировка</span>
         <span class="text-sm text-toned">По сроку</span>
       </div>
-      <label
+      <div
         v-else
-        class="flex min-h-11.5 items-center gap-3 lg:min-h-10.5"
+        class="flex min-h-11.5 items-center gap-1 lg:min-h-10.5"
       >
-        <span class="flex-1 text-15 text-highlighted">Сортировка</span>
-        <USelect
-          v-model="sort"
-          :items="SORTS"
-          variant="ghost"
-          class="min-w-36"
-          :ui="{ base: 'text-toned justify-end pe-5', trailing: 'pe-0' }"
-        />
-      </label>
+        <label class="flex min-w-0 flex-1 items-center gap-3">
+          <span class="flex-1 text-15 text-highlighted">Сортировка</span>
+          <USelect
+            v-model="sortKey"
+            :items="sortItems"
+            variant="ghost"
+            class="min-w-36"
+            :ui="{ base: 'text-toned justify-end pe-5', trailing: 'pe-0' }"
+          />
+        </label>
+        <button
+          v-if="isSorted"
+          type="button"
+          class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          :aria-label="sortDir === 'asc' ? 'По возрастанию' : 'По убыванию'"
+          @click="toggleSortDir"
+        >
+          <UIcon
+            :name="sortDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
+            class="size-4"
+          />
+        </button>
+      </div>
 
       <button
         v-if="hasFilter"
@@ -292,6 +342,20 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
           class="size-4 shrink-0 text-dimmed"
         />
       </button>
+
+      <label
+        v-if="numericProps.length && (view.layout === 'list' || view.layout === 'table')"
+        class="flex min-h-11.5 items-center gap-3 lg:min-h-10.5"
+      >
+        <span class="flex-1 text-15 text-highlighted">Итого внизу</span>
+        <USelect
+          v-model="summaryKey"
+          :items="summaryItems"
+          variant="ghost"
+          class="min-w-36"
+          :ui="{ base: 'text-toned justify-end pe-5', trailing: 'pe-0' }"
+        />
+      </label>
 
       <template v-if="canFrom">
         <button

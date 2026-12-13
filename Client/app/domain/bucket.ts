@@ -4,7 +4,7 @@
 import type { ConnectionField, Entry, Id, KeepingField, Page, Rec, Section, Settings } from './types'
 import type { Learned } from './rules'
 import { readPage } from './templates'
-import { migrateRecord } from './migrate'
+import { migratePage, migrateRecord } from './migrate'
 import { bodyOf, isEmptyDoc, remapMentions } from './body'
 import { count, normalize, PAGE_FORMS, plural, RECORD_FORMS } from './text'
 import { formatMoment } from './dates'
@@ -66,7 +66,7 @@ export function parseFile(text: string): { side: Side, newer: boolean } {
   return {
     newer: f.format > FORMAT,
     side: {
-      pages: list<Page>(f.pages).map(readPage),
+      pages: list<Page>(f.pages).map(p => migratePage(readPage(p)).page),
       records: list<Rec>(f.records).map(r => migrateRecord(r).rec),
       sections: list(f.sections),
       entries: list(f.entries),

@@ -39,7 +39,7 @@ defineExpose({ focus: () => field.value?.focus() })
 </script>
 
 <template>
-  <div class="mx-1 flex min-h-11 items-center rounded-chip pr-3 focus-within:bg-hover lg:mx-0 lg:min-h-10 lg:pr-1.5 lg:hover:bg-hover">
+  <div class="group/sub mx-1 flex min-h-11 items-center rounded-chip pr-1.5 focus-within:bg-hover lg:mx-0 lg:min-h-10 lg:pr-1 lg:hover:bg-hover">
     <span
       class="flex size-11 shrink-0 items-center justify-center lg:size-9"
       aria-hidden="true"
@@ -58,5 +58,17 @@ defineExpose({ focus: () => field.value?.focus() })
       @keydown="onKey"
       @blur="keep"
     >
+    <button
+      type="button"
+      class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:opacity-0 lg:group-hover/sub:opacity-100 lg:group-focus-within/sub:opacity-100"
+      aria-label="Удалить подпункт"
+      @mousedown.prevent
+      @click="emit('remove')"
+    >
+      <UIcon
+        name="i-lucide-x"
+        class="size-4"
+      />
+    </button>
   </div>
 </template>

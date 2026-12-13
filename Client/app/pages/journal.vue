@@ -1,26 +1,30 @@
 <script setup lang="ts">
-// Журнал: the journal of everything written, newest at the bottom. Not a companion: no replies, only receipts.
+// Журнал: the calm history of everything written, newest at the bottom. Retires the legacy AppComposer:
+// on desktop the unified FlowField in SideColumn handles capture; on phone the same FlowField docks here.
 import { computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useHead } from '#imports'
 import { useDataStore } from '~/stores/data'
+import { useUiStore } from '~/stores/ui'
 import { useNow } from '~/composables/useNow'
 import { useFind } from '~/composables/useFind'
+import { useScreen } from '~/composables/useScreen'
 import { useTitleCollapse } from '~/composables/useTitleCollapse'
 import { dayKey, formatDay } from '~/domain/dates'
 import AppScreen from '~/components/shell/AppScreen.vue'
 import BackHeader from '~/components/shell/BackHeader.vue'
 import TitleHeader from '~/components/shell/TitleHeader.vue'
 import JournalEntry from '~/components/chat/JournalEntry.vue'
-import AppComposer from '~/components/composer/AppComposer.vue'
+import FlowField from '~/components/composer/FlowField.vue'
 import ChipButton from '~/components/common/ChipButton.vue'
 
 useHead({ title: 'Журнал · Cerulean' })
 
 const data = useDataStore()
+const ui = useUiStore()
 const now = useNow()
 const find = useFind()
+const { isDesktop } = useScreen()
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
-const composer = useTemplateRef<InstanceType<typeof AppComposer>>('composer')
 const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-journal-title]', 'bottom', () => 'journal')
 
 const days = computed(() => {
@@ -39,7 +43,11 @@ const days = computed(() => {
 /** Days before today: their receipts are one line (v23, B5) */
 const today = computed(() => dayKey(now.value))
 
-const EXAMPLES = ['хлеб и молоко', 'позвонить маме в 7', 'идея: подарить маме книгу']
+const EXAMPLES = ['Позвонить маме завтра в 10', 'Купить молоко 2 л', 'Поливать цветы каждую среду']
+
+function useExample(text: string) {
+  ui.outbox = text
+}
 
 async function toBottom() {
   await nextTick()
@@ -112,15 +120,14 @@ watch(() => data.entries.length, toBottom)
           Здесь журнал всего, что записано
         </h2>
         <p class="text-sm leading-normal text-toned">
-          Пиши как в заметках. Записи разложатся по страницам, а здесь останется, что создано и где. Если место неясно, запись подождёт во Входящих с меткой «уточнить».
+          Записи, созданные через строку ввода, появляются здесь с историей и быстрой отменой.
         </p>
-        <!-- Examples sit sunk into the page, as chips on a page background do -->
         <div class="sunk flex flex-wrap gap-1.5">
           <ChipButton
             v-for="x in EXAMPLES"
             :key="x"
             :label="x"
-            @click="composer?.setText(x)"
+            @click="useExample(x)"
           />
         </div>
       </section>
@@ -142,11 +149,11 @@ watch(() => data.entries.length, toBottom)
       </section>
     </div>
 
-    <template #dock>
-      <AppComposer
-        ref="composer"
-        mode="auto"
-      />
+    <template
+      v-if="!isDesktop"
+      #dock
+    >
+      <FlowField mode="home" />
     </template>
   </AppScreen>
 </template>

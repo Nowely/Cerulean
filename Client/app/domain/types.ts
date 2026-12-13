@@ -10,13 +10,22 @@ export const COLOR_NAMES: Record<PageColor, string> = {
   green: 'Зелёный', blue: 'Синий', brown: 'Коричневый', yellow: 'Жёлтый', pink: 'Розовый', purple: 'Фиолетовый', gray: 'Серый', teal: 'Бирюзовый'
 }
 
-/** A date with an optional time, both local. Stored as text so it never shifts with time zones. */
+/** Optional recurrence rule on a record's Срок: ticking advances the date instead of archiving */
+export interface RepeatRule {
+  every: number
+  unit: 'day' | 'week' | 'month' | 'year'
+  /** For daily repeats: advance Monday–Friday only */
+  weekdays?: boolean
+}
+
+/** A date with an optional time and repeat rule, all local. Stored as text so it never shifts with time zones. */
 export interface Due {
   date: string // YYYY-MM-DD
   time?: string // HH:MM
+  repeat?: RepeatRule
 }
 
-export type PropType = 'text' | 'number' | 'select' | 'date' | 'checkbox' | 'url' | 'created' | 'updated' | 'relation'
+export type PropType = 'text' | 'number' | 'select' | 'date' | 'checkbox' | 'url' | 'created' | 'updated'
 
 /** Visibility of a property on a record card (Notion-style) */
 export type PropDisplay = 'always' | 'nonEmpty' | 'never'
@@ -54,8 +63,8 @@ export type SystemField = 'done' | 'due'
 
 export interface FilterRule {
   field: SystemField | Id
-  op: 'is' | 'empty' | 'notEmpty'
-  value?: boolean | string
+  op: 'is' | 'isNot' | 'contains' | 'gt' | 'lt' | 'empty' | 'notEmpty'
+  value?: boolean | string | number
 }
 
 export type GroupBy = Id | 'due' | null
@@ -73,6 +82,12 @@ export interface ViewDef {
   filter: FilterRule[]
   groupBy: GroupBy
   sort: 'manual' | 'due' | 'name' | 'created' | 'updated'
+  /** Optional sort by any custom property id (takes precedence over `sort`) */
+  sortProp?: Id
+  /** Optional sort direction ('asc' | 'desc') */
+  sortDir?: 'asc' | 'desc'
+  /** Optional bottom metric summary strip (opt-in, default off) */
+  summary?: { propId: Id, op: 'sum' | 'avg' } | null
   /** «Справа в строке»: what a row shows on its right */
   shown: (Id | 'due' | 'note')[]
   /** Group captions folded in this view (group keys), kept per page and view */
@@ -141,6 +156,8 @@ export interface RecTemplate {
   body: BodyDoc | null
   /** The subitems, in order; a record made by the template gets them unticked */
   subs: string[]
+  /** Optional non-system property values copied into records created from this template */
+  values?: Rec['values']
 }
 
 export interface Page {

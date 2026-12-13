@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // Доска. A wide kanban does not fit a phone, so a phone shows one column at a time with a stage strip;
-// desktop keeps the columns. A card moves on with «В «next» →» (always on a phone, on hover or focus on
-// desktop) or to any column from its «⋯», which starts with «Открыть» (the preview). Every move leaves
-// «Полумарафон к маю → Достигнута · Отменить», and the open column stays where it was.
-import { computed, ref, watch } from 'vue'
+// desktop keeps the columns. Cards show independent due dates + inline-editable properties across all 8 types,
+// support per-column adding on desktop (and active-stage capture via FlowField on phone), and expose full
+// card actions in «⋯».
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Page, PageColor, PropDef, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
@@ -11,32 +11,34 @@ import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
 import { usePeek } from '~/composables/usePeek'
 import { usePropSheets } from '~/composables/usePropSheets'
+import { useToggleDone } from '~/composables/useToggleDone'
+import { useRecordActions } from '~/composables/useRecordActions'
+import { useBoardStage } from '~/composables/useBoardStage'
 import { filterRecords, noValueLabel, sortRecords } from '~/domain/views'
-import { formatDue, isOverdue } from '~/domain/dates'
 import { nb } from '~/domain/text'
 import { recordSummary } from '~/domain/summary'
-import { formatValue, optionColor, optionOf } from '~/domain/props'
+import { isNorm, optionColor } from '~/domain/props'
 import { departmentProp } from '~/domain/departmentMemory'
 import RecordMark from '../../common/RecordMark.vue'
 import OptionPill from '../../common/OptionPill.vue'
+import AddRow from '../../common/AddRow.vue'
 import ActionMenu, { type MenuItem } from '../../overlay/ActionMenu.vue'
+import DueButton from '../../record/DueButton.vue'
+import InlinePropChip from '../../record/InlinePropChip.vue'
 
 const props = defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean }>()
-const emit = defineEmits<{ open: [rec: Rec] }>()
+const emit = defineEmits<{ open: [rec: Rec], add: [text: string, values?: Rec['values']] }>()
 const data = useDataStore()
 const now = useNow()
 const { isDesktop } = useScreen()
 const notify = useNotify()
 const peek = usePeek()
 const propSheets = usePropSheets()
+const toggleRec = useToggleDone()
+const actions = useRecordActions()
 
 function toggle(rec: Rec) {
-  const context = !props.readonly && !rec.parentId && (!props.view.from || props.view.from === 'self')
-    ? { pageId: props.page.id, viewId: props.view.id }
-    : undefined
-  const result = data.toggleDone(rec.id, context)
-  if (result === 'invalid-norm') notify('Укажите неотрицательную норму запаса перед покупкой')
-  else if (result === 'conflict') notify('Запись изменилась. Обновите её и попробуйте снова')
+  toggleRec(rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: true })
 }
 
 const prop = computed<PropDef | undefined>(() => {
@@ -47,7 +49,11 @@ const prop = computed<PropDef | undefined>(() => {
 const stage = ref<string | null>(null)
 const columns = computed(() => {
   if (!prop.value) return []
-  const list = sortRecords(filterRecords(props.records, props.view, data.leaving, now.value), props.view.sort)
+  const list = sortRecords(
+    filterRecords(props.records, props.view, data.leaving, now.value, props.page),
+    props.view.sort,
+    { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
+  )
   const opts = prop.value.options ?? []
   // A column of an option is named by its pill (v23); «Без статуса» stays plain text
   const cols = opts.map(o => ({ id: o.id, name: o.name, color: optionColor(opts, o) as PageColor | null, records: list.filter(r => r.values[prop.value!.id] === o.id) }))
@@ -60,29 +66,40 @@ const columns = computed(() => {
 watch(columns, (c) => {
   if (!c.some(x => x.id === stage.value)) stage.value = (c.find(x => x.records.length) ?? c[0])?.id ?? null
 }, { immediate: true })
+
+// Keep FlowField aware of the active stage on phone (and when viewing a board) so new notes land in this column
+const boardAim = useBoardStage()
+watch([() => props.page.id, prop, stage, () => props.readonly, isDesktop], ([pageId, p, col, ro, desk]) => {
+  if (ro || !p || desk) {
+    if (boardAim.value?.pageId === pageId) boardAim.value = null
+    return
+  }
+  boardAim.value = { pageId, propId: p.id, optionId: !col || col === 'none' ? null : col }
+}, { immediate: true })
+onBeforeUnmount(() => {
+  if (boardAim.value?.pageId === props.page.id) boardAim.value = null
+})
+
 const shown = computed(() => isDesktop.value ? columns.value : columns.value.filter(c => c.id === stage.value))
 
-/** A card's values from «Справа в строке» beside its date, as a row draws them; the column says its own property */
-function valuesOf(r: Rec) {
-  const out: { key: string, text: string, color?: PageColor }[] = []
+/** Shown custom properties (excluding the grouping select column itself and stock norms) */
+const shownProps = computed(() => {
+  const out: PropDef[] = []
   for (const key of props.view.shown) {
+    if (key === 'due' || key === 'note') continue
     const p = props.page.props.find(x => x.id === key)
-    if (!p || p.id === prop.value?.id || (p.type === 'number' && p.normProp)) continue
-    const pill = optionOf(p, r.values[key])
-    const text = pill?.name ?? formatValue(p, r.values[key], now.value)
-    if (text) out.push({ key, text, color: pill?.color })
+    if (!p || p.id === prop.value?.id || isNorm(props.page, p)) continue
+    out.push(p)
   }
   return out
-}
+})
 
-/** «3 из 6 · дальше пробежка 6 км, 19:00» for a record with Подпункты, else its date */
-function subOf(r: Rec) {
+/** Subitems progress summary (independent of due date so subitems never hide the deadline) */
+function subsOf(r: Rec): string | null {
   const subs = data.subitemsOf(r.id)
-  if (subs.length) {
-    const s = recordSummary(subs, now.value)
-    return { text: s.names ? `${s.lead} · ${s.names}` : s.lead, late: false }
-  }
-  return r.due ? { text: formatDue(r.due, now.value), late: isOverdue(r.due, now.value) && !r.done } : null
+  if (!subs.length) return null
+  const s = recordSummary(subs, now.value)
+  return s.names ? `${s.lead} · ${s.names}` : s.lead
 }
 
 function moveTo(rec: Rec, colId: string) {
@@ -114,16 +131,25 @@ function addProp() {
     from: 'board',
     type: 'select',
     onCreate: (p) => {
-      const page = data.pages[pageId]
-      if (page) data.updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, groupBy: p.id } : v) })
+      data.updateView(pageId, viewId, { groupBy: p.id })
     }
   })
 }
 const nextOf = (colId: string) => columns.value[columns.value.findIndex(c => c.id === colId) + 1]
-const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
-  [{ label: 'Открыть', icon: 'i-lucide-panel-right-open', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) }],
-  columns.value.filter(c => c.id !== colId).map(c => ({ label: `В «${c.name}»`, icon: 'i-lucide-arrow-right', pill: c.color ? { name: c.name, color: c.color } : undefined, onSelect: () => moveTo(rec, c.id) }))
-]
+const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
+  const moves = columns.value
+    .filter(c => c.id !== colId)
+    .map(c => ({ label: `В «${c.name}»`, icon: 'i-lucide-arrow-right', pill: c.color ? { name: c.name, color: c.color } : undefined, onSelect: () => moveTo(rec, c.id) }))
+  return [
+    [{ label: 'Открыть', icon: 'i-lucide-panel-right-open', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) }],
+    ...(moves.length ? [moves] : []),
+    [
+      { label: 'Переместить на страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([rec.id]) },
+      { label: rec.favorite === null ? 'В избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(rec) },
+      { label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => actions.remove([rec.id]) }
+    ]
+  ]
+}
 </script>
 
 <template>
@@ -198,38 +224,42 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
             class="mt-0.5"
             @toggle="toggle(r)"
           />
-          <button
-            type="button"
-            class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-px py-2 text-left"
-            :aria-label="`Открыть «${r.text}»`"
-            @click="emit('open', r)"
-          >
-            <span
-              class="text-base lg:text-15"
-              :class="r.done ? 'text-dimmed line-through' : 'text-highlighted'"
-            >{{ nb(r.text) }}</span>
-            <span
-              v-if="subOf(r)"
-              class="text-13"
-              :class="subOf(r)!.late ? 'text-warn' : 'text-toned'"
-            >{{ subOf(r)!.text }}</span>
-            <span
-              v-if="valuesOf(r).length"
-              class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-13 text-toned"
+          <div class="flex min-w-0 flex-1 flex-col py-1.5">
+            <button
+              type="button"
+              class="flex min-h-8 min-w-0 w-full cursor-pointer flex-col justify-center gap-0.5 py-0.5 text-left"
+              :aria-label="`Открыть «${r.text}»`"
+              @click="emit('open', r)"
             >
-              <template
-                v-for="v in valuesOf(r)"
-                :key="v.key"
-              >
-                <OptionPill
-                  v-if="v.color"
-                  :name="v.text"
-                  :color="v.color"
-                />
-                <span v-else>{{ v.text }}</span>
-              </template>
-            </span>
-          </button>
+              <span
+                class="text-base lg:text-15"
+                :class="r.done ? 'text-dimmed line-through' : 'text-highlighted'"
+              >{{ nb(r.text) }}</span>
+              <span
+                v-if="subsOf(r)"
+                class="text-13 text-toned"
+              >{{ subsOf(r) }}</span>
+            </button>
+            <div
+              v-if="r.due || shownProps.length"
+              class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-13 text-toned"
+            >
+              <DueButton
+                v-if="r.due"
+                :rec="r"
+                variant="line"
+                :readonly="readonly"
+              />
+              <InlinePropChip
+                v-for="p in shownProps"
+                :key="p.id"
+                :page="page"
+                :rec="r"
+                :prop="p"
+                :readonly="readonly"
+              />
+            </div>
+          </div>
           <span
             v-if="!readonly"
             class="order-1 pt-1 lg:pt-1 lg:pr-1 lg:opacity-0 lg:transition-opacity lg:group-hover/card:opacity-100 lg:group-focus-within/card:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
@@ -263,6 +293,12 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => [
         >
           Нет записей
         </p>
+        <AddRow
+          v-if="!readonly && isDesktop && prop"
+          label="Новая запись"
+          class="pt-0.5"
+          @add="text => emit('add', text, c.id === 'none' ? undefined : { [prop!.id]: c.id })"
+        />
       </section>
     </div>
   </div>

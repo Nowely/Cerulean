@@ -13,7 +13,9 @@ import { useScreen } from '~/composables/useScreen'
 import { useFind } from '~/composables/useFind'
 import { encodeTarget, pathOf, type Target } from '~/composables/usePeek'
 import { useFindRows } from '~/composables/useFindRows'
-import { search, type Hit } from '~/domain/search'
+import { useNow } from '~/composables/useNow'
+import { useToggleDone } from '~/composables/useToggleDone'
+import { search, type Hit, type SearchStatus } from '~/domain/search'
 import { openedHits } from '~/domain/opened'
 import { useOpened } from '~/composables/useOpened'
 import { splitMatch } from '~/domain/text'
@@ -25,6 +27,8 @@ import FindScreen from './FindScreen.vue'
 
 const data = useDataStore()
 const ui = useUiStore()
+const now = useNow()
+const toggleRec = useToggleDone()
 const { pageLine, recLine } = useFindRows()
 const { isDesktop } = useScreen()
 const find = useFind()
@@ -35,10 +39,17 @@ const router = useRouter()
 const q = ref('')
 /** One section, or every section */
 const sectionId = ref<Id | null>(null)
+const status = ref<SearchStatus>('all')
+const STATUSES: { value: SearchStatus, label: string }[] = [
+  { value: 'all', label: 'Все' },
+  { value: 'open', label: 'Открытые' },
+  { value: 'due', label: 'Со сроком' }
+]
 /** Back from a result: Поиск shows what it showed, and the phone keeps the keyboard down */
 const restored = ref(false)
 const active = ref(0)
 const input = useTemplateRef<HTMLInputElement>('input')
+const listEl = useTemplateRef<HTMLUListElement>('listEl')
 
 const open = computed({
   get: () => find.isOpen.value,
@@ -53,6 +64,7 @@ watch(open, async (v) => {
   restored.value = typeof kept === 'string' && !!kept
   q.value = typeof kept === 'string' && kept ? kept : ui.findQuery
   sectionId.value = typeof inSection === 'string' && data.sections[inSection] ? inSection : null
+  status.value = 'all'
   ui.findQuery = ''
   active.value = 0
   await nextTick()
@@ -77,9 +89,16 @@ const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
   if (!q.value.trim()) {
     // The six things opened last, pages and records, newest first (v24, item 16)
     const hits = openedHits(opened.list.value, data.pages, data.records, inSection)
+      .filter(h => status.value === 'all' ? true : h.kind === 'record' && (status.value === 'open' ? !h.rec.done : (!h.rec.done && !!h.rec.due)))
     return hits.length ? [{ label: 'Открыто недавно', hits }] : []
   }
-  const hits = search(q.value, data.livePages.filter(p => p.kind !== 'today'), data.liveRecords, { titlesOnly: false, sectionId: inSection, nameOf: data.nameOf })
+  const hits = search(q.value, data.livePages.filter(p => p.kind !== 'today'), data.liveRecords, {
+    titlesOnly: false,
+    sectionId: inSection,
+    status: status.value,
+    now: now.value,
+    nameOf: data.nameOf
+  })
   return [
     { label: 'Страницы', hits: hits.filter(h => h.kind === 'page') },
     { label: 'Записи', hits: hits.filter(h => h.kind === 'record') }
@@ -88,6 +107,11 @@ const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
 const flat = computed(() => groups.value.flatMap(g => g.hits))
 watch(flat, () => {
   active.value = 0
+})
+watch(active, (idx) => {
+  void nextTick(() => {
+    listEl.value?.querySelector<HTMLElement>(`[data-find-idx="${idx}"]`)?.scrollIntoView({ block: 'nearest' })
+  })
 })
 const current = computed(() => flat.value[active.value])
 const none = computed(() => !!q.value.trim() && !flat.value.length)
@@ -184,7 +208,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
             </button>
           </label>
         </div>
-        <div class="flex shrink-0 gap-2 border-b border-default px-4 pb-3">
+        <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-default px-4 pb-3">
           <USelect
             v-model="sectionValue"
             :items="sections"
@@ -196,10 +220,22 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
               {{ section ? `Секция «${section.name}»` : 'Все секции' }}
             </template>
           </USelect>
+          <button
+            v-for="st in STATUSES"
+            :key="st.value"
+            type="button"
+            class="inline-flex h-8 cursor-pointer items-center rounded-chip px-2.5 text-13 transition-colors"
+            :class="status === st.value ? 'bg-accent-soft font-medium text-accent-ink ring-1 ring-inset ring-accent/50' : 'bg-btn text-toned hover:bg-btn-pressed hover:text-highlighted'"
+            :aria-pressed="status === st.value"
+            @click="status = st.value"
+          >
+            {{ st.label }}
+          </button>
         </div>
         <div class="flex min-h-0 flex-1">
           <ul
             id="find-list"
+            ref="listEl"
             role="listbox"
             class="min-h-0 overflow-y-auto p-2"
             :class="none ? 'flex-1' : 'w-3/5 shrink-0 border-r border-default'"
@@ -219,6 +255,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
                 v-for="h in g.hits"
                 :key="h.kind + (h.kind === 'page' ? h.page.id : h.rec.id)"
                 role="option"
+                :data-find-idx="indexOf(h)"
                 :aria-selected="indexOf(h) === active"
                 class="flex min-h-11 cursor-pointer items-start gap-3 rounded-chip px-2"
                 :class="indexOf(h) === active ? 'bg-elevated' : 'hover:bg-muted'"
@@ -252,7 +289,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
                     size="sm"
                     area="tight"
                     class="-mx-2.75 lg:-mx-2.25"
-                    @toggle="data.toggleDone(h.rec.id)"
+                    @toggle="toggleRec(h.rec)"
                   />
                   <span class="flex min-w-0 flex-1 flex-col py-2">
                     <span
@@ -362,6 +399,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
     v-else-if="open"
     v-model:q="q"
     v-model:section="sectionId"
+    v-model:status="status"
     :groups="groups"
     :restored="restored"
     @close="closeScreen"

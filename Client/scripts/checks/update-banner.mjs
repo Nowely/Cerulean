@@ -135,10 +135,11 @@ export default [
   // 6. A drag past a third hides it until a reload; a short one springs back
   { id: 'ub-6-swipe', device: MOBILE, run: async (p) => {
     await ready(p)
+    const x0 = (await banner(p).boundingBox()).x
     await drag(p, 60)
     expect(await banner(p).isVisible(), 'a short drag hid it')
     const x = (await banner(p).boundingBox()).x
-    expect(Math.abs(x - 16) < 2, `not back in place: ${x}`)
+    expect(Math.abs(x - x0) < 2, `not back in place: ${x} vs ${x0}`)
     await drag(p, 160)
     expect(!(await banner(p).count()), 'a drag past a third did not hide it')
     await goPage(p, 'Покупки')
@@ -171,7 +172,8 @@ export default [
     await p.waitForSelector('main')
     await p.waitForTimeout(500)
     expect(p.url() === at, `another page: ${p.url()}`)
-    expect((await pill(p).innerText()).includes('Хлеб и сыр'), `the words went: ${await pill(p).innerText()}`)
+    const kept = await title(p).evaluate(e => 'value' in e ? e.value : (e.textContent ?? ''))
+    expect(kept.includes('Хлеб и сыр'), `the words went: ${kept}`)
   } }
 ]
 

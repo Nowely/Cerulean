@@ -384,11 +384,6 @@
   box-shadow: 0 0 0 2px var(--mark);
 }
 
-/* Behind the open field on a phone: the screen dims to the canvas at 62% (item 4) */
-@utility field-wash {
-  background: color-mix(in srgb, var(--bg) 62%, transparent);
-}
-
 /* A row of the field's list comes in from 4px below (item 8) */
 @utility rise-in {
   animation: rise-in 0.22s ease-out both;

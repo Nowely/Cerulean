@@ -1,30 +1,63 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { DueChip, FilterRule, Id, Page, ViewDef } from '~/domain/types'
+// Universal Notion-style Filter & Sort sheet: supports sorting by built-ins or ANY property with ↑/↓ direction,
+// and filtering by Сделано, Срок, Выбор, and every custom/system property type (checkbox, number, text, url, date, created, updated).
+import { computed, ref, watch } from 'vue'
+import type { DueChip, FilterRule, Id, Page, PropDef, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { collects, doneChoice, DUE_CHIPS } from '~/domain/collect'
-import { optionColor } from '~/domain/props'
+import { isNorm, optionColor, readNumber, TYPE_ICONS } from '~/domain/props'
 import { filterRecords } from '~/domain/views'
 import { plural } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
 
-type FilterField = { kind: 'select', id: Id } | { kind: 'due' | 'done' }
+export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'due' | 'done' | 'asking' }
+
 const props = defineProps<{ page: Page, view: ViewDef, field: FilterField | null }>()
 const emit = defineEmits<{ open: [field: FilterField], close: [] }>()
 const data = useDataStore()
-const SORTS = [
+
+function patch(p: Partial<ViewDef>) {
+  data.updateView(props.page.id, props.view.id, p)
+}
+
+// ---------- Universal sorting (built-ins + any property + direction) ----------
+
+const sortableProps = computed(() => props.page.props.filter(p => !isNorm(props.page, p)))
+const sortItems = computed(() => [
   { label: 'Вручную', value: 'manual' },
   { label: 'По сроку', value: 'due' },
   { label: 'По названию', value: 'name' },
   { label: 'Сначала новые', value: 'created' },
-  { label: 'По изменению', value: 'updated' }
-]
+  { label: 'По изменению', value: 'updated' },
+  ...sortableProps.value.map(p => ({ label: p.name, value: `prop:${p.id}` }))
+])
 
-function patch(p: Partial<ViewDef>) {
-  const page = data.pages[props.page.id]
-  if (page) data.updatePage(page.id, { views: page.views.map(v => v.id === props.view.id ? { ...v, ...p } : v) })
+const sortKey = computed({
+  get: () => props.view.sortProp ? `prop:${props.view.sortProp}` : props.view.sort,
+  set: (v: string) => {
+    if (v.startsWith('prop:')) {
+      const propId = v.slice(5)
+      const p = props.page.props.find(x => x.id === propId)
+      const defaultDir = p?.type === 'created' || p?.type === 'updated' || p?.type === 'checkbox' ? 'desc' : 'asc'
+      patch({ sort: 'manual', sortProp: propId, sortDir: defaultDir })
+    } else {
+      patch({ sort: v as ViewDef['sort'], sortProp: undefined, sortDir: undefined })
+    }
+  }
+})
+
+const isSorted = computed(() => !!props.view.sortProp || props.view.sort !== 'manual')
+const effectiveDir = computed<'asc' | 'desc'>(() => {
+  if (props.view.sortDir) return props.view.sortDir
+  if (props.view.sort === 'created' || props.view.sort === 'updated') return 'desc'
+  return 'asc'
+})
+function toggleDir() {
+  patch({ sortDir: effectiveDir.value === 'asc' ? 'desc' : 'asc' })
 }
-const sort = computed({ get: () => props.view.sort, set: (value: ViewDef['sort']) => patch({ sort: value }) })
+
+// ---------- Filters ----------
+
 const dues = computed(() => props.view.dues ?? [])
 function toggleDue(key: DueChip) {
   const on = dues.value.includes(key)
@@ -47,10 +80,72 @@ function setDone(v: 'open' | 'done' | 'all') {
 
 const selections = computed(() => props.view.selectFilters ?? {})
 const selectProps = computed(() => props.page.props.filter(p => p.type === 'select'))
+const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
+const otherProps = computed(() => props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
 const orphanFields = computed(() => Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
-const filterCount = computed(() => Object.values(selections.value).filter(values => values.length).length + Number(dues.value.length > 0) + Number(!!props.view.asking))
-const fieldId = computed(() => props.field?.kind === 'select' ? props.field.id : '')
+
+const propRuleOf = (id: Id): FilterRule | undefined =>
+  props.view.filter.find(r => r.field === id && !(r.op === 'empty' && stockAmountIds.value.has(id)))
+
+function setPropRule(id: Id, rule: FilterRule | null) {
+  const rest = props.view.filter.filter(r => r.field !== id || (r.op === 'empty' && stockAmountIds.value.has(id)))
+  patch({ filter: rule ? [...rest, rule] : rest })
+}
+
+function propRuleWords(p: PropDef): string {
+  const r = propRuleOf(p.id)
+  if (!r) return 'Любой'
+  if (p.type === 'checkbox') return r.op === 'is' && r.value === true ? 'Отмечено' : r.op === 'is' && r.value === false ? 'Не отмечено' : 'Любой'
+  if (p.type === 'created' || p.type === 'updated') return r.value === 'today' ? 'Сегодня' : r.value === 'week' ? 'На неделе' : 'Любой'
+  if (r.op === 'notEmpty') return 'Заполнено'
+  if (r.op === 'empty') return 'Пусто'
+  if (r.op === 'gt') return `> ${r.value}`
+  if (r.op === 'lt') return `< ${r.value}`
+  if (r.op === 'contains') return `«${r.value}»`
+  return String(r.value ?? 'Любой')
+}
+
+const activePropRulesCount = computed(() => otherProps.value.filter(p => !!propRuleOf(p.id)).length)
+const nonDefaultDone = computed(() => hasDone.value && done.value !== (props.page.hasDone ? 'open' : 'all'))
+const filterCount = computed(() =>
+  Object.values(selections.value).filter(values => values.length).length
+  + activePropRulesCount.value
+  + Number(dues.value.length > 0)
+  + Number(!!props.view.asking)
+  + Number(nonDefaultDone.value)
+)
+
+const fieldId = computed(() => (props.field?.kind === 'select' || props.field?.kind === 'prop') ? props.field.id : '')
 const property = computed(() => selectProps.value.find(p => p.id === fieldId.value))
+const activeProp = computed(() => otherProps.value.find(p => p.id === fieldId.value))
+const activeRule = computed(() => activeProp.value ? propRuleOf(activeProp.value.id) : undefined)
+
+const textDraft = ref('')
+const numDraft = ref('')
+const numOp = ref<'gt' | 'lt'>('gt')
+
+watch(activeProp, (p) => {
+  const r = p ? propRuleOf(p.id) : undefined
+  if (p && (p.type === 'text' || p.type === 'url')) {
+    textDraft.value = r?.op === 'contains' && typeof r.value === 'string' ? r.value : ''
+  } else if (p && p.type === 'number') {
+    numOp.value = r?.op === 'lt' ? 'lt' : 'gt'
+    numDraft.value = (r?.op === 'gt' || r?.op === 'lt') && typeof r.value === 'number' ? String(r.value).replace('.', ',') : ''
+  }
+}, { immediate: true })
+
+function applyTextContains() {
+  if (!activeProp.value) return
+  const t = textDraft.value.trim()
+  setPropRule(activeProp.value.id, t ? { field: activeProp.value.id, op: 'contains', value: t } : null)
+}
+
+function applyNumCompare() {
+  if (!activeProp.value) return
+  const n = readNumber(numDraft.value)
+  setPropRule(activeProp.value.id, n !== null ? { field: activeProp.value.id, op: numOp.value, value: n } : null)
+}
+
 const choices = computed(() => selections.value[fieldId.value] ?? [])
 const staleChoices = computed(() => choices.value.filter(id => !property.value?.options?.some(o => o.id === id)))
 const dueWords = computed(() => DUE_CHIPS.filter(c => dues.value.includes(c.key)).map(c => c.label).join(', ') || 'Любой')
@@ -58,7 +153,7 @@ const source = computed(() => collects(props.view)
   ? data.liveRecords.filter(r => props.view.from !== 'pick' || props.view.pages?.includes(r.pageId))
   : data.recordsOf(props.page.id))
 const dueCounts = computed(() => Object.fromEntries(DUE_CHIPS.map(c => [c.key,
-  filterRecords(source.value, { ...props.view, dues: [c.key] }, data.leaving).length
+  filterRecords(source.value, { ...props.view, dues: [c.key] }, data.leaving, Date.now(), props.page).length
 ])))
 function selectionWords(id: Id): string {
   const values = selections.value[id] ?? []
@@ -78,14 +173,16 @@ const choiceCounts = computed(() => {
   const selectFilters = { ...selections.value }
   delete selectFilters[fieldId.value]
   const counts: Record<Id, number> = {}
-  for (const row of filterRecords(source.value, { ...props.view, selectFilters }, data.leaving)) {
+  for (const row of filterRecords(source.value, { ...props.view, selectFilters }, data.leaving, Date.now(), props.page)) {
     const value = row.values[fieldId.value]
     if (typeof value === 'string') counts[value] = (counts[value] ?? 0) + 1
   }
   return counts
 })
 function resetFilters() {
-  patch({ selectFilters: {}, dues: [], asking: false })
+  const stockRules = props.view.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
+  const defaultDone: FilterRule[] = props.page.hasDone ? [{ field: 'done', op: 'is', value: false }] : []
+  patch({ selectFilters: {}, dues: [], asking: false, filter: [...defaultDone, ...stockRules] })
 }
 </script>
 
@@ -117,19 +214,33 @@ function resetFilters() {
       >
         По сроку
       </div>
-      <label
+      <div
         v-else
-        class="flex min-h-10 items-center"
+        class="flex min-h-10 items-center gap-1"
       >
-        <span class="sr-only">Сортировка</span>
-        <USelect
-          v-model="sort"
-          :items="SORTS"
-          variant="ghost"
-          :ui="{ base: 'px-2.5' }"
-          class="w-full"
-        />
-      </label>
+        <label class="flex min-w-0 flex-1 items-center">
+          <span class="sr-only">Сортировка</span>
+          <USelect
+            v-model="sortKey"
+            :items="sortItems"
+            variant="ghost"
+            :ui="{ base: 'px-2.5' }"
+            class="w-full"
+          />
+        </label>
+        <button
+          v-if="isSorted"
+          type="button"
+          class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          :aria-label="effectiveDir === 'asc' ? 'По возрастанию. Переключить на убывание' : 'По убыванию. Переключить на возрастание'"
+          @click="toggleDir"
+        >
+          <UIcon
+            :name="effectiveDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
+            class="size-4"
+          />
+        </button>
+      </div>
       <p class="px-2.5 pt-3.5 pb-1 text-cap text-toned">
         Фильтр
       </p>
@@ -155,6 +266,24 @@ function resetFilters() {
       >
         <span class="flex-1 text-highlighted">{{ p.name }}</span>
         <span class="min-w-0 truncate text-toned">{{ selectionWords(p.id) }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+      <button
+        v-for="p in otherProps"
+        :key="p.id"
+        type="button"
+        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        @click="emit('open', { kind: 'prop', id: p.id })"
+      >
+        <UIcon
+          :name="TYPE_ICONS[p.type]"
+          class="size-4 shrink-0 text-dimmed"
+        />
+        <span class="flex-1 truncate text-highlighted">{{ p.name }}</span>
+        <span class="min-w-0 truncate text-toned">{{ propRuleWords(p) }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -260,6 +389,154 @@ function resetFilters() {
         >
           Очистить выбор
         </button>
+      </div>
+    </template>
+
+    <!-- Universal non-select property filters -->
+    <template v-else-if="field.kind === 'prop' && activeProp">
+      <div
+        v-if="activeProp.type === 'checkbox'"
+        role="radiogroup"
+        :aria-label="activeProp.name"
+        class="flex flex-col"
+      >
+        <button
+          v-for="opt in [
+            { key: 'any', label: 'Любой', rule: null },
+            { key: 'yes', label: 'Отмечено', rule: { field: activeProp.id, op: 'is' as const, value: true } },
+            { key: 'no', label: 'Не отмечено', rule: { field: activeProp.id, op: 'is' as const, value: false } }
+          ]"
+          :key="opt.key"
+          type="button"
+          role="radio"
+          :aria-checked="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
+          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="setPropRule(activeProp.id, opt.rule)"
+        >
+          <span class="flex-1">{{ opt.label }}</span>
+          <UIcon
+            v-if="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
+            name="i-lucide-check"
+            class="size-4 shrink-0 text-accent-ink"
+          />
+        </button>
+      </div>
+
+      <div
+        v-else-if="activeProp.type === 'created' || activeProp.type === 'updated'"
+        role="radiogroup"
+        :aria-label="activeProp.name"
+        class="flex flex-col"
+      >
+        <button
+          v-for="opt in [
+            { key: 'any', label: 'Любое время', rule: null },
+            { key: 'today', label: 'Сегодня', rule: { field: activeProp.id, op: 'is' as const, value: 'today' } },
+            { key: 'week', label: 'За последние 7 дней', rule: { field: activeProp.id, op: 'is' as const, value: 'week' } }
+          ]"
+          :key="opt.key"
+          type="button"
+          role="radio"
+          :aria-checked="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
+          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="setPropRule(activeProp.id, opt.rule)"
+        >
+          <span class="flex-1">{{ opt.label }}</span>
+          <UIcon
+            v-if="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
+            name="i-lucide-check"
+            class="size-4 shrink-0 text-accent-ink"
+          />
+        </button>
+      </div>
+
+      <div
+        v-else
+        class="flex flex-col gap-1"
+      >
+        <button
+          v-for="opt in [
+            { key: 'any', label: 'Любой', rule: null },
+            { key: 'notEmpty', label: 'Заполнено', rule: { field: activeProp.id, op: 'notEmpty' as const } },
+            { key: 'empty', label: 'Пусто', rule: { field: activeProp.id, op: 'empty' as const } }
+          ]"
+          :key="opt.key"
+          type="button"
+          role="radio"
+          :aria-checked="opt.rule ? activeRule?.op === opt.rule.op : !activeRule"
+          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="setPropRule(activeProp.id, opt.rule)"
+        >
+          <span class="flex-1">{{ opt.label }}</span>
+          <UIcon
+            v-if="opt.rule ? activeRule?.op === opt.rule.op : !activeRule"
+            name="i-lucide-check"
+            class="size-4 shrink-0 text-accent-ink"
+          />
+        </button>
+
+        <!-- Number comparison (> / <) -->
+        <form
+          v-if="activeProp.type === 'number'"
+          class="mt-1 flex flex-col gap-2 border-t border-line px-1.5 pt-2.5"
+          @submit.prevent="applyNumCompare"
+        >
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="h-8 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors"
+              :class="numOp === 'gt' ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent' : 'bg-btn text-toned hover:bg-btn-pressed'"
+              @click="numOp = 'gt'; applyNumCompare()"
+            >
+              Больше (&gt;)
+            </button>
+            <button
+              type="button"
+              class="h-8 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors"
+              :class="numOp === 'lt' ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent' : 'bg-btn text-toned hover:bg-btn-pressed'"
+              @click="numOp = 'lt'; applyNumCompare()"
+            >
+              Меньше (&lt;)
+            </button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input
+              v-model="numDraft"
+              type="text"
+              inputmode="decimal"
+              :placeholder="activeProp.unit ? `Число (${activeProp.unit})` : 'Число'"
+              :aria-label="`Значение для «${activeProp.name}»`"
+              class="h-9 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-sm text-highlighted outline-none focus:border-accent"
+            >
+            <UButton
+              type="submit"
+              size="sm"
+            >
+              Ок
+            </UButton>
+          </div>
+        </form>
+
+        <!-- Text / URL contains -->
+        <form
+          v-else-if="activeProp.type === 'text' || activeProp.type === 'url'"
+          class="mt-1 flex items-center gap-1.5 border-t border-line px-1.5 pt-2.5"
+          @submit.prevent="applyTextContains"
+        >
+          <input
+            v-model="textDraft"
+            type="text"
+            placeholder="Содержит текст…"
+            :aria-label="`Содержит в «${activeProp.name}»`"
+            class="h-9 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-sm text-highlighted outline-none focus:border-accent"
+          >
+          <UButton
+            type="submit"
+            size="sm"
+          >
+            Ок
+          </UButton>
+        </form>
       </div>
     </template>
 

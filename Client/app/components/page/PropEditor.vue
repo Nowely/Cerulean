@@ -84,10 +84,25 @@ async function pickCatalogType(meta: PropTypeMeta) {
   retype(meta.type)
 }
 
+let nameTimer: ReturnType<typeof setTimeout> | undefined
+let optionTimer: ReturnType<typeof setTimeout> | undefined
+
+function flushName() {
+  clearTimeout(nameTimer)
+  nameTimer = undefined
+  if (!isNew.value && name.value.trim() && name.value.trim() !== saved.value?.name) {
+    data.updateProp(props.page.id, props.propId!, { name: name.value.trim() })
+  }
+}
+
 function onName(v: string) {
   name.value = v
-  if (isNew.value) draft.name = v
-  else if (v.trim()) data.updateProp(props.page.id, props.propId!, { name: v.trim() })
+  if (isNew.value) {
+    draft.name = v
+    return
+  }
+  clearTimeout(nameTimer)
+  nameTimer = setTimeout(flushName, 180)
 }
 
 function onUnit(v: string) {
@@ -107,12 +122,34 @@ function setOptions(next: PropOption[]) {
   else data.updateProp(props.page.id, props.propId!, { options: next })
 }
 
+function flushOptions() {
+  clearTimeout(optionTimer)
+  optionTimer = undefined
+  if (isNew.value) return
+  const prop = saved.value
+  if (!prop?.options?.length) return
+  let changed = false
+  const next = prop.options.map((x) => {
+    const pending = optionNames[x.id]
+    if (pending === undefined || !pending.trim() || pending.trim() === x.name) return x
+    changed = true
+    return { ...x, name: pending.trim() }
+  })
+  if (changed) data.updateProp(props.page.id, prop.id, { options: next })
+}
+
 function onOptionName(o: PropOption, v: string) {
   optionNames[o.id] = v
-  if (isNew.value || v.trim()) setOptions(options.value.map(x => x.id === o.id ? { ...x, name: isNew.value ? v : v.trim() } : x))
+  if (isNew.value) {
+    setOptions(options.value.map(x => x.id === o.id ? { ...x, name: v } : x))
+    return
+  }
+  clearTimeout(optionTimer)
+  optionTimer = setTimeout(flushOptions, 180)
 }
 
 async function addOption() {
+  flushOptions()
   const o: PropOption = { id: uid('o'), name: '', color: nextColor(options.value) }
   setOptions([...options.value, o])
   await nextTick()
@@ -127,11 +164,13 @@ function editOption(o: PropOption) {
   if (field !== document.activeElement) field?.focus()
 }
 function setColor(o: PropOption, color: PageColor) {
+  flushOptions()
   setOptions(options.value.map(x => x.id === o.id ? { ...x, color } : x))
   colorFor.value = null
 }
 
 function removeOption(o: PropOption) {
+  flushOptions()
   colorFor.value = null
   if (isNew.value || !o.name.trim()) {
     setOptions(options.value.filter(x => x.id !== o.id))
@@ -146,6 +185,7 @@ function removeOption(o: PropOption) {
 
 const drag = useDragSort({
   onDrop: (id, _group, index) => {
+    flushOptions()
     const list = options.value.filter(o => o.id !== id)
     list.splice(index, 0, options.value.find(o => o.id === id)!)
     setOptions(list)
@@ -153,6 +193,8 @@ const drag = useDragSort({
 })
 
 function retype(t: PropType) {
+  flushName()
+  flushOptions()
   colorFor.value = null
   if (isNew.value) {
     draft.type = t
@@ -175,6 +217,8 @@ function retype(t: PropType) {
 
 const usage = ref(0)
 function removeProp() {
+  flushName()
+  flushOptions()
   const page = data.pages[props.page.id]
   const prop = page?.props.find(p => p.id === props.propId)
   if (!page || !prop) return
@@ -208,6 +252,8 @@ function create() {
 }
 
 function tidy() {
+  flushName()
+  flushOptions()
   for (const k of Object.keys(optionNames)) delete optionNames[k]
   const prop = saved.value
   if (prop?.options?.some(o => !o.name.trim())) data.updateProp(props.page.id, prop.id, { options: prop.options.filter(o => o.name.trim()) })
@@ -290,7 +336,8 @@ defineExpose({ tidy, removeProp })
       autocomplete="off"
       class="h-10.5 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9.5 lg:text-15"
       @input="e => onName((e.target as HTMLInputElement).value)"
-      @keydown.enter.prevent="isNew && create()"
+      @blur="flushName"
+      @keydown.enter.prevent="isNew ? create() : flushName()"
     >
 
     <p class="px-1 pt-3.5 pb-1.5 text-cap text-toned">
@@ -414,7 +461,8 @@ defineExpose({ tidy, removeProp })
                   aria-label="Название варианта"
                   :aria-expanded="colorFor === o.id"
                   @input="e => onOptionName(o, (e.target as HTMLInputElement).value)"
-                  @keydown.enter.prevent="(e) => (e.target as HTMLInputElement).blur()"
+                  @blur="flushOptions"
+                  @keydown.enter.prevent="(e) => { flushOptions(); (e.target as HTMLInputElement).blur() }"
                 >
               </span>
             </span>

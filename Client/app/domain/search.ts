@@ -1,48 +1,84 @@
-// Поиск: pages and records by text; recent groups when nothing is typed; answers to a question in Журнал
+// Поиск: pages and records by title, body, formatted properties, and due dates; recent groups; answers in Журнал
 import type { Id, Page, Rec } from './types'
-import { addDays, dayKey } from './dates'
+import { addDays, dayKey, formatDue } from './dates'
 import { fold, stems } from './text'
 import { plainName, searchText, snippet, type NameOf, type Snippet } from './body'
+import { formatRecordProp } from './props'
 
-/** A found page or record; `snippet` when it was found in its body, not its name (v23) */
+/** A found page or record; `snippet` when it was found in its body or a property, not its name */
 export type Hit = { kind: 'page', page: Page, snippet?: Snippet } | { kind: 'record', rec: Rec, snippet?: Snippet }
 
+export type SearchStatus = 'all' | 'open' | 'due'
+
 export interface SearchOptions {
-  /** «Только названия»: skip bodies */
+  /** «Только названия»: skip bodies and properties */
   titlesOnly: boolean
   /** One section, or every section */
   sectionId: Id | null
+  /** Optional record status filter ('all' | 'open' | 'due') */
+  status?: SearchStatus
+  /** Reference timestamp for formatting due dates & timestamps */
+  now?: number
   /** How a mention in a body reads */
   nameOf?: NameOf
 }
 
 const QUESTION_STEMS = new Set(['когда', 'где', 'сколько', 'какой', 'какая', 'какие', 'какое', 'зачем', 'почему', 'менять', 'нужно', 'надо', 'есть', 'было', 'была', 'были'].map(w => w.slice(0, 5)))
 
-/** Names first (pages, then records), then what matches only in its body, with a snippet (v23); a page note is read too */
+/** Match formatted custom properties or due date on a record, returning a clean highlighted snippet */
+function propHit(rec: Rec, page: Page | undefined, q: string, now: number): Snippet | null {
+  if (page) {
+    for (const p of page.props) {
+      const val = formatRecordProp(p, rec, now)
+      if (!val) continue
+      const hit = snippet(`${p.name}: ${val}`, q)
+      if (hit) return hit
+    }
+  }
+  if (rec.due) {
+    const hit = snippet(`Срок: ${formatDue(rec.due, now)}`, q)
+    if (hit) return hit
+  }
+  return null
+}
+
+/** Names first (pages, then records), then body & property matches with snippets; a page note is read too */
 export function search(q: string, pages: Page[], records: Rec[], opts: SearchOptions): Hit[] {
   const f = fold(q.trim())
   if (!f) return []
+  const now = opts.now ?? Date.now()
   const name = opts.nameOf ?? plainName
-  const inSection = (pageId: Id) => !opts.sectionId || pages.find(p => p.id === pageId)?.sectionId === opts.sectionId
+  const status = opts.status ?? 'all'
+  const pageById = new Map(pages.map(p => [p.id, p]))
+  const inSection = (pageId: Id) => !opts.sectionId || pageById.get(pageId)?.sectionId === opts.sectionId
+  const matchesStatus = (r: Rec) => status === 'all' ? true : status === 'open' ? !r.done : (!r.done && !!r.due)
   const bodyHit = (x: Page | Rec) => opts.titlesOnly ? null : snippet(searchText(x, name), q)
-  const pageHits: Hit[] = pages
-    .filter(p => fold(p.title).includes(f) && inSection(p.id))
-    .sort((a, b) => b.openedAt - a.openedAt)
-    .map(page => ({ kind: 'page', page }))
-  const pageBody: Hit[] = pages
-    .filter(p => !fold(p.title).includes(f) && inSection(p.id))
-    .map(page => ({ kind: 'page' as const, page, snippet: bodyHit(page) ?? undefined }))
-    .filter(h => h.snippet)
-  const recHits: Hit[] = records
-    .filter(r => fold(r.text).includes(f) && inSection(r.pageId))
+  const pageHits: Hit[] = status !== 'all'
+    ? []
+    : pages
+        .filter(p => fold(p.title).includes(f) && inSection(p.id))
+        .sort((a, b) => b.openedAt - a.openedAt)
+        .map(page => ({ kind: 'page', page }))
+  const pageBody: Hit[] = status !== 'all'
+    ? []
+    : pages
+        .filter(p => !fold(p.title).includes(f) && inSection(p.id))
+        .map(page => ({ kind: 'page' as const, page, snippet: bodyHit(page) ?? undefined }))
+        .filter(h => h.snippet)
+  const scopedRecords = records.filter(r => inSection(r.pageId) && matchesStatus(r))
+  const recHits: Hit[] = scopedRecords
+    .filter(r => fold(r.text).includes(f))
     .sort((a, b) => Number(fold(b.text).startsWith(f)) - Number(fold(a.text).startsWith(f)) || Number(a.done) - Number(b.done) || b.addedAt - a.addedAt)
     .map(rec => ({ kind: 'record', rec }))
-  const recBody: Hit[] = records
-    .filter(r => !fold(r.text).includes(f) && inSection(r.pageId))
-    .map(rec => ({ kind: 'record' as const, rec, snippet: bodyHit(rec) ?? undefined }))
+  const recDetail: Hit[] = scopedRecords
+    .filter(r => !fold(r.text).includes(f))
+    .map((rec) => {
+      const snip = bodyHit(rec) ?? (opts.titlesOnly ? null : propHit(rec, pageById.get(rec.pageId), q, now))
+      return { kind: 'record' as const, rec, snippet: snip ?? undefined }
+    })
     .filter(h => h.snippet)
     .sort((a, b) => Number(a.rec.done) - Number(b.rec.done) || b.rec.addedAt - a.rec.addedAt)
-  return [...pageHits, ...pageBody, ...recHits, ...recBody]
+  return [...pageHits, ...pageBody, ...recHits, ...recDetail]
 }
 
 export interface RecentGroup {

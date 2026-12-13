@@ -4,11 +4,11 @@ import type { PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
-import { dueChoices } from '~/domain/dates'
 import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, TYPE_ICONS } from '~/domain/props'
 import { stockUnit, stockView } from '~/domain/stock'
 import { stepperPatch } from './stock-stepper'
 import DueButton from './DueButton.vue'
+import DatePicker from './DatePicker.vue'
 import OptionPicker from './OptionPicker.vue'
 import StockEditor from './StockEditor.vue'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
@@ -108,7 +108,6 @@ function choose(v: string | number | null) {
   choosing.value = false
 }
 
-const days = computed(() => dueChoices(now.value))
 const sheeted = computed(() => props.prop?.type === 'select' || props.prop?.type === 'date')
 
 defineExpose({
@@ -214,13 +213,13 @@ defineExpose({
     />
   </AdaptiveOverlay>
 
-  <!-- «Дата»: sheet of the days -->
+  <!-- «Дата»: compact unified calendar picker -->
   <AdaptiveOverlay
     v-else-if="prop?.type === 'date' && !readonly"
     v-model:open="choosing"
     :title="prop.name"
     :subtitle="rec.text"
-    width="w-72"
+    width="w-80"
     align="start"
     @closed="emit('closed')"
   >
@@ -242,31 +241,12 @@ defineExpose({
         />{{ text || 'Добавить' }}</span>
       </button>
     </template>
-    <div class="flex flex-col pb-1">
-      <button
-        v-for="d in days"
-        :key="d.key"
-        type="button"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-        :aria-pressed="d.key === value"
-        @click="choose(d.key)"
-      >
-        <span class="min-w-0 flex-1 truncate">{{ d.label }}</span>
-        <UIcon
-          v-if="d.key === value"
-          name="i-lucide-check"
-          class="size-4.5 text-accent"
-        />
-      </button>
-      <button
-        v-if="hasValue(value)"
-        type="button"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-        @click="choose(null)"
-      >
-        Убрать
-      </button>
-    </div>
+    <DatePicker
+      :date="typeof value === 'string' ? value : null"
+      clear-label="Убрать дату"
+      @change="d => choose(d?.date ?? null)"
+      @close="choosing = false"
+    />
   </AdaptiveOverlay>
   <OptionPill
     v-else-if="pill"

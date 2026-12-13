@@ -5,10 +5,12 @@ import { computed } from 'vue'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
+import { useToggleDone } from '~/composables/useToggleDone'
 import { formatDue, formatDueBrief, isOverdue } from '~/domain/dates'
 import { nb, splitMatch } from '~/domain/text'
 import { bodyOf, isEmptyDoc } from '~/domain/body'
 import RecordMark from '../common/RecordMark.vue'
+import DueButton from './DueButton.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -28,19 +30,22 @@ const props = withDefaults(defineProps<{
   aside?: boolean
   /** The note glyph on the right: with `end` unless said otherwise; a collecting view follows its «Заметка» switch */
   note?: boolean
+  /** Interactive 1-tap due date button on the right (used in Сегодня) */
+  dueEdit?: boolean
   /** Why it is in «Связано» (v23), after the place in place of the date: «в тексте», ««Сначала дочитать …»» */
   reason?: string
-}>(), { place: true, brief: false, query: '', density: 'card', selected: false, end: '', endLate: false, aside: false, note: undefined, reason: '' })
+}>(), { place: true, brief: false, query: '', density: 'card', selected: false, end: '', endLate: false, aside: false, note: undefined, dueEdit: false, reason: '' })
 
 const emit = defineEmits<{ open: [] }>()
 const data = useDataStore()
 const now = useNow()
+const toggleRec = useToggleDone()
 
 const page = computed(() => data.pages[props.rec.pageId])
 const where = computed(() => data.placeOf(props.rec).title)
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const when = computed(() => {
-  if (!props.rec.due || props.end || props.aside) return ''
+  if (!props.rec.due || props.end || props.aside || props.dueEdit) return ''
   const d = props.brief ? formatDueBrief(props.rec.due, now.value) : formatDue(props.rec.due, now.value)
   return late.value ? `было ${d}` : d
 })
@@ -61,7 +66,7 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
       :size="density === 'card' ? 'sm' : 'md'"
       :area="density === 'card' ? 'tight' : 'row'"
       :class="density === 'list' ? 'lg:mt-0.5 lg:size-9' : ''"
-      @toggle="data.toggleDone(rec.id)"
+      @toggle="toggleRec(rec)"
     />
     <button
       type="button"
@@ -95,7 +100,24 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
       </span>
     </button>
     <span
-      v-if="end || hasNote"
+      v-if="dueEdit && rec.due"
+      class="mt-2.5 ml-2 flex shrink-0 items-center gap-2 lg:mt-2"
+      @click.stop
+    >
+      <UIcon
+        v-if="hasNote"
+        name="i-lucide-file-text"
+        class="size-4 text-toned"
+        aria-label="есть заметка"
+      />
+      <DueButton
+        :rec="rec"
+        variant="line"
+        :day="brief"
+      />
+    </span>
+    <span
+      v-else-if="end || hasNote"
       class="mt-2.5 ml-2 flex shrink-0 items-center gap-2.5 text-meta text-toned lg:mt-2"
       :class="{ 'font-medium': endLate }"
     >

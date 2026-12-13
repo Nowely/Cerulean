@@ -16,6 +16,7 @@ import { usePeek } from '~/composables/usePeek'
 import { useScreen } from '~/composables/useScreen'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { useRecordActions } from '~/composables/useRecordActions'
+import { useToggleDone } from '~/composables/useToggleDone'
 import { useFreshTail } from '~/composables/useTemplates'
 import { nb, plural, RECORD_FORMS } from '~/domain/text'
 import { hasValue, isNorm, isStockProperty, isSystemPropType, propDisplayOf, propList, TYPE_ICONS, type ListedProp } from '~/domain/props'
@@ -44,6 +45,7 @@ const notify = useNotify()
 const router = useRouter()
 const peek = usePeek()
 const actions = useRecordActions()
+const toggleRec = useToggleDone()
 const { isDesktop } = useScreen()
 
 const full = computed(() => props.container === 'full')
@@ -186,7 +188,7 @@ function openPlace() {
           size="lg"
           area="tight"
           :class="rec.glyph ? (full ? '-mt-0.5 lg:mt-1' : '-mt-0.5 lg:mt-0') : (full ? '-mt-1.75 -ml-2 lg:mt-0 lg:-ml-1.5' : '-mt-1.75 -ml-2 lg:-mt-1.25 lg:-ml-1.5')"
-          @toggle="data.toggleDone(rec.id)"
+          @toggle="toggleRec(rec)"
         />
         <TitleField
           v-if="full"
@@ -471,6 +473,7 @@ function openPlace() {
       <RecordLinks
         v-if="links.length"
         :rec="rec"
+        :readonly="!full"
         class="px-2 lg:px-0"
         :class="!full ? 'lg:px-2' : '-ml-1 lg:-ml-2.5'"
       />

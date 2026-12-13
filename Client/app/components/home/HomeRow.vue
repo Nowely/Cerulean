@@ -15,7 +15,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useSide } from '~/composables/useSide'
 import { useOpenCard } from '~/composables/useRightPage'
 import { cardLine, type CardLine } from '~/domain/summary'
-import { onlyCollects } from '~/domain/collect'
+import { firstCollects, onlyCollects } from '~/domain/collect'
 import { lowerFirst } from '~/domain/text'
 import DotsButton from '../common/DotsButton.vue'
 import PageMenu from '../page/PageMenu.vue'
@@ -55,7 +55,10 @@ const to = computed(() => props.page ? `/p/${props.page.id}` : `/r/${props.rec!.
 const name = computed(() => props.page ? props.page.title || 'Без названия' : props.rec!.text)
 const glyph = computed(() => props.page ? props.page.glyph : props.rec!.glyph ?? 'doc')
 const card = computed<CardLine>(() => {
-  if (props.page) return cardLine(props.page, data.recordsOf(props.page.id), now.value, data.liveRecords)
+  if (props.page) {
+    const needsAll = props.page.kind === 'today' || firstCollects(props.page)
+    return cardLine(props.page, data.recordsOf(props.page.id), now.value, needsAll ? data.liveRecords : [])
+  }
   // A starred record: its open subitems, as a page's records
   const open = data.subitemsOf(props.rec!.id).filter(r => !r.done)
   return { line: open.map(r => lowerFirst(r.text)).join(', '), open: open.length || null, isNew: false, late: 0 }

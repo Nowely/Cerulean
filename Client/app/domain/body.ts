@@ -318,6 +318,7 @@ export function mentionOptions(opts: {
     const score = (x: MentionTarget) => {
       const n = fold(x.name)
       if (n.startsWith(q)) return 0
+      if (q.includes(' ') && n.includes(q)) return 1
       return n.split(WORD).some(w => w && w.startsWith(q)) ? 1 : 2
     }
     for (const k of [0, 1]) {

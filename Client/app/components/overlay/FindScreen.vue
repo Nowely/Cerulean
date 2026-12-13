@@ -7,7 +7,8 @@ import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import type { Id, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useFindRows } from '~/composables/useFindRows'
-import type { Hit } from '~/domain/search'
+import { useToggleDone } from '~/composables/useToggleDone'
+import type { Hit, SearchStatus } from '~/domain/search'
 import { count, splitMatch } from '~/domain/text'
 import PageTile from '../common/PageTile.vue'
 import RecordMark from '../common/RecordMark.vue'
@@ -21,7 +22,14 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [], pick: [hit: Hit], write: [] }>()
 const q = defineModel<string>('q', { required: true })
 const sectionId = defineModel<Id | null>('section', { required: true })
+const status = defineModel<SearchStatus>('status', { default: 'all' })
+const STATUSES: { value: SearchStatus, label: string }[] = [
+  { value: 'all', label: 'Все' },
+  { value: 'open', label: 'Открытые' },
+  { value: 'due', label: 'Со сроком' }
+]
 const data = useDataStore()
+const toggleRec = useToggleDone()
 const where = ref(false)
 const input = useTemplateRef<HTMLInputElement>('input')
 
@@ -89,7 +97,7 @@ function choose(id: Id | null) {
         Отмена
       </button>
     </div>
-    <div class="flex shrink-0 flex-wrap gap-2 px-4 pb-2">
+    <div class="flex shrink-0 flex-wrap gap-1.5 px-4 pb-2">
       <AdaptiveOverlay
         v-model:open="where"
         title="Где искать"
@@ -130,6 +138,17 @@ function choose(id: Id | null) {
           </li>
         </ul>
       </AdaptiveOverlay>
+      <button
+        v-for="st in STATUSES"
+        :key="st.value"
+        type="button"
+        class="hit-44 relative inline-flex h-8.5 cursor-pointer items-center rounded-chip px-2.75 text-sm ring-1 ring-inset transition-colors"
+        :class="status === st.value ? 'bg-accent-soft font-medium text-accent-ink ring-accent/40' : 'bg-card text-toned ring-line active:bg-pressed dark:ring-line2'"
+        :aria-pressed="status === st.value"
+        @click="status = st.value"
+      >
+        {{ st.label }}
+      </button>
     </div>
     <p
       class="sr-only"
@@ -186,7 +205,7 @@ function choose(id: Id | null) {
                 size="sm"
                 area="tight"
                 class="-ml-1"
-                @toggle="data.toggleDone(h.rec.id)"
+                @toggle="toggleRec(h.rec)"
               />
               <button
                 type="button"

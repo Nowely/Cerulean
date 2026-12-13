@@ -5,11 +5,12 @@ import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 
 import type { Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
-import { dueChoices, formatDue, isOverdue } from '~/domain/dates'
+import { formatDue, isOverdue } from '~/domain/dates'
 import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
 import DueButton from './DueButton.vue'
+import DatePicker from './DatePicker.vue'
 import OptionPicker from './OptionPicker.vue'
 
 defineOptions({ inheritAttrs: false })
@@ -57,8 +58,6 @@ const editOpen = ref(false)
 const draft = ref('')
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
 let timer: ReturnType<typeof setTimeout> | undefined
-
-const days = computed(() => dueChoices(now.value))
 
 function setValue(v: string | number | boolean | null) {
   if (!props.prop) return
@@ -316,7 +315,7 @@ onBeforeUnmount(closeStep)
       </button>
     </template>
 
-    <!-- Custom date property: quick date picker -->
+    <!-- Custom date property: compact unified calendar picker -->
     <template v-else-if="prop?.type === 'date'">
       <span v-if="readonly">{{ text }}</span>
       <AdaptiveOverlay
@@ -324,7 +323,7 @@ onBeforeUnmount(closeStep)
         v-model:open="choosing"
         :title="prop.name"
         :subtitle="rec.text"
-        width="w-72"
+        width="w-80"
         align="end"
       >
         <template #trigger>
@@ -337,31 +336,12 @@ onBeforeUnmount(closeStep)
             {{ text }}
           </button>
         </template>
-        <div class="flex flex-col pb-1">
-          <button
-            v-for="d in days"
-            :key="d.key"
-            type="button"
-            class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-            :aria-pressed="d.key === value"
-            @click="choose(d.key)"
-          >
-            <span class="min-w-0 flex-1 truncate">{{ d.label }}</span>
-            <UIcon
-              v-if="d.key === value"
-              name="i-lucide-check"
-              class="size-4.5 text-accent"
-            />
-          </button>
-          <button
-            v-if="hasValue(value)"
-            type="button"
-            class="flex min-h-11 w-full cursor-pointer items-center rounded-chip px-3 text-left text-base text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-            @click="choose(null)"
-          >
-            Убрать
-          </button>
-        </div>
+        <DatePicker
+          :date="typeof value === 'string' ? value : null"
+          clear-label="Убрать дату"
+          @change="d => choose(d?.date ?? null)"
+          @close="choosing = false"
+        />
       </AdaptiveOverlay>
     </template>
 
@@ -383,7 +363,7 @@ onBeforeUnmount(closeStep)
 
   <!-- Shared compact editor dialog for exact number, text, or URL editing -->
   <AdaptiveOverlay
-    v-if="prop && (prop.type === 'number' || prop.type === 'text' || prop.type === 'url') && (text || editOpen)"
+    v-if="prop && (prop.type === 'number' || prop.type === 'text' || prop.type === 'url') && editOpen"
     v-model:open="editOpen"
     :title="prop.name"
     :subtitle="rec.text"

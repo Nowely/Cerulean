@@ -32,7 +32,7 @@ export interface MentionFace {
 }
 
 export interface SlashItem {
-  kind: BodyKind | 'mention'
+  kind: BodyKind | 'mention' | 'hr'
   label: string
   keys: string
   icon: string

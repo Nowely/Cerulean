@@ -8,11 +8,12 @@ import BackHeader from '~/components/shell/BackHeader.vue'
 import DeskHeader from '~/components/shell/DeskHeader.vue'
 import DescriptionList from '~/components/settings/DescriptionList.vue'
 import { useScreen } from '~/composables/useScreen'
+import { onlyCollects } from '~/domain/collect'
 
 useHead({ title: 'Что класть на страницы · Cerulean' })
 const data = useDataStore()
 const { isDesktop } = useScreen()
-const empty = computed(() => !data.livePages.some(p => p.kind === 'page'))
+const empty = computed(() => !data.livePages.some(p => p.kind === 'page' && !onlyCollects(p)))
 </script>
 
 <template>

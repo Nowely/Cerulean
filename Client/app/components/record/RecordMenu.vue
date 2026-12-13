@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // «⋯» of a record page: it starts with «Переименовать», which puts the title in focus. «Связать» is here, not on the
 // page (main flow, item 13): the links picker opens at this «⋯»
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRouter } from '#imports'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -9,8 +9,12 @@ import { useUiStore } from '~/stores/ui'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useRecordFrom } from '~/composables/useRightPage'
 import { useTemplates } from '~/composables/useTemplates'
+import { bodyOf } from '~/domain/body'
+import { canDistill } from '~/domain/distill'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 import LinkPicker from './LinkPicker.vue'
+
+const DistillSheet = defineAsyncComponent(() => import('../body/DistillSheet.vue'))
 
 const props = defineProps<{ rec: Rec }>()
 const data = useDataStore()
@@ -22,6 +26,7 @@ const templates = useTemplates()
 const place = computed(() => data.placeOf(props.rec).title)
 
 const linking = ref(false)
+const distilling = ref(false)
 const anchor = ref<HTMLElement | null>(null)
 /** The menu has closed and given focus back to its «⋯»: the picker stands there */
 function link() {
@@ -42,6 +47,9 @@ const items = computed<MenuItem[][]>(() => [
           { label: 'Переместить на другую страницу', icon: 'i-lucide-arrow-right', value: place.value, onSelect: () => actions.move([props.rec.id]) },
           { label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }
         ]),
+    ...(!props.rec.parentId && canDistill(bodyOf(props.rec))
+      ? [{ label: 'Разложить заметку на подпункты', icon: 'i-lucide-list-checks', onSelect: () => { distilling.value = true } }]
+      : []),
     { label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: () => actions.copyAsText(props.rec) }
   ],
   [
@@ -72,5 +80,11 @@ const items = computed<MenuItem[][]>(() => [
     v-model:open="linking"
     :rec="rec"
     :anchor="anchor"
+  />
+  <DistillSheet
+    v-if="distilling"
+    v-model:open="distilling"
+    :target="{ kind: 'record', recId: rec.id, pageId: rec.pageId }"
+    :doc="bodyOf(rec)"
   />
 </template>

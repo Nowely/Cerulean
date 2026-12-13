@@ -1,0 +1,291 @@
+// Core polish, unified DatePicker/repeat, universal filters/sort/summary, search/hub, capture/triage/distill & /journal.
+import { DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
+
+async function flush(p) {
+  await store(p, data => data.flush())
+}
+
+export default [
+  // 1. Unified DatePicker + native tick-to-reschedule with 8s undo
+  { id: 'cbn-datepicker-repeat', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const { pageId, recId, beforeDate } = await store(p, (data) => {
+      const today = new Date()
+      const pad = n => String(n).padStart(2, '0')
+      const key = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`
+      const page = data.createPage({ title: 'Привычки', hasDone: true })
+      const rec = data.addRecord({ pageId: page.id, text: 'Утренняя зарядка', due: { date: key } })
+      return { pageId: page.id, recId: rec.id, beforeDate: key }
+    })
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    // Open DatePicker from inline DueButton on row
+    await p.locator('main button', { hasText: /сегодня/i }).first().click()
+    const picker = p.locator('[data-date-picker]')
+    await picker.waitFor()
+    await picker.getByRole('button', { name: '10:00', exact: true }).click()
+    await picker.getByRole('button', { name: 'Каждый день', exact: true }).click()
+    await picker.getByRole('button', { name: 'Готово', exact: true }).click()
+    await p.waitForTimeout(150)
+
+    const updated = await store(p, (data, id) => data.records[id]?.due, recId)
+    expect(updated?.time === '10:00' && updated?.repeat?.unit === 'day', `expected 10:00 daily repeat, got ${JSON.stringify(updated)}`)
+
+    // Tick the recurring record -> advances due date, stays open, offers undo toast
+    await p.locator('main [role="checkbox"]').first().click()
+    await p.waitForTimeout(250)
+    const afterTick = await store(p, (data, id) => ({ done: data.records[id]?.done, due: data.records[id]?.due }), recId)
+    expect(!afterTick.done && afterTick.due?.date > beforeDate, `expected rescheduled open record, got ${JSON.stringify(afterTick)}`)
+    const notice = p.locator('[data-notice]')
+    await notice.waitFor()
+    expect((await notice.innerText()).includes('Перенесено на'), `expected repeat toast, got ${await notice.innerText()}`)
+    await notice.getByRole('button', { name: 'Отменить' }).click()
+    await p.waitForTimeout(200)
+    const afterUndo = await store(p, (data, id) => data.records[id]?.due?.date, recId)
+    expect(afterUndo === beforeDate, `undo did not restore ${beforeDate}, got ${afterUndo}`)
+  } },
+
+  // 2. Upgraded BoardLayout: InlinePropChip, clickable DueButton, desktop per-column AddRow
+  { id: 'cbn-board-props', device: DESKTOP, run: async (p) => {
+    await open(p, '/', true)
+    await p.locator('[data-home] [data-name]', { hasText: /^Цели$/ }).first().click()
+    await p.locator('[data-page-bar]').waitFor()
+    // Switch Цели to Board layout
+    await p.locator('[data-page-customize]').click()
+    const pop = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
+    await pop.getByRole('radio', { name: 'Доска' }).click()
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(200)
+
+    const cols = p.locator('main section')
+    await cols.first().waitFor()
+    const colCount = await cols.count()
+    expect(colCount >= 2, `expected board columns, got ${colCount}`)
+    // Add card via per-column AddRow on second column
+    const secondCol = cols.nth(1)
+    await secondCol.getByRole('button', { name: /Новая запись/ }).click()
+    await p.keyboard.type('Прочитать 12 книг')
+    await p.keyboard.press('Enter')
+    await p.waitForTimeout(250)
+    expect((await secondCol.innerText()).includes('Прочитать 12 книг'), 'new board card not created inside target column')
+  } },
+
+  // 3. CalendarLayout desktop +N overflow popover and quick-add
+  { id: 'cbn-calendar-overflow', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const { pageId, day } = await store(p, (data) => {
+      const now = new Date()
+      const pad = n => String(n).padStart(2, '0')
+      const key = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+      const page = data.createPage({ title: 'События', hasDone: true })
+      const calView = { ...page.views[0], layout: 'calendar' }
+      data.updatePage(page.id, { views: [calView] })
+      for (let i = 1; i <= 4; i++) {
+        data.addRecord({ pageId: page.id, text: `Событие ${i}`, due: { date: key } })
+      }
+      return { pageId: page.id, day: key }
+    })
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    const moreBtn = p.locator('main button', { hasText: '+1 ещё' }).first()
+    await moreBtn.waitFor()
+    await moreBtn.click()
+    const dialog = p.getByRole('dialog').last()
+    await dialog.waitFor()
+    expect((await dialog.innerText()).includes('Событие 4'), 'overflow 4th record missing from calendar day popover')
+    await dialog.getByRole('button', { name: /Новая запись/ }).click()
+    await p.keyboard.type('Событие 5')
+    await p.keyboard.press('Enter')
+    await p.waitForTimeout(250)
+    const added = await store(p, (data, args) =>
+      data.recordsOf(args.pageId).find(r => r.text === 'Событие 5')?.due?.date, { pageId, day })
+    expect(added === day, `expected Событие 5 due on ${day}, got ${added}`)
+  } },
+
+  // 4. Сегодня: 1-tap DueButton and batch «Перенести на сегодня» overdue rescue with undo
+  { id: 'cbn-today-rescue', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    await store(p, (data) => {
+      const p1 = data.createPage({ title: 'Дела', template: 'todo', hasDone: true })
+      data.addRecord({ pageId: p1.id, text: 'Просроченная 1', due: { date: '2026-01-10' } })
+      data.addRecord({ pageId: p1.id, text: 'Просроченная 2', due: { date: '2026-01-11' } })
+    })
+    await flush(p)
+    await p.locator('[data-home] [data-name]', { hasText: /^Сегодня$/ }).first().click()
+    const rescue = p.getByRole('button', { name: 'Перенести на сегодня' })
+    await rescue.waitFor()
+    await rescue.click()
+    await p.waitForTimeout(250)
+    expect(!(await rescue.count()), 'overdue group should vanish after rescue')
+    const notice = p.locator('[data-notice]')
+    await notice.waitFor()
+    expect((await notice.innerText()).includes('Перенесено на сегодня: 2'), `unexpected rescue toast: ${await notice.innerText()}`)
+    await notice.getByRole('button', { name: 'Отменить' }).click()
+    await p.waitForTimeout(250)
+    expect(await rescue.isVisible(), 'undo did not restore overdue items')
+  } },
+
+  // 5. Universal filters (checkbox), Table column sort, and opt-in Итого metric strip
+  { id: 'cbn-filter-sort-summary', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const pageId = await store(p, (data) => {
+      const page = data.createPage({
+        title: 'Бюджет',
+        hasDone: true,
+        props: [
+          { id: 'sum', name: 'Сумма', type: 'number', unit: '₽' },
+          { id: 'paid', name: 'Оплачено', type: 'checkbox' }
+        ]
+      })
+      const v = {
+        ...page.views[0],
+        layout: 'table',
+        shown: ['sum', 'paid'],
+        summary: { propId: 'sum', op: 'sum' }
+      }
+      data.updatePage(page.id, { views: [v] })
+      data.addRecord({ pageId: page.id, text: 'Интернет', values: { sum: 700, paid: true } })
+      data.addRecord({ pageId: page.id, text: 'Аренда', values: { sum: 35000, paid: false } })
+      data.addRecord({ pageId: page.id, text: 'Кофе', values: { sum: 300, paid: true } })
+      return page.id
+    })
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    const summary = p.locator('[data-view-summary]')
+    await summary.waitFor()
+    expect((await summary.innerText()).includes('36') && (await summary.innerText()).includes('₽'), `unexpected summary: ${await summary.innerText()}`)
+
+    // Sort by Сумма descending via Table column header
+    await p.locator('[data-table-col]', { hasText: 'Сумма' }).click()
+    await p.getByRole('button', { name: 'По убыванию' }).click()
+    await p.waitForTimeout(200)
+    const firstRow = await p.locator('tbody tr').first().innerText()
+    expect(firstRow.includes('Аренда'), `expected Аренда first after desc sort, got ${firstRow}`)
+
+    // Filter by checkbox Оплачено = Отмечено via ViewFilter
+    await p.getByRole('button', { name: 'Фильтр и сортировка' }).click()
+    const filterDialog = p.getByRole('dialog', { name: 'Фильтр и сортировка' })
+    await filterDialog.waitFor()
+    await filterDialog.getByRole('button', { name: /Оплачено/ }).click()
+    await p.getByRole('dialog', { name: 'Оплачено' }).getByRole('radio', { name: 'Отмечено', exact: true }).click()
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(200)
+    expect(await p.locator('tbody tr').count() === 2, `expected 2 paid rows, got ${await p.locator('tbody tr').count()}`)
+    expect((await summary.innerText()).includes('1') && (await summary.innerText()).includes('000'), `filtered summary should be 1 000 ₽, got ${await summary.innerText()}`)
+  } },
+
+  // 6. Property-indexed global search with status pills + actionable @Hub inline add
+  { id: 'cbn-search-hub', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const recId = await store(p, (data) => {
+      const page = data.createPage({
+        title: 'Покупки онлайн',
+        hasDone: true,
+        props: [{ id: 'url', name: 'Сайт', type: 'url' }]
+      })
+      const r2 = data.addRecord({ pageId: page.id, text: 'Куртка', done: true, values: { url: 'https://ozon.ru/jacket' } })
+      const r1 = data.addRecord({ pageId: page.id, text: 'Кроссовки', values: { url: 'https://ozon.ru/sneakers' }, due: { date: '2026-12-20' }, links: [r2.id] })
+      return r1.id
+    })
+    await flush(p)
+    // Open Ctrl+K search and match by custom URL property
+    await p.keyboard.press('Control+k')
+    const searchInput = p.getByRole('combobox').or(p.locator('input[placeholder*="Найти"]')).first()
+    await searchInput.waitFor()
+    await searchInput.fill('ozon.ru')
+    await p.waitForTimeout(200)
+    const dialog = p.getByRole('dialog').last()
+    const list = dialog.locator('#find-list')
+    expect((await list.innerText()).includes('Кроссовки') && (await list.innerText()).includes('Куртка'), 'property-indexed search missed URL matches')
+    await dialog.getByRole('button', { name: 'Со сроком', exact: true }).click()
+    await p.waitForTimeout(150)
+    expect((await list.innerText()).includes('Кроссовки') && !(await list.innerText()).includes('Куртка'), 'Со сроком pill did not filter search results')
+    await p.keyboard.press('Escape')
+
+    // Open record and create a linked record directly from @Hub («Связано»)
+    await open(p, `/r/${recId}`, false)
+    await p.locator('[data-hub-progress]').waitFor()
+    expect((await p.locator('[data-hub-progress]').innerText()).includes('Выполнено 1 из 1'), 'initial hub progress mismatch')
+    await p.locator('[data-hub-add]').getByRole('button').click()
+    await p.keyboard.type('Сравнить размеры')
+    await p.keyboard.press('Enter')
+    await p.waitForTimeout(250)
+    expect((await p.locator('[data-hub-progress]').innerText()).includes('Выполнено 1 из 2'), 'hub progress did not update after adding linked record')
+  } },
+
+  // 7. Capture pills (with × restore), Batch Inbox Triage, Note Distillation, and clean desktop /journal
+  { id: 'cbn-capture-triage-distill', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const { shopId, recId } = await store(p, (data) => {
+      const shop = data.createPage({
+        title: 'Вишлист',
+        hasDone: true,
+        props: [
+          { id: 'price', name: 'Цена', type: 'number', unit: '₽' },
+          { id: 'url', name: 'Ссылка', type: 'url' }
+        ]
+      })
+      data.addRecord({ pageId: data.inbox.id, text: 'Входящая задача 1' })
+      data.addRecord({ pageId: data.inbox.id, text: 'Входящая задача 2' })
+      const rec = data.addRecord({
+        pageId: shop.id,
+        text: 'План поездки',
+        body: {
+          type: 'doc',
+          content: [
+            { type: 'paragraph', content: [{ type: 'text', text: '- Купить билеты' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: '- Забронировать отель' }] }
+          ]
+        }
+      })
+      return { shopId: shop.id, recId: rec.id }
+    })
+    await flush(p)
+
+    // A) FlowField offline capture chips + × restores price verbatim while extracting URL
+    await open(p, `/p/${shopId}`, false)
+    const box = p.getByRole('textbox', { name: 'Запись', exact: true })
+    await box.click()
+    await p.keyboard.type('Рюкзак 4500 ₽ https://bag.test/pro')
+    await p.waitForTimeout(150)
+    const chips = p.locator('[data-captured-chip]')
+    expect(await chips.count() === 2, `expected 2 capture chips, got ${await chips.count()}`)
+    // Dismiss Цена chip -> keeps 4500 ₽ in title text, extracts Ссылка
+    await chips.filter({ hasText: 'Цена' }).click()
+    await p.waitForTimeout(120)
+    expect(await chips.count() === 1, 'dismissing Цена chip did not remove it')
+    await p.keyboard.press('Enter')
+    await p.waitForTimeout(250)
+    const saved = await store(p, (data, id) => data.recordsOf(id).find(r => r.text.includes('Рюкзак')), shopId)
+    expect(!!saved && saved.text.includes('4500') && saved.values.url === 'https://bag.test/pro' && saved.values.price === undefined,
+      `unexpected captured record: ${JSON.stringify(saved)}`)
+
+    // B) Batch Inbox Triage
+    await p.keyboard.press('Escape')
+    await p.locator('[data-home] [data-name]', { hasText: /^Входящие$/ }).first().click()
+    const triageBtn = p.locator('[data-inbox-triage-btn]')
+    await triageBtn.waitFor()
+    await triageBtn.click()
+    const triage = p.locator('[data-inbox-triage]')
+    await triage.waitFor()
+    expect((await triage.innerText()).includes('Входящая задача 1'), 'inbox triage sheet missing open inbox items')
+    await p.keyboard.press('Escape')
+
+    // C) Explicit Note Distillation on record -> creates subitems with undo
+    await flush(p)
+    await open(p, `/r/${recId}`, false)
+    await p.getByRole('button', { name: 'Действия с записью' }).first().click()
+    await p.getByRole('menuitem', { name: 'Разложить заметку на подпункты' }).click()
+    const distill = p.locator('[data-distill-sheet]')
+    await distill.waitFor()
+    await distill.locator('[data-distill-apply]').click()
+    await p.waitForTimeout(250)
+    const subCount = await store(p, (data, id) => data.subitemsOf(id).length, recId)
+    expect(subCount === 2, `expected 2 distilled subitems, got ${subCount}`)
+
+    // D) Desktop /journal has zero duplicate composer inside main (only left column FlowField)
+    await open(p, '/journal', false)
+    expect(await p.locator('[data-composer]').count() === 1, `expected single unified FlowField on desktop /journal, got ${await p.locator('[data-composer]').count()}`)
+    expect(await p.locator('main [data-composer]').count() === 0, 'duplicate composer rendered inside desktop /journal main column')
+  } }
+]

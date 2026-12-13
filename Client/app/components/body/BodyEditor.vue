@@ -11,6 +11,7 @@ import { TextSelection } from '@tiptap/pm/state'
 import { exitSuggestion, type SuggestionProps } from '@tiptap/suggestion'
 import type { BodyDoc } from '~/domain/types'
 import { closeUp, isEmptyDoc, mentionOptions, subText, type BodyOwner, type MentionTarget } from '~/domain/body'
+import { safeHref, shortUrl } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useFind } from '~/composables/useFind'
@@ -184,6 +185,10 @@ const editor = useEditor({
       applyKind(item.kind)
     },
     onEscape: () => {
+      if (linkPop.value) {
+        linkPop.value = null
+        return true
+      }
       if (mentionProps || slashProps) return false
       if (seeded) {
         clearSeeded()
@@ -220,7 +225,10 @@ const editor = useEditor({
   },
   onFocus: () => onFocus(),
   onBlur: () => onBlur(),
-  onUpdate: () => scheduleSave(),
+  onUpdate: () => {
+    linkPop.value = null
+    scheduleSave()
+  },
   onTransaction: () => onTransaction()
 })
 
@@ -251,7 +259,7 @@ function refresh() {
   }
 }
 
-function applyKind(kind: BodyKind | 'mention') {
+function applyKind(kind: BodyKind | 'mention' | 'hr') {
   const ed = editor.value
   if (!ed) return
   const chain = ed.chain().focus()
@@ -259,6 +267,7 @@ function applyKind(kind: BodyKind | 'mention') {
   else if (kind === 'bullet') chain.toggleBulletList().run()
   else if (kind === 'ordered') chain.toggleOrderedList().run()
   else if (kind === 'quote') chain.toggleBlockquote().run()
+  else if (kind === 'hr') chain.setHorizontalRule().run()
   else startMention()
 }
 
@@ -307,6 +316,7 @@ function pickMention(t: MentionTarget) {
 function link() {
   const ed = editor.value
   if (!ed) return
+  linkPop.value = null
   const { from, to } = ed.state.selection
   linkRange = { from, to }
   body.linking.value = { href: String(ed.getAttributes('link').href ?? '') }
@@ -320,8 +330,17 @@ function applyLink(href: string) {
   if (!ed || !range) return
   const url = href.trim()
   const chain = ed.chain().focus().setTextSelection(range).extendMarkRange('link')
-  if (!url) chain.unsetLink().run()
-  else chain.setLink({ href: /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}` }).run()
+  if (!url) {
+    chain.unsetLink().run()
+    return
+  }
+  const safe = safeHref(url)
+  if (!safe) {
+    notify('Поддерживаются ссылки http, https или mailto', undefined, 3000)
+    ed.chain().focus().setTextSelection(range).run()
+    return
+  }
+  chain.setLink({ href: safe }).run()
 }
 
 function cancelLink() {
@@ -473,10 +492,77 @@ const session: BodySession = {
   owner: { ...props.owner },
   surface,
   root: null as unknown as HTMLElement,
-  canSub: true,
+  canSub: props.owner.kind !== 'template',
   subLabel: props.owner.kind === 'record' ? 'Сделать подпунктом' : 'Сделать записью',
   actions
 }
+
+// ---------- clickable links & viewport-clamped slash menu ----------
+
+const linkPop = ref<{ href: string, pos: number, left: number, top: number } | null>(null)
+
+function onEditorClick(e: MouseEvent) {
+  const anchor = (e.target as Element | null)?.closest('a[href]') as HTMLAnchorElement | null
+  if (!anchor) {
+    linkPop.value = null
+    return
+  }
+  const href = safeHref(anchor.getAttribute('href') ?? '')
+  if (!href) {
+    linkPop.value = null
+    return
+  }
+  if (e.metaKey || e.ctrlKey) {
+    e.preventDefault()
+    window.open(href, '_blank', 'noopener,noreferrer')
+    linkPop.value = null
+    return
+  }
+  e.preventDefault()
+  const ed = editor.value
+  if (!ed) return
+  let pos = ed.state.selection.from
+  try {
+    pos = ed.view.posAtDOM(anchor, 0)
+  } catch { /* fallback to selection */ }
+  const rect = anchor.getBoundingClientRect()
+  const width = 260
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+  const top = rect.bottom + 48 > window.innerHeight ? Math.max(8, rect.top - 46) : rect.bottom + 6
+  linkPop.value = { href, pos, left, top }
+}
+
+function editLinkPop() {
+  const ed = editor.value
+  const pop = linkPop.value
+  if (!ed || !pop) return
+  linkPop.value = null
+  ed.chain().focus().setTextSelection(pop.pos).extendMarkRange('link').run()
+  link()
+}
+
+function removeLinkPop() {
+  const ed = editor.value
+  const pop = linkPop.value
+  if (!ed || !pop) return
+  linkPop.value = null
+  ed.chain().focus().setTextSelection(pop.pos).extendMarkRange('link').unsetLink().run()
+}
+
+const slashStyle = computed(() => {
+  const s = body.slash.value
+  if (!s) return undefined
+  const width = 272
+  const estHeight = s.items.length * 36 + 14
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+  const left = Math.max(8, Math.min(s.rect.left - 8, vw - width - 8))
+  const fitsBelow = s.rect.bottom + 6 + estHeight <= vh - 8
+  const top = fitsBelow
+    ? s.rect.bottom + 6
+    : Math.max(8, s.rect.top - 6 - estHeight)
+  return { left: `${left}px`, top: `${top}px` }
+})
 
 // ---------- focus: the session starts with the caret and ends with «Готово», Esc or a tap outside ----------
 
@@ -512,6 +598,7 @@ function finish() {
   flush()
   seeded = null
   linkRange = null
+  linkPop.value = null
   document.removeEventListener('pointerdown', outside, true)
   window.visualViewport?.removeEventListener('resize', settleSoon)
   sized?.disconnect()
@@ -587,7 +674,7 @@ defineExpose({
 </script>
 
 <template>
-  <div>
+  <div @click="onEditorClick">
     <BodyView
       v-if="!ready"
       :doc="doc"
@@ -597,6 +684,56 @@ defineExpose({
       v-show="ready"
       :editor="editor"
     />
+    <!-- Link popover when tapping/clicking a link inside editable text -->
+    <Teleport
+      v-if="linkPop"
+      to="body"
+    >
+      <div
+        class="raised fixed z-50 flex max-w-68 items-center gap-1 rounded-card border border-line bg-elev p-1 shadow-float dark:border-line2"
+        :style="{ left: `${linkPop.left}px`, top: `${linkPop.top}px` }"
+        role="toolbar"
+        aria-label="Действия со ссылкой"
+        data-body-keep
+        @mousedown.prevent
+      >
+        <a
+          :href="linkPop.href"
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          class="inline-flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-item px-2 text-13 font-medium text-accent-ink transition-colors hover:bg-hover"
+          @click="linkPop = null"
+        >
+          <UIcon
+            name="i-lucide-external-link"
+            class="size-3.5 shrink-0"
+          />
+          <span class="truncate">{{ shortUrl(linkPop.href) }}</span>
+        </a>
+        <button
+          type="button"
+          class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted"
+          aria-label="Изменить ссылку"
+          @click="editLinkPop"
+        >
+          <UIcon
+            name="i-lucide-pencil"
+            class="size-3.5"
+          />
+        </button>
+        <button
+          type="button"
+          class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted"
+          aria-label="Убрать ссылку"
+          @click="removeLinkPop"
+        >
+          <UIcon
+            name="i-lucide-unlink"
+            class="size-3.5"
+          />
+        </button>
+      </div>
+    </Teleport>
     <!-- «/» on desktop: the caret face's tools at the caret, each with its Markdown shortcut -->
     <Teleport
       v-if="body.slash.value && body.session.value === session"
@@ -604,7 +741,7 @@ defineExpose({
     >
       <div
         class="raised fixed z-50 w-68 rounded-card border border-default bg-default p-1.5 shadow-float"
-        :style="{ left: `${body.slash.value.rect.left - 8}px`, top: `${body.slash.value.rect.bottom + 6}px` }"
+        :style="slashStyle"
         role="listbox"
         aria-label="Вставить"
         data-body-keep
