@@ -434,6 +434,11 @@
   mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
 }
 
+/* A swiped row fades its text cleanly before the overlaid action tray instead of slicing a glyph in half */
+@utility swipe-fade {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--swipe-cut, 0px) - 20px), transparent calc(100% - var(--swipe-cut, 0px)));
+}
+
 /* A sheet's scroll area ends above the notice at its foot with a 24pt fade, so the notice never lies on a row */
 @utility fade-foot {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);

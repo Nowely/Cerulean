@@ -85,7 +85,7 @@ const { isDesktop } = useScreen()
 const actions = useRecordActions()
 const templates = useTemplates()
 const el = useTemplateRef<HTMLElement>('el')
-const ACTIONS_WIDTH = 184
+const ACTIONS_WIDTH = 186
 const swipe = useSwipe(el, ACTIONS_WIDTH, useTemplateRef<HTMLElement>('box'))
 
 // Until the menu code is in (useLater) the row, its hover buttons and «⋯» stand without their menus and
@@ -285,6 +285,9 @@ watch(() => props.selecting, (on) => {
     menuOpen.value = false
   }
 })
+watch(() => swipe.dragging.value, (dragging) => {
+  if (dragging) movePop.value = false
+})
 /** Every page but Входящие (and never Сегодня), then «Новая страница» */
 const movePlaces = computed(() => allPlaces.value.filter(p => p.kind !== 'inbox'))
 /** With a model its place is the list's first row, tinted like the field's chip (Apple Mail's suggested mailbox) */
@@ -305,36 +308,42 @@ function moveTo(to: Id | { name: string }) {
     class="relative"
     :class="{ 'z-5': movePop, 'mf3-row-enter': reveal && fresh }"
   >
-    <!-- Swipe actions grow from the right edge over the row's values; the mark and the text stay in place (B1) -->
+    <!-- Swipe actions slide over the right edge of the row without reflowing text or changing row height -->
     <div
       v-if="!readonly && !isDesktop && !selecting"
-      class="absolute inset-y-0.5 right-1 z-1 flex justify-end gap-1 overflow-hidden"
-      :class="[swipe.offset.value === 0 ? 'invisible' : '', swipe.dragging.value ? '' : 'transition-[width] duration-200 ease-out-soft']"
-      :style="{ width: `${-swipe.offset.value}px` }"
+      class="absolute inset-y-0 right-1 z-2 overflow-hidden"
+      :class="{ 'pointer-events-none': swipe.offset.value === 0 }"
+      :style="{ width: `${ACTIONS_WIDTH}px` }"
       :aria-hidden="swipe.offset.value === 0"
     >
-      <button
-        type="button"
-        class="flex w-22 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.75 rounded-chip bg-elevated text-xs font-medium text-highlighted active:bg-accented"
-        :tabindex="swipe.offset.value === 0 ? -1 : 0"
-        @click="swipe.close(); actions.move([rec.id])"
+      <div
+        class="flex h-full w-full items-center justify-end gap-1 bg-[var(--row-bg,var(--bg))] py-0.5 pl-1.5"
+        :class="swipe.dragging.value ? 'will-change-transform' : 'transition-transform duration-200 ease-out-soft'"
+        :style="{ transform: `translateX(${Math.max(0, ACTIONS_WIDTH + swipe.offset.value)}px)` }"
       >
-        <UIcon
-          name="i-lucide-arrow-right"
-          class="size-4.5"
-        />Переместить
-      </button>
-      <button
-        type="button"
-        class="flex w-22 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.75 rounded-chip bg-warn text-xs font-medium text-on-accent active:opacity-90"
-        :tabindex="swipe.offset.value === 0 ? -1 : 0"
-        @click="swipe.close(); actions.remove([rec.id])"
-      >
-        <UIcon
-          name="i-lucide-trash-2"
-          class="size-4.5"
-        />Удалить
-      </button>
+        <button
+          type="button"
+          class="flex h-full max-h-14 w-22 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-elevated text-xs font-medium text-highlighted active:bg-accented"
+          :tabindex="swipe.offset.value === 0 ? -1 : 0"
+          @click="swipe.close(); actions.move([rec.id])"
+        >
+          <UIcon
+            name="i-lucide-folder-input"
+            class="size-4.5"
+          />Переместить
+        </button>
+        <button
+          type="button"
+          class="flex h-full max-h-14 w-22 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-warn-fill text-xs font-medium text-on-warn active:opacity-90"
+          :tabindex="swipe.offset.value === 0 ? -1 : 0"
+          @click="swipe.close(); actions.remove([rec.id])"
+        >
+          <UIcon
+            name="i-lucide-trash-2"
+            class="size-4.5"
+          />Удалить
+        </button>
+      </div>
     </div>
 
     <component
@@ -348,12 +357,11 @@ function moveTo(to: Id | { name: string }) {
         :class="[
           dropTarget ? 'bg-accent-soft ring-2 ring-inset ring-accent' : selected ? 'bg-sel' : lifted ? '' : 'bg-[var(--row-bg,var(--bg))] lg:hover:bg-hover',
           // A computer marks «new» with a bar at the left edge, as a filled row means «open» there (computer delta, item 13)
-          { 'fresh-tint': fresh && !isDesktop, 'fresh-bar': fresh && isDesktop, 'animate-leave': leaving },
-          swipe.dragging.value ? '' : 'transition-[padding] duration-200 ease-out-soft',
+          { 'fresh-tint': fresh && !isDesktop, 'fresh-bar': fresh && isDesktop, 'animate-leave': leaving, 'swipe-fade': swipe.offset.value !== 0 },
           // The browser keeps vertical scroll and leaves the sideways drag to the swipe (no pointercancel)
           readonly || selecting ? '' : 'touch-pan-y'
         ]"
-        :style="swipe.offset.value ? { paddingRight: `${12 - swipe.offset.value}px` } : undefined"
+        :style="swipe.offset.value ? { '--swipe-cut': `${Math.min(ACTIONS_WIDTH, -swipe.offset.value)}px` } : undefined"
         @pointerdown.capture="!readonly && !selecting && swipe.onStart($event)"
         @pointermove="!readonly && !selecting && !lifted && swipe.onMove($event)"
         @pointerup="swipe.onEnd($event)"
