@@ -4,6 +4,8 @@ import { useRouter } from '#imports'
 import { useBackLayer } from '~/composables/useBackLayer'
 import type { Page } from '~/domain/types'
 import { toMarkdown } from '~/domain/export'
+import { collected, onlyCollects } from '~/domain/collect'
+import { dueToday } from '~/domain/summary'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
@@ -37,7 +39,13 @@ function favorite() {
   emit('close')
 }
 async function copy() {
-  const text = toMarkdown([props.page], data.liveRecords.filter(r => r.pageId === props.page.id), [], Date.now(), data.nameOf)
+  const now = Date.now()
+  const list = props.page.kind === 'today'
+    ? dueToday(data.liveRecords, now)
+    : onlyCollects(props.page) && props.page.views[0]
+      ? collected(props.page.views[0], data.liveRecords, now)
+      : data.liveRecords.filter(r => r.pageId === props.page.id)
+  const text = toMarkdown([props.page], list, [], now, data.nameOf)
   emit('close')
   try {
     await navigator.clipboard.writeText(text.replace(/^# Cerulean\n\n/, ''))
@@ -161,6 +169,7 @@ onBeforeUnmount(() => {
           />Значок и цвет
         </button>
         <button
+          v-if="own"
           type="button"
           role="menuitem"
           class="text-highlighted"
@@ -172,6 +181,11 @@ onBeforeUnmount(() => {
             class="size-4.5 shrink-0 text-dimmed"
           />{{ page.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного' }}
         </button>
+        <div
+          v-if="canTarget || own"
+          class="my-1 border-t border-line"
+          role="separator"
+        />
         <button
           v-if="own"
           type="button"
@@ -181,7 +195,7 @@ onBeforeUnmount(() => {
           @click="emit('move')"
         >
           <UIcon
-            name="i-lucide-arrow-right"
+            name="i-lucide-folder-input"
             class="size-4.5 shrink-0 text-dimmed"
           />Переместить в секцию
         </button>

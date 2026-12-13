@@ -14,7 +14,7 @@ import RecordRow from '../../record/RecordRow.vue'
 import AddRow from '../../common/AddRow.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 
-const props = defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean }>()
+const props = withDefaults(defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean, canAdd?: boolean }>(), { canAdd: true })
 const emit = defineEmits<{ open: [rec: Rec], add: [text: string, due?: Due] }>()
 const now = useNow()
 const data = useDataStore()
@@ -233,7 +233,7 @@ const dayLabel = (d: string) => {
             {{ keyToDate(d).getDate() }}
           </button>
           <button
-            v-if="!readonly"
+            v-if="!readonly && canAdd"
             type="button"
             class="flex size-5.5 cursor-pointer items-center justify-center rounded-item text-dimmed opacity-0 transition-opacity hover:bg-hover hover:text-highlighted focus-visible:opacity-100 group-hover/day:opacity-100"
             :aria-label="`Добавить на ${dayLabel(d)}`"
@@ -297,7 +297,7 @@ const dayLabel = (d: string) => {
           На этот день ничего нет.
         </p>
         <AddRow
-          v-if="!readonly && daySheet"
+          v-if="!readonly && canAdd && daySheet"
           label="Новая запись"
           class="px-1 pt-1"
           @add="text => emit('add', text, { date: daySheet! })"

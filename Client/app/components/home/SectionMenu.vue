@@ -28,11 +28,10 @@ const items = computed(() => {
     ...(section
       ? [
           { label: 'Переименовать', icon: 'i-lucide-pencil', run: () => emit('rename') },
-          { label: 'Изменить порядок', icon: 'i-lucide-arrow-down-up', run: () => ordering.value = true }
+          ...(data.sectionList.length >= 2 ? [{ label: 'Изменить порядок', icon: 'i-lucide-arrow-down-up', run: () => ordering.value = true }] : [])
         ]
       : []),
-    { label: 'Новая секция', icon: 'i-lucide-list-plus', run: () => ui.renameSection = data.createSection('Новая секция', section?.id ?? null).id },
-    ...(section ? [{ label: 'Удалить секцию', icon: 'i-lucide-trash-2', danger: true, run: remove }] : [])
+    { label: 'Новая секция', icon: 'i-lucide-list-plus', run: () => ui.renameSection = data.createSection('Новая секция', section?.id ?? null).id }
   ]
 })
 
@@ -62,7 +61,7 @@ function closed(event: Event) {
   <UPopover
     v-model:open="open"
     :content="{ side: 'bottom', align: 'end', alignOffset: 36, sideOffset: 2, collisionPadding: 8, onCloseAutoFocus: closed }"
-    :ui="{ content: 'w-58 rounded-card border border-line bg-elev shadow-float dark:border-line2' }"
+    :ui="{ content: 'w-62 rounded-card border border-line bg-elev shadow-float dark:border-line2' }"
   >
     <button
       type="button"
@@ -82,17 +81,35 @@ function closed(event: Event) {
           v-for="item in items"
           :key="item.label"
           type="button"
-          class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 transition-colors hover:bg-hover active:bg-pressed"
-          :class="item.danger ? 'mt-1 text-warn-ink' : 'text-highlighted'"
+          class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
           @click="select(item.run)"
         >
           <UIcon
             :name="item.icon"
-            class="size-4.25 shrink-0"
-            :class="item.danger ? '' : 'text-toned'"
+            class="size-4.25 shrink-0 text-toned"
           />
           {{ item.label }}
         </button>
+        <template v-if="section">
+          <div
+            class="mx-1.5 my-1.5 h-px bg-line"
+            role="separator"
+          />
+          <button
+            type="button"
+            class="flex w-full cursor-pointer items-start gap-2.5 rounded-chip px-2.5 py-2 text-left text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+            @click="select(remove)"
+          >
+            <UIcon
+              name="i-lucide-trash-2"
+              class="mt-0.5 size-4.25 shrink-0"
+            />
+            <span class="flex min-w-0 flex-1 flex-col">
+              <span class="text-15 leading-snug">Удалить секцию</span>
+              <span class="text-xs leading-snug text-toned">Страницы перейдут в Мои страницы</span>
+            </span>
+          </button>
+        </template>
       </div>
     </template>
   </UPopover>

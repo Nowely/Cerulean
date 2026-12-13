@@ -99,6 +99,7 @@ function choose(id: Id | null) {
     </div>
     <div class="flex shrink-0 flex-wrap gap-1.5 px-4 pb-2">
       <AdaptiveOverlay
+        v-if="data.sectionList.length"
         v-model:open="where"
         title="Где искать"
       >
@@ -244,7 +245,7 @@ function choose(id: Id | null) {
           Ничего не нашлось
         </p>
         <p class="mt-1.5 text-sm text-toned">
-          {{ section ? `Поиск идёт только в секции «${section.name}». Выбери «Все секции», чтобы искать везде.` : 'Попробуй другое слово или начало слова.' }}
+          {{ section ? `Поиск идёт только в секции «${section.name}». Выбери «Все секции», чтобы искать везде.` : status !== 'all' ? 'Попробуй переключить фильтр статуса на «Все».' : 'Попробуй другое слово или начало слова.' }}
         </p>
         <div class="-mx-2.5 mt-1.5 flex flex-wrap gap-x-1">
           <button
@@ -256,6 +257,14 @@ function choose(id: Id | null) {
             Искать везде
           </button>
           <button
+            v-if="status !== 'all'"
+            type="button"
+            class="h-11 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-base text-accent-ink active:bg-pressed"
+            @click="status = 'all'"
+          >
+            Показать все
+          </button>
+          <button
             type="button"
             class="h-11 min-w-0 cursor-pointer truncate rounded-chip px-2.5 text-base text-accent-ink active:bg-pressed"
             @click="emit('write')"
@@ -263,6 +272,22 @@ function choose(id: Id | null) {
             Записать «{{ query }}»
           </button>
         </div>
+      </div>
+      <div
+        v-else-if="!query && !total"
+        class="px-2 pt-6"
+      >
+        <p class="text-meta text-toned">
+          {{ status === 'due' ? 'Нет недавних записей со сроком.' : status === 'open' ? 'Нет недавних открытых записей.' : section ? `В секции «${section.name}» пока ничего не открывали.` : 'Пока ничего не открывали. Начните вводить запрос.' }}
+        </p>
+        <button
+          v-if="status !== 'all' || section"
+          type="button"
+          class="-mx-2.5 mt-1.5 h-11 cursor-pointer rounded-chip px-2.5 text-base text-accent-ink active:bg-pressed"
+          @click="status = 'all'; sectionId = null"
+        >
+          Показать все
+        </button>
       </div>
     </div>
   </div>

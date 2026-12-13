@@ -217,23 +217,30 @@ async function runUpdateAction() {
   else if (res === 'error') notify('Не удалось проверить обновления', undefined, 3500)
 }
 
-async function runCacheReset() {
+function runCacheReset() {
   if (resettingCache.value) return
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
     return
   }
-  resettingCache.value = true
-  try {
-    const ok = await resetAppCache()
-    if (!ok) {
-      resettingCache.value = false
-      notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
+  ui.confirm({
+    title: 'Сбросить кеш приложения?',
+    text: 'Приложение перезагрузится из сети. Все ваши страницы, записи и настройки сохранятся.',
+    action: 'Сбросить',
+    run: async () => {
+      resettingCache.value = true
+      try {
+        const ok = await resetAppCache()
+        if (!ok) {
+          resettingCache.value = false
+          notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
+        }
+      } catch {
+        resettingCache.value = false
+        notify('Не удалось сбросить кеш', undefined, 3500)
+      }
     }
-  } catch {
-    resettingCache.value = false
-    notify('Не удалось сбросить кеш', undefined, 3500)
-  }
+  })
 }
 </script>
 
@@ -361,7 +368,7 @@ async function runCacheReset() {
           <SettingRow
             label="Что класть на страницы"
             icon="i-lucide-lightbulb"
-            hint="По этим словам решается, куда положить запись"
+            hint="Для ИИ-раскладки и разбора Входящих"
             :value="`${described} из ${userPages.length}`"
             opens
             @open="router.push('/settings/descriptions')"

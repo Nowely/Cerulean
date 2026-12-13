@@ -6,6 +6,7 @@ import type { GroupBy, Id, Layout, Page, ViewDef, ViewSource } from '~/domain/ty
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
+import { useBackLayer } from '~/composables/useBackLayer'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { groupOptions } from '~/domain/views'
 import { LAYOUT_NAMES, nameForLayout } from '~/domain/templates'
@@ -36,6 +37,9 @@ const notify = useNotify()
 const { isDesktop } = useScreen()
 const stockSetup = ref(false)
 const showSource = ref(false)
+useBackLayer(() => stockSetup.value, () => {
+  stockSetup.value = false
+}, 2)
 
 /** By ids, from the store: «Отменить» may run after this sheet has gone */
 function patchView(pageId: Id, viewId: Id, p: Partial<ViewDef>) {
@@ -96,10 +100,29 @@ function onLayoutKey(e: KeyboardEvent, index: number) {
 
 const name = computed({ get: () => props.view.name, set: (v: string) => patch({ name: v, named: true }) })
 
+const supportsGrouping = computed(() => props.view.layout === 'list' || props.view.layout === 'board')
 const groups = computed(() => groupOptions(props.page).map(o => ({ label: o.label, value: o.value ?? 'none' })))
 const groupBy = computed({
   get: () => props.view.groupBy ?? 'none',
   set: (v: string) => patch({ groupBy: (v === 'none' ? null : v) as GroupBy })
+})
+
+const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
+  due: 'По сроку',
+  name: 'По названию',
+  created: 'Сначала новые',
+  updated: 'По изменению'
+}
+const sortSummary = computed(() => {
+  if (props.view.layout === 'calendar') return ''
+  if (collecting.value) return 'По сроку'
+  const arrow = props.view.sortDir === 'desc' ? ' ↓' : props.view.sortDir === 'asc' ? ' ↑' : ''
+  if (props.view.sortProp) {
+    const p = props.page.props.find(x => x.id === props.view.sortProp)
+    return p ? `${p.name}${arrow}` : ''
+  }
+  const base = SORT_LABELS[props.view.sort] ?? ''
+  return base ? `${base}${props.view.sortDir ? arrow : ''}` : ''
 })
 
 const hasFilter = computed(() => props.page.kind !== 'today')
@@ -110,37 +133,9 @@ const filterText = computed(() => {
     const names = values.map(value => property?.options?.find(o => o.id === value)?.name ?? `удалённый вариант ${value}`)
     return [`${property?.name ?? `удалённое свойство ${id}`}: ${names.join(', ')}`]
   })
-  return [filterWords(props.page, props.view), ...choices].join(' · ')
+  return [filterWords(props.page, props.view), ...choices, sortSummary.value].filter(Boolean).join(' · ')
 })
-const filterStacked = computed(() => !isDesktop.value && textW(filterText.value, 15) > 220)
-
-const sortableProps = computed(() => props.page.props.filter(p => !p.normProp && !props.page.props.some(x => x.normProp === p.id)))
-const sortItems = computed(() => [
-  { label: 'Вручную', value: 'manual' },
-  { label: 'По сроку', value: 'due' },
-  { label: 'По названию', value: 'name' },
-  { label: 'Сначала новые', value: 'created' },
-  { label: 'По изменению', value: 'updated' },
-  ...sortableProps.value.map(p => ({ label: p.name, value: `prop:${p.id}` }))
-])
-const sortKey = computed({
-  get: () => props.view.sortProp ? `prop:${props.view.sortProp}` : props.view.sort,
-  set: (v: string) => {
-    if (v.startsWith('prop:')) {
-      const propId = v.slice(5)
-      const p = props.page.props.find(x => x.id === propId)
-      const dir = p?.type === 'created' || p?.type === 'updated' || p?.type === 'checkbox' ? 'desc' : 'asc'
-      patch({ sort: 'manual', sortProp: propId, sortDir: dir })
-    } else {
-      patch({ sort: v as ViewDef['sort'], sortProp: undefined, sortDir: undefined })
-    }
-  }
-})
-const isSorted = computed(() => !!props.view.sortProp || props.view.sort !== 'manual')
-const sortDir = computed<'asc' | 'desc'>(() => props.view.sortDir ?? (props.view.sort === 'created' || props.view.sort === 'updated' ? 'desc' : 'asc'))
-function toggleSortDir() {
-  patch({ sortDir: sortDir.value === 'asc' ? 'desc' : 'asc' })
-}
+const filterStacked = computed(() => !isDesktop.value && textW(filterText.value, 15) > 190)
 
 const numericProps = computed(() => props.page.props.filter(p => p.type === 'number' && !props.page.props.some(x => x.normProp === p.id)))
 const summaryItems = computed(() => [
@@ -267,9 +262,12 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       />
     </label>
 
-    <!-- Organization: groups, sort, filter, summary, source with aligned right-edge chevrons -->
+    <!-- Organization: groups, unified filter & sort, summary, source -->
     <div class="mt-2 divide-y divide-default">
-      <label class="flex min-h-11.5 items-center gap-3 lg:min-h-10.5">
+      <label
+        v-if="supportsGrouping"
+        class="flex min-h-11.5 items-center gap-3 lg:min-h-10.5"
+      >
         <span class="flex-1 text-15 text-highlighted">Группировка</span>
         <USelect
           v-model="groupBy"
@@ -280,58 +278,20 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         />
       </label>
 
-      <div
-        v-if="collecting"
-        class="flex min-h-11.5 items-center gap-1.5 lg:min-h-10.5"
-        role="group"
-        aria-label="Сортировка: По сроку"
-        aria-disabled="true"
-      >
-        <span class="flex-1 text-15 text-highlighted">Сортировка</span>
-        <span class="text-sm text-toned">По сроку</span>
-      </div>
-      <div
-        v-else
-        class="flex min-h-11.5 items-center gap-1 lg:min-h-10.5"
-      >
-        <label class="flex min-w-0 flex-1 items-center gap-3">
-          <span class="flex-1 text-15 text-highlighted">Сортировка</span>
-          <USelect
-            v-model="sortKey"
-            :items="sortItems"
-            variant="ghost"
-            class="min-w-36"
-            :ui="{ base: 'text-toned justify-end pe-5', trailing: 'pe-0' }"
-          />
-        </label>
-        <button
-          v-if="isSorted"
-          type="button"
-          class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          :aria-label="sortDir === 'asc' ? 'По возрастанию' : 'По убыванию'"
-          @click="toggleSortDir"
-        >
-          <UIcon
-            :name="sortDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
-            class="size-4"
-          />
-        </button>
-      </div>
-
       <button
         v-if="hasFilter"
         type="button"
         class="-mx-2 flex min-h-11.5 w-[calc(100%+1rem)] cursor-pointer items-center gap-1.5 rounded-item px-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-10.5"
         :class="{ 'py-2': filterStacked }"
         aria-haspopup="dialog"
-        :aria-label="`Фильтр: ${filterText}`"
+        :aria-label="`Фильтр и сортировка: ${filterText}`"
         @click="emit('filter')"
       >
         <span
           class="flex min-w-0 flex-1"
           :class="filterStacked ? 'flex-col gap-0.5' : 'items-center gap-3'"
         >
-          <span class="text-15 text-highlighted">Фильтр</span>
+          <span class="text-15 text-highlighted">Фильтр и сортировка</span>
           <span
             class="min-w-0 text-sm text-toned"
             :class="{ 'flex-1 truncate text-right': !filterStacked }"

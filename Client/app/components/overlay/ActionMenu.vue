@@ -185,8 +185,9 @@ const afterClose = () => setTimeout(() => setTimeout(run))
               :key="gi"
             >
               <div
-                v-if="gi > 0 && divided"
+                v-if="gi > 0 && group.length"
                 class="mx-3 my-1.5 border-t border-default"
+                role="separator"
               />
               <button
                 v-for="item in group"

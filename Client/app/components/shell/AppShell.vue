@@ -62,7 +62,7 @@ function escape(e: KeyboardEvent) {
   if (layers.some(el => !el.querySelector('[role="tooltip"]'))) return
   const field = homeField.value
   if (field?.isOpen()) return field.close()
-  if (route.path.startsWith('/r/')) document.querySelector<HTMLElement>('[data-record-back]')?.click()
+  if (route.path.startsWith('/r/') || route.path.startsWith('/t/')) document.querySelector<HTMLElement>('[data-record-back]')?.click()
 }
 useEventListener(window, 'keydown', escape)
 

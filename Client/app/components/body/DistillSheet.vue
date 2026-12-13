@@ -176,6 +176,7 @@ function apply() {
 
       <div
         v-else
+        data-vaul-no-drag
         class="flex max-h-72 flex-col gap-1.5 overflow-y-auto pr-0.5"
       >
         <div
@@ -188,7 +189,7 @@ function apply() {
             role="checkbox"
             :aria-checked="row.checked"
             :aria-label="`Выбрать «${row.text}»`"
-            class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border transition-colors"
+            class="hit-44 relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border transition-colors"
             :class="row.checked ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
             @click="row.checked = !row.checked"
           >

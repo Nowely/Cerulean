@@ -36,14 +36,22 @@ function patchView(patch: Partial<ViewDef>) {
   data.updateView(props.page.id, props.view.id, patch)
 }
 
+const collecting = computed(() => Boolean(props.view.from && props.view.from !== 'self'))
+
 function isColumnSorted(col: ListedProp): boolean {
+  if (collecting.value) return false
   if (col.key === 'due') return !props.view.sortProp && props.view.sort === 'due'
   if (col.prop) return props.view.sortProp === col.prop.id || (!props.view.sortProp && ((col.type === 'created' && props.view.sort === 'created') || (col.type === 'updated' && props.view.sort === 'updated')))
   return false
 }
 
+function effectiveColumnDir(col: ListedProp): 'asc' | 'desc' {
+  return props.view.sortDir ?? (col.type === 'created' || col.type === 'updated' ? 'desc' : 'asc')
+}
+
 function sortColumn(col: ListedProp, dir: 'asc' | 'desc') {
   colMenuKey.value = null
+  if (collecting.value) return
   if (col.key === 'due') {
     patchView({ sort: 'due', sortProp: undefined, sortDir: dir })
   } else if (col.prop) {
@@ -57,7 +65,7 @@ function clearSort() {
 }
 
 function toggleNameSort() {
-  if (props.readonly) return
+  if (props.readonly || collecting.value) return
   if (!props.view.sortProp && props.view.sort === 'name') {
     if (props.view.sortDir === 'desc') patchView({ sort: 'manual', sortDir: undefined })
     else patchView({ sort: 'name', sortDir: 'desc' })
@@ -90,6 +98,17 @@ function hideColumn(col: ListedProp) {
   notify(`Колонка «${col.name}» скрыта`, {
     label: 'Отменить',
     run: () => data.updateView(pageId, viewId, { hiddenCols: prevHidden })
+  })
+}
+
+function hideNote() {
+  colMenuKey.value = null
+  const pageId = props.page.id
+  const viewId = props.view.id
+  patchView({ noteOff: true })
+  notify('Колонка «Заметка» скрыта', {
+    label: 'Отменить',
+    run: () => data.updateView(pageId, viewId, { noteOff: false })
   })
 }
 
@@ -184,7 +203,7 @@ function width(col: ListedProp): number {
             <button
               type="button"
               class="flex h-full w-full cursor-pointer items-center gap-1.5 px-3 text-left transition-colors hover:bg-hover hover:text-highlighted disabled:cursor-default disabled:hover:bg-transparent"
-              :disabled="readonly"
+              :disabled="readonly || collecting"
               @click="toggleNameSort"
             >
               <UIcon
@@ -193,7 +212,7 @@ function width(col: ListedProp): number {
               />
               <span class="truncate">Название</span>
               <UIcon
-                v-if="!view.sortProp && view.sort === 'name'"
+                v-if="!collecting && !view.sortProp && view.sort === 'name'"
                 :name="view.sortDir === 'desc' ? 'i-lucide-arrow-down' : 'i-lucide-arrow-up'"
                 class="ml-auto size-3.5 shrink-0 text-accent-ink"
               />
@@ -227,7 +246,7 @@ function width(col: ListedProp): number {
                   <span class="truncate">{{ c.name }}</span>
                   <UIcon
                     v-if="isColumnSorted(c)"
-                    :name="(view.sortDir ?? (c.type === 'created' || c.type === 'updated' ? 'desc' : 'asc')) === 'desc' ? 'i-lucide-arrow-down' : 'i-lucide-arrow-up'"
+                    :name="effectiveColumnDir(c) === 'desc' ? 'i-lucide-arrow-down' : 'i-lucide-arrow-up'"
                     class="ml-auto size-3.5 shrink-0 text-accent-ink"
                   />
                 </button>
@@ -245,61 +264,68 @@ function width(col: ListedProp): number {
                   />
                   <span>Изменить свойство</span>
                 </button>
-                <button
-                  type="button"
-                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-                  @click="sortColumn(c, 'asc')"
+                <div
+                  v-if="!collecting"
+                  :class="c.prop ? 'mt-1 border-t border-default pt-1' : ''"
                 >
-                  <UIcon
-                    name="i-lucide-arrow-up"
-                    class="size-4 shrink-0 text-toned"
-                  />
-                  <span class="min-w-0 flex-1 truncate">По возрастанию</span>
-                  <UIcon
-                    v-if="isColumnSorted(c) && view.sortDir === 'asc'"
-                    name="i-lucide-check"
-                    class="size-4 shrink-0 text-accent"
-                  />
-                </button>
-                <button
-                  type="button"
-                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-                  @click="sortColumn(c, 'desc')"
-                >
-                  <UIcon
-                    name="i-lucide-arrow-down"
-                    class="size-4 shrink-0 text-toned"
-                  />
-                  <span class="min-w-0 flex-1 truncate">По убыванию</span>
-                  <UIcon
-                    v-if="isColumnSorted(c) && (view.sortDir === 'desc' || (!view.sortDir && (c.type === 'created' || c.type === 'updated')))"
-                    name="i-lucide-check"
-                    class="size-4 shrink-0 text-accent"
-                  />
-                </button>
-                <button
-                  v-if="isColumnSorted(c)"
-                  type="button"
-                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-                  @click="clearSort"
-                >
-                  <UIcon
-                    name="i-lucide-x"
-                    class="size-4 shrink-0"
-                  />
-                  <span>Сбросить сортировку</span>
-                </button>
-                <button
-                  type="button"
-                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-                  @click="hideColumn(c)"
-                >
-                  <UIcon
-                    name="i-lucide-eye-off"
-                    class="size-4 shrink-0"
-                  />
-                  <span>Скрыть в таблице</span>
-                </button>
+                  <button
+                    type="button"
+                    class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                    @click="sortColumn(c, 'asc')"
+                  >
+                    <UIcon
+                      name="i-lucide-arrow-up"
+                      class="size-4 shrink-0 text-toned"
+                    />
+                    <span class="min-w-0 flex-1 truncate">По возрастанию</span>
+                    <UIcon
+                      v-if="isColumnSorted(c) && effectiveColumnDir(c) === 'asc'"
+                      name="i-lucide-check"
+                      class="size-4 shrink-0 text-accent"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                    @click="sortColumn(c, 'desc')"
+                  >
+                    <UIcon
+                      name="i-lucide-arrow-down"
+                      class="size-4 shrink-0 text-toned"
+                    />
+                    <span class="min-w-0 flex-1 truncate">По убыванию</span>
+                    <UIcon
+                      v-if="isColumnSorted(c) && effectiveColumnDir(c) === 'desc'"
+                      name="i-lucide-check"
+                      class="size-4 shrink-0 text-accent"
+                    />
+                  </button>
+                  <button
+                    v-if="isColumnSorted(c)"
+                    type="button"
+                    class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                    @click="clearSort"
+                  >
+                    <UIcon
+                      name="i-lucide-x"
+                      class="size-4 shrink-0"
+                    />
+                    <span>Сбросить сортировку</span>
+                  </button>
+                </div>
+                <div :class="(c.prop || !collecting) ? 'mt-1 border-t border-default pt-1' : ''">
+                  <button
+                    type="button"
+                    class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                    @click="hideColumn(c)"
+                  >
+                    <UIcon
+                      name="i-lucide-eye-off"
+                      class="size-4 shrink-0"
+                    />
+                    <span>Скрыть в таблице</span>
+                  </button>
+                </div>
               </div>
             </AdaptiveOverlay>
             <span
@@ -315,9 +341,47 @@ function width(col: ListedProp): number {
           </th>
           <th
             v-if="showNote"
-            class="h-9 min-w-44 border-r border-b border-line bg-side px-3 font-medium"
+            class="h-9 min-w-44 border-r border-b border-line bg-side p-0 font-medium"
           >
-            <span class="inline-flex items-center gap-1.5">
+            <AdaptiveOverlay
+              v-if="!readonly"
+              :open="colMenuKey === 'note'"
+              title="Заметка"
+              width="w-56"
+              align="start"
+              @update:open="v => colMenuKey = v ? 'note' : null"
+            >
+              <template #trigger>
+                <button
+                  type="button"
+                  class="flex h-full w-full cursor-pointer items-center gap-1.5 px-3 text-left transition-colors hover:bg-hover hover:text-highlighted"
+                  :aria-expanded="colMenuKey === 'note'"
+                >
+                  <UIcon
+                    name="i-lucide-text"
+                    class="size-3.5 shrink-0 text-dimmed"
+                  />
+                  <span class="truncate">Заметка</span>
+                </button>
+              </template>
+              <div class="flex flex-col pb-1">
+                <button
+                  type="button"
+                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                  @click="hideNote"
+                >
+                  <UIcon
+                    name="i-lucide-eye-off"
+                    class="size-4 shrink-0"
+                  />
+                  <span>Скрыть в таблице</span>
+                </button>
+              </div>
+            </AdaptiveOverlay>
+            <span
+              v-else
+              class="inline-flex h-full items-center gap-1.5 px-3"
+            >
               <UIcon
                 name="i-lucide-text"
                 class="size-3.5 shrink-0 text-dimmed"
@@ -344,6 +408,14 @@ function width(col: ListedProp): number {
         </tr>
       </thead>
       <tbody>
+        <tr v-if="!rows.length && (!canAdd || readonly)">
+          <td
+            :colspan="totalCols"
+            class="px-4 py-6 text-center text-meta text-toned"
+          >
+            Записей нет.
+          </td>
+        </tr>
         <tr
           v-for="{ rec: r, depth } in rows"
           :key="r.id"

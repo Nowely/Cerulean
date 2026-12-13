@@ -177,21 +177,27 @@ function step(by: number) {
   data.updateRecord(props.rec.id, { values: { ...props.rec.values, [stock.value.prop.id]: Math.max(0, stock.value.value + by) } })
 }
 
-const menu = computed(() => [
-  [
+const menu = computed(() => {
+  const tree = [
     ...(props.treeActions && props.nestUnder ? [{ label: `Вложить в «${props.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => emit('nest', props.nestUnder!) }] : []),
-    ...(props.treeActions && props.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: () => emit('outdent') }] : []),
-    { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
-    // v24 fixes (20): «на другую страницу»; a record of a page can be made a template right after it (v24, И9)
-    { label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) },
-    ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
-    { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
-    { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
-  ],
-  [
-    { label: 'Удалить', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: remove }
+    ...(props.treeActions && props.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: () => emit('outdent') }] : [])
   ]
-])
+  const org = [
+    { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
+    { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
+    { label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }
+  ]
+  const tools = [
+    ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
+    { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
+  ]
+  return [
+    ...(tree.length ? [tree] : []),
+    org,
+    tools,
+    [{ label: 'Удалить', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: remove }]
+  ]
+})
 
 const text = useTemplateRef<HTMLElement>('text')
 /** A delete from the keyboard or the menu: the focus goes on to the next row (the one above after the last), not to the page */

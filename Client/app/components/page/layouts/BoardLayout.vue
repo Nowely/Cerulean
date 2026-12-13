@@ -13,6 +13,7 @@ import { usePeek } from '~/composables/usePeek'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { useRecordActions } from '~/composables/useRecordActions'
+import { useTemplates } from '~/composables/useTemplates'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { filterRecords, noValueLabel, sortRecords } from '~/domain/views'
 import { nb } from '~/domain/text'
@@ -26,7 +27,7 @@ import ActionMenu, { type MenuItem } from '../../overlay/ActionMenu.vue'
 import DueButton from '../../record/DueButton.vue'
 import InlinePropChip from '../../record/InlinePropChip.vue'
 
-const props = defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean }>()
+const props = withDefaults(defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean, canAdd?: boolean }>(), { canAdd: true })
 const emit = defineEmits<{ open: [rec: Rec], add: [text: string, values?: Rec['values']] }>()
 const data = useDataStore()
 const now = useNow()
@@ -36,6 +37,7 @@ const peek = usePeek()
 const propSheets = usePropSheets()
 const toggleRec = useToggleDone()
 const actions = useRecordActions()
+const templates = useTemplates()
 
 function toggle(rec: Rec) {
   toggleRec(rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: true })
@@ -144,10 +146,14 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     [{ label: 'Открыть', icon: 'i-lucide-panel-right-open', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) }],
     ...(moves.length ? [moves] : []),
     [
-      { label: 'Переместить на страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([rec.id]) },
-      { label: rec.favorite === null ? 'В избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(rec) },
-      { label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => actions.remove([rec.id]) }
-    ]
+      { label: rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(rec) },
+      { label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([rec.id]) }
+    ],
+    [
+      ...(rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(rec) }]),
+      { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(rec) }
+    ],
+    [{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => actions.remove([rec.id]) }]
   ]
 }
 </script>
@@ -164,6 +170,20 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
       @click="addProp"
     >
       Добавить свойство
+    </UButton>
+  </div>
+  <div
+    v-else-if="!columns.length"
+    class="mx-5 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
+  >
+    У свойства «{{ prop.name }}» пока нет вариантов — добавьте хотя бы один, чтобы появились колонки доски.
+    <UButton
+      v-if="!readonly"
+      class="mt-3 block"
+      aria-haspopup="dialog"
+      @click="propSheets.edit(page.id, prop.id, { from: 'view' })"
+    >
+      Добавить варианты
     </UButton>
   </div>
   <div v-else>
@@ -294,7 +314,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           Нет записей
         </p>
         <AddRow
-          v-if="!readonly && isDesktop && prop"
+          v-if="!readonly && canAdd && isDesktop && prop"
           label="Новая запись"
           class="pt-0.5"
           @add="text => emit('add', text, c.id === 'none' ? undefined : { [prop!.id]: c.id })"

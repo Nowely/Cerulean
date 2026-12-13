@@ -39,7 +39,7 @@ const notify = useNotify()
 const propSheets = usePropSheets()
 
 const section = computed(() => props.page.sectionId ? data.sections[props.page.sectionId] : undefined)
-const system = computed(() => props.page.kind === 'inbox')
+const system = computed(() => props.page.kind !== 'page')
 const describing = ref(false)
 const moving = ref(false)
 const distilling = ref(false)
@@ -102,32 +102,43 @@ function edit(what: 'title' | 'glyph') {
 
 const items = computed<MenuItem[][]>(() => {
   const own = props.page.kind === 'page'
-  const first: MenuItem[] = [
-    ...(own && props.home ? [{ label: 'Переименовать', icon: 'i-lucide-pencil', onSelect: () => edit('title') }] : []),
-    {
+  const groups: MenuItem[][] = []
+
+  // 1. Page identity, favorites & content
+  const content: MenuItem[] = []
+  if (own && props.home) {
+    content.push({ label: 'Переименовать', icon: 'i-lucide-pencil', onSelect: () => edit('title') })
+    content.push({ label: 'Значок и цвет', icon: 'i-lucide-palette', onSelect: () => edit('glyph') })
+  }
+  if (own) {
+    content.push({
       label: props.page.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного',
       icon: 'i-lucide-star',
       onSelect: () => data.toggleFavorite({ kind: 'page', id: props.page.id })
-    }
-  ]
-  if (own) {
-    // The words Авто files by (v23: never «описание»), in muted on the right; not on a page that only collects, where
-    // nothing is filed by words (v24 fixes, 16)
-    if (!onlyCollects(props.page)) first.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', onSelect: () => describing.value = true })
-    first.push({ label: 'Заметка к странице', icon: 'i-cer-note', value: noteWords.value || undefined, onSelect: note })
+    })
+    content.push({ label: 'Заметка к странице', icon: 'i-cer-note', value: noteWords.value || undefined, onSelect: note })
     if (!props.home && !onlyCollects(props.page) && canDistill(bodyOf(props.page))) {
-      first.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', onSelect: () => distilling.value = true })
+      content.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', onSelect: () => distilling.value = true })
     }
-    if (props.home) first.push({ label: 'Значок и цвет', icon: 'i-lucide-palette', onSelect: () => edit('glyph') })
-    first.push({ label: 'Переместить в секцию', icon: 'i-lucide-arrow-right', value: section.value?.name ?? 'Мои страницы', onSelect: () => moving.value = true })
+    // The words Авто files by (v23: never «описание»); omitted on collecting-only pages
+    if (!onlyCollects(props.page)) {
+      content.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', onSelect: () => describing.value = true })
+    }
   }
-  if (props.page.kind !== 'today' && !props.home) first.push({ label: 'Настроить вид', icon: 'i-lucide-sliders-horizontal', onSelect: () => emit('settings') })
-  // On Главная (where «Настроить вид» is not offered), keep quick access to «Свойства»
-  if (own && props.home) first.push({ label: 'Свойства', icon: 'i-lucide-list', value: String(propList(props.page).length), onSelect: () => propSheets.list(props.page.id) })
-  // v24 (И9): only once the page has a template, right before «Скопировать как текст»; its «+» needs the page's composer
-  if (own && !props.home && props.page.templates?.length) first.push({ label: 'Шаблоны', icon: 'cer:stamp', value: String(props.page.templates.length), onSelect: openTemplates })
-  first.push({ label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: copy })
-  return system.value ? [first] : [first, [{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: remove }]]
+  if (content.length) groups.push(content)
+
+  // 2. Structure, view settings, templates & export
+  const org: MenuItem[] = []
+  if (own) org.push({ label: 'Переместить в секцию', icon: 'i-lucide-folder-input', value: section.value?.name ?? 'Мои страницы', onSelect: () => moving.value = true })
+  if (props.page.kind !== 'today' && !props.home) org.push({ label: 'Настроить вид', icon: 'i-lucide-sliders-horizontal', onSelect: () => emit('settings') })
+  if (own && props.home) org.push({ label: 'Свойства', icon: 'i-lucide-list', value: String(propList(props.page).length), onSelect: () => propSheets.list(props.page.id) })
+  if (own && !props.home && props.page.templates?.length) org.push({ label: 'Шаблоны', icon: 'cer:stamp', value: String(props.page.templates.length), onSelect: openTemplates })
+  org.push({ label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: copy })
+  groups.push(org)
+
+  // 3. Destructive action (user pages only)
+  if (!system.value) groups.push([{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: remove }])
+  return groups
 })
 </script>
 

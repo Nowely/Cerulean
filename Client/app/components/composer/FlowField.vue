@@ -150,6 +150,7 @@ const pop = ref<'main' | number | null>(null)
 const addMenu = ref(false)
 /** Unified DatePicker overlay for custom date, exact time, and repeat rule */
 const duePickerOpen = ref(false)
+const duePickerUsed = ref(false)
 /** Target-page property IDs whose offline capture chip the user explicitly dismissed with × */
 const skippedProps = ref<Set<Id>>(new Set())
 useBackLayer(() => !isDesktop.value && addMenu.value, () => {
@@ -594,6 +595,7 @@ function pickQuickDue(dateKey: string) {
 function openDuePicker() {
   addMenu.value = false
   pop.value = null
+  duePickerUsed.value = true
   duePickerOpen.value = true
 }
 function onDuePicked(next: Due | null) {
@@ -756,7 +758,7 @@ function send(stay = true) {
     const d0 = m![0]!
     const shown = noteBy.value === 'model' || !d0.note
     const mergedValues = cap.chips.length ? { ...cap.values, ...d0.values } : d0.values
-    drafts = [{ ...d0, text: shown ? d0.text : typedTitle(t), note: note.value.trim(), due: due.value ?? d0.due, pageId: chipPage.value, values: mergedValues, by: place.value?.by ?? 'auto' }]
+    drafts = [{ ...d0, text: shown ? d0.text : typedTitle(t), note: note.value.trim(), due: due.value, pageId: chipPage.value, values: mergedValues, by: place.value?.by ?? 'auto' }]
   } else {
     const sourceTitle = !ready && cap.chips.length && rules.value.drafts.length <= 1 ? cap.rest : title.value
     drafts = ready ? m! : readLine(sourceTitle, note.value, ctx.value).drafts
@@ -945,7 +947,7 @@ function titleKey(e: KeyboardEvent) {
       <div
         v-if="addMenu"
         ref="addMenuBox"
-        class="absolute bottom-[calc(100%+8px)] left-0 z-20 w-56 rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+        class="absolute bottom-[calc(100%+8px)] left-0 z-20 max-h-[min(22rem,55dvh)] w-62 overflow-y-auto rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
         role="menu"
         aria-label="Дополнительно к записи"
         data-composer-add-menu
@@ -979,7 +981,7 @@ function titleKey(e: KeyboardEvent) {
           <span class="min-w-0 flex-1 truncate">Упомянуть</span>
         </button>
         <div
-          class="mx-1 my-1 h-px bg-line"
+          class="mx-1 my-1.5 h-px bg-line"
           role="separator"
         />
         <div
@@ -988,29 +990,21 @@ function titleKey(e: KeyboardEvent) {
         >
           Срок
         </div>
-        <button
-          v-for="c in quickDues"
-          :key="c.key"
-          type="button"
-          role="menuitem"
-          class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed"
-          :class="due?.date === c.key ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
-          @pointerdown.prevent
-          @mousedown.prevent
-          @click="pickQuickDue(c.key)"
-        >
-          <UIcon
-            name="i-lucide-calendar"
-            class="size-4 shrink-0"
-            :class="due?.date === c.key ? 'text-accent' : 'text-toned'"
-          />
-          <span class="min-w-0 flex-1 truncate">{{ c.label }}</span>
-          <UIcon
-            v-if="due?.date === c.key"
-            name="i-lucide-check"
-            class="size-4 shrink-0 text-accent"
-          />
-        </button>
+        <div class="grid grid-cols-2 gap-1 px-1 pb-1">
+          <button
+            v-for="c in quickDues"
+            :key="c.key"
+            type="button"
+            role="menuitem"
+            class="flex h-8.5 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-opt px-2 text-xs font-medium transition-colors"
+            :class="due?.date === c.key ? 'bg-accent-soft text-accent-ink' : 'bg-card text-highlighted hover:bg-hover active:bg-pressed'"
+            @pointerdown.prevent
+            @mousedown.prevent
+            @click="pickQuickDue(c.key)"
+          >
+            <span class="truncate">{{ c.label }}</span>
+          </button>
+        </div>
         <button
           type="button"
           role="menuitem"
@@ -1030,7 +1024,7 @@ function titleKey(e: KeyboardEvent) {
         </button>
         <template v-if="targetTemplates.length">
           <div
-            class="mx-1 my-1 h-px bg-line"
+            class="mx-1 my-1.5 h-px bg-line"
             role="separator"
           />
           <div
@@ -1288,6 +1282,7 @@ function titleKey(e: KeyboardEvent) {
           :template="template"
           :show-ai-hint="modelOn && chipAuto && hasWords && !due && !detectedDept && !captured.chips.length && !template"
           :has-words="hasWords"
+          @edit-due="openDuePicker"
           @drop-due="dropDate"
           @drop-captured="dropCaptured"
           @drop-template="byTemplate = null; focusTitle()"
@@ -1296,11 +1291,13 @@ function titleKey(e: KeyboardEvent) {
     </div>
 
     <AdaptiveOverlay
-      v-if="duePickerOpen"
+      v-if="duePickerUsed"
       v-model:open="duePickerOpen"
       title="Срок и повтор"
-      width="w-80"
+      width="w-84"
+      side="top"
       align="start"
+      :anchor="shell"
       @closed="focusTitle"
     >
       <DatePicker

@@ -632,7 +632,7 @@ export const useDataStore = defineStore('data', () => {
 
   function removePage(id: Id) {
     const page = pages.value[id]
-    if (!page || page.kind === 'inbox') return
+    if (!page || page.kind !== 'page') return
     updatePage(id, { deletedAt: Date.now(), favorite: null })
   }
 
@@ -1386,7 +1386,17 @@ export const useDataStore = defineStore('data', () => {
       if (!rec) continue
       const at = rec.deletedAt
       if (!at) continue
-      for (const child of descendants([id])) if (child.deletedAt === at) updateRecord(child.id, { deletedAt: null })
+      const host = pages.value[rec.pageId]
+      const targetPageId = host && !host.deletedAt ? rec.pageId : inbox.value.id
+      const rehomed = targetPageId !== rec.pageId
+      const parentAlive = !!rec.parentId && !!records.value[rec.parentId] && !records.value[rec.parentId]?.deletedAt && !rehomed
+      for (const child of descendants([id])) {
+        if (child.deletedAt !== at) continue
+        const patch: Partial<Rec> = { deletedAt: null }
+        if (rehomed) patch.pageId = targetPageId
+        if (child.id === id && rec.parentId && !parentAlive) patch.parentId = null
+        updateRecord(child.id, patch)
+      }
     }
   }
 

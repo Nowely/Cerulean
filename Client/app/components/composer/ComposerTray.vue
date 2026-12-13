@@ -17,6 +17,7 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
+  editDue: []
   dropDue: []
   dropCaptured: [propId: Id]
   dropTemplate: []
@@ -29,26 +30,40 @@ const emit = defineEmits<{
     data-composer-tray
   >
     <div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-      <button
+      <span
         v-if="due"
-        type="button"
-        class="relative inline-flex cursor-pointer items-center gap-1 rounded-item font-medium whitespace-nowrap text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
-        :aria-label="`Срок: ${dueText}. Убрать срок`"
+        class="inline-flex items-center gap-0.5 font-medium whitespace-nowrap text-accent-ink"
         data-date-chip
-        @pointerdown.prevent
-        @mousedown.prevent
-        @click="emit('dropDue')"
       >
-        <UIcon
-          :name="due.repeat ? 'i-lucide-repeat' : 'i-lucide-calendar'"
-          class="size-3.5 shrink-0"
-        />
-        <span>{{ dueText }}</span>
-        <UIcon
-          name="i-lucide-x"
-          class="size-3.5 shrink-0 opacity-75"
-        />
-      </button>
+        <button
+          type="button"
+          class="relative inline-flex cursor-pointer items-center gap-1 rounded-item hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
+          :aria-label="`Срок: ${dueText}. Изменить срок`"
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="emit('editDue')"
+        >
+          <UIcon
+            :name="due.repeat ? 'i-lucide-repeat' : 'i-lucide-calendar'"
+            class="size-3.5 shrink-0"
+          />
+          <span>{{ dueText }}</span>
+        </button>
+        <button
+          type="button"
+          class="relative inline-flex size-5 cursor-pointer items-center justify-center rounded-item opacity-75 transition-opacity hover:opacity-100 after:absolute after:-inset-1.5"
+          :aria-label="`Убрать срок ${dueText}`"
+          data-date-chip-clear
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="emit('dropDue')"
+        >
+          <UIcon
+            name="i-lucide-x"
+            class="size-3.5 shrink-0"
+          />
+        </button>
+      </span>
       <span
         v-else-if="screenDay"
         class="inline-flex items-center gap-1 text-toned"

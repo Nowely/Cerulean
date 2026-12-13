@@ -74,9 +74,9 @@ const tail = useFreshTail(() => full.value ? props.rec.id : undefined, bodyBox)
 
 const PROP_FORMS: [string, string, string] = ['свойство', 'свойства', 'свойств']
 const DISPLAY_OPTIONS: { mode: PropDisplay, label: string }[] = [
-  { mode: 'always', label: 'Всегда показывать' },
-  { mode: 'nonEmpty', label: 'Скрывать, если пусто' },
-  { mode: 'never', label: 'Всегда скрывать' }
+  { mode: 'always', label: 'Всегда' },
+  { mode: 'nonEmpty', label: 'Если заполнено' },
+  { mode: 'never', label: 'Скрывать' }
 ]
 
 // A just-created empty property stays visible until its editor closes.
@@ -315,7 +315,7 @@ function openPlace() {
                     name="i-lucide-trash-2"
                     class="size-4 shrink-0"
                   />
-                  <span>Удалить свойство</span>
+                  <span>Удалить со страницы</span>
                 </button>
               </template>
             </div>

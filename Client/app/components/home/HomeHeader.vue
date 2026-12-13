@@ -17,6 +17,7 @@ import { useFind } from '~/composables/useFind'
 import { useNow } from '~/composables/useNow'
 import { useSide } from '~/composables/useSide'
 import { useCreatePage } from '~/composables/useCreatePage'
+import { useBackLayer } from '~/composables/useBackLayer'
 import { pendingWords } from '~/domain/bucket'
 
 const emit = defineEmits<{ newSection: [], top: [] }>()
@@ -55,6 +56,7 @@ const go = [
 // ---------- the header's popover ----------
 
 const open = ref(false)
+useBackLayer(() => !side && open.value, () => close(false))
 const button = useTemplateRef<HTMLButtonElement>('button')
 const menu = useTemplateRef<HTMLElement>('menu')
 function toggle() {

@@ -70,7 +70,7 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
     />
     <button
       type="button"
-      class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-2 pr-1.5 text-left"
+      class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-2 pr-1.5 text-left transition-colors lg:hover:bg-hover"
       :class="[density === 'card' ? 'text-15' : 'pl-0.5 text-record leading-[1.35]', selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
       @click="emit('open')"
     >

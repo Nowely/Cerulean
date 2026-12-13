@@ -5,7 +5,6 @@ import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRouter } from '#imports'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useUiStore } from '~/stores/ui'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useRecordFrom } from '~/composables/useRightPage'
 import { useTemplates } from '~/composables/useTemplates'
@@ -18,7 +17,6 @@ const DistillSheet = defineAsyncComponent(() => import('../body/DistillSheet.vue
 
 const props = defineProps<{ rec: Rec }>()
 const data = useDataStore()
-const ui = useUiStore()
 const router = useRouter()
 const actions = useRecordActions()
 const recordFrom = useRecordFrom()
@@ -35,37 +33,39 @@ function link() {
   linking.value = true
 }
 
-const items = computed<MenuItem[][]>(() => [
-  [
-    { label: 'Переименовать', icon: 'i-lucide-pencil', onSelect: () => ui.focusTitle = props.rec.id },
+const items = computed<MenuItem[][]>(() => {
+  const org: MenuItem[] = [
     { label: 'Связать', icon: 'i-lucide-link', value: data.linksOf(props.rec.id).length ? String(data.linksOf(props.rec.id).length) : undefined, onSelect: link },
     { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
-    // v24 fixes (20): «на другую страницу»; «Сделать шаблоном» right after it (v24, И9), on a record of a page
     ...(props.rec.parentId
       ? []
-      : [
-          { label: 'Переместить на другую страницу', icon: 'i-lucide-arrow-right', value: place.value, onSelect: () => actions.move([props.rec.id]) },
-          { label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }
-        ]),
+      : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', value: place.value, onSelect: () => actions.move([props.rec.id]) }])
+  ]
+  const tools: MenuItem[] = [
+    ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
     ...(!props.rec.parentId && canDistill(bodyOf(props.rec))
       ? [{ label: 'Разложить заметку на подпункты', icon: 'i-lucide-list-checks', onSelect: () => { distilling.value = true } }]
       : []),
     { label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: () => actions.copyAsText(props.rec) }
-  ],
-  [
-    {
-      label: 'Удалить',
-      icon: 'i-lucide-trash-2',
-      danger: true,
-      onSelect: () => {
-        const origin = recordFrom(props.rec)
-        const back = props.rec.parentId ? `/r/${props.rec.parentId}` : `/p/${origin?.id ?? props.rec.pageId}`
-        actions.remove([props.rec.id])
-        void router.replace(back)
-      }
-    }
   ]
-])
+  return [
+    org,
+    tools,
+    [
+      {
+        label: 'Удалить',
+        icon: 'i-lucide-trash-2',
+        danger: true,
+        onSelect: () => {
+          const origin = recordFrom(props.rec)
+          const back = props.rec.parentId ? `/r/${props.rec.parentId}` : `/p/${origin?.id ?? props.rec.pageId}`
+          actions.remove([props.rec.id])
+          void router.replace(back)
+        }
+      }
+    ]
+  ]
+})
 </script>
 
 <template>

@@ -14,6 +14,7 @@ import { choosable as pickable, pickerGroups, type PickGroup } from '~/domain/pi
 import { pageColor } from '~/domain/look'
 import PageTile from '../common/PageTile.vue'
 import { UDrawer, UModal, UPopover } from '#components'
+import { useBackLayer } from '~/composables/useBackLayer'
 
 const data = useDataStore()
 const ui = useUiStore()
@@ -29,6 +30,9 @@ const open = computed({
     ui.picker = null
     closed?.()
   }
+})
+useBackLayer(() => !isDesktop.value && open.value, () => {
+  open.value = false
 })
 watch(open, (v) => {
   if (v) q.value = ''

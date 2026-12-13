@@ -72,6 +72,7 @@ useHead({ title: computed(() => `${found.value?.tpl.name ?? 'Шаблон'} · C
               v-slot="{ label }"
               :to="back.to"
               :label="back.label"
+              data-record-back
               class="flex h-10 min-w-0 max-w-60 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
             >
               <UIcon
@@ -105,10 +106,10 @@ useHead({ title: computed(() => `${found.value?.tpl.name ?? 'Шаблон'} · C
       </div>
 
       <template
-        v-if="!isDesktop || barUp"
+        v-if="barUp"
         #dock
       >
-        <EditingBar v-if="barUp" />
+        <EditingBar />
       </template>
     </AppScreen>
     <div

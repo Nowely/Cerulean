@@ -14,7 +14,7 @@ import { useScreen } from '~/composables/useScreen'
 import { usePeek } from '~/composables/usePeek'
 import { useNotify } from '~/composables/useNotify'
 import { dueToday, dueThisWeek, overdue } from '~/domain/summary'
-import { collected, collects, DUE_CHIPS, onlyCollects, togglePicked } from '~/domain/collect'
+import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects, togglePicked } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
 import { dayKey, weekday } from '~/domain/dates'
 import { bodyOf, docText } from '~/domain/body'
@@ -75,11 +75,11 @@ const today = computed(() => props.page.kind === 'today')
 const hasOwn = computed(() => data.liveRecords.some(r => r.pageId === props.page.id))
 const gathers = computed(() => props.page.views.some(collects))
 /**
- * A page with no records and no kind yet (no template, no glyph) is its title and its text (main flow, item 16, as a
+ * A page with no records and no kind yet (no template) is its title and its text (main flow, item 16, as a
  * new page in Notion): the text fills the screen, and with nothing written «Начать с» offers a kind over the keyboard
  */
 const autoApplied = ref(props.page.autoGlyph ? props.page.glyph : null)
-const textual = computed(() => full.value && props.page.kind === 'page' && !hasOwn.value && !props.page.template && (!props.page.glyph || (props.page.autoGlyph && props.page.glyph === autoApplied.value)) && !gathers.value)
+const textual = computed(() => full.value && props.page.kind === 'page' && !hasOwn.value && !props.page.template && !gathers.value)
 const bodyText = computed(() => docText(bodyOf(props.page)).trim())
 const undecided = computed(() => textual.value && !bodyText.value)
 /**
@@ -293,8 +293,23 @@ const settingsTitle = computed(() => {
   return 'Настроить вид'
 })
 const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
+const defaultDone = computed<'open' | 'all'>(() =>
+  view.value.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collecting.value) ? 'open' : 'all'
+)
 const filterChips = computed(() => {
   const chips: { key: string, label: string, field: FilterField }[] = []
+  if ((props.page.hasDone || collecting.value) && !today.value) {
+    const done = doneChoice(view.value)
+    if (done !== defaultDone.value) {
+      const shop = props.page.template === 'shop'
+      const label = done === 'done'
+        ? (shop ? 'Только купленные' : 'Только сделанные')
+        : done === 'open'
+          ? (shop ? 'Не купленные' : 'Не сделанные')
+          : (shop ? 'Все (с купленными)' : 'Все (со сделанными)')
+      chips.push({ key: 'done', label, field: { kind: 'done' } })
+    }
+  }
   for (const [id, values] of Object.entries(view.value.selectFilters ?? {})) {
     if (!values.length) continue
     const p = props.page.props.find(p => p.id === id && p.type === 'select')
@@ -328,11 +343,16 @@ const filterChips = computed(() => {
   return chips
 })
 const hasUserFilters = computed(() => filterChips.value.length > 0)
+const hasFilterOrSortActive = computed(() => hasUserFilters.value || Boolean(activeSortLabel.value))
 function removeFilter(field: FilterField) {
   const page = data.pages[props.page.id]
   const current = page?.views.find(v => v.id === view.value.id)
   if (!page || !current) return
-  if (field.kind === 'select') {
+  if (field.kind === 'done') {
+    const rest = current.filter.filter(r => r.field !== 'done' || r.op !== 'is' || typeof r.value !== 'boolean')
+    const nextDone = defaultDone.value === 'open' ? [{ field: 'done', op: 'is' as const, value: false }] : []
+    data.updateView(page.id, current.id, { filter: [...nextDone, ...rest] })
+  } else if (field.kind === 'select') {
     const selectFilters = { ...current.selectFilters }
     delete selectFilters[field.id]
     data.updateView(page.id, current.id, { selectFilters })
@@ -343,6 +363,14 @@ function removeFilter(field: FilterField) {
   } else if (field.kind === 'asking') {
     data.updateView(page.id, current.id, { asking: false })
   }
+}
+function resetAllFilters() {
+  const page = data.pages[props.page.id]
+  const current = page?.views.find(v => v.id === view.value.id)
+  if (!page || !current) return
+  const stockRules = current.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
+  const nextDone = defaultDone.value === 'open' ? [{ field: 'done', op: 'is' as const, value: false }] : []
+  data.updateView(page.id, current.id, { selectFilters: {}, dues: [], asking: false, filter: [...nextDone, ...stockRules] })
 }
 /** Desktop: the page «⋯» it was opened from, where the 420px popover stands (D1); else the view bar's button */
 const settingsAnchor = ref<HTMLElement | null>(null)
@@ -534,6 +562,7 @@ const todayDone = computed(() => {
     .filter(r => !r.parentId && r.done && !(r.id in data.leaving) && r.doneAt && dayKey(r.doneAt) === key && matchesQuery(r, query.value))
     .sort((a, b) => (b.doneAt ?? b.addedAt) - (a.doneAt ?? a.addedAt))
 })
+const todayDoneVisible = computed(() => todayDoneOpen.value || Boolean(query.value.trim()))
 function rescueOverdue() {
   const lateGroup = todayGroups.value.find(g => g.key === 'late')
   if (!lateGroup?.records.length) return
@@ -629,9 +658,10 @@ onBeforeUnmount(() => {
   }
 })
 
-/** Nothing describes an empty page (main flow, item 2): only a search or a view of ticked records says it found nothing */
+/** Nothing describes an empty page (main flow, item 2): only search, active filters or a view of ticked records says it found nothing */
 const emptyText = computed(() => {
   if (query.value.trim()) return 'Ничего не нашлось'
+  if (hasUserFilters.value) return 'По фильтру ничего не найдено.'
   const done = view.value.filter.find(r => r.field === 'done')
   if (done?.value === true) return records.value.length ? 'Пока ничего не отмечено.' : ''
   if (done?.value === false && records.value.length) return 'Всё сделано.'
@@ -898,7 +928,7 @@ defineExpose({
         ref="settingsButton"
         type="button"
         class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
-        :class="hasUserFilters ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted'"
+        :class="hasFilterOrSortActive ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted'"
         aria-label="Фильтр и сортировка"
         :aria-expanded="barSettings && settingsLevel === 'filter'"
         @click="openFilterDirect($event)"
@@ -933,19 +963,6 @@ defineExpose({
         :back="settingsBackAvailable ? settingsBack : undefined"
         @closed="settingsClosed"
       >
-        <template
-          v-if="!isDesktop && settingsBackAvailable"
-          #close
-        >
-          <UButton
-            icon="i-lucide-chevron-left"
-            variant="ghost"
-            square
-            aria-label="Назад"
-            class="order-first -mr-2.5 -ml-3"
-            @click="settingsBack"
-          />
-        </template>
         <ViewFilter
           v-if="settingsLevel === 'filter'"
           :page="page"
@@ -993,9 +1010,25 @@ defineExpose({
     </div>
 
     <div
-      v-if="bar && !today && full && filterChips.length"
-      class="flex flex-wrap gap-1.5 px-4 pt-2.5 lg:px-0"
+      v-if="bar && !today && full && (filterChips.length || (multiView && (activeGroupLabel || activeSortLabel)))"
+      class="flex flex-wrap items-center gap-1.5 px-4 pt-2.5 lg:px-0"
     >
+      <button
+        v-if="multiView && activeGroupLabel"
+        type="button"
+        class="inline-flex h-7.5 max-w-44 cursor-pointer items-center truncate rounded-full bg-card px-3 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted"
+        @click="openSettingsDirect($event, 'start')"
+      >
+        {{ activeGroupLabel }}
+      </button>
+      <button
+        v-if="multiView && activeSortLabel"
+        type="button"
+        class="inline-flex h-7.5 max-w-44 cursor-pointer items-center truncate rounded-full bg-card px-3 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted"
+        @click="openFilterDirect($event)"
+      >
+        {{ activeSortLabel }}
+      </button>
       <div
         v-for="chip in filterChips"
         :key="chip.key"
@@ -1102,6 +1135,12 @@ defineExpose({
         >
           {{ query.trim() ? 'Ничего не нашлось' : 'На сегодня ничего не запланировано.' }}
         </p>
+        <p
+          v-else-if="!todayGroups.length && todayDone.length && !query.trim()"
+          class="px-5 pt-4 pb-1 text-meta text-toned lg:px-0"
+        >
+          На сегодня всё сделано.
+        </p>
         <section
           v-if="todayDone.length"
           aria-label="Выполнено сегодня"
@@ -1110,7 +1149,7 @@ defineExpose({
             <button
               type="button"
               class="hit-44 flex cursor-pointer items-center gap-1 text-toned hover:text-highlighted"
-              :aria-expanded="todayDoneOpen"
+              :aria-expanded="todayDoneVisible"
               @click="todayDoneOpen = !todayDoneOpen"
             >
               Выполнено сегодня
@@ -1118,11 +1157,11 @@ defineExpose({
               <UIcon
                 name="i-lucide-chevron-down"
                 class="size-3 shrink-0 text-dimmed transition-transform duration-150"
-                :class="todayDoneOpen ? '' : '-rotate-90'"
+                :class="todayDoneVisible ? '' : '-rotate-90'"
               />
             </button>
           </h3>
-          <template v-if="todayDoneOpen">
+          <template v-if="todayDoneVisible">
             <RecordLine
               v-for="r in todayDone"
               :key="r.id"
@@ -1146,12 +1185,22 @@ defineExpose({
           :readonly="!full"
           @open="peek.peek({ kind: 'record', id: r.id })"
         />
-        <p
+        <div
           v-if="!collectedRows.length"
-          class="px-5 py-6 text-meta text-toned lg:px-0"
+          class="px-5 py-6 lg:px-0"
         >
-          {{ query.trim() ? 'Ничего не нашлось' : 'Под этот фильтр пока ничего не подходит.' }}
-        </p>
+          <p class="text-meta text-toned">
+            {{ query.trim() ? 'Ничего не нашлось' : 'Под этот фильтр пока ничего не подходит.' }}
+          </p>
+          <button
+            v-if="hasUserFilters && !query.trim()"
+            type="button"
+            class="hit-44 relative -mx-2 mt-1.5 inline-flex h-8 cursor-pointer items-center rounded-chip px-2 text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+            @click="resetAllFilters"
+          >
+            Сбросить фильтры
+          </button>
+        </div>
       </div>
       <template v-else-if="layout === 'list'">
         <ListLayout
@@ -1170,12 +1219,22 @@ defineExpose({
           @open="openRecord"
         >
           <template #empty>
-            <p
+            <div
               v-if="emptyText"
-              class="px-5 py-6 text-meta text-toned lg:px-0"
+              class="px-5 py-6 lg:px-0"
             >
-              {{ emptyText }}
-            </p>
+              <p class="text-meta text-toned">
+                {{ emptyText }}
+              </p>
+              <button
+                v-if="hasUserFilters && !query.trim()"
+                type="button"
+                class="hit-44 relative -mx-2 mt-1.5 inline-flex h-8 cursor-pointer items-center rounded-chip px-2 text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+                @click="resetAllFilters"
+              >
+                Сбросить фильтры
+              </button>
+            </div>
           </template>
           <template #after-active>
             <AddRow
@@ -1195,6 +1254,7 @@ defineExpose({
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
+        :can-add="full && !glance && !collecting && openView && !query.trim()"
         @open="openRecord"
         @add="(text, values) => addHere(text, { values })"
       />
@@ -1214,6 +1274,7 @@ defineExpose({
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
+        :can-add="full && !glance && !collecting && openView && !query.trim()"
         @open="openRecord"
         @add="(text, due) => addHere(text, { due })"
       />
