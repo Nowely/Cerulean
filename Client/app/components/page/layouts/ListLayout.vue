@@ -357,7 +357,7 @@ function clearInlineDone() {
   <div ref="root">
     <h3
       v-if="doneCaption"
-      class="flex min-h-9 items-center px-4 pt-3 text-cap leading-6 text-toned lg:px-0 lg:pb-1 lg:leading-5"
+      class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 text-toned lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
     >
       Сделано
     </h3>
@@ -373,7 +373,7 @@ function clearInlineDone() {
       >
         <button
           type="button"
-          class="flex min-h-9 w-full cursor-pointer items-center gap-1 px-4 pt-3 text-left text-cap leading-6 lg:px-0 lg:pb-1 lg:leading-5"
+          class="hit-44 relative flex min-h-8 w-full cursor-pointer items-center gap-1 px-4 pt-2 pb-0.5 text-left text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
           :class="g.tone === 'warn' ? 'text-warn' : drag.joining.value === g.key && !pillOf(g) ? 'text-accent-ink' : 'text-toned hover:text-highlighted'"
           :aria-expanded="!folded.has(g.key)"
           @click="toggleFold(g.key)"
@@ -420,7 +420,7 @@ function clearInlineDone() {
               v-if="tree.over.value?.target === row.rec.id && treeLine"
               class="pointer-events-none absolute right-2 z-10 h-0.5 rounded-full bg-accent before:absolute before:top-1/2 before:-left-1 before:size-2 before:-translate-y-1/2 before:rounded-full before:bg-accent"
               :class="tree.over.value.zone === 'before' ? 'top-0' : 'bottom-0'"
-              :style="{ left: `${48 + treeLine.depth * 32}px` }"
+              :style="{ left: `${44 + treeLine.depth * 32}px` }"
               data-tree-drop-line
             />
             <RecordRow
@@ -477,7 +477,7 @@ function clearInlineDone() {
     <button
       v-if="hidden > 0"
       type="button"
-      class="mx-2 mt-1 flex h-11 cursor-pointer items-center rounded-item px-3 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5 lg:text-sm"
+      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5 lg:text-sm"
       @click="limit += STEP * 2"
     >
       Показать ещё {{ hidden }}
@@ -485,7 +485,7 @@ function clearInlineDone() {
     <button
       v-if="clears"
       type="button"
-      class="mx-1.5 mt-1 flex h-11 cursor-pointer items-center rounded-item px-2.5 text-base text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:text-15"
+      class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:text-sm"
       @click="clearDone"
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}
@@ -499,11 +499,11 @@ function clearInlineDone() {
     <!-- Collapsible completed section («Сделано» / «Куплено») at the bottom of open checkbox lists -->
     <section
       v-if="inlineDone.length"
-      class="mt-3 border-t border-line/70 pt-2"
+      class="mt-2 border-t border-line/70 pt-1.5 lg:mt-3 lg:pt-2"
       :aria-label="`${inlineDoneLabel}: ${inlineDone.length}`"
       data-done-section
     >
-      <div class="flex min-h-9 items-center gap-2 pr-3 pl-4 lg:px-0">
+      <div class="flex min-h-8 items-center gap-2 pr-3 pl-4 lg:min-h-9 lg:px-0">
         <button
           type="button"
           class="hit-44 relative flex cursor-pointer items-center gap-1.5 text-cap text-toned transition-colors hover:text-highlighted"

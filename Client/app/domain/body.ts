@@ -41,15 +41,17 @@ export function isEmptyDoc(doc: BodyDoc | null | undefined): boolean {
   return !full(doc)
 }
 
-export type LineKind = 'p' | 'h' | 'ul' | 'ol' | 'q' | 'hr'
+export type LineKind = 'p' | 'h' | 'ul' | 'ol' | 'q' | 'hr' | 'callout' | 'code' | 'toggle'
 
-/** A body read as lines: each paragraph, heading, list item or quoted paragraph is one line */
+/** A body read as lines: each paragraph, heading, list item, callout, code block, toggle header or quoted paragraph */
 export interface Line {
   kind: LineKind
   /** Nesting of lists (0 at the top) */
   depth: number
   /** The number of a numbered list item */
   n?: number
+  /** Optional language tag on a code block */
+  lang?: string
   inline: BodyNode[]
 }
 
@@ -69,6 +71,23 @@ export function linesOf(doc: BodyDoc | null | undefined): Line[] {
           break
         case 'blockquote':
           walk(node.content ?? [], { kind: 'q', depth: ctx.depth })
+          break
+        case 'callout':
+          walk(node.content ?? [], { kind: 'callout', depth: ctx.depth })
+          break
+        case 'codeBlock': {
+          const lang = typeof node.attrs?.language === 'string' && node.attrs.language ? node.attrs.language : undefined
+          out.push({ kind: 'code', depth: 0, ...(lang ? { lang } : {}), inline: node.content ?? [] })
+          break
+        }
+        case 'details':
+          walk(node.content ?? [], ctx)
+          break
+        case 'detailsSummary':
+          out.push({ kind: 'toggle', depth: ctx.depth, inline: node.content ?? [] })
+          break
+        case 'detailsContent':
+          walk(node.content ?? [], { kind: 'p', depth: ctx.depth })
           break
         case 'bulletList':
         case 'orderedList': {
@@ -203,9 +222,8 @@ export function remapMentions(doc: BodyDoc, to: (id: Id) => Id | undefined): Bod
   return walk(doc) as BodyDoc
 }
 
-/** Export: the body as Markdown, a mention as [[Name]]; items of one list stay on consecutive lines */
+/** Export: the body as Markdown, a mention as [[Name]]; supports nested blocks, callouts, fenced code and toggles */
 export function bodyMarkdown(doc: BodyDoc | null | undefined, name: NameOf = plainName): string {
-  const lines = linesOf(doc)
   const inline = (nodes: BodyNode[]) => nodes.map((n) => {
     if (n.type === 'mention') return `[[${mentionName(n, name)}]]`
     if (n.type !== 'text') return ''
@@ -217,16 +235,90 @@ export function bodyMarkdown(doc: BodyDoc | null | undefined, name: NameOf = pla
     if (link?.attrs?.href) t = `[${t}](${link.attrs.href})`
     return t
   }).join('')
-  let out = ''
-  lines.forEach((l, i) => {
-    const t = inline(l.inline)
-    const pad = '  '.repeat(l.depth)
-    const text = { p: t, h: `## ${t}`, ul: `${pad}- ${t}`, ol: `${pad}${l.n ?? 1}. ${t}`, q: `> ${t}`, hr: '---' }[l.kind]
-    const prev = lines[i - 1]
-    const tight = !!prev && (l.kind === 'ul' || l.kind === 'ol' || l.kind === 'q') && (prev.kind === l.kind || ((prev.kind === 'ul' || prev.kind === 'ol') && (l.kind === 'ul' || l.kind === 'ol')))
-    out += (i ? (tight ? '\n' : '\n\n') : '') + text
-  })
-  return out
+
+  const renderNode = (node: BodyNode, listDepth: number): string => {
+    switch (node.type) {
+      case 'paragraph':
+        return inline(node.content ?? [])
+      case 'heading':
+        return `## ${inline(node.content ?? [])}`
+      case 'horizontalRule':
+        return '---'
+      case 'blockquote': {
+        const inner = renderBlocks(node.content ?? [], 0, true)
+        return inner.split('\n').map(l => l ? `> ${l}` : '>').join('\n')
+      }
+      case 'callout': {
+        const inner = renderBlocks(node.content ?? [], 0, false)
+        const lines = inner ? inner.split('\n').map(l => l ? `> ${l}` : '>') : ['>']
+        return ['> [!NOTE]', ...lines].join('\n')
+      }
+      case 'codeBlock': {
+        const raw = inlineText(node.content ?? [], plainName)
+        let longest = 0
+        for (const match of raw.matchAll(/`+/g)) {
+          if (match[0].length > longest) longest = match[0].length
+        }
+        const fence = '`'.repeat(Math.max(3, longest + 1))
+        const lang = typeof node.attrs?.language === 'string' ? node.attrs.language.trim() : ''
+        return `${fence}${lang}\n${raw}\n${fence}`
+      }
+      case 'details': {
+        const summaryNode = (node.content ?? []).find(c => c.type === 'detailsSummary')
+        const contentNode = (node.content ?? []).find(c => c.type === 'detailsContent')
+        const summary = inline(summaryNode?.content ?? [])
+        const inner = renderBlocks(contentNode?.content ?? [], 0, false)
+        return inner
+          ? `<details>\n<summary>${summary}</summary>\n\n${inner}\n</details>`
+          : `<details>\n<summary>${summary}</summary>\n</details>`
+      }
+      case 'bulletList':
+      case 'orderedList': {
+        const ordered = node.type === 'orderedList'
+        let n = Number(node.attrs?.start ?? 1) || 1
+        const pad = '  '.repeat(listDepth)
+        const lines: string[] = []
+        for (const item of node.content ?? []) {
+          const prefix = ordered ? `${pad}${n}. ` : `${pad}- `
+          const kids = item.content ?? []
+          if (!kids.length) {
+            lines.push(prefix.trimEnd())
+          } else {
+            const first = kids[0]!
+            if (first.type === 'paragraph') {
+              lines.push(`${prefix}${inline(first.content ?? [])}`)
+              for (const rest of kids.slice(1)) {
+                if (rest.type === 'bulletList' || rest.type === 'orderedList') {
+                  lines.push(renderNode(rest, listDepth + 1))
+                } else {
+                  const sub = renderNode(rest, listDepth + 1)
+                  if (sub) lines.push(sub.split('\n').map(l => l ? `${pad}  ${l}` : '').join('\n'))
+                }
+              }
+            } else {
+              lines.push(`${prefix}${renderBlocks(kids, listDepth + 1, false)}`)
+            }
+          }
+          n++
+        }
+        return lines.join('\n')
+      }
+      default:
+        return node.content ? renderBlocks(node.content, listDepth, false) : ''
+    }
+  }
+
+  const renderBlocks = (nodes: BodyNode[], listDepth: number, tightParagraphs: boolean): string => {
+    const out: string[] = []
+    for (const node of nodes) {
+      const rendered = renderNode(node, listDepth)
+      if (!rendered && node.type !== 'paragraph') continue
+      out.push(rendered)
+    }
+    return out.join(tightParagraphs ? '\n' : '\n\n')
+  }
+
+  return renderBlocks(doc?.content ?? [], 0, false)
 }
 
 export interface Snippet {

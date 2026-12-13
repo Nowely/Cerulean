@@ -28,7 +28,7 @@ const kind = computed(() => {
 const label = computed(() => `${props.rec.done && props.page && isListPage(props.page) ? 'Купить снова' : 'Отметить'} «${props.rec.text}»`)
 const circle = computed(() => ({ sm: 'size-4.5', md: 'size-5', lg: 'size-6' }[props.size]))
 const tick = computed(() => ({ sm: 'size-2.5', md: 'size-3', lg: 'size-3.5' }[props.size]))
-const box = computed(() => props.area === 'row' ? 'size-11' : 'size-10 lg:size-9')
+const box = computed(() => props.area === 'row' ? 'size-10 lg:size-9' : 'size-9')
 </script>
 
 <template>
@@ -39,7 +39,7 @@ const box = computed(() => props.area === 'row' ? 'size-11' : 'size-10 lg:size-9
     :aria-checked="rec.done"
     :aria-label="label"
     :tabindex="tabbable ? undefined : -1"
-    class="group/mark relative flex shrink-0 cursor-pointer items-center justify-center rounded-full"
+    class="hit-44 group/mark relative flex shrink-0 cursor-pointer items-center justify-center rounded-full"
     :class="box"
     @click.stop="emit('toggle')"
   >

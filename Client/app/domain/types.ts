@@ -126,8 +126,9 @@ export interface BodyMark {
 }
 
 /**
- * A node of a body (v23): the editor's JSON. Only what a body holds: doc, paragraph, heading (level 2), bulletList,
- * orderedList, listItem, blockquote, horizontalRule, text and mention (`attrs.id`, `attrs.label` the name it had)
+ * A node of a body (v23+): the editor's JSON. Holds doc, paragraph, heading (level 2), bulletList, orderedList,
+ * listItem, blockquote, callout, codeBlock, details (detailsSummary + detailsContent), horizontalRule, text and
+ * mention (`attrs.id`, `attrs.label` the name it had)
  */
 export interface BodyNode {
   type: string

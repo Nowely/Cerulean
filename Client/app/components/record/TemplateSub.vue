@@ -39,9 +39,9 @@ defineExpose({ focus: () => field.value?.focus() })
 </script>
 
 <template>
-  <div class="group/sub mx-1 flex min-h-11 items-center rounded-chip pr-1.5 focus-within:bg-hover lg:mx-0 lg:min-h-10 lg:pr-1 lg:hover:bg-hover">
+  <div class="group/sub mx-1 flex min-h-10.5 items-center rounded-chip pr-1.5 focus-within:bg-hover lg:mx-0 lg:min-h-10 lg:pr-1 lg:hover:bg-hover">
     <span
-      class="flex size-11 shrink-0 items-center justify-center lg:size-9"
+      class="flex size-10 shrink-0 items-center justify-center lg:size-9"
       aria-hidden="true"
     >
       <span class="size-1.5 rounded-full bg-ring" />
@@ -54,7 +54,7 @@ defineExpose({ focus: () => field.value?.focus() })
       autocomplete="off"
       autocapitalize="sentences"
       aria-label="Подпункт шаблона"
-      class="min-h-11 min-w-0 flex-1 bg-transparent py-1 pr-1 pl-0.5 text-record text-highlighted outline-none lg:min-h-10"
+      class="min-h-10.5 min-w-0 flex-1 bg-transparent py-1 pr-1 pl-0.5 text-input text-highlighted outline-none lg:min-h-10 lg:text-record"
       @keydown="onKey"
       @blur="keep"
     >

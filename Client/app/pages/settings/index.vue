@@ -291,6 +291,27 @@ function runCacheReset() {
         </CopyMenu></template></span></span>
       </div>
 
+      <!-- Accessible 1-tap update bar right beside the top status banner whenever a new PWA version is ready -->
+      <div
+        v-if="updateWaiting"
+        class="mx-4 mt-2 flex items-center gap-2.5 rounded-card bg-accent-soft px-3.5 py-2 text-sm text-highlighted lg:mx-0"
+        role="status"
+        data-settings-update-banner
+      >
+        <UIcon
+          name="i-lucide-rotate-cw"
+          class="size-4 shrink-0 text-accent-ink"
+        />
+        <span class="min-w-0 flex-1 leading-snug">Есть новая версия</span>
+        <button
+          type="button"
+          class="hit-44 relative shrink-0 cursor-pointer rounded-item px-2.5 py-1 text-sm font-medium text-accent-ink transition-colors hover:bg-accent/10 active:bg-accent/15"
+          @click="applyUpdate"
+        >
+          Обновить
+        </button>
+      </div>
+
       <!-- Данные (highest return frequency: sync, backup, trash) -->
       <section
         ref="dataSection"

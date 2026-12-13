@@ -84,10 +84,10 @@ defineExpose({ show: () => open.value = true })
         :class="[
           late ? 'text-warn' : rec.due ? (variant === 'table' ? 'text-highlighted' : 'text-accent-ink') : 'text-toned',
           variant === 'card' ? '-mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : 'gap-1',
-          variant === 'table' ? '-ml-2 min-h-8 max-w-full rounded-item px-2 text-15 transition-colors hover:bg-hover active:bg-pressed' : '',
-          variant === 'row' ? 'hit-44 relative -mr-1.5 h-7 shrink-0 rounded-badge px-1.5 text-13 active:bg-pressed' : '',
-          variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-13 hover:bg-hover active:bg-pressed' : '',
-          variant === 'prop' ? '-mx-1.5 min-h-10 rounded-item px-1.5 text-base hover:bg-muted lg:text-15' : '',
+          variant === 'table' ? '-ml-2 min-h-8 max-w-full rounded-item px-2 text-sm transition-colors hover:bg-hover active:bg-pressed lg:text-15' : '',
+          variant === 'row' ? 'hit-44 relative -mr-1.5 h-7 shrink-0 rounded-badge px-1.5 text-meta active:bg-pressed' : '',
+          variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-meta hover:bg-hover active:bg-pressed' : '',
+          variant === 'prop' ? '-mx-1.5 min-h-9.5 rounded-item px-1.5 text-record hover:bg-muted lg:min-h-10 lg:text-15' : '',
           !rec.due || variant === 'card' || variant === 'table' ? '' : variant === 'prop' ? 'lg:font-medium' : 'font-medium'
         ]"
         :aria-label="rec.due ? `Срок: ${text}${repeatText ? `, ${repeatText}` : ''}. Изменить` : 'Добавить срок'"

@@ -115,7 +115,7 @@ onBeforeUnmount(() => {
       <a
         :href="to"
         class="held-card absolute flex select-none items-center gap-2.5 rounded-card bg-elev px-2.5 text-left shadow-float inset-ring inset-ring-line [-webkit-touch-callout:none]"
-        :class="compact ? 'min-h-10.5 py-1.5' : 'min-h-13.5 py-2'"
+        :class="compact ? 'min-h-10.5 py-1.5' : 'min-h-12.5 py-1.5'"
         :style="cardStyle"
         data-home-hold-card
         @click.prevent="openPage"

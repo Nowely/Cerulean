@@ -239,9 +239,12 @@ function kindAt(ed: Editor): BodyKind | null {
   for (let d = $from.depth; d > 0; d--) {
     const name = $from.node(d).type.name
     if (name === 'heading') return 'heading'
+    if (name === 'codeBlock') return 'code'
     if (name === 'bulletList') return 'bullet'
     if (name === 'orderedList') return 'ordered'
     if (name === 'blockquote') return 'quote'
+    if (name === 'callout') return 'callout'
+    if (name === 'details') return 'toggle'
   }
   return null
 }
@@ -267,6 +270,9 @@ function applyKind(kind: BodyKind | 'mention' | 'hr') {
   else if (kind === 'bullet') chain.toggleBulletList().run()
   else if (kind === 'ordered') chain.toggleOrderedList().run()
   else if (kind === 'quote') chain.toggleBlockquote().run()
+  else if (kind === 'callout') chain.toggleCallout().run()
+  else if (kind === 'code') chain.toggleCodeBlock().run()
+  else if (kind === 'toggle') chain.toggleDetails().run()
   else if (kind === 'hr') chain.setHorizontalRule().run()
   else startMention()
 }
@@ -385,9 +391,9 @@ function cutSelection(): { text: string, before: BodyDoc } | null {
     const ch = tr.doc.textBetween(caret, caret + 1)
     if (ch && ch !== ch.toUpperCase()) tr.insertText(ch.toUpperCase(), caret, caret + 1)
   }
-  // A line left empty goes, with the list item or quote that held only it
+  // A line left empty goes, with the list item or quote that held only it (never a required toggle summary)
   const $a = tr.doc.resolve(Math.min(caret, tr.doc.content.size))
-  if ($a.parent.isTextblock && !$a.parent.content.size) {
+  if ($a.parent.isTextblock && !$a.parent.content.size && $a.parent.type.name !== 'detailsSummary') {
     let d = $a.depth
     while (d > 1 && $a.node(d - 1).childCount === 1) d--
     if (d > 1 || tr.doc.childCount > 1) {
@@ -553,7 +559,7 @@ const slashStyle = computed(() => {
   const s = body.slash.value
   if (!s) return undefined
   const width = 272
-  const estHeight = s.items.length * 36 + 14
+  const estHeight = Math.min(288, s.items.length * 34 + 14)
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
   const vh = typeof window !== 'undefined' ? window.innerHeight : 768
   const left = Math.max(8, Math.min(s.rect.left - 8, vw - width - 8))
@@ -740,7 +746,7 @@ defineExpose({
       to="body"
     >
       <div
-        class="raised fixed z-50 w-68 rounded-card border border-default bg-default p-1.5 shadow-float"
+        class="raised fixed z-50 max-h-72 w-68 overflow-y-auto rounded-card border border-default bg-default p-1.5 shadow-float"
         :style="slashStyle"
         role="listbox"
         aria-label="Вставить"
@@ -753,13 +759,13 @@ defineExpose({
           type="button"
           role="option"
           :aria-selected="i === body.slash.value.hi"
-          class="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-15"
+          class="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-sm"
           :class="i === body.slash.value.hi ? 'bg-muted text-highlighted' : 'text-default hover:bg-muted'"
           @click="pickSlash(item)"
         >
           <UIcon
             :name="item.icon"
-            class="size-4.5 shrink-0 text-toned"
+            class="size-4 shrink-0 text-toned"
           />
           <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
           <UKbd :value="item.keys" />

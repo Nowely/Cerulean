@@ -70,7 +70,7 @@ function onRowClick(e: MouseEvent) {
   <div
     class="group/line flex items-start rounded-chip"
     :class="[
-      density === 'card' ? 'min-h-11 pr-3 pl-0.5' : hasMenu ? 'min-h-11 pr-1' : 'min-h-11 pr-3',
+      density === 'card' ? 'min-h-10.5 pr-2.5 pl-0.5' : hasMenu ? 'min-h-10.5 pr-1' : 'min-h-10.5 pr-2.5',
       selecting && selected ? 'bg-sel' : ''
     ]"
   >
@@ -80,7 +80,7 @@ function onRowClick(e: MouseEvent) {
       role="checkbox"
       :aria-checked="selected"
       :aria-label="`Выбрать «${rec.text}»`"
-      class="flex size-11 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
+      class="hit-44 relative mt-0.25 flex size-10 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
       @click="emit('toggle-select', $event.shiftKey)"
     >
       <span
@@ -100,12 +100,12 @@ function onRowClick(e: MouseEvent) {
       :page="page"
       :size="density === 'card' ? 'sm' : 'md'"
       :area="density === 'card' ? 'tight' : 'row'"
-      :class="density === 'list' ? 'lg:mt-0.5 lg:size-9' : ''"
+      :class="density === 'list' ? 'mt-0.25 lg:mt-0.5 lg:size-9' : 'mt-0.5'"
       @toggle="toggleRec(rec)"
     />
     <button
       type="button"
-      class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-2 pr-1.5 text-left transition-colors lg:hover:bg-hover"
+      class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-1.5 pr-1.5 text-left transition-colors lg:hover:bg-hover"
       :class="[density === 'card' ? 'text-15' : 'pl-0.5 text-record leading-[1.35]', !selecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
       @click="onRowClick"
     >
@@ -136,7 +136,7 @@ function onRowClick(e: MouseEvent) {
     </button>
     <span
       v-if="dueEdit && rec.due && !selecting"
-      class="mt-2.5 ml-2 flex shrink-0 items-center gap-2 lg:mt-2"
+      class="mt-2 ml-2 flex shrink-0 items-center gap-2"
       @click.stop
     >
       <UIcon
@@ -153,7 +153,7 @@ function onRowClick(e: MouseEvent) {
     </span>
     <span
       v-else-if="end || hasNote"
-      class="mt-2.5 ml-2 flex shrink-0 items-center gap-2.5 text-meta text-toned lg:mt-2"
+      class="mt-2 ml-2 flex shrink-0 items-center gap-2.5 text-meta text-toned"
       :class="{ 'font-medium': endLate }"
     >
       <UIcon
@@ -165,7 +165,7 @@ function onRowClick(e: MouseEvent) {
     </span>
     <span
       v-if="hasMenu"
-      class="mt-1 ml-1 shrink-0 lg:opacity-0 lg:transition-opacity lg:group-hover/line:opacity-100 lg:group-focus-within/line:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
+      class="mt-0.5 ml-1 shrink-0 lg:opacity-0 lg:transition-opacity lg:group-hover/line:opacity-100 lg:group-focus-within/line:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
       @click.stop
     >
       <ActionMenu

@@ -203,8 +203,8 @@ function width(col: ListedProp): number {
     data-phone-table
   >
     <table
-      class="w-full table-fixed border-separate border-spacing-0 text-15 tabular-nums"
-      :style="{ minWidth: `${176 + cols.reduce((sum, col) => sum + width(col), 0) + (showNote ? 176 : 0) + (readonly ? 0 : 44)}px` }"
+      class="w-full table-fixed border-separate border-spacing-0 text-sm tabular-nums lg:text-15"
+      :style="{ minWidth: `${164 + cols.reduce((sum, col) => sum + width(col), 0) + (showNote ? 176 : 0) + (readonly ? 0 : 44)}px` }"
     >
       <colgroup>
         <col>
@@ -220,8 +220,8 @@ function width(col: ListedProp): number {
         >
       </colgroup>
       <thead>
-        <tr class="bg-side text-left text-13 text-toned">
-          <th class="sticky left-0 z-10 h-9 min-w-44 border-r border-b border-line bg-side p-0 font-medium">
+        <tr class="bg-side text-left text-xs text-toned lg:text-13">
+          <th class="sticky left-0 z-10 h-8.5 min-w-38 border-r border-b border-line bg-side p-0 font-medium lg:h-9 lg:min-w-44">
             <button
               v-if="selecting"
               type="button"
@@ -246,7 +246,7 @@ function width(col: ListedProp): number {
             <button
               v-else
               type="button"
-              class="flex h-full w-full cursor-pointer items-center gap-1.5 px-3 text-left transition-colors hover:bg-hover hover:text-highlighted disabled:cursor-default disabled:hover:bg-transparent"
+              class="flex h-full w-full cursor-pointer items-center gap-1.5 px-2.5 text-left transition-colors hover:bg-hover hover:text-highlighted disabled:cursor-default disabled:hover:bg-transparent lg:px-3"
               :disabled="readonly || collecting"
               @click="toggleNameSort"
             >
@@ -265,7 +265,7 @@ function width(col: ListedProp): number {
           <th
             v-for="c in cols"
             :key="c.key"
-            class="h-9 border-r border-b border-line bg-side p-0 font-medium"
+            class="h-8.5 border-r border-b border-line bg-side p-0 font-medium lg:h-9"
             :style="{ minWidth: `${width(c)}px` }"
           >
             <AdaptiveOverlay
@@ -279,7 +279,7 @@ function width(col: ListedProp): number {
               <template #trigger>
                 <button
                   type="button"
-                  class="flex h-full w-full cursor-pointer items-center gap-1.5 px-3 text-left transition-colors hover:bg-hover hover:text-highlighted"
+                  class="flex h-full w-full cursor-pointer items-center gap-1.5 px-2.5 text-left transition-colors hover:bg-hover hover:text-highlighted lg:px-3"
                   :aria-expanded="colMenuKey === c.key"
                   data-table-col
                 >
@@ -299,7 +299,7 @@ function width(col: ListedProp): number {
                 <button
                   v-if="c.prop"
                   type="button"
-                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                  class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
                   @click="editColumn(c)"
                 >
                   <UIcon
@@ -314,7 +314,7 @@ function width(col: ListedProp): number {
                 >
                   <button
                     type="button"
-                    class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
                     @click="sortColumn(c, 'asc')"
                   >
                     <UIcon
@@ -330,7 +330,7 @@ function width(col: ListedProp): number {
                   </button>
                   <button
                     type="button"
-                    class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
                     @click="sortColumn(c, 'desc')"
                   >
                     <UIcon
@@ -347,7 +347,7 @@ function width(col: ListedProp): number {
                   <button
                     v-if="isColumnSorted(c)"
                     type="button"
-                    class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
                     @click="clearSort"
                   >
                     <UIcon
@@ -360,7 +360,7 @@ function width(col: ListedProp): number {
                 <div :class="(c.prop || !collecting) ? 'mt-1 border-t border-default pt-1' : ''">
                   <button
                     type="button"
-                    class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
                     @click="hideColumn(c)"
                   >
                     <UIcon
@@ -374,7 +374,7 @@ function width(col: ListedProp): number {
             </AdaptiveOverlay>
             <span
               v-else
-              class="flex h-full items-center gap-1.5 px-3"
+              class="flex h-full items-center gap-1.5 px-2.5 lg:px-3"
             >
               <UIcon
                 :name="c.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[c.type]"
@@ -385,7 +385,7 @@ function width(col: ListedProp): number {
           </th>
           <th
             v-if="showNote"
-            class="h-9 min-w-44 border-r border-b border-line bg-side p-0 font-medium"
+            class="h-8.5 min-w-44 border-r border-b border-line bg-side p-0 font-medium lg:h-9"
           >
             <AdaptiveOverlay
               v-if="!readonly"
@@ -398,7 +398,7 @@ function width(col: ListedProp): number {
               <template #trigger>
                 <button
                   type="button"
-                  class="flex h-full w-full cursor-pointer items-center gap-1.5 px-3 text-left transition-colors hover:bg-hover hover:text-highlighted"
+                  class="flex h-full w-full cursor-pointer items-center gap-1.5 px-2.5 text-left transition-colors hover:bg-hover hover:text-highlighted lg:px-3"
                   :aria-expanded="colMenuKey === 'note'"
                 >
                   <UIcon
@@ -411,7 +411,7 @@ function width(col: ListedProp): number {
               <div class="flex flex-col pb-1">
                 <button
                   type="button"
-                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                  class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
                   @click="hideNote"
                 >
                   <UIcon
@@ -424,7 +424,7 @@ function width(col: ListedProp): number {
             </AdaptiveOverlay>
             <span
               v-else
-              class="inline-flex h-full items-center gap-1.5 px-3"
+              class="inline-flex h-full items-center gap-1.5 px-2.5 lg:px-3"
             >
               <UIcon
                 name="i-lucide-text"
@@ -435,7 +435,7 @@ function width(col: ListedProp): number {
           </th>
           <th
             v-if="!readonly"
-            class="h-9 border-b border-line bg-side p-0"
+            class="h-8.5 border-b border-line bg-side p-0 lg:h-9"
           >
             <button
               type="button"
@@ -467,14 +467,14 @@ function width(col: ListedProp): number {
           :class="selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'hover:bg-card'"
         >
           <td
-            class="sticky left-0 z-10 h-11 border-r border-b border-default p-0 transition-colors"
+            class="sticky left-0 z-10 h-10 border-r border-b border-default p-0 transition-colors lg:h-11"
             :class="[
               selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'bg-canvas group-hover/trow:bg-card',
               { 'group-last/trow:border-b-0': !canAdd || readonly || selecting }
             ]"
           >
             <div
-              class="flex w-full min-w-44 items-center"
+              class="flex w-full min-w-38 items-center lg:min-w-44"
               :style="{ paddingLeft: `${depth * 20}px` }"
             >
               <button
@@ -506,7 +506,7 @@ function width(col: ListedProp): number {
               />
               <button
                 type="button"
-                class="h-[43px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted"
+                class="h-[39px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted lg:h-[43px]"
                 :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done }]"
                 @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
               >
@@ -517,7 +517,7 @@ function width(col: ListedProp): number {
           <td
             v-for="c in cols"
             :key="c.key"
-            class="h-11 border-r border-b border-default p-0 align-middle"
+            class="h-10 border-r border-b border-default p-0 align-middle lg:h-11"
             :class="{ 'group-last/trow:border-b-0': !canAdd || readonly || selecting }"
           >
             <TableCell
@@ -529,7 +529,7 @@ function width(col: ListedProp): number {
           </td>
           <td
             v-if="showNote"
-            class="h-11 border-r border-b border-default px-3 text-toned"
+            class="h-10 border-r border-b border-default px-3 text-toned lg:h-11"
             :class="{ 'group-last/trow:border-b-0': !canAdd || readonly || selecting }"
           >
             <TableNoteCell
@@ -550,7 +550,7 @@ function width(col: ListedProp): number {
           <td class="sticky left-0 z-10 h-10 bg-canvas p-0">
             <div
               v-if="adding"
-              class="flex h-full min-w-44 items-center px-3"
+              class="flex h-full min-w-38 items-center px-3 lg:min-w-44"
             >
               <input
                 ref="addInput"
@@ -559,7 +559,7 @@ function width(col: ListedProp): number {
                 autocomplete="off"
                 placeholder="Новая запись…"
                 aria-label="Новая запись в таблице"
-                class="h-8 w-full bg-transparent text-15 text-highlighted outline-none placeholder:text-dimmed"
+                class="h-8 w-full bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-15"
                 @keydown.enter.prevent="commitAdd(true)"
                 @keydown.esc.stop="cancelAdd"
                 @blur="commitAdd(false)"
@@ -568,7 +568,7 @@ function width(col: ListedProp): number {
             <button
               v-else
               type="button"
-              class="flex h-full w-full min-w-44 cursor-pointer items-center gap-2 px-3 text-left text-13 text-toned transition-colors hover:text-highlighted"
+              class="flex h-full w-full min-w-38 cursor-pointer items-center gap-2 px-3 text-left text-13 text-toned transition-colors hover:text-highlighted lg:min-w-44"
               data-table-add-row
               @click="startAdd"
             >

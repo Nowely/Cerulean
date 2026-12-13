@@ -1,0 +1,298 @@
+// Pointer-driven Kanban drag-and-drop for BoardLayout (desktop 2D multi-column + mobile long-press reorder & stage pill drop).
+// Supports dual-axis edge auto-scrolling, Escape cancellation before AppShell, and click suppression after drop.
+import { onBeforeUnmount, ref } from 'vue'
+import type { Id } from '~/domain/types'
+import {
+  hitTestBoardDesktop,
+  hitTestBoardMobile,
+  type BoardCardBox,
+  type BoardColBox,
+  type BoardDropTarget,
+  type BoardPillBox
+} from '~/domain/boardDrag'
+
+export interface BoardDragState {
+  id: Id
+  fromColId: string
+  x: number
+  y: number
+  width: number
+  height: number
+  offsetX: number
+  offsetY: number
+  target: BoardDropTarget | null
+  mode: 'desktop' | 'mobile'
+}
+
+export interface BoardDragOptions {
+  disabled: () => boolean
+  isDesktop: () => boolean
+  root: () => HTMLElement | null
+  scroller: () => HTMLElement | null
+  canDrop?: (recId: Id, fromColId: string, toColId: string) => boolean
+  onDrop: (recId: Id, fromColId: string, toColId: string, index: number) => void
+}
+
+const DESKTOP_SLOP = 5
+const MOBILE_SLOP = 8
+const MOBILE_HOLD_MS = 280
+const EDGE_X = 60
+const EDGE_Y = 64
+
+export function useBoardDrag(opts: BoardDragOptions) {
+  const active = ref<BoardDragState | null>(null)
+
+  let pending: {
+    id: Id
+    fromColId: string
+    cardEl: HTMLElement
+    pointerId: number
+    startX: number
+    startY: number
+    lastX: number
+    lastY: number
+    mode: 'desktop' | 'mobile'
+    timer?: ReturnType<typeof setTimeout>
+  } | null = null
+
+  let raf = 0
+  let lastPillId: string | null = null
+
+  function measureCols(root: HTMLElement): BoardColBox[] {
+    const out: BoardColBox[] = []
+    root.querySelectorAll<HTMLElement>('[data-board-col]').forEach((colEl) => {
+      const id = colEl.dataset.boardCol
+      if (!id) return
+      const rect = colEl.getBoundingClientRect()
+      const cards: BoardCardBox[] = []
+      colEl.querySelectorAll<HTMLElement>('[data-board-card]').forEach((cardEl) => {
+        const cid = cardEl.dataset.boardCard
+        if (!cid) return
+        const cr = cardEl.getBoundingClientRect()
+        cards.push({ id: cid, top: cr.top, bottom: cr.bottom })
+      })
+      out.push({ id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, cards })
+    })
+    return out
+  }
+
+  function measurePills(root: HTMLElement): BoardPillBox[] {
+    const out: BoardPillBox[] = []
+    root.querySelectorAll<HTMLElement>('[data-board-pill]').forEach((pillEl) => {
+      const id = pillEl.dataset.boardPill
+      if (!id) return
+      const rect = pillEl.getBoundingClientRect()
+      out.push({ id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom })
+    })
+    return out
+  }
+
+  function updateHit(x: number, y: number) {
+    const cur = active.value
+    const root = opts.root()
+    if (!cur || !root) return
+    const cols = measureCols(root)
+    let target: BoardDropTarget | null
+    if (cur.mode === 'desktop') {
+      target = hitTestBoardDesktop({ x, y }, cols, cur.id)
+    } else {
+      const pills = measurePills(root)
+      const activeCol = cols[0] ?? null
+      target = hitTestBoardMobile({ x, y }, pills, activeCol, cur.id)
+    }
+    if (target && opts.canDrop && !opts.canDrop(cur.id, cur.fromColId, target.colId)) {
+      target = null
+    }
+    if (cur.mode === 'mobile') {
+      const pillId = target?.kind === 'pill' ? target.colId : null
+      if (pillId && pillId !== lastPillId) navigator.vibrate?.(5)
+      lastPillId = pillId
+    }
+    active.value = { ...cur, x, y, target }
+  }
+
+  function tickScroll() {
+    raf = 0
+    const cur = active.value
+    if (!cur) return
+    let moved = false
+    const horiz = opts.scroller()
+    if (cur.mode === 'desktop' && horiz && horiz.scrollWidth > horiz.clientWidth) {
+      const r = horiz.getBoundingClientRect()
+      if (cur.x < r.left + EDGE_X) {
+        const ratio = Math.min(1, (r.left + EDGE_X - cur.x) / EDGE_X)
+        const prev = horiz.scrollLeft
+        horiz.scrollLeft -= Math.ceil(14 * ratio)
+        if (horiz.scrollLeft !== prev) moved = true
+      } else if (cur.x > r.right - EDGE_X) {
+        const ratio = Math.min(1, (cur.x - (r.right - EDGE_X)) / EDGE_X)
+        const prev = horiz.scrollLeft
+        horiz.scrollLeft += Math.ceil(14 * ratio)
+        if (horiz.scrollLeft !== prev) moved = true
+      }
+    }
+    const vert = opts.root()?.closest('.overflow-y-auto') as HTMLElement | null
+    if (vert && vert.scrollHeight > vert.clientHeight) {
+      const r = vert.getBoundingClientRect()
+      if (cur.y < r.top + EDGE_Y) {
+        const ratio = Math.min(1, (r.top + EDGE_Y - cur.y) / EDGE_Y)
+        const prev = vert.scrollTop
+        vert.scrollTop -= Math.ceil(12 * ratio)
+        if (vert.scrollTop !== prev) moved = true
+      } else if (cur.y > r.bottom - EDGE_Y) {
+        const ratio = Math.min(1, (cur.y - (r.bottom - EDGE_Y)) / EDGE_Y)
+        const prev = vert.scrollTop
+        vert.scrollTop += Math.ceil(12 * ratio)
+        if (vert.scrollTop !== prev) moved = true
+      }
+    }
+    if (moved) updateHit(cur.x, cur.y)
+    raf = requestAnimationFrame(tickScroll)
+  }
+
+  function suppressNextClick() {
+    const swallow = (ev: MouseEvent) => {
+      ev.preventDefault()
+      ev.stopPropagation()
+    }
+    window.addEventListener('click', swallow, true)
+    setTimeout(() => window.removeEventListener('click', swallow, true), 140)
+  }
+
+  function lift() {
+    if (!pending) return
+    const p = pending
+    clearTimeout(p.timer)
+    p.timer = undefined
+    const rect = p.cardEl.getBoundingClientRect()
+    if (p.mode === 'mobile') {
+      navigator.vibrate?.(10)
+      ;(document.activeElement as HTMLElement | null)?.blur?.()
+    }
+    window.getSelection()?.removeAllRanges()
+    lastPillId = null
+    active.value = {
+      id: p.id,
+      fromColId: p.fromColId,
+      x: p.lastX,
+      y: p.lastY,
+      width: rect.width,
+      height: rect.height,
+      offsetX: Math.max(12, Math.min(rect.width - 12, p.startX - rect.left)),
+      offsetY: Math.max(12, Math.min(rect.height - 12, p.startY - rect.top)),
+      target: null,
+      mode: p.mode
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('contextmenu', preventContext, true)
+    updateHit(p.lastX, p.lastY)
+    raf = requestAnimationFrame(tickScroll)
+  }
+
+  function preventContext(e: Event) {
+    e.preventDefault()
+  }
+
+  function onTouchMove(e: TouchEvent) {
+    if (active.value && e.cancelable) e.preventDefault()
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (!pending || e.pointerId !== pending.pointerId) return
+    pending.lastX = e.clientX
+    pending.lastY = e.clientY
+    if (!active.value) {
+      const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY)
+      if (pending.mode === 'desktop') {
+        if (dist >= DESKTOP_SLOP) lift()
+      } else if (dist > MOBILE_SLOP) {
+        cancel()
+      }
+      return
+    }
+    e.preventDefault()
+    updateHit(e.clientX, e.clientY)
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    if (!pending || e.pointerId !== pending.pointerId) return
+    const cur = active.value
+    cleanup()
+    if (!cur) return
+    suppressNextClick()
+    if (cur.target) opts.onDrop(cur.id, cur.fromColId, cur.target.colId, cur.target.index)
+  }
+
+  function onPointerCancel(e: PointerEvent) {
+    if (!pending || e.pointerId !== pending.pointerId) return
+    const wasActive = Boolean(active.value)
+    cleanup()
+    if (wasActive) suppressNextClick()
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !active.value) return
+    e.preventDefault()
+    e.stopPropagation()
+    cancel()
+  }
+
+  function cleanup() {
+    if (pending?.timer) clearTimeout(pending.timer)
+    pending = null
+    if (raf) {
+      cancelAnimationFrame(raf)
+      raf = 0
+    }
+    lastPillId = null
+    active.value = null
+    window.removeEventListener('pointermove', onPointerMove)
+    window.removeEventListener('pointerup', onPointerUp)
+    window.removeEventListener('pointercancel', onPointerCancel)
+    window.removeEventListener('touchmove', onTouchMove)
+    window.removeEventListener('contextmenu', preventContext, true)
+    document.removeEventListener('keydown', onKeyDown, true)
+  }
+
+  function cancel() {
+    cleanup()
+  }
+
+  function onCardPointerDown(e: PointerEvent, recId: Id, colId: string) {
+    if (opts.disabled() || pending || active.value) return
+    const isTouch = e.pointerType === 'touch'
+    if (!isTouch && e.button !== 0) return
+    const targetEl = e.target as Element | null
+    if (targetEl?.closest('[data-board-no-drag], input, textarea, select, a')) return
+    const cardEl = e.currentTarget as HTMLElement | null
+    if (!cardEl) return
+
+    const mode: 'desktop' | 'mobile' = opts.isDesktop() && !isTouch ? 'desktop' : 'mobile'
+    pending = {
+      id: recId,
+      fromColId: colId,
+      cardEl,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      mode
+    }
+    window.addEventListener('pointermove', onPointerMove, { passive: false })
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
+    if (mode === 'mobile') {
+      window.addEventListener('touchmove', onTouchMove, { passive: false })
+      pending.timer = setTimeout(lift, MOBILE_HOLD_MS)
+    }
+  }
+
+  onBeforeUnmount(cleanup)
+
+  return {
+    active,
+    onCardPointerDown,
+    cancel
+  }
+}

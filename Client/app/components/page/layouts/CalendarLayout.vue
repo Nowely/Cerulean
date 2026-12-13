@@ -103,7 +103,7 @@ const dayLabel = (d: string) => {
 <template>
   <div class="pt-3 lg:px-0">
     <div class="flex items-center gap-0.5 pr-2 pb-1 pl-4 lg:px-0 lg:pb-2">
-      <h3 class="flex-1 text-base font-medium text-highlighted lg:text-15 lg:font-semibold">
+      <h3 class="flex-1 text-record font-medium text-highlighted lg:font-semibold">
         {{ title }}
       </h3>
       <UButton
@@ -115,7 +115,7 @@ const dayLabel = (d: string) => {
       />
       <UButton
         variant="ghost"
-        class="text-15 font-normal text-accent-ink lg:text-sm"
+        class="text-sm font-normal text-accent-ink"
         @click="pick(today)"
       >
         Сегодня
@@ -131,7 +131,7 @@ const dayLabel = (d: string) => {
 
     <!-- Phone: one crisp surface card without inner lines; the selected day filled, today ringed, a dot under days with records -->
     <template v-if="!isDesktop">
-      <div class="mx-4 mt-1 grid grid-cols-7 rounded-2xl border border-line bg-card px-1.5 py-2 tabular-nums">
+      <div class="mx-4 mt-1 grid grid-cols-7 rounded-2xl border border-line bg-card px-1.5 py-1.5 tabular-nums">
         <span
           v-for="w in WEEK"
           :key="w"
@@ -141,13 +141,13 @@ const dayLabel = (d: string) => {
           v-for="d in days"
           :key="d"
           type="button"
-          class="relative flex h-11.5 cursor-pointer flex-col items-center justify-center pb-1.5"
+          class="relative flex h-10.5 cursor-pointer flex-col items-center justify-center pb-1.5"
           :aria-label="dayLabel(d)"
           :aria-pressed="picked === d"
           @click="pick(d)"
         >
           <span
-            class="flex size-7 items-center justify-center rounded-full text-15"
+            class="flex size-7 items-center justify-center rounded-full text-sm"
             :class="picked === d
               ? 'bg-accent font-medium text-on-accent'
               : d === today

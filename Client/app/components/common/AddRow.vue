@@ -69,12 +69,12 @@ defineExpose({ start, isOpen: open })
     <button
       v-if="!open"
       type="button"
-      class="mx-1 flex min-h-11 w-[calc(100%-8px)] cursor-pointer items-center rounded-chip pr-3 text-left text-base text-toned active:bg-pressed lg:mx-0 lg:min-h-10 lg:w-full lg:text-15 lg:hover:bg-hover"
+      class="mx-1 flex min-h-10.5 w-[calc(100%-8px)] cursor-pointer items-center rounded-chip pr-2.5 text-left text-record text-toned active:bg-pressed lg:mx-0 lg:min-h-10 lg:w-full lg:hover:bg-hover"
       data-add-row
       @click="start"
     >
       <span
-        class="flex size-11 shrink-0 items-center justify-center text-dimmed lg:size-9"
+        class="flex size-10 shrink-0 items-center justify-center text-dimmed lg:size-9"
         aria-hidden="true"
       >
         <UIcon
@@ -85,13 +85,13 @@ defineExpose({ start, isOpen: open })
     </button>
     <div
       v-if="line"
-      class="mx-1 flex min-h-11 items-center rounded-chip pr-3 lg:mx-0 lg:min-h-10"
+      class="mx-1 flex min-h-10.5 items-center rounded-chip pr-2.5 lg:mx-0 lg:min-h-10"
       :class="open ? '' : 'pointer-events-none absolute inset-x-0 top-0 opacity-0'"
       :aria-hidden="open ? undefined : 'true'"
       data-add-line
     >
       <span
-        class="flex size-11 shrink-0 items-center justify-center lg:size-9"
+        class="flex size-10 shrink-0 items-center justify-center lg:size-9"
         aria-hidden="true"
       >
         <span class="size-5 rounded-full border-[1.5px] border-ring" />
@@ -99,7 +99,7 @@ defineExpose({ start, isOpen: open })
       <input
         ref="input"
         v-model="text"
-        class="h-11 min-w-0 flex-1 bg-transparent px-0.5 text-base text-highlighted caret-accent outline-none placeholder:text-dimmed lg:h-10"
+        class="h-10.5 min-w-0 flex-1 bg-transparent px-0.5 text-input text-highlighted caret-accent outline-none placeholder:text-dimmed lg:h-10"
         :placeholder="label"
         :aria-label="label"
         :tabindex="open ? undefined : -1"

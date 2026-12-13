@@ -770,9 +770,13 @@ function send(stay = true) {
     }
   }
   const boardStage = useBoardStage().value
-  if (boardStage?.optionId) {
-    drafts = drafts.map(d => d.pageId === boardStage.pageId && !(boardStage.propId in d.values)
-      ? { ...d, values: { ...d.values, [boardStage.propId]: boardStage.optionId } }
+  if (boardStage?.propId && boardStage.optionId) {
+    drafts = drafts.map(d => d.pageId === boardStage.pageId && !(boardStage.propId! in d.values)
+      ? { ...d, values: { ...d.values, [boardStage.propId!]: boardStage.optionId! } }
+      : d)
+  } else if (boardStage?.dueDate) {
+    drafts = drafts.map(d => d.pageId === boardStage.pageId && !d.due
+      ? { ...d, due: { date: boardStage.dueDate! } }
       : d)
   }
   if (!drafts.length) return

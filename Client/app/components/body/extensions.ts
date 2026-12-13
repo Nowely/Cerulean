@@ -1,31 +1,53 @@
-// What a body's editor is built from (v23, item 3): StarterKit with only paragraph, one heading level, bullets,
-// numbered lists, quote, divider, bold, italic, Link (autolink) and undo; Mention whose suggestion feeds the editing
-// bar (never a popup); the Markdown shortcuts as input rules; «/» on desktop; the keys the bar names.
+// What a body's editor is built from (v23+): StarterKit with paragraph, one heading level, bullets,
+// numbered lists, quote, codeBlock (with copy button), divider, bold, italic, Link (autolink) and undo;
+// custom Callout and collapsible Details/Toggle blocks; Mention whose suggestion feeds the editing bar;
+// Markdown shortcuts as input rules; «/» on desktop; the keys the bar names.
 // The composer's field (v24, item 12) is a minimal editor of the same Mention: Document, Paragraph, Text and undo, no marks
 // and no input rules; its suggestion feeds the «@» row in the dock.
-import { Extension, textblockTypeInputRule, type Editor, type Range } from '@tiptap/core'
+import { Extension, InputRule, Node, mergeAttributes, textblockTypeInputRule, wrappingInputRule, type Editor, type Range } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import Mention from '@tiptap/extension-mention'
 import Placeholder from '@tiptap/extension-placeholder'
 import Suggestion, { type SuggestionKeyDownProps, type SuggestionProps } from '@tiptap/suggestion'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import type { Node as PMNode } from '@tiptap/pm/model'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import type { MentionTarget } from '~/domain/body'
 import type { SlashItem } from '~/composables/useBodyEditing'
 import MentionNode from './MentionNode.vue'
+import CalloutNode from './CalloutNode.vue'
+import DetailsNode from './DetailsNode.vue'
+
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    callout: {
+      toggleCallout: () => ReturnType
+    }
+    details: {
+      setDetails: () => ReturnType
+      unsetDetails: () => ReturnType
+      toggleDetails: () => ReturnType
+    }
+  }
+}
 
 export const MENTION_KEY = new PluginKey('bodyMention')
 export const SLASH_KEY = new PluginKey('bodySlash')
 export const COMPOSER_MENTION_KEY = new PluginKey('composerMention')
+const CODE_BLOCK_VIEW_KEY = new PluginKey('bodyCodeBlockView')
+const DETAILS_CARET_KEY = new PluginKey('bodyDetailsCaret')
 
-/** «/»: the caret face's tools, each with its Markdown shortcut */
+/** «/»: the caret face's tools, each with its Markdown shortcut and RU/EN search aliases */
 export const SLASH_ITEMS: SlashItem[] = [
-  { kind: 'heading', label: 'Заголовок', keys: '#', icon: 'i-cer-body-heading' },
-  { kind: 'bullet', label: 'Список', keys: '-', icon: 'i-cer-body-list' },
-  { kind: 'ordered', label: 'Нумерованный список', keys: '1.', icon: 'i-cer-body-numbered' },
-  { kind: 'quote', label: 'Цитата', keys: '>', icon: 'i-cer-body-quote' },
-  { kind: 'hr', label: 'Разделитель', keys: '---', icon: 'i-lucide-minus' },
-  { kind: 'mention', label: 'Упомянуть', keys: '@', icon: 'i-cer-body-at' }
+  { kind: 'heading', label: 'Заголовок', keys: '#', icon: 'i-cer-body-heading', aliases: ['h', 'h2', 'heading', 'title'] },
+  { kind: 'bullet', label: 'Список', keys: '-', icon: 'i-cer-body-list', aliases: ['list', 'ul', 'bullet', 'пункты'] },
+  { kind: 'ordered', label: 'Нумерованный список', keys: '1.', icon: 'i-cer-body-numbered', aliases: ['ol', 'numbered', 'числа'] },
+  { kind: 'quote', label: 'Цитата', keys: '>', icon: 'i-cer-body-quote', aliases: ['quote', 'blockquote'] },
+  { kind: 'callout', label: 'Выноска', keys: '::', icon: 'i-lucide-lightbulb', aliases: ['callout', 'note', 'важно', 'заметка', 'блок'] },
+  { kind: 'code', label: 'Блок кода', keys: '```', icon: 'i-lucide-code-2', aliases: ['code', 'код', 'pre', 'snippet'] },
+  { kind: 'toggle', label: 'Сворачиваемый блок', keys: '>>', icon: 'i-lucide-chevron-right-square', aliases: ['toggle', 'details', 'спойлер', 'скрыть', 'свернуть'] },
+  { kind: 'hr', label: 'Разделитель', keys: '---', icon: 'i-lucide-minus', aliases: ['hr', 'divider', 'line', 'линия'] },
+  { kind: 'mention', label: 'Упомянуть', keys: '@', icon: 'i-cer-body-at', aliases: ['mention', 'link', 'ссылка'] }
 ]
 
 export interface BodyHooks {
@@ -71,6 +93,8 @@ function mentionExtension(key: PluginKey, hooks: MentionHooks) {
       allowSpaces: true,
       allow: ({ state, range }) => {
         if (hooks.allow && !hooks.allow()) return false
+        const $from = state.doc.resolve(range.from)
+        if ($from.parent.type.spec.code) return false
         const query = state.doc.textBetween(range.from + 1, range.to)
         if (/^\s/.test(query) || /\s{2,}/.test(query)) return false
         if (query.includes(' ') && !hooks.mentionItems(query).length) return false
@@ -148,6 +172,389 @@ export function composerExtensions(hooks: ComposerHooks) {
   ]
 }
 
+// ---------- rich block nodes: Callout, Details (Toggle), CodeBlock view ----------
+
+/** Finds the nearest enclosing ancestor depth with the given node name, or -1 */
+function findDepth($pos: TextSelection['$from'], name: string): number {
+  for (let d = $pos.depth; d > 0; d--) {
+    if ($pos.node(d).type.name === name) return d
+  }
+  return -1
+}
+
+/** Double-Enter on an empty trailing paragraph inside a wrapper (callout / detailsContent) exits cleanly below it */
+function exitOnEmptyTrailingEnter(editor: Editor, containerName: string, exitOuterName?: string): boolean {
+  const { state } = editor
+  const { selection } = state
+  if (!selection.empty) return false
+  const { $from } = selection
+  if ($from.parent.type.name !== 'paragraph' || $from.parent.content.size > 0) return false
+  const containerDepth = findDepth($from, containerName)
+  if (containerDepth < 1) return false
+  const container = $from.node(containerDepth)
+  if (container.childCount <= 1 || $from.index(containerDepth) !== container.childCount - 1) return false
+  const outerDepth = exitOuterName ? findDepth($from, exitOuterName) : containerDepth
+  if (outerDepth < 1) return false
+  const paraStart = $from.before()
+  const paraEnd = $from.after()
+  const afterOuter = $from.after(outerDepth)
+  const tr = state.tr
+  tr.delete(paraStart, paraEnd)
+  const insertAt = tr.mapping.map(afterOuter)
+  tr.insert(insertAt, state.schema.nodes.paragraph!.create())
+  tr.setSelection(TextSelection.create(tr.doc, insertAt + 1))
+  editor.view.dispatch(tr.scrollIntoView())
+  return true
+}
+
+const Callout = Node.create({
+  name: 'callout',
+  group: 'block',
+  content: 'block+',
+  defining: true,
+  addAttributes() {
+    return {
+      icon: { default: 'bulb' }
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="callout"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'callout', 'class': 'body-callout' }), 0]
+  },
+  addNodeView() {
+    return VueNodeViewRenderer(CalloutNode)
+  },
+  addCommands() {
+    return {
+      toggleCallout: () => ({ commands }) => commands.toggleWrap(this.name)
+    }
+  },
+  addInputRules() {
+    return [wrappingInputRule({ find: /^::\s$/, type: this.type })]
+  },
+  addKeyboardShortcuts() {
+    return {
+      Enter: ({ editor }) => exitOnEmptyTrailingEnter(editor, 'callout'),
+      Backspace: ({ editor }) => {
+        const { selection } = editor.state
+        if (!selection.empty || selection.$from.parentOffset !== 0) return false
+        const d = findDepth(selection.$from, 'callout')
+        if (d < 1 || selection.$from.index(d) !== 0) return false
+        return editor.commands.lift(this.name)
+      }
+    }
+  }
+})
+
+const DetailsSummary = Node.create({
+  name: 'detailsSummary',
+  content: 'inline*',
+  defining: true,
+  isolating: true,
+  parseHTML() {
+    return [{ tag: 'div[data-type="detailsSummary"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'detailsSummary', 'class': 'body-toggle-summary' }), 0]
+  },
+  addKeyboardShortcuts() {
+    return {
+      Enter: ({ editor }) => {
+        const { state } = editor
+        const { selection } = state
+        if (selection.$from.parent.type.name !== 'detailsSummary') return false
+        const detailsDepth = findDepth(selection.$from, 'details')
+        if (detailsDepth < 1) return false
+        const detailsNode = selection.$from.node(detailsDepth)
+        const detailsStart = selection.$from.before(detailsDepth)
+        const detailsEnd = selection.$from.after(detailsDepth)
+        const tr = state.tr
+        if (detailsNode.attrs.open === false) {
+          tr.insert(detailsEnd, state.schema.nodes.paragraph!.create())
+          tr.setSelection(TextSelection.create(tr.doc, detailsEnd + 1))
+          editor.view.dispatch(tr.scrollIntoView())
+          return true
+        }
+        const summaryEnd = selection.$from.end()
+        const tail = selection.to < summaryEnd ? state.doc.slice(selection.to, summaryEnd).content : null
+        if (selection.from < summaryEnd) tr.delete(selection.from, summaryEnd)
+        const contentStart = tr.mapping.map(detailsStart + 1 + detailsNode.child(0).nodeSize)
+        if (tail && tail.size > 0) {
+          tr.insert(contentStart + 1, state.schema.nodes.paragraph!.create(null, tail))
+          tr.setSelection(TextSelection.create(tr.doc, contentStart + 2))
+        } else {
+          tr.setSelection(TextSelection.near(tr.doc.resolve(contentStart + 1)))
+        }
+        editor.view.dispatch(tr.scrollIntoView())
+        return true
+      },
+      Backspace: ({ editor }) => {
+        const { selection } = editor.state
+        if (!selection.empty || selection.$from.parentOffset !== 0) return false
+        if (selection.$from.parent.type.name !== 'detailsSummary') return false
+        return editor.commands.unsetDetails()
+      },
+      ArrowDown: ({ editor }) => {
+        const { state } = editor
+        const { selection } = state
+        if (!selection.empty || selection.$from.parent.type.name !== 'detailsSummary') return false
+        const detailsDepth = findDepth(selection.$from, 'details')
+        if (detailsDepth < 1) return false
+        if (selection.$from.node(detailsDepth).attrs.open !== false) return false
+        const after = selection.$from.after(detailsDepth)
+        if (after >= state.doc.content.size) return true
+        editor.view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(after), 1)).scrollIntoView())
+        return true
+      },
+      ArrowRight: ({ editor }) => {
+        const { state } = editor
+        const { selection } = state
+        if (!selection.empty || selection.$from.parent.type.name !== 'detailsSummary') return false
+        if (selection.$from.parentOffset !== selection.$from.parent.content.size) return false
+        const detailsDepth = findDepth(selection.$from, 'details')
+        if (detailsDepth < 1) return false
+        if (selection.$from.node(detailsDepth).attrs.open !== false) return false
+        const after = selection.$from.after(detailsDepth)
+        if (after >= state.doc.content.size) return true
+        editor.view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(after), 1)).scrollIntoView())
+        return true
+      }
+    }
+  }
+})
+
+const DetailsContent = Node.create({
+  name: 'detailsContent',
+  content: 'block+',
+  defining: true,
+  isolating: true,
+  parseHTML() {
+    return [{ tag: 'div[data-type="detailsContent"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'detailsContent', 'class': 'body-toggle-content' }), 0]
+  },
+  addKeyboardShortcuts() {
+    return {
+      Enter: ({ editor }) => exitOnEmptyTrailingEnter(editor, 'detailsContent', 'details'),
+      Backspace: ({ editor }) => {
+        const { state } = editor
+        const { selection } = state
+        if (!selection.empty || selection.$from.parentOffset !== 0) return false
+        const contentDepth = findDepth(selection.$from, 'detailsContent')
+        if (contentDepth < 1) return false
+        if (selection.$from.parent.type.name !== 'paragraph' || selection.$from.index(contentDepth) !== 0) return false
+        const detailsDepth = findDepth(selection.$from, 'details')
+        if (detailsDepth < 1) return false
+        const detailsNode = selection.$from.node(detailsDepth)
+        const summaryEnd = selection.$from.before(detailsDepth) + detailsNode.child(0).nodeSize
+        editor.view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, summaryEnd)).scrollIntoView())
+        return true
+      }
+    }
+  }
+})
+
+const Details = Node.create({
+  name: 'details',
+  group: 'block',
+  content: 'detailsSummary detailsContent',
+  defining: true,
+  isolating: true,
+  addAttributes() {
+    return {
+      open: {
+        default: true,
+        parseHTML: el => el.getAttribute('data-open') !== 'false',
+        renderHTML: attrs => ({ 'data-open': attrs.open === false ? 'false' : 'true' })
+      }
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'div[data-type="details"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'details', 'class': 'body-toggle' }), 0]
+  },
+  addNodeView() {
+    return VueNodeViewRenderer(DetailsNode)
+  },
+  addCommands() {
+    return {
+      setDetails: () => ({ state, dispatch }) => {
+        const { $from } = state.selection
+        if (findDepth($from, 'details') >= 1) return false
+        if (!$from.parent.isTextblock || $from.parent.type.spec.code) return false
+        const detailsType = state.schema.nodes.details!
+        const summaryType = state.schema.nodes.detailsSummary!
+        const contentType = state.schema.nodes.detailsContent!
+        const paraType = state.schema.nodes.paragraph!
+        const blockStart = $from.before()
+        const blockEnd = $from.after()
+        const summaryContent = $from.parent.content
+        const node = detailsType.create({ open: true }, [
+          summaryType.create(null, summaryContent),
+          contentType.create(null, [paraType.create()])
+        ])
+        if (dispatch) {
+          const tr = state.tr.replaceWith(blockStart, blockEnd, node)
+          tr.setSelection(TextSelection.create(tr.doc, blockStart + 2 + summaryContent.size))
+          dispatch(tr.scrollIntoView())
+        }
+        return true
+      },
+      unsetDetails: () => ({ state, dispatch }) => {
+        const { $from } = state.selection
+        const d = findDepth($from, 'details')
+        if (d < 1) return false
+        const detailsNode = $from.node(d)
+        const detailsStart = $from.before(d)
+        const detailsEnd = $from.after(d)
+        const paraType = state.schema.nodes.paragraph!
+        const blocks: PMNode[] = []
+        const summary = detailsNode.child(0)
+        blocks.push(paraType.create(null, summary.content))
+        const body = detailsNode.child(1)
+        body.forEach((child) => {
+          const onlyEmpty = body.childCount === 1 && child.type === paraType && child.content.size === 0
+          if (!onlyEmpty) blocks.push(child)
+        })
+        if (dispatch) {
+          const tr = state.tr.replaceWith(detailsStart, detailsEnd, blocks)
+          tr.setSelection(TextSelection.create(tr.doc, detailsStart + 1))
+          dispatch(tr.scrollIntoView())
+        }
+        return true
+      },
+      toggleDetails: () => ({ editor, commands }) =>
+        editor.isActive('details') ? commands.unsetDetails() : commands.setDetails()
+    }
+  },
+  addInputRules() {
+    return [new InputRule({
+      find: /^>>\s$/,
+      handler: ({ state, range }) => {
+        const $start = state.doc.resolve(range.from)
+        if ($start.parent.type.name !== 'paragraph' || $start.parentOffset !== 0) return null
+        if ($start.parent.type.spec.code || findDepth($start, 'details') >= 1) return null
+        const detailsType = state.schema.nodes.details!
+        const summaryType = state.schema.nodes.detailsSummary!
+        const contentType = state.schema.nodes.detailsContent!
+        const paraType = state.schema.nodes.paragraph!
+        const blockStart = $start.before()
+        const blockEnd = $start.after()
+        const rest = $start.parent.content.cut(range.to - range.from)
+        const node = detailsType.create({ open: true }, [
+          summaryType.create(null, rest),
+          contentType.create(null, [paraType.create()])
+        ])
+        state.tr.replaceWith(blockStart, blockEnd, node)
+        state.tr.setSelection(TextSelection.create(state.tr.doc, blockStart + 2))
+      }
+    })]
+  },
+  addProseMirrorPlugins() {
+    // Keep empty caret out of collapsed detailsContent (e.g. ArrowLeft from the block below)
+    return [new Plugin({
+      key: DETAILS_CARET_KEY,
+      appendTransaction(_transactions, oldState, newState) {
+        const sel = newState.selection
+        if (!sel.empty || !(sel instanceof TextSelection)) return null
+        const contentDepth = findDepth(sel.$from, 'detailsContent')
+        if (contentDepth < 1) return null
+        const detailsDepth = findDepth(sel.$from, 'details')
+        if (detailsDepth < 1) return null
+        const detailsNode = sel.$from.node(detailsDepth)
+        if (detailsNode.attrs.open !== false) return null
+        const detailsStart = sel.$from.before(detailsDepth)
+        const summaryEnd = detailsStart + detailsNode.child(0).nodeSize
+        const oldPos = oldState.selection.from
+        const after = sel.$from.after(detailsDepth)
+        if (oldPos < summaryEnd && after < newState.doc.content.size) {
+          return newState.tr.setSelection(TextSelection.near(newState.doc.resolve(after), 1))
+        }
+        return newState.tr.setSelection(TextSelection.create(newState.doc, summaryEnd))
+      }
+    })]
+  }
+})
+
+/** Vanilla ProseMirror NodeView for StarterKit's codeBlock: adds a 1-tap copy button without transitive imports */
+function createCodeBlockViewPlugin() {
+  return new Plugin({
+    key: CODE_BLOCK_VIEW_KEY,
+    props: {
+      nodeViews: {
+        codeBlock(initialNode) {
+          let current = initialNode
+          let resetTimer: ReturnType<typeof setTimeout> | undefined
+
+          const dom = document.createElement('div')
+          dom.className = 'body-code'
+          dom.setAttribute('data-type', 'codeBlock')
+
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'body-code-copy'
+          btn.contentEditable = 'false'
+          btn.setAttribute('aria-label', 'Скопировать код')
+          btn.textContent = 'Копировать'
+
+          const pre = document.createElement('pre')
+          const code = document.createElement('code')
+          pre.appendChild(code)
+          dom.appendChild(btn)
+          dom.appendChild(pre)
+
+          const onMouseDown = (e: MouseEvent) => {
+            e.preventDefault()
+          }
+          const onClick = (e: MouseEvent) => {
+            e.preventDefault()
+            e.stopPropagation()
+            const text = current.textContent
+            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+              void navigator.clipboard.writeText(text).catch(() => {})
+            }
+            btn.textContent = 'Скопировано'
+            btn.setAttribute('data-copied', 'true')
+            clearTimeout(resetTimer)
+            resetTimer = setTimeout(() => {
+              btn.textContent = 'Копировать'
+              btn.removeAttribute('data-copied')
+            }, 1500)
+          }
+          btn.addEventListener('mousedown', onMouseDown)
+          btn.addEventListener('click', onClick)
+
+          return {
+            dom,
+            contentDOM: code,
+            update(updatedNode) {
+              if (updatedNode.type !== current.type) return false
+              current = updatedNode
+              return true
+            },
+            stopEvent(event) {
+              return btn.contains(event.target as globalThis.Node)
+            },
+            ignoreMutation(mutation) {
+              return btn.contains(mutation.target as globalThis.Node)
+            },
+            destroy() {
+              clearTimeout(resetTimer)
+              btn.removeEventListener('mousedown', onMouseDown)
+              btn.removeEventListener('click', onClick)
+            }
+          }
+        }
+      }
+    }
+  })
+}
+
 export function bodyExtensions(hooks: BodyHooks) {
   /** «# » makes the one heading (StarterKit's rule for level 2 only takes «## ») */
   const HeadingRule = Extension.create({
@@ -158,20 +565,32 @@ export function bodyExtensions(hooks: BodyHooks) {
     }
   })
 
+  const CodeBlockView = Extension.create({
+    name: 'bodyCodeBlockView',
+    addProseMirrorPlugins() {
+      return [createCodeBlockViewPlugin()]
+    }
+  })
+
   const Keys = Extension.create({
     name: 'bodyKeys',
-    // Before the core keymap, so that Backspace at the start of a heading lifts it first
+    // Before the core keymap, so that Backspace at the start of a heading/codeBlock lifts it first
     priority: 1000,
     addKeyboardShortcuts() {
       return {
         'Escape': () => hooks.onEscape(),
         'Mod-k': () => hooks.onModK(),
         'Mod-z': () => hooks.onUndo(),
+        'Shift-Enter': ({ editor }) => {
+          if (editor.isActive('codeBlock')) return editor.commands.newlineInCode()
+          return false
+        },
         'Backspace': ({ editor }) => {
           if (editor.commands.undoInputRule()) return true
           const { selection } = editor.state
           if (!selection.empty || selection.$from.parentOffset !== 0) return false
           if (editor.isActive('heading')) return editor.commands.setParagraph()
+          if (editor.isActive('codeBlock') && selection.$from.parent.content.size === 0) return editor.commands.setParagraph()
           return false
         }
       }
@@ -194,8 +613,12 @@ export function bodyExtensions(hooks: BodyHooks) {
           return $from.parent.type.name === 'paragraph' && $from.parent.textContent === state.doc.textBetween(range.from, range.to)
         },
         items: ({ query }) => {
-          const q = query.toLowerCase()
-          return SLASH_ITEMS.filter(i => !q || i.label.toLowerCase().split(' ').some(w => w.startsWith(q)))
+          const q = query.trim().toLowerCase()
+          if (!q) return SLASH_ITEMS
+          return SLASH_ITEMS.filter(i =>
+            i.label.toLowerCase().split(' ').some(w => w.startsWith(q))
+            || i.aliases?.some(a => a.toLowerCase().startsWith(q))
+          )
         },
         command: ({ editor, range, props }) => hooks.pickSlash(editor, range, props),
         render: () => ({
@@ -242,7 +665,13 @@ export function bodyExtensions(hooks: BodyHooks) {
   return [
     StarterKit.configure({
       code: false,
-      codeBlock: false,
+      codeBlock: {
+        enableTabIndentation: true,
+        tabSize: 2,
+        exitOnTripleEnter: true,
+        exitOnArrowDown: true,
+        exitOnArrowUp: true
+      },
       strike: false,
       underline: false,
       hardBreak: false,
@@ -258,7 +687,15 @@ export function bodyExtensions(hooks: BodyHooks) {
         HTMLAttributes: { target: '_blank', rel: 'noopener noreferrer nofollow', class: null }
       }
     }),
-    Placeholder.configure({ placeholder: hooks.placeholder }),
+    Placeholder.configure({
+      placeholder: ({ node }) => node.type.name === 'detailsSummary' ? 'Заголовок блока' : hooks.placeholder,
+      includeChildren: true
+    }),
+    Callout,
+    DetailsSummary,
+    DetailsContent,
+    Details,
+    CodeBlockView,
     HeadingRule,
     Keys,
     Slash,
@@ -267,5 +704,5 @@ export function bodyExtensions(hooks: BodyHooks) {
   ]
 }
 
-/** Input rules only for the Markdown shortcuts of item 3 («**» does nothing special) */
-export const INPUT_RULES = ['bulletList', 'orderedList', 'blockquote', 'horizontalRule', 'bodyHeadingRule']
+/** Input rules only for the approved Markdown shortcuts («**» does nothing special) */
+export const INPUT_RULES = ['bulletList', 'orderedList', 'blockquote', 'codeBlock', 'callout', 'details', 'horizontalRule', 'bodyHeadingRule']

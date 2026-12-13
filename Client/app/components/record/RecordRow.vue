@@ -353,7 +353,7 @@ function moveTo(to: Id | { name: string }) {
     >
       <div
         ref="el"
-        class="group/row relative mx-1 flex min-h-11 items-start rounded-chip pr-3 lg:mx-0 lg:min-h-10 lg:pr-1.5"
+        class="group/row relative mx-1 flex min-h-10.5 items-start rounded-chip pr-2.5 lg:mx-0 lg:min-h-10 lg:pr-1.5"
         :class="[
           dropTarget ? 'bg-accent-soft ring-2 ring-inset ring-accent' : selected ? 'bg-sel' : lifted ? '' : 'bg-[var(--row-bg,var(--bg))] lg:hover:bg-hover',
           // A computer marks «new» with a bar at the left edge, as a filled row means «open» there (computer delta, item 13)
@@ -402,7 +402,7 @@ function moveTo(to: Id | { name: string }) {
           role="checkbox"
           :aria-checked="selected"
           :aria-label="`Выбрать «${rec.text}»`"
-          class="flex size-11 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
+          class="hit-44 relative mt-0.25 flex size-10 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
           @click="emit('toggle-select', $event.shiftKey)"
         >
           <span
@@ -422,7 +422,7 @@ function moveTo(to: Id | { name: string }) {
           :rec="rec"
           :page="page"
           :tabbable="readonly"
-          class="lg:mt-0.5 lg:size-9"
+          class="mt-0.25 lg:mt-0.5 lg:size-9"
           @toggle="toggle"
         />
         <span
@@ -435,7 +435,7 @@ function moveTo(to: Id | { name: string }) {
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.5 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
+            class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.5 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
             @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
             @keydown="onKey"
           >
@@ -445,7 +445,7 @@ function moveTo(to: Id | { name: string }) {
             >{{ nb(rec.text) }}</span>
             <span
               v-if="noteLine && !hasStock"
-              class="line-clamp-2 text-sm leading-4.75 break-words text-toned"
+              class="line-clamp-2 text-meta leading-4.5 break-words text-toned"
               data-row-note
             >{{ noteLine }}</span>
             <span
@@ -532,7 +532,7 @@ function moveTo(to: Id | { name: string }) {
         <!-- Older pages without an explicit stock configuration keep their existing stepper. -->
         <span
           v-if="stock"
-          class="mt-1.5 ml-1 flex shrink-0 items-center gap-1.5 lg:mt-1"
+          class="mt-1.25 ml-1 flex shrink-0 items-center gap-1.5 lg:mt-1"
           :class="{ 'pointer-events-none opacity-65': selecting }"
         >
           <button
@@ -569,7 +569,7 @@ function moveTo(to: Id | { name: string }) {
              on keyboard focus and while its list is open (computer delta, item 19) -->
         <span
           v-if="moving"
-          class="relative -mr-2 ml-0.5 flex shrink-0 lg:mt-0.5 lg:mr-0"
+          class="relative -mr-1.5 ml-0.5 flex shrink-0 lg:mt-0.5 lg:mr-0"
         >
           <component
             :is="later.ready.value && isDesktop && !movePop ? LazyUTooltip : Bare"
@@ -577,7 +577,7 @@ function moveTo(to: Id | { name: string }) {
           >
             <button
               type="button"
-              class="flex size-11 cursor-pointer items-center justify-center rounded-chip text-toned active:bg-pressed lg:size-9 lg:hover:bg-hover"
+              class="hit-44 relative mt-0.25 flex size-10 cursor-pointer items-center justify-center rounded-chip text-toned active:bg-pressed lg:mt-0 lg:size-9 lg:hover:bg-hover"
               :class="{ 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100': !movePop }"
               :aria-label="`Переместить «${rec.text}»`"
               aria-haspopup="dialog"
@@ -588,7 +588,7 @@ function moveTo(to: Id | { name: string }) {
             >
               <UIcon
                 name="i-lucide-folder-input"
-                class="size-5"
+                class="size-4.5"
               />
             </button>
           </component>

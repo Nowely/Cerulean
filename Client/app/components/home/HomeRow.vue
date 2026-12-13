@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
     <a
       :href="to"
       class="flex min-w-0 flex-1 select-none items-center gap-2.5 rounded-card px-2.5 text-left [-webkit-touch-callout:none] active:bg-pressed"
-      :class="system || compact ? 'min-h-10.5 py-1.5' : 'min-h-13.5 py-2'"
+      :class="system || compact ? 'min-h-10.5 py-1.5' : 'min-h-12.5 py-1.5'"
       @click="click"
       @pointerdown="down"
       @pointermove="move"

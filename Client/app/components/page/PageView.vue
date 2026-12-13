@@ -1532,7 +1532,7 @@ defineExpose({
         :selecting="selecting"
         :selected-ids="selectedIds"
         @open="openRecord"
-        @add="(text, values) => addHere(text, { values })"
+        @add="(text, seed) => addHere(text, seed)"
         @start-select="startSelect"
         @toggle-select="toggleSelect"
         @visible-ids="ids => layoutVisibleIds = ids"

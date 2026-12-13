@@ -140,6 +140,176 @@
     outline-offset: 3px;
   }
 
+  /* Callout block: calm recessed tint, zero borders, leading lightbulb icon */
+  .body-text .body-callout {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    margin: 6px 0;
+    border-radius: 10px;
+    background: var(--surface);
+  }
+
+  .body-text .body-callout-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 22px;
+    height: 24px;
+    color: var(--accent-ink);
+    user-select: none;
+  }
+
+  .body-text .body-callout-body {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .body-text .body-callout-body > * + * {
+    margin-top: 4px;
+  }
+
+  /* Code block: clean monospace block on recessed surface with a quiet 1-tap copy pill */
+  .body-text .body-code {
+    position: relative;
+    margin: 6px 0;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+
+  .body-text .body-code pre {
+    margin: 0;
+    padding: 12px 14px;
+    padding-top: 32px;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 13.5px;
+    line-height: 20px;
+    color: var(--ink);
+    white-space: pre;
+    tab-size: 2;
+  }
+
+  .body-text .body-code code {
+    font-family: inherit;
+    font-size: inherit;
+    background: transparent;
+  }
+
+  .body-text .body-code-copy {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--chip-elev);
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .body-text .body-code-copy:hover {
+    background: var(--chip-elev-pressed);
+    color: var(--ink);
+  }
+
+  .body-text .body-code-copy[data-copied="true"] {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  /* Collapsible toggle (details) block: clean Notion-like disclosure arrow flush with text */
+  .body-text .body-toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+    margin: 4px 0;
+  }
+
+  .body-text .body-toggle-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    margin-left: -4px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  @media (pointer: coarse) {
+    .body-text .body-toggle-btn::after {
+      content: "";
+      position: absolute;
+      inset: -10px;
+    }
+  }
+
+  .body-text .body-toggle-btn:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+
+  .body-text .body-toggle-chevron {
+    transition: transform 140ms ease;
+  }
+
+  .body-text .body-toggle[data-open="true"] > .body-toggle-btn .body-toggle-chevron {
+    transform: rotate(90deg);
+  }
+
+  .body-text .body-toggle-body {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .body-text .body-toggle-summary {
+    font-weight: 500;
+    color: var(--ink);
+    min-height: 24px;
+  }
+
+  .body-text .body-toggle-summary.is-empty::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    color: var(--faint);
+    font-weight: 400;
+    pointer-events: none;
+  }
+
+  .body-text .body-toggle-content {
+    margin-top: 2px;
+    padding-left: 2px;
+  }
+
+  .body-text .body-toggle-content > * + * {
+    margin-top: 4px;
+  }
+
+  .body-text .body-toggle[data-open="false"] > .body-toggle-body > .body-toggle-content {
+    display: none;
+  }
+
   .body-text strong {
     font-weight: 600;
   }

@@ -18,6 +18,7 @@ import { useNow } from '~/composables/useNow'
 import { useSide } from '~/composables/useSide'
 import { useCreatePage } from '~/composables/useCreatePage'
 import { useBackLayer } from '~/composables/useBackLayer'
+import { updateWaiting } from '~/composables/useAppUpdate'
 import { pendingWords } from '~/domain/bucket'
 
 const emit = defineEmits<{ newSection: [], top: [] }>()
@@ -140,20 +141,26 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
       </button>
     </UTooltip>
     <UTooltip
-      text="Настройки"
+      :text="updateWaiting ? 'Настройки · есть обновление' : 'Настройки'"
       :disabled="!side"
     >
       <NuxtLink
         to="/settings"
         class="hit-44 relative flex size-8.5 cursor-pointer items-center justify-center rounded-item transition-colors active:bg-pressed"
         :class="onSettings ? 'bg-side-sel text-highlighted' : side ? 'text-toned hover:bg-side-hover hover:text-highlighted' : 'text-toned hover:bg-hover hover:text-highlighted'"
-        aria-label="Настройки"
+        :aria-label="updateWaiting ? 'Настройки — есть обновление' : 'Настройки'"
         :aria-current="onSettings ? 'page' : undefined"
         data-header-settings
       >
         <UIcon
           name="i-lucide-settings"
           class="size-4.5"
+        />
+        <span
+          v-if="updateWaiting"
+          class="pointer-events-none absolute top-1.5 right-1.5 size-1.75 rounded-full bg-accent"
+          data-header-update-dot
+          aria-hidden="true"
         />
       </NuxtLink>
     </UTooltip>
@@ -188,14 +195,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
       />
       <div
         ref="menu"
-        class="absolute right-2.5 z-21 w-56 rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+        class="absolute right-2.5 z-21 w-54 rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
         :class="side ? 'top-13' : 'top-[calc(env(safe-area-inset-top)+50px)]'"
         role="menu"
         aria-label="Меню Главной"
         data-home-menu
       >
         <div
-          class="px-2.5 pt-1 pb-0.5 text-cap leading-5 text-toned"
+          class="px-2.5 pt-0.5 pb-0.5 text-cap leading-5 text-toned"
           aria-hidden="true"
         >
           Вид
@@ -204,14 +211,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
           v-for="v in VIEWS"
           :key="v.value"
           type="button"
-          class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
+          class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
           role="menuitemradio"
           :aria-checked="view === v.value"
           @click="pick(() => setView(v.value))"
         >
           <UIcon
             :name="v.icon"
-            class="size-4.25 shrink-0 text-toned"
+            class="size-4 shrink-0 text-toned"
           />
           <span class="min-w-0 flex-1 truncate">{{ v.label }}</span>
           <UIcon
@@ -221,20 +228,20 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
           />
         </button>
         <div
-          class="mx-1 my-1.5 h-px bg-line"
+          class="mx-1 my-1 h-px bg-line"
           role="separator"
         />
         <button
           v-for="g in go"
           :key="g.label"
           type="button"
-          class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
+          class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
           role="menuitem"
           @click="pick(g.run)"
         >
           <UIcon
             :name="g.icon"
-            class="size-4.25 shrink-0 text-toned"
+            class="size-4 shrink-0 text-toned"
           />
           <span>{{ g.label }}</span>
         </button>
