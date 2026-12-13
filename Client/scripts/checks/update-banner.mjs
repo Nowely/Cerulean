@@ -2,10 +2,45 @@
 // with the app in front. `pnpm dev` has no service worker, so the page makes the update «ready» with the dev hook
 // (`__updateReady`, plugins/app-update.client.ts) and the clock is Playwright's. Ids ub-<check>-<what>
 import { DESKTOP, MOBILE, expect, open } from './lib.mjs'
-import { NOW, goPage, home, notice, openField, pill, tapFree, title, write } from './main-flow.mjs'
 
+const NOW = new Date('2026-10-19T09:14:00+03:00')
 const banner = p => p.locator('[data-update-banner]')
+const pill = p => p.locator('[data-field="closed"]')
+const title = p => p.getByRole('textbox', { name: 'Запись', exact: true })
+const notice = p => p.locator('[data-notice]')
+const card = (p, name) => p.locator('[data-home] [role="listitem"]').filter({ has: p.locator('[data-name]', { hasText: new RegExp(`^${name}$`) }) })
 const MIN = 60_000
+
+async function openField(p) {
+  await title(p).click()
+  await p.waitForTimeout(150)
+}
+async function write(p, words) {
+  await title(p).fill('')
+  await title(p).click()
+  await p.keyboard.type(words)
+  await p.waitForTimeout(120)
+  await p.keyboard.press('Enter')
+  await p.waitForTimeout(250)
+}
+async function tapFree(p) {
+  const box = await p.locator('[data-home]').boundingBox()
+  const last = await p.locator('[data-home] [role="listitem"]').last().boundingBox()
+  await p.mouse.click(box.x + box.width / 2, Math.min(last.y + last.height + 60, box.y + box.height - 10))
+  await p.waitForTimeout(200)
+  expect(await pill(p).isVisible(), 'a tap on the free space left the field focused')
+}
+async function goPage(p, name) {
+  await card(p, name).locator('a').click()
+  await p.waitForURL(/\/p\//)
+  await p.locator('main [data-rows], main [data-starters], main [data-phone-table]').first().waitFor({ timeout: 5000 }).catch(() => {})
+  await p.waitForTimeout(250)
+}
+async function home(p) {
+  await p.getByRole('link', { name: 'Главная' }).first().click()
+  await p.waitForURL(u => new URL(u).pathname === '/')
+  await p.waitForTimeout(300)
+}
 
 /** Visibility the check can switch: «hidden» stands for the app in the background */
 function fakeVisibility() {
