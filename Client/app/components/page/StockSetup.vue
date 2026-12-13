@@ -5,7 +5,7 @@ import { uid } from '~/domain/ids'
 import { enableStock, uniqueStockName } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
 
-const props = defineProps<{ pageId: Id, viewId: Id }>()
+const props = defineProps<{ pageId: Id, viewId: Id, embedded?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const data = useDataStore()
 const root = useTemplateRef<HTMLElement>('root')
@@ -51,28 +51,32 @@ function confirm() {
     v-if="proposed"
     ref="root"
     tabindex="-1"
-    class="flex flex-col gap-3 px-2 pt-2 pb-3 outline-none"
+    class="flex flex-col gap-2.5 px-2 pt-1 pb-2 outline-none"
     @keydown.esc.stop="emit('close')"
   >
-    <h3 class="text-base font-semibold text-highlighted">
+    <h3
+      v-if="!embedded"
+      class="text-sheet text-highlighted"
+    >
       Включить запасы?
     </h3>
-    <p class="text-15 text-default">
+    <p class="text-sm leading-relaxed text-default">
       На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), а также виды «{{ proposed.buy }}» и «{{ proposed.stock }}».
     </p>
-    <p class="text-sm text-toned">
+    <p class="text-13 leading-relaxed text-toned">
       Когда остаток упадёт до 1 или ниже (при норме больше 1), запись сама появится в списке покупок. Текущие записи и поля останутся как есть.
     </p>
     <p
       v-if="changed"
       role="status"
-      class="text-sm text-warn-ink"
+      class="text-13 text-warn-ink"
     >
       Имена изменились. Проверьте их и подтвердите включение ещё раз.
     </p>
     <div class="mt-1 flex justify-end gap-2">
       <UButton
         variant="ghost"
+        size="sm"
         @click="emit('close')"
       >
         Отмена
@@ -80,6 +84,7 @@ function confirm() {
       <UButton
         color="primary"
         variant="solid"
+        size="sm"
         @click="confirm"
       >
         Включить

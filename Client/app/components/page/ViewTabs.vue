@@ -12,8 +12,8 @@ const emit = defineEmits<{ select: [id: Id | null], settings: [], add: [anchor?:
 const menuOpen = ref(false)
 const items = computed<MenuItem[][]>(() => [
   [
-    { label: 'Настроить вид', icon: 'i-lucide-sliders-horizontal', onSelect: () => emit('settings') },
-    { label: 'Новый вид', icon: 'i-lucide-list-plus', onSelect: () => emit('add') }
+    { label: 'Настроить вид', icon: 'i-lucide-sliders-horizontal', opens: true, onSelect: () => emit('settings') },
+    { label: 'Новый вид', icon: 'i-lucide-list-plus', opens: true, onSelect: () => emit('add') }
   ],
   [
     props.views.length > 1

@@ -10,7 +10,7 @@ import { filterRecords } from '~/domain/views'
 import { fold, plural } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
 
-export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'due' | 'done' | 'asking' }
+export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'sort' | 'due' | 'done' | 'asking' }
 
 const props = defineProps<{ page: Page, view: ViewDef, field: FilterField | null }>()
 const emit = defineEmits<{ open: [field: FilterField], close: [] }>()
@@ -51,6 +51,11 @@ const effectiveDir = computed<'asc' | 'desc'>(() => {
   if (props.view.sortDir) return props.view.sortDir
   if (props.view.sort === 'created' || props.view.sort === 'updated') return 'desc'
   return 'asc'
+})
+const sortLabel = computed(() => {
+  const base = sortItems.value.find(i => i.value === sortKey.value)?.label ?? 'Вручную'
+  if (!isSorted.value) return base
+  return `${base} ${effectiveDir.value === 'desc' ? '↓' : '↑'}`
 })
 function toggleDir() {
   patch({ sortDir: effectiveDir.value === 'asc' ? 'desc' : 'asc' })
@@ -131,7 +136,10 @@ function propRuleWords(p: PropDef): string {
 }
 
 const activePropRulesCount = computed(() => otherProps.value.filter(p => !!propRuleOf(p.id)).length)
-const nonDefaultDone = computed(() => hasDone.value && done.value !== (props.page.hasDone ? 'open' : 'all'))
+const defaultDone = computed<'open' | 'all'>(() =>
+  props.view.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collects(props.view)) ? 'open' : 'all'
+)
+const nonDefaultDone = computed(() => hasDone.value && done.value !== defaultDone.value)
 const filterCount = computed(() =>
   Object.values(selections.value).filter(values => values.length).length
   + activePropRulesCount.value
@@ -206,54 +214,68 @@ const choiceCounts = computed(() => {
 })
 function resetFilters() {
   const stockRules = props.view.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
-  const defaultDone: FilterRule[] = props.page.hasDone ? [{ field: 'done', op: 'is', value: false }] : []
-  patch({ selectFilters: {}, dues: [], asking: false, filter: [...defaultDone, ...stockRules] })
+  const defaultDoneRule: FilterRule[] = defaultDone.value === 'open' ? [{ field: 'done', op: 'is', value: false }] : []
+  patch({ selectFilters: {}, dues: [], asking: false, filter: [...defaultDoneRule, ...stockRules] })
 }
 </script>
 
 <template>
-  <div class="flex flex-col px-2 pb-2 text-15 lg:text-sm">
+  <div class="flex flex-col px-1.5 pb-1.5 text-sm">
     <template v-if="!field">
       <div
         v-if="filterCount"
-        class="flex items-center justify-between px-2.5 pb-1 text-13 text-toned"
+        class="flex items-center justify-between px-2.5 pb-1 text-xs text-toned"
       >
         <span>{{ filterCount }} {{ plural(filterCount, ['фильтр', 'фильтра', 'фильтров']) }}</span>
         <button
           type="button"
-          class="hit-44 relative cursor-pointer text-accent-ink hover:underline"
+          class="hit-44 relative cursor-pointer font-medium text-accent-ink hover:underline"
           @click="resetFilters"
         >
           Сбросить
         </button>
       </div>
       <template v-if="view.layout !== 'calendar'">
-        <p class="px-2.5 pt-1 pb-1.5 text-cap text-toned">
-          Сортировка
-        </p>
         <div
           v-if="collects(view)"
-          class="flex min-h-10 items-center px-2.5 text-toned"
+          class="flex min-h-10 items-center gap-2.5 px-2.5 text-toned"
           role="group"
           aria-label="Сортировка: По сроку"
           aria-disabled="true"
         >
-          По сроку
+          <UIcon
+            name="i-lucide-arrow-up-down"
+            class="size-4 shrink-0 text-dimmed"
+          />
+          <span class="flex-1 text-highlighted">Сортировка</span>
+          <span class="text-13 text-toned">По сроку</span>
         </div>
         <div
           v-else
-          class="flex min-h-10 items-center gap-1"
+          class="flex items-center gap-1"
         >
-          <label class="flex min-w-0 flex-1 items-center">
-            <span class="sr-only">Сортировка</span>
-            <USelect
-              v-model="sortKey"
-              :items="sortItems"
-              variant="ghost"
-              :ui="{ base: 'px-2.5' }"
-              class="w-full"
+          <button
+            type="button"
+            class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+            aria-haspopup="dialog"
+            :aria-label="`Сортировка: ${sortLabel}`"
+            @click="emit('open', { kind: 'sort' })"
+          >
+            <UIcon
+              name="i-lucide-arrow-up-down"
+              class="size-4 shrink-0"
+              :class="isSorted ? 'text-accent-ink' : 'text-dimmed'"
             />
-          </label>
+            <span class="flex-1 text-highlighted">Сортировка</span>
+            <span
+              class="max-w-[50%] truncate text-right text-13"
+              :class="isSorted ? 'font-medium text-accent-ink' : 'text-toned'"
+            >{{ sortLabel }}</span>
+            <UIcon
+              name="i-lucide-chevron-right"
+              class="size-4 shrink-0 text-dimmed"
+            />
+          </button>
           <button
             v-if="isSorted"
             type="button"
@@ -267,10 +289,14 @@ function resetFilters() {
             />
           </button>
         </div>
+        <div
+          class="mx-2 my-1 border-t border-default"
+          role="separator"
+        />
       </template>
       <p
         class="px-2.5 pb-1 text-cap text-toned"
-        :class="view.layout === 'calendar' ? 'pt-1' : 'pt-3.5'"
+        :class="view.layout === 'calendar' ? 'pt-0.5' : 'pt-1'"
       >
         Фильтр
       </p>
@@ -290,7 +316,7 @@ function resetFilters() {
             autocomplete="off"
             placeholder="Найти поле…"
             aria-label="Найти поле фильтра"
-            class="h-full min-w-0 flex-1 bg-transparent text-15 text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
+            class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
             @keydown.esc="(e) => { if (propQuery) { e.stopPropagation(); propQuery = '' } }"
           >
           <button
@@ -310,15 +336,40 @@ function resetFilters() {
       <button
         v-if="showDoneRow"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'done' })"
       >
         <UIcon
           name="i-lucide-circle-check"
-          class="size-4 shrink-0 text-dimmed"
+          class="size-4 shrink-0"
+          :class="nonDefaultDone ? 'text-accent-ink' : 'text-dimmed'"
         />
         <span class="flex-1 text-highlighted">{{ shop ? 'Куплено' : 'Сделано' }}</span>
-        <span class="text-toned">{{ dones.find(d => d.value === done)?.label }}</span>
+        <span
+          class="text-13"
+          :class="nonDefaultDone ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ dones.find(d => d.value === done)?.label }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+      <button
+        v-if="showDueRow"
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        @click="emit('open', { kind: 'due' })"
+      >
+        <UIcon
+          name="i-lucide-calendar"
+          class="size-4 shrink-0"
+          :class="dues.length ? 'text-accent-ink' : 'text-dimmed'"
+        />
+        <span class="flex-1 text-highlighted">Срок</span>
+        <span
+          class="min-w-0 truncate text-13"
+          :class="dues.length ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ dueWords }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -328,15 +379,19 @@ function resetFilters() {
         v-for="p in filteredSelectProps"
         :key="p.id"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'select', id: p.id })"
       >
         <UIcon
           :name="TYPE_ICONS.select"
-          class="size-4 shrink-0 text-dimmed"
+          class="size-4 shrink-0"
+          :class="selections[p.id]?.length ? 'text-accent-ink' : 'text-dimmed'"
         />
         <span class="flex-1 truncate text-highlighted">{{ p.name }}</span>
-        <span class="min-w-0 truncate text-toned">{{ selectionWords(p.id) }}</span>
+        <span
+          class="min-w-0 truncate text-13"
+          :class="selections[p.id]?.length ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ selectionWords(p.id) }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -346,15 +401,19 @@ function resetFilters() {
         v-for="p in filteredOtherProps"
         :key="p.id"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'prop', id: p.id })"
       >
         <UIcon
           :name="TYPE_ICONS[p.type]"
-          class="size-4 shrink-0 text-dimmed"
+          class="size-4 shrink-0"
+          :class="propRuleOf(p.id) ? 'text-accent-ink' : 'text-dimmed'"
         />
         <span class="flex-1 truncate text-highlighted">{{ p.name }}</span>
-        <span class="min-w-0 truncate text-toned">{{ propRuleWords(p) }}</span>
+        <span
+          class="min-w-0 truncate text-13"
+          :class="propRuleOf(p.id) ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ propRuleWords(p) }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -364,7 +423,7 @@ function resetFilters() {
         v-for="[id] in filteredOrphanFields"
         :key="id"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'select', id })"
       >
         <UIcon
@@ -378,33 +437,17 @@ function resetFilters() {
         />
       </button>
       <button
-        v-if="showDueRow"
-        type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        @click="emit('open', { kind: 'due' })"
-      >
-        <UIcon
-          name="i-lucide-calendar"
-          class="size-4 shrink-0 text-dimmed"
-        />
-        <span class="flex-1 text-highlighted">Срок</span>
-        <span class="min-w-0 truncate text-toned">{{ dueWords }}</span>
-        <UIcon
-          name="i-lucide-chevron-right"
-          class="size-4 shrink-0 text-dimmed"
-        />
-      </button>
-      <button
         v-if="showAskingRow"
         type="button"
         role="checkbox"
         :aria-checked="!!view.asking"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="patch({ asking: !view.asking })"
       >
         <UIcon
           name="i-lucide-help-circle"
-          class="size-4 shrink-0 text-dimmed"
+          class="size-4 shrink-0"
+          :class="view.asking ? 'text-accent-ink' : 'text-dimmed'"
         />
         <span class="flex-1">Ждут уточнения</span>
         <UIcon
@@ -426,6 +469,52 @@ function resetFilters() {
           Сбросить
         </button>
       </div>
+    </template>
+
+    <template v-else-if="field.kind === 'sort'">
+      <div
+        role="radiogroup"
+        aria-label="Сортировка"
+        class="flex flex-col"
+      >
+        <button
+          v-for="item in sortItems"
+          :key="item.value"
+          type="button"
+          role="radio"
+          :aria-checked="sortKey === item.value"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="sortKey = item.value"
+        >
+          <span
+            class="min-w-0 flex-1 truncate"
+            :class="sortKey === item.value ? 'font-medium text-accent-ink' : 'text-highlighted'"
+          >{{ item.label }}</span>
+          <UIcon
+            v-if="sortKey === item.value"
+            name="i-lucide-check"
+            class="size-4 shrink-0 text-accent-ink"
+          />
+        </button>
+      </div>
+      <template v-if="isSorted">
+        <div
+          class="mx-2 my-1 border-t border-default"
+          role="separator"
+        />
+        <button
+          type="button"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="toggleDir"
+        >
+          <UIcon
+            :name="effectiveDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
+            class="size-4 shrink-0 text-accent-ink"
+          />
+          <span class="flex-1">Направление</span>
+          <span class="text-13 font-medium text-accent-ink">{{ effectiveDir === 'asc' ? 'По возрастанию' : 'По убыванию' }}</span>
+        </button>
+      </template>
     </template>
 
     <template v-else-if="field.kind === 'select'">

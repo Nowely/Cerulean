@@ -44,6 +44,8 @@ import RecordLine from '../record/RecordLine.vue'
 import CollectRow from '../record/CollectRow.vue'
 import PageNote from '../body/PageNote.vue'
 import PageStarters from './PageStarters.vue'
+import type { ViewSettingsScreen } from './ViewSettings.vue'
+import type { FilterField } from './ViewFilter.vue'
 
 // A list is what most pages show; the other views and the settings load when a page needs them
 const BoardLayout = defineAsyncComponent(() => import('./layouts/BoardLayout.vue'))
@@ -52,6 +54,7 @@ const CalendarLayout = defineAsyncComponent(() => import('./layouts/CalendarLayo
 const ViewSettings = defineAsyncComponent(() => import('./ViewSettings.vue'))
 const ViewFilter = defineAsyncComponent(() => import('./ViewFilter.vue'))
 const PropEditor = defineAsyncComponent(() => import('./PropEditor.vue'))
+const StockSetup = defineAsyncComponent(() => import('./StockSetup.vue'))
 const InboxTriageSheet = defineAsyncComponent(() => import('./InboxTriageSheet.vue'))
 
 const props = withDefaults(defineProps<{ page: Page, container?: 'full' | 'preview' | 'glance' }>(), { container: 'full' })
@@ -233,68 +236,109 @@ const newViewOpen = ref(false)
 const newViewAnchor = ref<HTMLElement | null>(null)
 function openNewView(anchor?: HTMLElement) {
   newViewAnchor.value = anchor ?? tabs.value?.currentTab() ?? customizeButton.value ?? settingsButton.value ?? null
-  if (settingsOpen.value) {
-    afterSettings = () => {
-      newViewOpen.value = true
-    }
-    settingsOpen.value = false
-  } else newViewOpen.value = true
+  newViewOpen.value = true
 }
 function addView(layout: Layout) {
   const result = insertView(props.page.views, view.value, layout)
   data.updatePage(props.page.id, { views: result.views })
   viewId.value = result.view.id
   newViewOpen.value = false
+  settingsOpen.value = false
 }
+
+type SettingsScreen
+  = | { kind: ViewSettingsScreen }
+    | { kind: 'filter', field: FilterField | null }
+    | { kind: 'prop-create' }
+    | { kind: 'prop-edit', id: Id }
+    | { kind: 'new-view' }
+    | { kind: 'stock-setup' }
 
 const settingsOpen = ref(false)
 const barSettings = settingsOpen
-const settingsLevel = ref<'main' | 'filter' | 'prop-create' | 'prop-edit'>('main')
-type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'due' | 'done' | 'asking' }
-const filterField = ref<FilterField | null>(null)
-const filterFromSettings = ref(false)
-const editingPropId = ref<Id | null>(null)
+const settingsStack = ref<SettingsScreen[]>([{ kind: 'main' }])
+const currentSettings = computed<SettingsScreen>(() => settingsStack.value.at(-1) ?? { kind: 'main' })
 const propConfirming = ref(false)
-const settingsBackAvailable = computed(() =>
-  settingsLevel.value === 'filter'
-    ? (!!filterField.value || filterFromSettings.value)
-    : settingsLevel.value === 'prop-create' || settingsLevel.value === 'prop-edit'
-)
+const propPickingType = ref(false)
+
+function pushSettings(screen: SettingsScreen) {
+  propConfirming.value = false
+  propPickingType.value = screen.kind === 'prop-create'
+  settingsStack.value = [...settingsStack.value, screen]
+}
+
+function setFilterField(field: FilterField | null) {
+  const cur = currentSettings.value
+  if (cur.kind !== 'filter') return
+  settingsStack.value = [...settingsStack.value.slice(0, -1), { kind: 'filter', field }]
+}
+
+const settingsBackAvailable = computed(() => {
+  const cur = currentSettings.value
+  if (cur.kind === 'filter' && cur.field) return true
+  if (cur.kind === 'prop-edit' && (propConfirming.value || propPickingType.value)) return true
+  return settingsStack.value.length > 1
+})
+
 function settingsBack() {
-  if (settingsLevel.value === 'filter') {
-    if (filterField.value) filterField.value = null
-    else if (filterFromSettings.value) settingsLevel.value = 'main'
+  const cur = currentSettings.value
+  if (cur.kind === 'filter' && cur.field) {
+    setFilterField(null)
     return
   }
-  if (settingsLevel.value === 'prop-edit' && propConfirming.value) {
+  if (cur.kind === 'prop-edit' && propConfirming.value) {
     propConfirming.value = false
     return
   }
-  editingPropId.value = null
+  if (cur.kind === 'prop-edit' && propPickingType.value) {
+    propPickingType.value = false
+    return
+  }
   propConfirming.value = false
-  settingsLevel.value = 'main'
+  propPickingType.value = false
+  if (settingsStack.value.length > 1) settingsStack.value = settingsStack.value.slice(0, -1)
 }
-useBackLayer(() => settingsOpen.value && settingsBackAvailable.value && !filterField.value, settingsBack, 2)
-useBackLayer(() => settingsOpen.value && !!filterField.value, () => {
-  filterField.value = null
-}, 3)
+useBackLayer(() => settingsOpen.value && settingsBackAvailable.value, settingsBack, 2)
+
 const filterTitle = computed(() => {
-  const field = filterField.value
-  if (!field) return 'Фильтр и сортировка'
+  const cur = currentSettings.value
+  if (cur.kind !== 'filter' || !cur.field) return 'Фильтр и сортировка'
+  const field = cur.field
+  if (field.kind === 'sort') return 'Сортировка'
   if (field.kind === 'due') return 'Срок'
   if (field.kind === 'done') return props.page.template === 'shop' ? 'Куплено' : 'Сделано'
   if (field.kind === 'select' || field.kind === 'prop') return props.page.props.find(p => p.id === field.id)?.name ?? `Удалённое свойство: ${field.id}`
   return 'Фильтр и сортировка'
 })
+
+const SETTINGS_TITLES: Record<ViewSettingsScreen, string> = {
+  'main': 'Настройки страницы',
+  'layout': 'Макет',
+  'group': 'Группировка',
+  'props': 'Поля и свойства',
+  'summary': 'Итого внизу',
+  'rename-view': 'Название вида',
+  'page-options': 'Параметры страницы',
+  'source': 'Источник записей'
+}
+
 const settingsTitle = computed(() => {
-  if (settingsLevel.value === 'filter') return filterTitle.value
-  if (settingsLevel.value === 'prop-create') return 'Новое свойство'
-  if (settingsLevel.value === 'prop-edit') {
+  const cur = currentSettings.value
+  if (cur.kind === 'filter') return filterTitle.value
+  if (cur.kind === 'new-view') return 'Новый вид'
+  if (cur.kind === 'stock-setup') return 'Включить запасы'
+  if (cur.kind === 'prop-create') return propPickingType.value ? 'Тип свойства' : 'Новое свойство'
+  if (cur.kind === 'prop-edit') {
     if (propConfirming.value) return ''
-    return props.page.props.find(p => p.id === editingPropId.value)?.name || 'Свойство'
+    if (propPickingType.value) return 'Тип свойства'
+    return props.page.props.find(p => p.id === cur.id)?.name || 'Свойство'
   }
-  return 'Настроить вид'
+  return SETTINGS_TITLES[cur.kind]
 })
+
+const settingsSubtitle = computed(() =>
+  currentSettings.value.kind === 'main' && multiView.value ? view.value.name : undefined
+)
 const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
 const defaultDone = computed<'open' | 'all'>(() =>
   view.value.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collecting.value) ? 'open' : 'all'
@@ -383,22 +427,22 @@ const settingsButton = useTemplateRef<HTMLElement>('settingsButton')
 const customizeButton = useTemplateRef<HTMLElement>('customizeButton')
 
 function openTabSettings() {
-  settingsLevel.value = 'main'
+  settingsStack.value = [{ kind: 'main' }]
   settingsAnchor.value = tabs.value?.currentTab() ?? null
   settingsAlign.value = 'start'
   settingsOpen.value = true
 }
 
-function openSettingsDirect(event: Event, align: 'start' | 'end' = 'end') {
-  settingsLevel.value = 'main'
+function openSettingsDirect(event: Event, align: 'start' | 'end' = 'end', screen: SettingsScreen = { kind: 'main' }) {
+  settingsStack.value = [screen]
   settingsAlign.value = align
   settingsAnchor.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   settingsOpen.value = true
 }
 
-/** «Настроить вид» from the page «⋯»: on desktop at that «⋯», which has focus back once its menu is gone */
+/** «Настройки страницы» from the page «⋯»: on desktop at that «⋯», which has focus back once its menu is gone */
 async function openSettingsFromMenu() {
-  settingsLevel.value = 'main'
+  settingsStack.value = [{ kind: 'main' }]
   settingsAlign.value = 'end'
   if (isDesktop.value) {
     await nextTick()
@@ -409,25 +453,22 @@ async function openSettingsFromMenu() {
   barSettings.value = true
 }
 
-function openFilter() {
-  filterFromSettings.value = true
-  filterField.value = null
-  settingsLevel.value = 'filter'
+function onSettingsNavigate(screen: ViewSettingsScreen | 'filter' | 'new-view' | 'stock-setup') {
+  if (screen === 'filter') pushSettings({ kind: 'filter', field: null })
+  else pushSettings({ kind: screen })
 }
 
 async function openFilterDirect(event: Event, field: FilterField | null = null) {
   settingsAnchor.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   settingsAlign.value = field ? 'start' : 'end'
-  filterFromSettings.value = false
-  filterField.value = field
-  settingsLevel.value = 'filter'
+  settingsStack.value = [{ kind: 'filter', field }]
   await later.load()
   settingsOpen.value = true
 }
 
 /**
  * «Страницы» of «Выбранные» (v24 fixes, 15): the page picker «Откуда записи» in its multi-pick mode, a sheet on the
- * phone, on desktop a popover at the same anchor; closing it brings «Настроить вид» back
+ * phone, on desktop a popover at the same anchor; closing it returns right back to the «Источник записей» sub-sheet
  */
 function pickPages() {
   const pageId = props.page.id
@@ -460,14 +501,10 @@ function pickPages() {
 /** In-place drill-down inside the single ViewSettings overlay — zero close/reopen sheet flicker. */
 let afterSettings: (() => void) | null = null
 function newProp() {
-  editingPropId.value = null
-  propConfirming.value = false
-  settingsLevel.value = 'prop-create'
+  pushSettings({ kind: 'prop-create' })
 }
 function editProp(propId: Id) {
-  editingPropId.value = propId
-  propConfirming.value = false
-  settingsLevel.value = 'prop-edit'
+  pushSettings({ kind: 'prop-edit', id: propId })
 }
 function onInlinePropCreated(prop: PropDef) {
   const page = data.pages[props.page.id]
@@ -483,18 +520,19 @@ function onInlinePropCreated(prop: PropDef) {
         : v)
     })
   }
-  editingPropId.value = null
-  propConfirming.value = false
-  settingsLevel.value = 'main'
+  settingsBack()
 }
 function settingsClosed() {
   const run = afterSettings
   afterSettings = null
-  settingsLevel.value = 'main'
-  editingPropId.value = null
   propConfirming.value = false
-  if (run) run()
-  else settingsAnchor.value = null
+  propPickingType.value = false
+  if (run) {
+    run()
+    return
+  }
+  settingsStack.value = [{ kind: 'main' }]
+  settingsAnchor.value = null
 }
 /** «Удалить вид»: owned here so «Отменить» survives ViewTabs unmounting when dropping from 2 views to 1 */
 function removeView(target?: ViewDef) {
@@ -1073,7 +1111,7 @@ defineExpose({
             v-if="activeGroupLabel"
             type="button"
             class="inline-flex h-6.5 max-w-32 cursor-pointer items-center truncate rounded-opt bg-card px-2 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted"
-            @click="openSettingsDirect($event, 'start')"
+            @click="openSettingsDirect($event, 'start', { kind: 'group' })"
           >
             {{ activeGroupLabel }}
           </button>
@@ -1081,7 +1119,7 @@ defineExpose({
             v-if="activeSortLabel"
             type="button"
             class="inline-flex h-6.5 max-w-32 cursor-pointer items-center truncate rounded-opt bg-card px-2 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted"
-            @click="openFilterDirect($event)"
+            @click="openFilterDirect($event, { kind: 'sort' })"
           >
             {{ activeSortLabel }}
           </button>
@@ -1139,7 +1177,7 @@ defineExpose({
         class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
         :class="hasFilterOrSortActive ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted'"
         aria-label="Фильтр и сортировка"
-        :aria-expanded="barSettings && settingsLevel === 'filter'"
+        :aria-expanded="barSettings && currentSettings.kind === 'filter'"
         @click="openFilterDirect($event)"
       >
         <UIcon
@@ -1152,8 +1190,8 @@ defineExpose({
         ref="customizeButton"
         type="button"
         class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-        aria-label="Настроить вид"
-        :aria-expanded="barSettings && settingsLevel === 'main'"
+        aria-label="Настройки страницы"
+        :aria-expanded="barSettings && currentSettings.kind !== 'filter'"
         data-page-customize
         @click="openSettingsDirect($event, 'end')"
       >
@@ -1166,39 +1204,53 @@ defineExpose({
         v-if="!today && full"
         v-model:open="barSettings"
         :title="settingsTitle"
-        width="w-105"
+        :subtitle="settingsSubtitle"
+        width="w-88"
         :align="settingsAlign"
         :anchor="settingsAnchor"
         :back="settingsBackAvailable ? settingsBack : undefined"
         @closed="settingsClosed"
       >
         <ViewFilter
-          v-if="settingsLevel === 'filter'"
+          v-if="currentSettings.kind === 'filter'"
           :page="page"
           :view="view"
-          :field="filterField"
-          @open="field => filterField = field"
+          :field="currentSettings.field"
+          @open="setFilterField"
           @close="settingsOpen = false"
         />
         <PropEditor
-          v-else-if="settingsLevel === 'prop-create' || settingsLevel === 'prop-edit'"
-          :key="`${page.id}:${editingPropId ?? 'new'}`"
+          v-else-if="currentSettings.kind === 'prop-create' || currentSettings.kind === 'prop-edit'"
+          :key="`${page.id}:${currentSettings.kind === 'prop-edit' ? currentSettings.id : 'new'}`"
           v-model:confirming="propConfirming"
+          v-model:picking-type="propPickingType"
           :page="page"
-          :prop-id="settingsLevel === 'prop-edit' ? editingPropId : null"
+          :prop-id="currentSettings.kind === 'prop-edit' ? currentSettings.id : null"
           @back="settingsBack"
           @created="onInlinePropCreated"
+        />
+        <NewViewTiles
+          v-else-if="currentSettings.kind === 'new-view'"
+          @select="addView"
+        />
+        <StockSetup
+          v-else-if="currentSettings.kind === 'stock-setup'"
+          :page-id="page.id"
+          :view-id="view.id"
+          embedded
+          @close="settingsBack"
         />
         <ViewSettings
           v-else
           :page="page"
           :view="view"
           :multi-view="multiView"
+          :screen="currentSettings.kind"
+          @navigate="onSettingsNavigate"
+          @back="settingsBack"
           @remove="removeView()"
-          @add="openNewView()"
           @new-prop="newProp"
           @edit-prop="editProp"
-          @filter="openFilter"
           @pick-pages="pickPages"
         />
       </AdaptiveOverlay>
@@ -1226,7 +1278,7 @@ defineExpose({
         v-if="multiView && activeGroupLabel"
         type="button"
         class="inline-flex h-7.5 max-w-44 cursor-pointer items-center truncate rounded-full bg-card px-3 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted"
-        @click="openSettingsDirect($event, 'start')"
+        @click="openSettingsDirect($event, 'start', { kind: 'group' })"
       >
         {{ activeGroupLabel }}
       </button>
@@ -1234,7 +1286,7 @@ defineExpose({
         v-if="multiView && activeSortLabel"
         type="button"
         class="inline-flex h-7.5 max-w-44 cursor-pointer items-center truncate rounded-full bg-card px-3 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted"
-        @click="openFilterDirect($event)"
+        @click="openFilterDirect($event, { kind: 'sort' })"
       >
         {{ activeSortLabel }}
       </button>

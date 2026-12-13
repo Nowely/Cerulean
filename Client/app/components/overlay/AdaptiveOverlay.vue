@@ -167,8 +167,8 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
         :class="width ?? 'w-96'"
       >
         <div
-          class="flex shrink-0 items-center gap-1.5 pt-2.5 pb-1 pr-4"
-          :class="back ? 'pl-2' : 'pl-4'"
+          class="flex shrink-0 items-center gap-1.5 pt-2 pb-1 pr-3.5"
+          :class="back ? 'pl-1.5' : 'pl-3.5'"
         >
           <UButton
             v-if="back"
@@ -181,12 +181,12 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
             @click="back"
           />
           <div class="min-w-0 flex-1 py-0.5">
-            <h2 class="truncate text-15 font-semibold text-highlighted">
+            <h2 class="truncate text-sm font-semibold text-highlighted">
               {{ title }}
             </h2>
             <p
               v-if="subtitle"
-              class="truncate text-sm text-toned"
+              class="truncate text-xs text-toned"
             >
               {{ subtitle }}
             </p>
@@ -216,14 +216,15 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
       <template #content>
         <div class="flex max-h-[85dvh] flex-col">
           <div
-            class="flex min-h-11 shrink-0 items-center gap-2 pt-1"
-            :class="[back ? 'pl-2' : 'pl-5', $slots.close ? 'pr-2' : 'pr-5']"
+            class="flex min-h-10 shrink-0 items-center gap-1.5 pt-0.5 pb-1"
+            :class="[back ? 'pl-1.5' : 'pl-4', $slots.close ? 'pr-2' : 'pr-4']"
           >
             <UButton
               v-if="back"
               icon="i-lucide-chevron-left"
               variant="ghost"
               square
+              size="sm"
               aria-label="Назад"
               class="shrink-0 text-toned"
               @click="back"
@@ -237,7 +238,7 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
               </h2>
               <p
                 v-if="subtitle"
-                class="truncate text-sm text-toned"
+                class="truncate text-13 text-toned"
               >
                 {{ subtitle }}
               </p>
@@ -247,7 +248,7 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
                 {{ title }}
               </h2>
               <p
-                class="min-w-0 flex-1 truncate text-right text-sm text-toned"
+                class="min-w-0 flex-1 truncate text-right text-13 text-toned"
                 :class="{ invisible: !subtitle }"
               >
                 {{ subtitle }}

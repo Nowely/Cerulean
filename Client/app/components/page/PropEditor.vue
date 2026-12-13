@@ -17,6 +17,7 @@ const props = defineProps<{ page: Page, propId: Id | null, type?: PropType, foot
 const emit = defineEmits<{ back: [], created: [prop: PropDef] }>()
 /** «Удалить «Отдел»?» takes the sheet's place; the header hides «Готово» meanwhile */
 const confirming = defineModel<boolean>('confirming', { default: false })
+const pickingType = defineModel<boolean>('pickingType', { default: false })
 const data = useDataStore()
 const notify = useNotify()
 
@@ -34,7 +35,7 @@ const stockProperty = computed(() => !!props.propId && isStockProperty(props.pag
 const stockExplanation = 'Свойство используется для запасов: его нельзя удалить или изменить его тип. Название и значения можно менять.'
 
 // When creating without a preset type, lead with the Notion-style 1-tap type catalog
-const pickingType = ref(isNew.value && !props.type)
+if (isNew.value && !props.type) pickingType.value = true
 const draft = reactive<{ name: string, type: PropType, options: PropOption[], unit: string, display?: PropDisplay }>({
   name: props.type ? uniquePropName(props.page, TYPE_CATALOG.find(t => t.type === props.type)?.defaultName ?? 'Свойство') : '',
   type: props.type ?? 'text',
@@ -295,37 +296,21 @@ defineExpose({ tidy, removeProp })
     </UButton>
   </div>
 
-  <!-- 1-tap Notion property type catalog (for new properties or changing an existing type) -->
-  <div
+  <!-- 1-tap Notion property type catalog (AdaptiveOverlay provides native ‹ Назад) -->
+  <PropTypePicker
     v-else-if="pickingType"
-    class="flex flex-col"
-  >
-    <button
-      v-if="!isNew"
-      type="button"
-      class="mx-2 mb-1 inline-flex h-8 w-fit cursor-pointer items-center gap-1 rounded-item px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted"
-      @click="pickingType = false"
-    >
-      <UIcon
-        name="i-lucide-chevron-left"
-        class="size-4"
-      />
-      <span>Назад к свойству</span>
-    </button>
-    <PropTypePicker
-      :current="isNew ? undefined : kind"
-      :disabled-types="usedSystemTypes"
-      @pick="pickCatalogType"
-    />
-  </div>
+    :current="isNew ? undefined : kind"
+    :disabled-types="usedSystemTypes"
+    @pick="pickCatalogType"
+  />
 
   <div
     v-else
-    class="flex flex-col px-3 pb-1"
+    class="flex flex-col px-2.5 pb-1.5"
   >
     <label
       for="prop-name"
-      class="block px-1 pt-2 pb-1.5 text-cap text-toned"
+      class="block px-1 pt-1 pb-1 text-cap text-toned"
     >Название</label>
     <input
       id="prop-name"
@@ -334,18 +319,18 @@ defineExpose({ tidy, removeProp })
       type="text"
       placeholder="Например, Магазин"
       autocomplete="off"
-      class="h-10.5 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9.5 lg:text-15"
+      class="h-10 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9 lg:text-sm"
       @input="e => onName((e.target as HTMLInputElement).value)"
       @blur="flushName"
       @keydown.enter.prevent="isNew ? create() : flushName()"
     >
 
-    <p class="px-1 pt-3.5 pb-1.5 text-cap text-toned">
+    <p class="px-1 pt-3 pb-1 text-cap text-toned">
       Тип
     </p>
     <button
       type="button"
-      class="flex min-h-10.5 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9.5"
+      class="flex min-h-10 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9"
       :class="stockProperty ? 'cursor-default opacity-75' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
       :disabled="stockProperty"
       :aria-label="`Тип свойства: ${kindMeta?.label ?? kind}. Изменить`"
@@ -355,7 +340,7 @@ defineExpose({ tidy, removeProp })
         :name="kindMeta?.icon ?? TYPE_ICONS[kind]"
         class="size-4 shrink-0 text-toned"
       />
-      <span class="min-w-0 flex-1 truncate text-15 text-highlighted">{{ kindMeta?.label ?? kind }}</span>
+      <span class="min-w-0 flex-1 truncate text-sm text-highlighted">{{ kindMeta?.label ?? kind }}</span>
       <UIcon
         v-if="!stockProperty"
         name="i-lucide-chevron-right"
@@ -364,43 +349,21 @@ defineExpose({ tidy, removeProp })
     </button>
     <p
       v-if="stockProperty"
-      class="px-1 pt-2 text-sm text-toned"
+      class="px-1 pt-1.5 text-xs text-toned"
     >
       {{ stockExplanation }}
     </p>
     <p
       v-else-if="isSystem"
-      class="px-1 pt-2 text-sm text-toned"
+      class="px-1 pt-1.5 text-xs text-toned"
     >
       Системное свойство заполняется автоматически и доступно в карточке, списке, таблице и сортировке.
     </p>
 
-    <p class="px-1 pt-3.5 pb-1.5 text-cap text-toned">
-      На карточке записи
-    </p>
-    <div
-      class="grid grid-cols-3 gap-1 rounded-item bg-card p-1"
-      role="radiogroup"
-      aria-label="Показ на карточке записи"
-    >
-      <button
-        v-for="m in DISPLAY_MODES"
-        :key="m.value"
-        type="button"
-        role="radio"
-        :aria-checked="displayMode === m.value"
-        class="flex min-h-8 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium transition-colors"
-        :class="displayMode === m.value ? 'bg-elev text-highlighted ring-1 ring-inset ring-line' : 'text-toned hover:text-highlighted'"
-        @click="setDisplay(m.value)"
-      >
-        {{ m.label }}
-      </button>
-    </div>
-
     <template v-if="kind === 'number'">
       <label
         for="prop-unit"
-        class="block px-1 pt-3.5 pb-1.5 text-cap text-toned"
+        class="block px-1 pt-3 pb-1 text-cap text-toned"
       >Единица измерения</label>
       <UInput
         id="prop-unit"
@@ -415,7 +378,7 @@ defineExpose({ tidy, removeProp })
           v-for="u in UNIT_PRESETS"
           :key="u"
           type="button"
-          class="inline-flex h-7.5 cursor-pointer items-center rounded-item px-2.5 text-13 transition-colors"
+          class="inline-flex h-7 cursor-pointer items-center rounded-item px-2.5 text-13 transition-colors"
           :class="unit.trim() === u ? 'bg-accent-soft font-medium text-accent-ink' : 'bg-btn text-toned hover:bg-btn-pressed hover:text-highlighted'"
           @click="onUnit(unit.trim() === u ? '' : u)"
         >
@@ -425,7 +388,7 @@ defineExpose({ tidy, removeProp })
     </template>
 
     <template v-if="kind === 'select'">
-      <p class="px-1 pt-4 pb-0.5 text-cap text-toned">
+      <p class="px-1 pt-3.5 pb-0.5 text-cap text-toned">
         Варианты
       </p>
       <ul
@@ -439,7 +402,7 @@ defineExpose({ tidy, removeProp })
           class="rounded-chip"
           :class="LIFTED"
         >
-          <div class="flex min-h-12 items-center border-b border-default lg:min-h-10">
+          <div class="flex min-h-11 items-center border-b border-default lg:min-h-9.5">
             <span
               class="flex min-w-0 flex-1 cursor-text items-center self-stretch pl-0.5"
               @click="editOption(o)"
@@ -468,7 +431,7 @@ defineExpose({ tidy, removeProp })
             </span>
             <button
               type="button"
-              class="-mr-3 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-chip text-dimmed hover:bg-muted active:bg-pressed"
+              class="-mr-2 flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-chip text-dimmed hover:bg-muted active:bg-pressed"
               :aria-label="`Удалить вариант «${o.name || 'Новый вариант'}»`"
               @click="removeOption(o)"
             >
@@ -521,38 +484,59 @@ defineExpose({ tidy, removeProp })
       </ul>
       <button
         type="button"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-1 text-left text-base text-toned hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-toned hover:bg-muted active:bg-pressed lg:min-h-9.5"
         @click="addOption"
       >
         <UIcon
           name="i-lucide-plus"
-          class="size-4.5 shrink-0"
+          class="size-4 shrink-0"
         />Вариант
       </button>
-      <p class="px-1 pt-1 text-xs text-dimmed">
+      <p class="px-1 pt-0.5 text-xs text-dimmed">
         Новые варианты можно создавать и прямо при выборе значения.
       </p>
     </template>
 
+    <p class="px-1 pt-3.5 pb-1 text-cap text-toned">
+      На карточке записи
+    </p>
+    <div
+      class="grid grid-cols-3 gap-1 rounded-item bg-card p-1"
+      role="radiogroup"
+      aria-label="Показ на карточке записи"
+    >
+      <button
+        v-for="m in DISPLAY_MODES"
+        :key="m.value"
+        type="button"
+        role="radio"
+        :aria-checked="displayMode === m.value"
+        class="flex min-h-8 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium transition-colors"
+        :class="displayMode === m.value ? 'bg-elev text-highlighted ring-1 ring-inset ring-line' : 'text-toned hover:text-highlighted'"
+        @click="setDisplay(m.value)"
+      >
+        {{ m.label }}
+      </button>
+    </div>
+
     <button
       v-if="!isNew && !footer && !stockProperty"
       type="button"
-      class="mt-3 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-chip px-1 text-left text-base text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+      class="mt-2.5 flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-9.5"
       @click="removeProp"
     >
       <UIcon
         name="i-lucide-trash-2"
-        class="size-4.5 shrink-0"
+        class="size-4 shrink-0"
       />Удалить свойство
     </button>
 
     <div
       v-else-if="isNew"
-      class="mt-4.5 flex justify-end gap-2"
+      class="mt-4 flex justify-end gap-2"
     >
       <UButton
-        size="lg"
-        class="lg:h-9 lg:text-sm"
+        size="sm"
         @click="emit('back')"
       >
         Отмена
@@ -560,8 +544,8 @@ defineExpose({ tidy, removeProp })
       <UButton
         color="primary"
         variant="solid"
-        size="lg"
-        class="disabled:bg-btn disabled:text-toned disabled:opacity-100 lg:h-9 lg:text-sm"
+        size="sm"
+        class="disabled:bg-btn disabled:text-toned disabled:opacity-100"
         :disabled="!ready"
         @click="create"
       >

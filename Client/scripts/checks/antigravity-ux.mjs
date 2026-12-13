@@ -168,6 +168,9 @@ export default [
     await p.waitForURL(/\/settings/)
     await p.waitForTimeout(250)
     expect(await p.locator('section[aria-labelledby="s-auto"]').isVisible(), 'Settings Auto section missing')
+    const aiToggle = p.getByRole('button', { name: /Возможности ИИ/ })
+    expect(await aiToggle.getAttribute('aria-expanded') === 'false', 'AI switches should start collapsed without cluttering Settings')
+    await aiToggle.click()
     const rulesSwitch = p.getByRole('switch', { name: 'Сначала простые правила' })
     expect(await rulesSwitch.isDisabled(), 'rulesFirst switch enabled without API key')
   } },

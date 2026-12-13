@@ -18,15 +18,17 @@ const page = computed(() => sheet.value ? data.pages[sheet.value.pageId] : undef
 const editing = computed(() => sheet.value?.screen === 'edit')
 const isNew = computed(() => editing.value && !sheet.value?.propId)
 const confirming = ref(false)
+const pickingType = ref(false)
 const editor = useTemplateRef<InstanceType<typeof PropEditor>>('editor')
 const { isDesktop } = useScreen()
 /** Desktop: «Удалить свойство» and «Готово» are the dialog's footer, not the header and the end of the list */
-const footer = computed(() => isDesktop.value && editing.value && !isNew.value && !confirming.value)
+const footer = computed(() => isDesktop.value && editing.value && !isNew.value && !confirming.value && !pickingType.value)
 
 const open = ref(false)
 watch(sheet, (s) => {
   if (s) open.value = true
   confirming.value = false
+  pickingType.value = Boolean(s?.screen === 'edit' && !s.propId && !s.type)
 }, { immediate: true })
 // Gone with its page (deleted elsewhere): nothing left to show
 watch(page, (p) => {
@@ -46,6 +48,28 @@ function back(created: PropDef | null = null) {
   after = () => s.onBack?.(created)
   open.value = false
 }
+
+const overlayBack = computed(() => {
+  if (editing.value && !isNew.value && pickingType.value) {
+    return () => {
+      pickingType.value = false
+    }
+  }
+  if (editing.value && confirming.value) {
+    return () => {
+      confirming.value = false
+    }
+  }
+  if (editing.value && sheet.value?.from === 'list') return () => back()
+  return undefined
+})
+
+const overlayTitle = computed(() => {
+  if (!editing.value) return 'Свойства'
+  if (confirming.value) return ''
+  if (pickingType.value) return 'Тип свойства'
+  return isNew.value ? 'Новое свойство' : 'Свойство'
+})
 
 function created(prop: PropDef) {
   sheet.value?.onCreate?.(prop)
@@ -76,21 +100,22 @@ function closed() {
 <template>
   <AdaptiveOverlay
     v-model:open="open"
-    :title="editing ? (isNew ? 'Новое свойство' : 'Свойство') : 'Свойства'"
+    :title="overlayTitle"
     :subtitle="editing ? page?.title || 'Без названия' : 'Есть у каждой записи страницы'"
+    :back="overlayBack"
     dialog
     stacked
     @closed="closed"
   >
     <template
-      v-if="editing && !isNew && !confirming && !footer"
+      v-if="editing && !isNew && !confirming && !pickingType && !footer"
       #close
     >
       <UButton
         color="primary"
         variant="ghost"
-        size="lg"
-        class="px-2.5 font-medium lg:h-8 lg:text-sm"
+        size="sm"
+        class="px-2.5 font-medium"
         @click="back()"
       >
         Готово
@@ -102,6 +127,7 @@ function closed() {
         ref="editor"
         :key="sheet.propId ?? 'new'"
         v-model:confirming="confirming"
+        v-model:picking-type="pickingType"
         :page="page"
         :prop-id="sheet.propId"
         :type="sheet.type"

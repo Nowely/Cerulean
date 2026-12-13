@@ -52,8 +52,10 @@ export default [
     await p.locator('[data-page-bar]').waitFor()
     // Switch Цели to Board layout
     await p.locator('[data-page-customize]').click()
-    const pop = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
-    await pop.getByRole('radio', { name: 'Доска' }).click()
+    const pop = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })
+    await pop.getByRole('button', { name: /Макет/ }).click()
+    await p.getByRole('dialog', { name: 'Макет', exact: true }).getByRole('radio', { name: 'Доска' }).click()
+    await p.keyboard.press('Escape')
     await p.keyboard.press('Escape')
     await p.waitForTimeout(200)
 

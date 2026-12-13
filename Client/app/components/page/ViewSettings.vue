@@ -1,46 +1,39 @@
 <script setup lang="ts">
-// Unified Notion-style «Настроить вид» panel: layout, organization (groups/sort/filter/source),
-// properties (visibility + direct edit + drag reorder + creation), stock tracking, and views in one calm place.
-import { computed, ref, watch } from 'vue'
+// Compact Notion/Antigravity-style page & view settings hub: ordered from daily slicing to rare setup,
+// with focused in-place drill-down sub-sheets (Layout, Grouping, Properties, Summary, Source, Page options).
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { GroupBy, Id, Layout, Page, ViewDef, ViewSource } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
-import { useScreen } from '~/composables/useScreen'
-import { useBackLayer } from '~/composables/useBackLayer'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { groupOptions } from '~/domain/views'
 import { LAYOUT_NAMES, nameForLayout } from '~/domain/templates'
 import { propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
-import { collects, filterWords, SOURCES } from '~/domain/collect'
-import { textW } from '~/domain/fit'
+import { collects, doneChoice, filterWords, SOURCES } from '~/domain/collect'
 import { fold } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import { restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
-import SegmentedControl from '../common/SegmentedControl.vue'
-import StockSetup from './StockSetup.vue'
+
+export type ViewSettingsScreen = 'main' | 'group' | 'props' | 'summary' | 'layout' | 'rename-view' | 'page-options' | 'source'
 
 const props = withDefaults(defineProps<{
   page: Page
   view: ViewDef
   multiView?: boolean
-}>(), { multiView: false })
+  screen?: ViewSettingsScreen
+}>(), { multiView: false, screen: 'main' })
 
 const emit = defineEmits<{
+  navigate: [screen: ViewSettingsScreen | 'filter' | 'new-view' | 'stock-setup']
+  back: []
   remove: []
-  add: []
   newProp: []
   editProp: [id: Id]
-  filter: []
   pickPages: []
 }>()
+
 const data = useDataStore()
 const notify = useNotify()
-const { isDesktop } = useScreen()
-const stockSetup = ref(false)
-const showSource = ref(false)
-useBackLayer(() => stockSetup.value, () => {
-  stockSetup.value = false
-}, 2)
 
 /** By ids, from the store: «Отменить» may run after this sheet has gone */
 function patchView(pageId: Id, viewId: Id, p: Partial<ViewDef>) {
@@ -51,35 +44,15 @@ function patch(p: Partial<ViewDef>) {
   patchView(props.page.id, props.view.id, p)
 }
 
-// ---------- «Откуда записи» ----------
+// ---------- Layout ----------
 
-const canFrom = computed(() => props.page.kind === 'page')
-const from = computed({
-  get: () => props.view.from ?? 'self',
-  set: (v: ViewSource) => setFrom(v)
-})
-const sourceLabel = computed(() => SOURCES.find(s => s.value === from.value)?.label ?? 'Эта страница')
-
-function setFrom(v: ViewSource) {
-  if (v === from.value) return
-  const { id: pageId } = props.page
-  const { id: viewId, name } = props.view
-  const before: Partial<ViewDef> = { from: props.view.from, pages: props.view.pages }
-  const own = data.liveRecords.some(r => r.pageId === pageId)
-  const first = v === 'pick' && !props.view.pages?.length
-  patch({ from: v, ...(first ? { pages: own ? [pageId] : [] } : {}) })
-  notify(`Вид «${name}»: ${SOURCES.find(s => s.value === v)!.notice}`, { label: 'Отменить', run: () => patchView(pageId, viewId, before) })
-  if (first && !own) emit('pickPages')
-}
-const pickCount = computed(() => props.view.pages?.length ? String(props.view.pages.length) : 'не выбраны')
-const collecting = computed(() => collects(props.view))
-
-const LAYOUTS: { value: Layout, label: string, icon: string }[] = [
-  { value: 'list', label: 'Список', icon: 'i-lucide-list' },
-  { value: 'table', label: 'Таблица', icon: 'i-lucide-table-2' },
-  { value: 'board', label: 'Доска', icon: 'i-lucide-columns-3' },
-  { value: 'calendar', label: 'Календарь', icon: 'i-lucide-calendar' }
+const LAYOUTS: { value: Layout, label: string, hint: string, icon: string }[] = [
+  { value: 'list', label: 'Список', hint: 'Компактные строки с быстрым вводом', icon: 'i-lucide-list' },
+  { value: 'table', label: 'Таблица', hint: 'Колонки свойств и быстрые ячейки', icon: 'i-lucide-table-2' },
+  { value: 'board', label: 'Доска', hint: 'Карточки по колонкам и статусам', icon: 'i-lucide-columns-3' },
+  { value: 'calendar', label: 'Календарь', hint: 'Записи со сроком по дням месяца', icon: 'i-lucide-calendar' }
 ]
+const currentLayoutMeta = computed(() => LAYOUTS.find(l => l.value === props.view.layout) ?? LAYOUTS[0]!)
 
 const GENERIC_LAYOUT_RE = new RegExp(`^(${Object.values(LAYOUT_NAMES).join('|')})(?: \\d+)?$`)
 
@@ -90,7 +63,7 @@ function setLayout(v: Layout) {
 }
 
 function onLayoutKey(e: KeyboardEvent, index: number) {
-  const dir = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+  const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
   if (!dir) return
   e.preventDefault()
   const nextIndex = (index + dir + LAYOUTS.length) % LAYOUTS.length
@@ -99,14 +72,28 @@ function onLayoutKey(e: KeyboardEvent, index: number) {
   buttons?.[nextIndex]?.focus()
 }
 
+// ---------- View name ----------
+
+const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
 const name = computed({ get: () => props.view.name, set: (v: string) => patch({ name: v, named: true }) })
+watch(() => props.screen, async (s) => {
+  if (s !== 'rename-view') return
+  await nextTick()
+  nameInput.value?.focus()
+  nameInput.value?.select()
+})
+
+// ---------- Grouping ----------
 
 const supportsGrouping = computed(() => props.view.layout === 'list' || props.view.layout === 'board')
 const groups = computed(() => groupOptions(props.page).map(o => ({ label: o.label, value: o.value ?? 'none' })))
-const groupBy = computed({
-  get: () => props.view.groupBy ?? 'none',
-  set: (v: string) => patch({ groupBy: (v === 'none' ? null : v) as GroupBy })
-})
+const groupBy = computed(() => props.view.groupBy ?? 'none')
+const groupLabel = computed(() => groups.value.find(g => g.value === groupBy.value)?.label ?? 'Без групп')
+function setGroupBy(v: string) {
+  patch({ groupBy: (v === 'none' ? null : v) as GroupBy })
+}
+
+// ---------- Filter & sort summary ----------
 
 const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
   due: 'По сроку',
@@ -114,6 +101,7 @@ const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
   created: 'Сначала новые',
   updated: 'По изменению'
 }
+const collecting = computed(() => collects(props.view))
 const sortSummary = computed(() => {
   if (props.view.layout === 'calendar') return ''
   if (collecting.value) return 'По сроку'
@@ -127,6 +115,17 @@ const sortSummary = computed(() => {
 })
 
 const hasFilter = computed(() => props.page.kind !== 'today')
+const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
+const defaultDone = computed<'open' | 'all'>(() =>
+  props.view.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collecting.value) ? 'open' : 'all'
+)
+const hasActiveFilterOrSort = computed(() => {
+  if (sortSummary.value && !collecting.value) return true
+  if (Object.values(props.view.selectFilters ?? {}).some(v => v.length)) return true
+  if (props.view.dues?.length || props.view.asking) return true
+  if ((props.page.hasDone || collecting.value) && doneChoice(props.view) !== defaultDone.value) return true
+  return props.view.filter.some(r => r.field !== 'done' && r.field !== 'due' && !(r.op === 'empty' && stockAmountIds.value.has(r.field)))
+})
 const filterText = computed(() => {
   const choices = Object.entries(props.view.selectFilters ?? {}).flatMap(([id, values]) => {
     if (!values.length) return []
@@ -134,11 +133,14 @@ const filterText = computed(() => {
     const names = values.map(value => property?.options?.find(o => o.id === value)?.name ?? `удалённый вариант ${value}`)
     return [`${property?.name ?? `удалённое свойство ${id}`}: ${names.join(', ')}`]
   })
-  return [filterWords(props.page, props.view), ...choices, sortSummary.value].filter(Boolean).join(' · ')
+  const text = [filterWords(props.page, props.view), ...choices, sortSummary.value].filter(Boolean).join(' · ')
+  return text || 'По умолчанию'
 })
-const filterStacked = computed(() => !isDesktop.value && textW(filterText.value, 15) > 190)
+
+// ---------- Summary (numeric footer) ----------
 
 const numericProps = computed(() => props.page.props.filter(p => p.type === 'number' && !props.page.props.some(x => x.normProp === p.id)))
+const hasSummary = computed(() => numericProps.value.length > 0 && (props.view.layout === 'list' || props.view.layout === 'table'))
 const summaryItems = computed(() => [
   { label: 'Не показывать', value: 'none' },
   ...numericProps.value.flatMap(p => [
@@ -146,14 +148,48 @@ const summaryItems = computed(() => [
     { label: `Среднее: ${p.name}`, value: `avg:${p.id}` }
   ])
 ])
-const summaryKey = computed({
-  get: () => props.view.summary ? `${props.view.summary.op}:${props.view.summary.propId}` : 'none',
-  set: (v: string) => {
-    if (v === 'none') return patch({ summary: null })
-    const [op, propId] = v.split(':')
-    if ((op === 'sum' || op === 'avg') && propId) patch({ summary: { op, propId } })
-  }
+const summaryKey = computed(() => props.view.summary ? `${props.view.summary.op}:${props.view.summary.propId}` : 'none')
+const summaryLabel = computed(() => {
+  if (!props.view.summary) return 'Нет'
+  return summaryItems.value.find(i => i.value === summaryKey.value)?.label ?? 'Нет'
 })
+function setSummary(v: string) {
+  if (v === 'none') return patch({ summary: null })
+  const [op, propId] = v.split(':')
+  if ((op === 'sum' || op === 'avg') && propId) patch({ summary: { op, propId } })
+}
+
+// ---------- Source («Откуда записи») ----------
+
+const canFrom = computed(() => props.page.kind === 'page')
+const from = computed(() => props.view.from ?? 'self')
+const SOURCE_HINTS: Record<ViewSource, string> = {
+  self: 'Только записи этой страницы',
+  pick: 'Собирать с выбранных страниц',
+  all: 'Собирать со всех страниц'
+}
+const sourceLabel = computed(() => {
+  if (from.value === 'pick') {
+    const n = props.view.pages?.length ?? 0
+    return n ? `${n} стр.` : 'Выбранные'
+  }
+  return SOURCES.find(s => s.value === from.value)?.label ?? 'Эта страница'
+})
+const pickCount = computed(() => props.view.pages?.length ? String(props.view.pages.length) : 'не выбраны')
+
+function setFrom(v: ViewSource) {
+  if (v === from.value) return
+  const { id: pageId } = props.page
+  const { id: viewId, name } = props.view
+  const before: Partial<ViewDef> = { from: props.view.from, pages: props.view.pages }
+  const own = data.liveRecords.some(r => r.pageId === pageId)
+  const first = v === 'pick' && !props.view.pages?.length
+  patch({ from: v, ...(first ? { pages: own ? [pageId] : [] } : {}) })
+  notify(`Вид «${name}»: ${SOURCES.find(s => s.value === v)!.notice}`, { label: 'Отменить', run: () => patchView(pageId, viewId, before) })
+  if (first && !own) emit('pickPages')
+}
+
+// ---------- Properties visibility & order ----------
 
 const shownRows = computed(() => propList(props.page).map(p => ({
   key: p.key,
@@ -201,17 +237,28 @@ function toggleShown(key: string, on: boolean) {
   patch({ shown: on ? [...shown, key] : shown })
 }
 
+const propsSummary = computed(() => {
+  const total = shownRows.value.length
+  const visible = shownRows.value.filter(r => isShown(r.key)).length
+  return `${visible} из ${total}`
+})
+
+// ---------- Page capabilities (hasDone, stocks) ----------
+
 function togglePageHasDone(on: boolean) {
   data.setPageHasDone(props.page.id, on)
-}
-
-function removeView() {
-  if (props.multiView) emit('remove')
 }
 
 const missingStockViews = computed(() => (props.page.stocks ?? []).flatMap(s => (['buy', 'stock'] as const)
   .filter(mode => !findStockView(props.page, s, mode))
   .map(mode => ({ config: s, mode, label: `Вернуть вид «${mode === 'buy' ? 'Купить' : 'Запасы'}»${(props.page.stocks?.length ?? 0) > 1 ? ` · ${props.page.props.find(p => p.id === s.amountProp)?.name ?? s.amountProp}` : ''}` }))))
+
+const pageOptionsSummary = computed(() => {
+  const parts: string[] = []
+  if (props.page.hasDone) parts.push('Флажки')
+  if (props.page.stocks?.length) parts.push('Запасы')
+  return parts.length ? parts.join(' · ') : 'Без флажков'
+})
 
 function restore(amountProp: Id, normProp: Id, mode: StockMode) {
   const page = data.pages[props.page.id]
@@ -224,166 +271,366 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
 </script>
 
 <template>
-  <StockSetup
-    v-if="stockSetup"
-    :page-id="page.id"
-    :view-id="view.id"
-    @close="stockSetup = false"
-  />
+  <!-- Level 0: Compact hub ordered by relevance (daily slicing -> view structure -> page setup) -->
   <div
-    v-else
-    class="flex flex-col gap-1 px-2 pb-2"
+    v-if="screen === 'main'"
+    class="flex flex-col px-1 pb-1 text-sm"
   >
-    <!-- Visual 4-tile layout switcher with roving tabindex and arrow keys -->
-    <div class="pt-1">
-      <p class="pb-1.5 text-cap text-toned">
-        Макет
-      </p>
-      <div
-        class="grid grid-cols-4 gap-1.5"
-        role="radiogroup"
-        aria-label="Как показывать"
-      >
-        <button
-          v-for="(item, idx) in LAYOUTS"
-          :key="item.value"
-          type="button"
-          role="radio"
-          :aria-checked="view.layout === item.value"
-          :tabindex="view.layout === item.value ? 0 : -1"
-          class="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-chip py-2.25 text-xs transition-colors"
-          :class="view.layout === item.value
-            ? 'bg-accent-soft font-medium text-accent-ink ring-1 ring-inset ring-accent/60'
-            : 'bg-btn text-toned hover:bg-btn-pressed hover:text-highlighted active:bg-pressed'"
-          @click="setLayout(item.value)"
-          @keydown="onLayoutKey($event, idx)"
-        >
-          <UIcon
-            :name="item.icon"
-            class="size-4.5"
-          />
-          <span class="truncate">{{ item.label }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Rename view (shown when there are multiple view tabs) -->
-    <label
-      v-if="multiView"
-      class="block pt-2.5"
-    >
-      <span class="block pb-1 text-cap text-toned">Название вида</span>
-      <UInput
-        v-model="name"
-        class="w-full"
-      />
-    </label>
-
-    <!-- Organization: groups, unified filter & sort, summary, source -->
-    <div class="mt-2 divide-y divide-default">
-      <label
-        v-if="supportsGrouping"
-        class="flex min-h-11.5 items-center gap-3 lg:min-h-10.5"
-      >
-        <span class="flex-1 text-15 text-highlighted">Группировка</span>
-        <USelect
-          v-model="groupBy"
-          :items="groups"
-          variant="ghost"
-          class="min-w-36"
-          :ui="{ base: 'text-toned justify-end pe-5', trailing: 'pe-0' }"
-        />
-      </label>
-
+    <!-- 1. Daily display & slicing -->
+    <div class="flex flex-col">
       <button
         v-if="hasFilter"
         type="button"
-        class="-mx-2 flex min-h-11.5 w-[calc(100%+1rem)] cursor-pointer items-center gap-1.5 rounded-item px-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-10.5"
-        :class="{ 'py-2': filterStacked }"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"
         :aria-label="`Фильтр и сортировка: ${filterText}`"
-        @click="emit('filter')"
+        @click="emit('navigate', 'filter')"
       >
+        <UIcon
+          name="i-lucide-list-filter"
+          class="size-4 shrink-0"
+          :class="hasActiveFilterOrSort ? 'text-accent-ink' : 'text-toned'"
+        />
+        <span class="shrink-0 text-highlighted">Фильтр и сортировка</span>
         <span
-          class="flex min-w-0 flex-1"
-          :class="filterStacked ? 'flex-col gap-0.5' : 'items-center gap-3'"
-        >
-          <span class="text-15 text-highlighted">Фильтр и сортировка</span>
-          <span
-            class="min-w-0 text-sm text-toned"
-            :class="{ 'flex-1 truncate text-right': !filterStacked }"
-          >{{ filterText }}</span>
-        </span>
+          class="min-w-0 flex-1 truncate text-right text-13"
+          :class="hasActiveFilterOrSort ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ filterText }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
         />
       </button>
 
-      <label
-        v-if="numericProps.length && (view.layout === 'list' || view.layout === 'table')"
-        class="flex min-h-11.5 items-center gap-3 lg:min-h-10.5"
+      <button
+        v-if="supportsGrouping"
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        :aria-label="`Группировка: ${groupLabel}`"
+        @click="emit('navigate', 'group')"
       >
-        <span class="flex-1 text-15 text-highlighted">Итого внизу</span>
-        <USelect
-          v-model="summaryKey"
-          :items="summaryItems"
-          variant="ghost"
-          class="min-w-36"
-          :ui="{ base: 'text-toned justify-end pe-5', trailing: 'pe-0' }"
+        <UIcon
+          name="i-lucide-layers"
+          class="size-4 shrink-0"
+          :class="groupBy !== 'none' ? 'text-accent-ink' : 'text-toned'"
         />
-      </label>
+        <span class="flex-1 text-highlighted">Группировка</span>
+        <span
+          class="max-w-[45%] truncate text-right text-13"
+          :class="groupBy !== 'none' ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ groupLabel }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
 
-      <template v-if="canFrom">
-        <button
-          type="button"
-          class="-mx-2 flex min-h-11.5 w-[calc(100%+1rem)] cursor-pointer items-center gap-1.5 rounded-item px-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-10.5"
-          :aria-expanded="showSource || collecting"
-          @click="showSource = !showSource"
-        >
-          <span class="flex-1 text-15 text-highlighted">Источник записей</span>
-          <span class="text-sm text-toned">{{ sourceLabel }}</span>
-          <UIcon
-            name="i-lucide-chevron-down"
-            class="size-4 shrink-0 text-dimmed transition-transform duration-150"
-            :class="{ 'rotate-180': showSource || collecting }"
-          />
-        </button>
-        <div
-          v-if="showSource || collecting"
-          class="py-2.5"
-        >
-          <SegmentedControl
-            v-model="from"
-            :options="SOURCES"
-            label="Откуда записи"
-          />
-          <button
-            v-if="from === 'pick'"
-            type="button"
-            class="-mx-2 mt-2 flex min-h-10 w-[calc(100%+1rem)] cursor-pointer items-center gap-3 rounded-item px-2 text-left transition-colors hover:bg-hover active:bg-pressed"
-            aria-haspopup="dialog"
-            @click="emit('pickPages')"
-          >
-            <span class="flex-1 text-sm text-highlighted">Выбранные страницы</span>
-            <span class="text-sm text-toned">{{ pickCount }}</span>
-            <UIcon
-              name="i-lucide-chevron-right"
-              class="size-4 shrink-0 text-dimmed"
-            />
-          </button>
-        </div>
-      </template>
+      <button
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        :aria-label="`Поля и свойства: ${propsSummary}`"
+        @click="emit('navigate', 'props')"
+      >
+        <UIcon
+          name="i-lucide-list"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="flex-1 text-highlighted">Поля и свойства</span>
+        <span class="shrink-0 text-13 text-toned tabular-nums">{{ propsSummary }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+
+      <button
+        v-if="hasSummary"
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        :aria-label="`Итого внизу: ${summaryLabel}`"
+        @click="emit('navigate', 'summary')"
+      >
+        <UIcon
+          name="i-lucide-sigma"
+          class="size-4 shrink-0"
+          :class="view.summary ? 'text-accent-ink' : 'text-toned'"
+        />
+        <span class="flex-1 text-highlighted">Итого внизу</span>
+        <span
+          class="max-w-[45%] truncate text-right text-13"
+          :class="view.summary ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ summaryLabel }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
     </div>
 
-    <!-- Unified Properties: visibility toggle + in-place edit drill-down + drag reorder -->
-    <div class="flex items-center justify-between pt-3.5 pb-1">
-      <p class="text-cap text-toned">
-        Поля и свойства
-      </p>
-      <span class="text-xs text-dimmed">
-        {{ isTable ? 'Колонки' : 'В строке' }}
+    <!-- 2. View structure (set occasionally) -->
+    <div
+      class="mx-2 my-1 border-t border-default"
+      role="separator"
+    />
+    <div class="flex flex-col">
+      <button
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        :aria-label="`Макет: ${currentLayoutMeta.label}`"
+        @click="emit('navigate', 'layout')"
+      >
+        <UIcon
+          :name="currentLayoutMeta.icon"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="flex-1 text-highlighted">Макет</span>
+        <span class="shrink-0 text-13 text-toned">{{ currentLayoutMeta.label }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+
+      <button
+        v-if="multiView"
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        :aria-label="`Название вида: ${view.name}`"
+        @click="emit('navigate', 'rename-view')"
+      >
+        <UIcon
+          name="i-lucide-pencil"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="flex-1 text-highlighted">Название вида</span>
+        <span class="max-w-[45%] truncate text-right text-13 text-toned">{{ view.name }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+
+      <!-- Surface source directly on Level 0 when already collecting from other pages -->
+      <button
+        v-if="canFrom && collecting"
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        :aria-label="`Источник записей: ${sourceLabel}`"
+        @click="emit('navigate', 'source')"
+      >
+        <UIcon
+          name="i-lucide-folder-symlink"
+          class="size-4 shrink-0 text-accent-ink"
+        />
+        <span class="flex-1 text-highlighted">Источник записей</span>
+        <span class="max-w-[45%] truncate text-right text-13 font-medium text-accent-ink">{{ sourceLabel }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+
+      <button
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        @click="emit('navigate', 'new-view')"
+      >
+        <UIcon
+          name="i-lucide-layout-grid"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="flex-1 text-highlighted">Новый вид</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+    </div>
+
+    <!-- 3. One-time page capabilities (user pages only) -->
+    <template v-if="page.kind === 'page'">
+      <div
+        class="mx-2 my-1 border-t border-default"
+        role="separator"
+      />
+      <button
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        :aria-label="`Параметры страницы: ${pageOptionsSummary}`"
+        @click="emit('navigate', 'page-options')"
+      >
+        <UIcon
+          name="i-lucide-settings-2"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="flex-1 text-highlighted">Параметры страницы</span>
+        <span class="max-w-[45%] truncate text-right text-13 text-toned">{{ pageOptionsSummary }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+    </template>
+
+    <!-- 4. Destructive view action (multi-view only) -->
+    <template v-if="multiView">
+      <div
+        class="mx-2 my-1 border-t border-default"
+        role="separator"
+      />
+      <button
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-warn-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        @click="emit('remove')"
+      >
+        <UIcon
+          name="i-lucide-trash-2"
+          class="size-4 shrink-0"
+        />
+        <span>Удалить вид</span>
+      </button>
+    </template>
+  </div>
+
+  <!-- Sub-sheet: Layout picker -->
+  <div
+    v-else-if="screen === 'layout'"
+    class="flex flex-col gap-1 px-1 pb-1"
+    role="radiogroup"
+    aria-label="Макет"
+  >
+    <button
+      v-for="(item, idx) in LAYOUTS"
+      :key="item.value"
+      type="button"
+      role="radio"
+      :aria-checked="view.layout === item.value"
+      :aria-label="item.label"
+      :tabindex="view.layout === item.value ? 0 : -1"
+      class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 py-1.5 text-left transition-colors"
+      :class="view.layout === item.value ? 'bg-accent-soft text-accent-ink' : 'text-highlighted hover:bg-hover active:bg-pressed'"
+      @click="setLayout(item.value)"
+      @keydown="onLayoutKey($event, idx)"
+    >
+      <UIcon
+        :name="item.icon"
+        class="size-4.5 shrink-0"
+        :class="view.layout === item.value ? 'text-accent-ink' : 'text-toned'"
+      />
+      <span class="min-w-0 flex-1">
+        <span class="block text-sm font-medium">{{ item.label }}</span>
+        <span
+          class="block text-xs"
+          :class="view.layout === item.value ? 'text-accent-ink/80' : 'text-toned'"
+        >{{ item.hint }}</span>
       </span>
+      <UIcon
+        v-if="view.layout === item.value"
+        name="i-lucide-check"
+        class="size-4 shrink-0 text-accent-ink"
+      />
+    </button>
+  </div>
+
+  <!-- Sub-sheet: Grouping -->
+  <div
+    v-else-if="screen === 'group'"
+    class="flex flex-col px-1 pb-1 text-sm"
+    role="radiogroup"
+    aria-label="Группировка"
+  >
+    <button
+      v-for="g in groups"
+      :key="g.value"
+      type="button"
+      role="radio"
+      :aria-checked="groupBy === g.value"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+      @click="setGroupBy(g.value)"
+    >
+      <span
+        class="min-w-0 flex-1 truncate"
+        :class="groupBy === g.value ? 'font-medium text-accent-ink' : 'text-highlighted'"
+      >{{ g.label }}</span>
+      <UIcon
+        v-if="groupBy === g.value"
+        name="i-lucide-check"
+        class="size-4 shrink-0 text-accent-ink"
+      />
+    </button>
+  </div>
+
+  <!-- Sub-sheet: Summary (footer aggregate) -->
+  <div
+    v-else-if="screen === 'summary'"
+    class="flex flex-col px-1 pb-1 text-sm"
+    role="radiogroup"
+    aria-label="Итого внизу"
+  >
+    <button
+      v-for="s in summaryItems"
+      :key="s.value"
+      type="button"
+      role="radio"
+      :aria-checked="summaryKey === s.value"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+      @click="setSummary(s.value)"
+    >
+      <span
+        class="min-w-0 flex-1 truncate"
+        :class="summaryKey === s.value ? 'font-medium text-accent-ink' : 'text-highlighted'"
+      >{{ s.label }}</span>
+      <UIcon
+        v-if="summaryKey === s.value"
+        name="i-lucide-check"
+        class="size-4 shrink-0 text-accent-ink"
+      />
+    </button>
+  </div>
+
+  <!-- Sub-sheet: Rename view -->
+  <div
+    v-else-if="screen === 'rename-view'"
+    class="flex flex-col gap-2.5 px-2 pt-1 pb-2"
+  >
+    <input
+      ref="nameInput"
+      v-model="name"
+      type="text"
+      autocomplete="off"
+      placeholder="Название вида"
+      aria-label="Название вида"
+      class="h-10.5 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9.5 lg:text-sm"
+      @keydown.enter.prevent="emit('back')"
+    >
+    <div class="flex justify-end">
+      <UButton
+        color="primary"
+        variant="solid"
+        size="sm"
+        @click="emit('back')"
+      >
+        Готово
+      </UButton>
+    </div>
+  </div>
+
+  <!-- Sub-sheet: Properties (visibility + search + drag reorder + edit + create) -->
+  <div
+    v-else-if="screen === 'props'"
+    class="flex flex-col px-2 pb-1 text-sm"
+  >
+    <div class="flex items-center justify-between px-0.5 pb-1.5">
+      <span class="text-xs text-toned">{{ isTable ? 'Колонки таблицы' : 'Показывать в строке' }}</span>
+      <span class="text-xs text-dimmed tabular-nums">{{ propsSummary }}</span>
     </div>
     <div
       v-if="showPropSearch"
@@ -401,7 +648,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
           autocomplete="off"
           placeholder="Найти свойство…"
           aria-label="Найти свойство"
-          class="h-full min-w-0 flex-1 bg-transparent text-15 text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
+          class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
           @keydown.esc="(e) => { if (propQuery) { e.stopPropagation(); propQuery = '' } }"
         >
         <button
@@ -428,13 +675,13 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         v-for="r in filteredShownRows"
         :key="r.key"
         v-bind="propDrag.item(r.key)"
-        class="flex min-h-11.5 items-center gap-2 rounded-item lg:min-h-10.5"
+        class="flex min-h-11 items-center gap-2 rounded-item lg:min-h-9.5"
         :class="LIFTED"
       >
         <button
           v-if="!r.builtin && page.kind === 'page'"
           type="button"
-          class="-ml-2 flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-2 text-left transition-colors hover:bg-hover active:bg-pressed"
+          class="-ml-1.5 flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-1.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9"
           :aria-label="`Изменить свойство «${r.name}»`"
           @click="emit('editProp', r.key)"
         >
@@ -442,7 +689,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
             :name="r.icon"
             class="size-4 shrink-0 text-toned"
           />
-          <span class="min-w-0 flex-1 truncate text-15 text-highlighted">{{ r.name }}</span>
+          <span class="min-w-0 flex-1 truncate text-highlighted">{{ r.name }}</span>
           <span class="shrink-0 text-xs text-dimmed">{{ r.type }}</span>
           <UIcon
             name="i-lucide-chevron-right"
@@ -451,13 +698,13 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         </button>
         <div
           v-else
-          class="flex min-w-0 flex-1 items-center gap-2.5 pr-2"
+          class="flex min-w-0 flex-1 items-center gap-2.5 pr-1.5"
         >
           <UIcon
             :name="r.icon"
             class="size-4 shrink-0 text-toned"
           />
-          <span class="min-w-0 flex-1 truncate text-15 text-highlighted">{{ r.name }}</span>
+          <span class="min-w-0 flex-1 truncate text-highlighted">{{ r.name }}</span>
           <span class="shrink-0 text-xs text-dimmed">{{ r.type }}</span>
           <span
             class="w-3.5 shrink-0"
@@ -506,97 +753,172 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
     <button
       v-if="page.kind === 'page'"
       type="button"
-      class="-mx-2 mt-0.5 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+      class="-mx-1.5 mt-1 flex min-h-11 w-[calc(100%+0.75rem)] cursor-pointer items-center gap-2.5 rounded-item px-1.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
       aria-haspopup="dialog"
       @click="emit('newProp')"
     >
       <UIcon
         name="i-lucide-plus"
-        class="size-4.5 shrink-0 text-toned"
+        class="size-4 shrink-0 text-toned"
       />Новое свойство
     </button>
+  </div>
 
-    <!-- Page-level settings: completion checkboxes, stock tracking, view tabs -->
-    <div class="mt-2 flex flex-col gap-0.5 border-t border-line pt-2.5">
-      <p class="pb-1 text-cap text-toned">
-        Страница и виды
-      </p>
+  <!-- Sub-sheet: Page capabilities (rare one-time setup) -->
+  <div
+    v-else-if="screen === 'page-options'"
+    class="flex flex-col px-1 pb-1 text-sm"
+  >
+    <div class="flex min-h-12 items-center gap-2.5 px-2.5 py-1.5">
+      <UIcon
+        name="i-lucide-circle-check"
+        class="size-4 shrink-0 text-toned"
+      />
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="text-highlighted">Флажки выполнения</span>
+        <span class="text-xs text-toned">Отмечать записи сделанными</span>
+      </span>
+      <USwitch
+        :model-value="page.hasDone"
+        aria-label="Флажки выполнения"
+        @update:model-value="togglePageHasDone"
+      />
+    </div>
 
-      <div
-        v-if="page.kind === 'page'"
-        class="flex min-h-11 items-center gap-2.5 lg:min-h-10"
-      >
-        <UIcon
-          name="i-lucide-circle-check"
-          class="size-4.5 shrink-0 text-toned"
-        />
-        <span class="flex min-w-0 flex-1 flex-col">
-          <span class="text-15 text-highlighted">Флажки выполнения</span>
-          <span class="text-xs text-toned">Отмечать записи сделанными</span>
-        </span>
-        <USwitch
-          :model-value="page.hasDone"
-          aria-label="Флажки выполнения"
-          @update:model-value="togglePageHasDone"
-        />
-      </div>
+    <div
+      class="mx-2 my-1 border-t border-default"
+      role="separator"
+    />
 
-      <button
-        v-if="page.kind === 'page' && !page.stocks?.length"
-        type="button"
-        class="-mx-2 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-item px-2 py-1.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        aria-label="Включить запасы"
-        @click="stockSetup = true"
-      >
+    <button
+      v-if="!page.stocks?.length"
+      type="button"
+      class="flex min-h-12 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 py-1.5 text-left transition-colors hover:bg-hover active:bg-pressed"
+      aria-label="Включить запасы"
+      @click="emit('navigate', 'stock-setup')"
+    >
+      <UIcon
+        name="i-lucide-package"
+        class="size-4 shrink-0 text-toned"
+      />
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="text-highlighted">Включить запасы</span>
+        <span class="text-xs text-toned">Счётчик остатка, норма и возврат в покупки</span>
+      </span>
+      <UIcon
+        name="i-lucide-chevron-right"
+        class="size-4 shrink-0 text-dimmed"
+      />
+    </button>
+    <template v-else>
+      <div class="flex min-h-11 items-center gap-2.5 px-2.5 py-1.5">
         <UIcon
           name="i-lucide-package"
-          class="size-4.5 shrink-0 text-toned"
+          class="size-4 shrink-0 text-accent-ink"
         />
         <span class="flex min-w-0 flex-1 flex-col">
-          <span class="text-15 text-highlighted">Включить запасы</span>
-          <span class="text-xs text-toned">Счётчик остатка, норма и возврат в покупки</span>
+          <span class="text-highlighted">Запасы включены</span>
+          <span class="text-xs text-toned">Счётчик остатка и возврат в покупки</span>
         </span>
-      </button>
-
+      </div>
       <button
         v-for="item in missingStockViews"
         :key="`${item.config.amountProp}:${item.config.normProp}:${item.mode}`"
         type="button"
-        class="-mx-2 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="restore(item.config.amountProp, item.config.normProp, item.mode)"
       >
         <UIcon
           name="i-lucide-rotate-ccw"
-          class="size-4.5 shrink-0 text-toned"
-        />{{ item.label }}
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
       </button>
+    </template>
 
+    <template v-if="canFrom">
+      <div
+        class="mx-2 my-1 border-t border-default"
+        role="separator"
+      />
       <button
         type="button"
-        class="-mx-2 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        @click="emit('add')"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        :aria-label="`Источник записей: ${sourceLabel}`"
+        @click="emit('navigate', 'source')"
       >
         <UIcon
-          name="i-lucide-layout-grid"
-          class="size-4.5 shrink-0 text-toned"
-        />Добавить вкладку вида
+          name="i-lucide-folder-symlink"
+          class="size-4 shrink-0"
+          :class="collecting ? 'text-accent-ink' : 'text-toned'"
+        />
+        <span class="flex-1 text-highlighted">Источник записей</span>
+        <span
+          class="max-w-[45%] truncate text-right text-13"
+          :class="collecting ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ sourceLabel }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
       </button>
-    </div>
+    </template>
+  </div>
 
+  <!-- Sub-sheet: Record source («Откуда записи») -->
+  <div
+    v-else-if="screen === 'source'"
+    class="flex flex-col px-1 pb-1 text-sm"
+  >
     <div
-      v-if="multiView"
-      class="mt-1 border-t border-line pt-1"
+      class="flex flex-col gap-0.5"
+      role="radiogroup"
+      aria-label="Откуда записи"
     >
       <button
+        v-for="s in SOURCES"
+        :key="s.value"
         type="button"
-        class="-mx-2 flex min-h-11 w-[calc(100%+1rem)] cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-15 text-warn-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        @click="removeView"
+        role="radio"
+        :aria-checked="from === s.value"
+        :aria-label="s.label"
+        class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 py-1.5 text-left transition-colors"
+        :class="from === s.value ? 'bg-accent-soft text-accent-ink' : 'text-highlighted hover:bg-hover active:bg-pressed'"
+        @click="setFrom(s.value)"
       >
+        <span class="min-w-0 flex-1">
+          <span class="block font-medium">{{ s.label }}</span>
+          <span
+            class="block text-xs"
+            :class="from === s.value ? 'text-accent-ink/80' : 'text-toned'"
+          >{{ SOURCE_HINTS[s.value] }}</span>
+        </span>
         <UIcon
-          name="i-lucide-trash-2"
-          class="size-4.5 shrink-0"
-        />Удалить вид
+          v-if="from === s.value"
+          name="i-lucide-check"
+          class="size-4 shrink-0 text-accent-ink"
+        />
       </button>
     </div>
+    <template v-if="from === 'pick'">
+      <div
+        class="mx-2 my-1.5 border-t border-default"
+        role="separator"
+      />
+      <button
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        aria-haspopup="dialog"
+        @click="emit('pickPages')"
+      >
+        <span class="flex-1 text-highlighted">Выбранные страницы</span>
+        <span class="text-13 text-toned">{{ pickCount }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+    </template>
   </div>
 </template>

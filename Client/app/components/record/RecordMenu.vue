@@ -35,16 +35,16 @@ function link() {
 
 const items = computed<MenuItem[][]>(() => {
   const org: MenuItem[] = [
-    { label: 'Связать', icon: 'i-lucide-link', value: data.linksOf(props.rec.id).length ? String(data.linksOf(props.rec.id).length) : undefined, onSelect: link },
+    { label: 'Связать', icon: 'i-lucide-link', value: data.linksOf(props.rec.id).length ? String(data.linksOf(props.rec.id).length) : undefined, opens: true, onSelect: link },
     { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
     ...(props.rec.parentId
       ? []
-      : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', value: place.value, onSelect: () => actions.move([props.rec.id]) }])
+      : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', value: place.value, opens: true, onSelect: () => actions.move([props.rec.id]) }])
   ]
   const tools: MenuItem[] = [
     ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
     ...(!props.rec.parentId && canDistill(bodyOf(props.rec))
-      ? [{ label: 'Разложить заметку на подпункты', icon: 'i-lucide-list-checks', onSelect: () => { distilling.value = true } }]
+      ? [{ label: 'Разложить заметку на подпункты', icon: 'i-lucide-list-checks', opens: true, onSelect: () => { distilling.value = true } }]
       : []),
     { label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: () => actions.copyAsText(props.rec) }
   ]

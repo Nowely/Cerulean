@@ -62,8 +62,8 @@
   --text-title--line-height: 26px;
   --text-title--letter-spacing: -0.015em;
   --text-title--font-weight: 600;
-  --text-sheet: 20px;
-  --text-sheet--line-height: 1.3;
+  --text-sheet: 16px;
+  --text-sheet--line-height: 1.35;
   --text-sheet--font-weight: 600;
   --text-record: 16px;
   --text-record--line-height: 1.35;
@@ -161,7 +161,7 @@
 [data-phone-type] {
   --text-title: 20px;
   --text-title--line-height: 26px;
-  --text-sheet: 20px;
+  --text-sheet: 16px;
   --text-record: 16px;
   --text-row: 16px;
   --text-row--font-weight: 600;
