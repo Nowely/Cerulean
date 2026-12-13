@@ -2,7 +2,7 @@
 // Настройки: Авто, Данные, Оформление (v23, B6: a copy is what one comes back for, the theme is set once).
 // Everything here acts at once, nothing to save.
 import { computed, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
-import { useColorMode, useHead, useRoute, useRouter } from '#imports'
+import { useColorMode, useHead, useRoute, useRouter, useRuntimeConfig } from '#imports'
 import type { ModelChoice } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
@@ -10,6 +10,14 @@ import { useUiStore } from '~/stores/ui'
 import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
 import { useNow } from '~/composables/useNow'
+import {
+  applyUpdate,
+  checkForUpdate,
+  resetAppCache,
+  updateChecking,
+  updateResult,
+  updateWaiting
+} from '~/composables/useAppUpdate'
 import { checkConnection, ModelError, PROVIDERS } from '~/domain/model'
 import { copyDue } from '~/domain/keep'
 import { finishOpenRouter } from '~/domain/openrouter'
@@ -178,6 +186,55 @@ const dataSection = useTemplateRef<HTMLElement>('dataSection')
 onMounted(() => {
   if (route.hash === '#data') dataSection.value?.scrollIntoView({ block: 'start' })
 })
+
+// Приложение: версия сборки, ручная проверка обновлений и безопасный сброс кеша без потери данных
+const runtime = useRuntimeConfig()
+const buildLabel = computed(() => {
+  const id = String(runtime.public.buildId || 'dev')
+  const ts = Date.parse(String(runtime.public.buildTime || ''))
+  return Number.isFinite(ts) ? `Версия ${formatDate(ts, now.value)} · ${id}` : `Версия ${id}`
+})
+const updateHint = computed(() => {
+  if (updateChecking.value) return 'Проверяем обновления…'
+  if (updateWaiting.value) return `Есть новая версия · ${buildLabel.value}`
+  if (updateResult.value === 'current') return `Установлена последняя версия · ${buildLabel.value}`
+  if (updateResult.value === 'offline') return `Нет сети · ${buildLabel.value}`
+  if (updateResult.value === 'error') return `Не удалось проверить · ${buildLabel.value}`
+  return buildLabel.value
+})
+const resettingCache = ref(false)
+
+async function runUpdateAction() {
+  if (updateWaiting.value) {
+    await applyUpdate()
+    return
+  }
+  const res = await checkForUpdate()
+  if (res === 'available') notify('Есть новая версия — нажмите «Обновить»', undefined, 4000)
+  else if (res === 'current') notify('Установлена последняя версия', undefined, 3000)
+  else if (res === 'offline') notify('Нет сети для проверки обновлений', undefined, 3000)
+  else if (res === 'unsupported') notify('Обновления применяются при перезагрузке страницы', undefined, 3500)
+  else if (res === 'error') notify('Не удалось проверить обновления', undefined, 3500)
+}
+
+async function runCacheReset() {
+  if (resettingCache.value) return
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
+    return
+  }
+  resettingCache.value = true
+  try {
+    const ok = await resetAppCache()
+    if (!ok) {
+      resettingCache.value = false
+      notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
+    }
+  } catch {
+    resettingCache.value = false
+    notify('Не удалось сбросить кеш', undefined, 3500)
+  }
+}
 </script>
 
 <template>
@@ -499,6 +556,53 @@ onMounted(() => {
               v-model="compactRows"
               aria-label="Компактные строки"
             />
+          </SettingRow>
+        </div>
+      </section>
+
+      <!-- Приложение -->
+      <section aria-labelledby="s-app">
+        <h2
+          id="s-app"
+          class="px-4 pt-6 pb-2 text-cap leading-5 text-toned lg:px-0 lg:pt-7"
+        >
+          Приложение
+        </h2>
+        <div class="border-t border-line">
+          <SettingRow
+            label="Обновление приложения"
+            icon="i-lucide-refresh-cw"
+            :hint="updateHint"
+            :dot="updateWaiting ? 'ok' : undefined"
+            :value="updateChecking ? 'Проверка…' : updateWaiting ? 'Обновить' : 'Проверить'"
+            :value-tone="updateWaiting ? 'accent' : undefined"
+            opens
+            acts
+            @open="runUpdateAction"
+          >
+            <UButton
+              :loading="updateChecking"
+              :class="{ 'text-accent-ink': updateWaiting }"
+              @click="runUpdateAction"
+            >
+              {{ updateWaiting ? 'Обновить' : 'Проверить' }}
+            </UButton>
+          </SettingRow>
+          <SettingRow
+            label="Сбросить кеш приложения"
+            icon="i-lucide-rotate-ccw"
+            hint="Перезагрузит приложение из сети · данные не удаляются"
+            :value="resettingCache ? 'Сброс…' : 'Сбросить'"
+            opens
+            acts
+            @open="runCacheReset"
+          >
+            <UButton
+              :loading="resettingCache"
+              @click="runCacheReset"
+            >
+              Сбросить
+            </UButton>
           </SettingRow>
         </div>
       </section>

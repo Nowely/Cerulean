@@ -4,8 +4,7 @@ import type { Learned } from './rules'
 import { formatAdded, formatDue } from './dates'
 import { count, normalize, PAGE_FORMS, RECORD_FORMS } from './text'
 import { uid } from './ids'
-import { readPage } from './templates'
-import { migrateRecord } from './migrate'
+import { MIGRATION_VERSION, migratePage, migrateRecord } from './migrate'
 import { bodyMarkdown, bodyOf, mentionIds, remapMentions, type NameOf } from './body'
 import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
@@ -14,6 +13,8 @@ import { homeOrder, type HomePosition } from './homeOrder'
 export interface Snapshot {
   app: 'cerulean'
   version: 1
+  /** Optional local schema version that produced this export (omitted in pre-v4 copies) */
+  schemaVersion?: number
   exportedAt: number
   pages: Page[]
   records: Rec[]
@@ -24,7 +25,7 @@ export interface Snapshot {
 }
 
 export function toJSON(data: Omit<Snapshot, 'app' | 'version' | 'exportedAt'>, now = Date.now()): string {
-  const snapshot: Snapshot = { app: 'cerulean', version: 1, exportedAt: now, ...data }
+  const snapshot: Snapshot = { app: 'cerulean', version: 1, schemaVersion: MIGRATION_VERSION, exportedAt: now, ...data }
   return JSON.stringify(snapshot, null, 2)
 }
 
@@ -98,9 +99,10 @@ export function parseSnapshot(text: string): Snapshot {
   return {
     app: 'cerulean',
     version: 1,
+    ...(typeof s.schemaVersion === 'number' ? { schemaVersion: s.schemaVersion } : {}),
     exportedAt: s.exportedAt ?? 0,
-    // An older copy reads as today's shape (v23: «Готово» → «Сделано»)
-    pages: s.pages.map(readPage).map(clearMissingStockViews),
+    // Older copies normalize losslessly to the current schema baseline
+    pages: s.pages.map(p => migratePage(p).page),
     records: s.records.map(r => migrateRecord(r).rec),
     sections: s.sections ?? [],
     entries: s.entries ?? [],

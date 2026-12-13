@@ -1,3 +1,18 @@
+import { execSync } from 'node:child_process'
+
+function readBuildId(): string {
+  const sha = process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA
+  if (sha) return sha.slice(0, 7)
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'dev'
+  } catch {
+    return 'dev'
+  }
+}
+
+const buildId = readBuildId()
+const buildTime = new Date().toISOString()
+
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   modules: ['@nuxt/ui', '@pinia/nuxt', '@nuxt/eslint', '@vite-pwa/nuxt'],
@@ -45,6 +60,13 @@ export default defineNuxtConfig({
   // Onest is bundled through @fontsource (see main.css), so @nuxt/fonts never reaches out to a CDN
   ui: {
     fonts: false
+  },
+
+  runtimeConfig: {
+    public: {
+      buildId,
+      buildTime
+    }
   },
 
   // Nuxt's own hourly look at builds/latest.json would reload on the next route change, and the service worker would
@@ -116,6 +138,7 @@ export default defineNuxtConfig({
       ]
     },
     workbox: {
+      cleanupOutdatedCaches: true,
       navigateFallback: '/',
       globPatterns: ['**/*.{js,css,html,svg,png,woff2}']
     },

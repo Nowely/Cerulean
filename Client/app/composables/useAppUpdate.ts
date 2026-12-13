@@ -10,12 +10,87 @@ export const updateStale = ref(false)
 export const bannerHidden = ref(false)
 export const BANNER_SWIPE = true
 
+export type UpdateCheckResult = 'idle' | 'available' | 'current' | 'offline' | 'unsupported' | 'error'
+/** Manual «Проверить обновления» is in progress */
+export const updateChecking = ref(false)
+/** Outcome of the last manual check */
+export const updateResult = ref<UpdateCheckResult>('idle')
+/** Timestamp of the last completed check */
+export const updateCheckedAt = ref<number | null>(null)
+
 let applyNow: () => Promise<void> = async () => window.location.reload()
 /** The plugin's way to switch at once, whatever is typed: «Обновить» keeps the field's words itself */
 export function setUpdateApply(fn: () => Promise<void>) {
   applyNow = fn
 }
 export const applyUpdate = () => applyNow()
+
+let checkNow: () => Promise<UpdateCheckResult> = async () => {
+  if (updateWaiting.value) return 'available'
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline'
+  return 'unsupported'
+}
+export function setUpdateCheck(fn: () => Promise<UpdateCheckResult>) {
+  checkNow = fn
+}
+
+/** Triggers a manual check for a newer service worker build and updates reactive state. */
+export async function checkForUpdate(): Promise<UpdateCheckResult> {
+  if (updateChecking.value) return updateResult.value
+  updateChecking.value = true
+  try {
+    const res = await checkNow()
+    updateResult.value = res
+    updateCheckedAt.value = Date.now()
+    return res
+  } catch {
+    updateResult.value = 'error'
+    return 'error'
+  } finally {
+    updateChecking.value = false
+  }
+}
+
+let resetNow: () => Promise<boolean> = async () => {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false
+  if ('serviceWorker' in navigator) {
+    const regs = await navigator.serviceWorker.getRegistrations().catch(() => [])
+    await Promise.all(regs.map(r => r.unregister().catch(() => false)))
+  }
+  if (typeof caches !== 'undefined') {
+    const keys = await caches.keys().catch(() => [])
+    await Promise.all(keys.map(k => caches.delete(k).catch(() => false)))
+  }
+  window.location.reload()
+  return true
+}
+export function setCacheReset(fn: () => Promise<boolean>) {
+  resetNow = fn
+}
+/** Safely clears Service Worker & Cache Storage (never IndexedDB user data) and reloads from network. */
+export const resetAppCache = () => resetNow()
+
+/** Waits for an installing Service Worker to finish installing (entering `installed` / waiting) or settle. */
+export function waitForInstalling(worker: Pick<ServiceWorker, 'state' | 'addEventListener' | 'removeEventListener'>, timeoutMs = 12_000): Promise<boolean> {
+  if (worker.state === 'installed') return Promise.resolve(true)
+  if (worker.state === 'activated' || worker.state === 'redundant') return Promise.resolve(false)
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (ok: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      worker.removeEventListener('statechange', onChange)
+      resolve(ok)
+    }
+    const onChange = () => {
+      if (worker.state === 'installed') finish(true)
+      else if (worker.state === 'activated' || worker.state === 'redundant') finish(false)
+    }
+    const timer = setTimeout(() => finish(worker.state === 'installed'), timeoutMs)
+    worker.addEventListener('statechange', onChange)
+  })
+}
 
 /** The field's words kept across «Обновить», for the same field (Главная, or one page) */
 const DRAFT_KEY = 'cerulean:update-draft'

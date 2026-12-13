@@ -1713,7 +1713,8 @@ export const useDataStore = defineStore('data', () => {
       }
       kept = { cloud: plain(cloud.value), gone: g, stamps: { settings: stamp(), learned: stamp() } }
     }
-    await replaceAll(s, { ...s.settings, provider, apiKey, baseUrl, modelId, keyState, ...keeping() }, s.learned, kept)
+    const migrated = migrateDataset(s, s.schemaVersion ?? 0).data
+    await replaceAll(migrated, { ...s.settings, provider, apiKey, baseUrl, modelId, keyState, ...keeping() }, s.learned, kept)
     if (kept) changed()
   }
 

@@ -7,7 +7,16 @@
 import { defineNuxtPlugin } from '#imports'
 import { useRegisterSW } from 'virtual:pwa-register/vue'
 import { useDataStore } from '~/stores/data'
-import { setUpdateApply, updateBusy, updateStale, updateWaiting } from '~/composables/useAppUpdate'
+import {
+  setCacheReset,
+  setUpdateApply,
+  setUpdateCheck,
+  updateBusy,
+  updateResult,
+  updateStale,
+  updateWaiting,
+  waitForInstalling
+} from '~/composables/useAppUpdate'
 
 const CHECK_MS = 15 * 60_000
 /** How long an update waits in front of the person before the quiet notice may show (option В) */
@@ -22,7 +31,8 @@ export default defineNuxtPlugin(() => {
 
   function waiting() {
     updateWaiting.value = true
-    shownSince = Date.now()
+    updateResult.value = 'available'
+    if (!shownSince) shownSince = Date.now()
   }
   function tallyShown() {
     if (!updateWaiting.value || hidden()) return
@@ -41,6 +51,22 @@ export default defineNuxtPlugin(() => {
   if (import.meta.dev) {
     (window as Window & { __updateReady?: () => void }).__updateReady = waiting
   }
+
+  setCacheReset(async () => {
+    if (!navigator.onLine) return false
+    await data.flush()
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations().catch(() => [])
+      await Promise.all(regs.map(r => r.unregister().catch(() => false)))
+    }
+    if ('caches' in window) {
+      const keys = await caches.keys().catch(() => [])
+      await Promise.all(keys.map(k => caches.delete(k).catch(() => false)))
+    }
+    window.location.reload()
+    return true
+  })
+
   if (!('serviceWorker' in navigator)) return
 
   let registration: ServiceWorkerRegistration | undefined
@@ -55,6 +81,13 @@ export default defineNuxtPlugin(() => {
     immediate: true,
     onRegisteredSW(_url, r) {
       registration = r
+      if (r?.waiting) {
+        waiting()
+        if (safe()) void apply()
+        return
+      }
+      // Check immediately on cold start so newly deployed builds aren't delayed 15 min
+      check()
     },
     onNeedRefresh() {
       waiting()
@@ -74,7 +107,11 @@ export default defineNuxtPlugin(() => {
     if (switching) return
     switching = true
     await data.flush()
-    await updateServiceWorker()
+    await updateServiceWorker(true)
+    if (forced) {
+      // Fallback if controllerchange was already consumed or suppressed by browser state
+      setTimeout(() => window.location.reload(), 2500)
+    }
   }
 
   function reloadIfFree() {
@@ -85,6 +122,30 @@ export default defineNuxtPlugin(() => {
     // Nothing waiting in a worker (the dev hook): a plain reload
     if (!registration?.waiting) return window.location.reload()
     await apply()
+  })
+
+  setUpdateCheck(async () => {
+    if (updateWaiting.value || registration?.waiting) {
+      waiting()
+      return 'available'
+    }
+    if (!navigator.onLine) return 'offline'
+    const reg = registration ?? await navigator.serviceWorker.getRegistration().catch(() => undefined)
+    if (!reg) return 'unsupported'
+    registration = reg
+    await reg.update()
+    if (reg.waiting) {
+      waiting()
+      return 'available'
+    }
+    if (reg.installing) {
+      const installed = await waitForInstalling(reg.installing)
+      if (installed || reg.waiting) {
+        waiting()
+        return 'available'
+      }
+    }
+    return 'current'
   })
 
   function check() {

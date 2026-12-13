@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { Storage } from '~/db/idb'
-import { newPage, newRecord } from '~/domain/factory'
-import { doneViewOf, isPlainDoneView, migrateDataset, migratePage, MIGRATION_VERSION, showsInlineDone, visiblePageViews } from '~/domain/migrate'
+import { parseSnapshot, toJSON } from '~/domain/export'
+import { DEFAULT_SETTINGS, newPage, newRecord } from '~/domain/factory'
+import { doneViewOf, isPlainDoneView, MIGRATIONS, migrateDataset, migratePage, migrateRecord, MIGRATION_VERSION, showsInlineDone, visiblePageViews, type MigrationStep } from '~/domain/migrate'
 import { formatQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import { applyTemplate, listView } from '~/domain/templates'
-import type { Page, Rec } from '~/domain/types'
+import type { Page, PropType, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 
 const now = 1_700_000_000_000
@@ -191,6 +192,131 @@ describe('startup data migration and view visibility', () => {
     const res = migrateDataset({ pages: [customPage], records: [brokenRec], sections: [], entries: [] })
     expect(res.changedRecords).toHaveLength(1)
     expect(res.data.records[0]!.values).toEqual({})
+  })
+
+  it('normalizes PR #23-#24 v4 schema (retired relation type, singleton system props, dangling view refs, bad repeat, local view folds)', () => {
+    expect(MIGRATION_VERSION).toBe(4)
+    expect(MIGRATIONS.map(s => s.version)).toEqual([3, 4])
+
+    const dirtyPage: Page = newPage({
+      id: 'p-v4',
+      title: 'Проекты',
+      updatedAt: 77777,
+      props: [
+        { id: 'f-rel', name: 'Связь', type: 'relation' as unknown as PropType },
+        { id: 'f-c1', name: 'Создано', type: 'created' },
+        { id: 'f-c2', name: 'Создано 2', type: 'created' },
+        { id: 'f-u1', name: 'Изменено', type: 'updated' },
+        { id: 'f-u2', name: 'Изменено 2', type: 'updated' },
+        { id: 'f-num', name: 'Сумма', type: 'number', unit: '₽' }
+      ],
+      views: [
+        listView('Список', {
+          id: 'v-main',
+          groupBy: 'f-gone',
+          sortProp: 'f-gone',
+          sortDir: 'desc',
+          summary: { propId: 'f-rel', op: 'sum' },
+          shown: ['due', 'f-rel', 'f-gone'],
+          hiddenCols: ['f-num', 'f-gone'],
+          selectFilters: { 'f-gone': ['o-1'] },
+          filter: [
+            { field: 'done', op: 'is', value: false },
+            { field: 'f-gone', op: 'notEmpty' }
+          ],
+          folded: ['group-a']
+        })
+      ]
+    }, now)
+
+    const dirtyRec: Rec = newRecord({
+      id: 'r-v4',
+      pageId: 'p-v4',
+      text: 'Тест',
+      updatedAt: 88888,
+      values: { 'f-rel': 'Проект А', 'f-num': 100 },
+      due: { date: '2026-12-15', time: '10:00', repeat: { every: 0, unit: 'day' } }
+    }, now)
+
+    const res = migrateDataset({ pages: [dirtyPage], records: [dirtyRec], sections: [], entries: [] }, 3)
+    const p = res.data.pages[0]!
+    expect(p.updatedAt).toBe(77777)
+    expect(p.props.map(x => [x.id, x.type])).toEqual([
+      ['f-rel', 'text'],
+      ['f-c1', 'created'],
+      ['f-u1', 'updated'],
+      ['f-num', 'number']
+    ])
+    const v = p.views[0]!
+    expect(v.groupBy).toBeNull()
+    expect(v.sortProp).toBeUndefined()
+    expect(v.summary).toBeNull()
+    expect(v.shown).toEqual(['due', 'f-rel'])
+    expect(v.hiddenCols).toEqual(['f-num'])
+    // Stale filter / selectFilters stay intact by design so filters never silently broaden
+    expect(v.selectFilters).toEqual({ 'f-gone': ['o-1'] })
+    expect(v.filter).toEqual([
+      { field: 'done', op: 'is', value: false },
+      { field: 'f-gone', op: 'notEmpty' }
+    ])
+    expect(v.folded).toBeUndefined()
+
+    // Record values preserved; invalid repeat stripped while valid date+time kept
+    const r = res.data.records[0]!
+    expect(r.updatedAt).toBe(88888)
+    expect(r.values).toEqual({ 'f-rel': 'Проект А', 'f-num': 100 })
+    expect(r.due).toEqual({ date: '2026-12-15', time: '10:00' })
+
+    // Valid repeat stays untouched
+    const validRec = newRecord({
+      id: 'r-ok',
+      pageId: 'p-v4',
+      text: 'Ежедневно',
+      due: { date: '2026-12-15', repeat: { every: 1, unit: 'day', weekdays: true } }
+    }, now)
+    expect(migrateRecord(validRec).changed).toBe(false)
+
+    // Snapshot round-trip stamps schemaVersion = MIGRATION_VERSION and normalizes legacy snapshots
+    const json = toJSON({ pages: [p], records: [r], sections: [], entries: [], settings: DEFAULT_SETTINGS, learned: {} }, now)
+    const parsed = parseSnapshot(json)
+    expect(parsed.schemaVersion).toBe(MIGRATION_VERSION)
+    expect(parsed.pages[0]!.props.find(x => x.id === 'f-rel')?.type).toBe('text')
+  })
+
+  it('executes future ordered MigrationStep entries only above fromVersion without touching earlier steps', () => {
+    const page = newPage({ id: 'p-future', title: 'Будущее', updatedAt: 42 }, now)
+    const ran: number[] = []
+    const steps: MigrationStep[] = [
+      ...MIGRATIONS,
+      {
+        version: 6,
+        name: 'future-v6',
+        run: (data) => {
+          ran.push(6)
+          return { data: { ...data, pages: data.pages.map(p => ({ ...p, description: `${p.description ?? ''}+v6` })) }, changedPages: [page.id], changedRecords: [] }
+        }
+      },
+      {
+        version: 5,
+        name: 'future-v5',
+        run: (data) => {
+          ran.push(5)
+          return { data: { ...data, pages: data.pages.map(p => ({ ...p, description: 'v5' })) }, changedPages: [page.id], changedRecords: [] }
+        }
+      }
+    ]
+
+    const upgraded = migrateDataset({ pages: [page], records: [], sections: [], entries: [] }, MIGRATION_VERSION, steps)
+    expect(ran).toEqual([5, 6])
+    expect(upgraded.changedPages).toHaveLength(1)
+    expect(upgraded.data.pages[0]!.description).toBe('v5+v6')
+    expect(upgraded.data.pages[0]!.updatedAt).toBe(42)
+
+    // Already at v6: no future steps run again
+    ran.length = 0
+    const repeat = migrateDataset(upgraded.data, 6, steps)
+    expect(ran).toEqual([])
+    expect(repeat.changedPages).toHaveLength(0)
   })
 })
 
