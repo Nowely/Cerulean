@@ -7,8 +7,8 @@
 @layer components {
   .body-text {
     position: relative;
-    font-size: 16px;
-    line-height: 24px;
+    font-size: 14px;
+    line-height: 22px;
     color: var(--text);
     overflow-wrap: break-word;
     word-break: normal;
@@ -18,6 +18,22 @@
     /* The editor turns ligatures off so the caret lands right; the text at rest does the same */
     font-variant-ligatures: none;
     font-feature-settings: "liga" 0;
+  }
+
+  @media (width >= 56.25rem) {
+    .body-text {
+      font-size: 15px;
+      line-height: 23px;
+    }
+  }
+
+  @supports (-webkit-touch-callout: none) {
+    @media (pointer: coarse) {
+      .body-text {
+        font-size: 16px;
+        line-height: 24px;
+      }
+    }
   }
 
   /* The composer's field (v24, item 12): the words as typed, a picked name as the body's chip sitting on the 22px line */
@@ -64,19 +80,26 @@
   }
 
   .body-text h2 {
-    font-size: 18px;
-    line-height: 25px;
+    font-size: 16px;
+    line-height: 23px;
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--ink);
   }
 
+  @media (width >= 56.25rem) {
+    .body-text h2 {
+      font-size: 18px;
+      line-height: 25px;
+    }
+  }
+
   .body-text > * + h2 {
-    margin-top: 14px;
+    margin-top: 12px;
   }
 
   .body-text :where(ul, ol) {
-    padding-left: 24px;
+    padding-left: 22px;
   }
 
   .body-text ul {
@@ -95,8 +118,8 @@
   .body-text ul > li::before {
     content: "";
     position: absolute;
-    left: -15px;
-    top: 10px;
+    left: -14px;
+    top: 9px;
     width: 5px;
     height: 5px;
     border-radius: 50%;

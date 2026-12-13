@@ -26,9 +26,9 @@ const kind = computed(() => {
 })
 /** On a shopping list a ticked thing is bought, and a tap puts it back on the list (v22, N9) */
 const label = computed(() => `${props.rec.done && props.page && isListPage(props.page) ? 'Купить снова' : 'Отметить'} «${props.rec.text}»`)
-const circle = computed(() => ({ sm: 'size-4.5', md: 'size-5', lg: 'size-6' }[props.size]))
-const tick = computed(() => ({ sm: 'size-2.5', md: 'size-3', lg: 'size-3.5' }[props.size]))
-const box = computed(() => props.area === 'row' ? 'size-10 lg:size-9' : 'size-9')
+const circle = computed(() => ({ sm: 'size-4', md: 'size-4.5', lg: 'size-5.5' }[props.size]))
+const tick = computed(() => ({ sm: 'size-2.5', md: 'size-2.75', lg: 'size-3.25' }[props.size]))
+const box = computed(() => props.area === 'row' ? 'size-9.5 lg:size-9' : 'size-9')
 </script>
 
 <template>

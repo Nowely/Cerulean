@@ -1114,7 +1114,7 @@ function titleKey(e: KeyboardEvent) {
             mentions
             :class="expanded ? '' : 'min-w-0 flex-1'"
             field-class="px-0.5 py-0.5"
-            text-class="text-base leading-6"
+            text-class="text-input leading-5.5"
             :marks="marks"
             @enter="send()"
             @keydown="titleKey"
@@ -1173,10 +1173,10 @@ function titleKey(e: KeyboardEvent) {
                 aria-hidden="true"
               />
               <span class="flex min-w-0 flex-1 flex-col gap-px">
-                <span class="text-base leading-5.5 break-words text-highlighted">{{ d.text }}</span>
+                <span class="text-record leading-5 break-words text-highlighted">{{ d.text }}</span>
                 <span
                   v-if="d.due || d.note"
-                  class="text-sm leading-4.75 break-words text-toned"
+                  class="text-meta leading-4.25 break-words text-toned"
                 ><span
                   v-if="d.due"
                   class="text-accent-ink"

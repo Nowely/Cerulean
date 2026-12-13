@@ -402,17 +402,17 @@ function moveTo(to: Id | { name: string }) {
           role="checkbox"
           :aria-checked="selected"
           :aria-label="`Выбрать «${rec.text}»`"
-          class="hit-44 relative mt-0.25 flex size-10 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
+          class="hit-44 relative mt-0.25 flex size-9.5 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
           @click="emit('toggle-select', $event.shiftKey)"
         >
           <span
-            class="flex size-5 items-center justify-center rounded-[5px] border transition-colors"
+            class="flex size-4.5 items-center justify-center rounded-[5px] border transition-colors"
             :class="selected ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
           >
             <UIcon
               v-if="selected"
               name="i-lucide-check"
-              class="size-3.25 stroke-[2.5]"
+              class="size-3 stroke-[2.5]"
             />
           </span>
         </button>
@@ -435,7 +435,7 @@ function moveTo(to: Id | { name: string }) {
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.5 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
+            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
             @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
             @keydown="onKey"
           >
@@ -445,7 +445,7 @@ function moveTo(to: Id | { name: string }) {
             >{{ nb(rec.text) }}</span>
             <span
               v-if="noteLine && !hasStock"
-              class="line-clamp-2 text-meta leading-4.5 break-words text-toned"
+              class="line-clamp-2 text-meta leading-4.25 break-words text-toned"
               data-row-note
             >{{ noteLine }}</span>
             <span

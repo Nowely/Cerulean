@@ -91,13 +91,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
 
 <template>
   <header
-    class="relative box-content flex h-13 shrink-0 items-center gap-0.5 pr-2"
+    class="relative box-content flex h-12 shrink-0 items-center gap-0.5 pr-2"
     :class="side ? 'pl-5' : 'pl-5 pt-[env(safe-area-inset-top)] lg:hidden'"
   >
     <h1 class="min-w-0 flex-1">
       <button
         type="button"
-        class="inline-flex max-w-full cursor-pointer items-center truncate rounded-item text-left text-xl font-semibold tracking-[-0.015em] text-highlighted"
+        class="inline-flex max-w-full cursor-pointer items-center truncate rounded-item text-left text-title text-highlighted"
         @click="emit('top')"
       >
         <span class="truncate">Главная</span>
