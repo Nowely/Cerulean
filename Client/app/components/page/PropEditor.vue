@@ -55,7 +55,12 @@ const name = ref(saved.value?.name ?? draft.name)
 const unit = ref(saved.value?.unit ?? '')
 const optionNames = reactive<Record<Id, string>>({})
 
+const usedSystemTypes = computed<PropType[]>(() =>
+  props.page.props.filter(p => p.id !== props.propId && isSystemPropType(p.type)).map(p => p.type)
+)
+
 async function pickCatalogType(meta: PropTypeMeta) {
+  if (usedSystemTypes.value.includes(meta.type)) return
   if (isNew.value) {
     // 1-tap instant creation for system properties (Created time, Last edited time) and Checkbox
     if (meta.quickCreate) {
@@ -263,6 +268,7 @@ defineExpose({ tidy, removeProp })
     </button>
     <PropTypePicker
       :current="isNew ? undefined : kind"
+      :disabled-types="usedSystemTypes"
       @pick="pickCatalogType"
     />
   </div>

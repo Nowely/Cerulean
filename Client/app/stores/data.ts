@@ -16,7 +16,7 @@ import { addLeaving, doneIn, dropPlace, groupRecords, leavingWithStock, topOrder
 import { purchaseStock } from '~/domain/stock'
 import { applyTemplate, TEMPLATES } from '~/domain/templates'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
-import { convertValues, hasValue, isStockProperty, nextColor, orderFromListed, propKeys, propList } from '~/domain/props'
+import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList } from '~/domain/props'
 import { uid } from '~/domain/ids'
 import { copyDoc, findTemplate, withParagraph } from '~/domain/recordTemplates'
 import { retitle } from '~/domain/mention'
@@ -693,6 +693,7 @@ export const useDataStore = defineStore('data', () => {
   function addProp(pageId: Id, init: Omit<PropDef, 'id'>): PropDef | null {
     const page = pages.value[pageId]
     if (!page) return null
+    if (isSystemPropType(init.type) && page.props.some(p => p.type === init.type)) return null
     const prop: PropDef = { ...init, id: uid('f') }
     const next = { ...page, props: [...page.props, prop] }
     updatePage(pageId, { props: next.props, propOrder: propKeys(next) })
@@ -783,6 +784,7 @@ export const useDataStore = defineStore('data', () => {
     const page = pages.value[pageId]
     const prop = page?.props.find(p => p.id === propId)
     if (!page || !prop || prop.type === type || isStockProperty(page, propId)) return null
+    if (isSystemPropType(type) && page.props.some(p => p.id !== propId && p.type === type)) return null
     const undo = keepProps(pageId, [propId])
     const entries = allOf(pageId).map(r => [r.id, r.values[propId] ?? null] as [Id, Rec['values'][string]])
     const out = convertValues(prop, type, entries, Date.now(), () => uid('o'))

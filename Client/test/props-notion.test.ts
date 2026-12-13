@@ -210,4 +210,24 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     data.setPageHasDone(page.id, false)
     expect(data.pages[page.id]!.hasDone).toBe(false)
   })
+
+  it('allows at most one created and one updated system property per page', () => {
+    const data = useDataStore()
+    data.init()
+    const page = data.createPage({ title: 'Заметки', hasDone: false })
+    const cr = data.addProp(page.id, { name: 'Создано', type: 'created' })
+    expect(cr?.type).toBe('created')
+    // Second created property is rejected
+    expect(data.addProp(page.id, { name: 'Создано 2', type: 'created' })).toBeNull()
+    // Updated is a distinct singleton and still succeeds once
+    const up = data.addProp(page.id, { name: 'Изменено', type: 'updated' })
+    expect(up?.type).toBe('updated')
+    expect(data.addProp(page.id, { name: 'Изменено 2', type: 'updated' })).toBeNull()
+    // Retyping a regular property into an already-present system type is rejected
+    const txt = data.addProp(page.id, { name: 'Заметка', type: 'text' })!
+    expect(data.retypeProp(page.id, txt.id, 'created')).toBeNull()
+    // After removing the existing created property, adding it again succeeds
+    data.removeProp(page.id, cr!.id)
+    expect(data.addProp(page.id, { name: 'Создано', type: 'created' })?.type).toBe('created')
+  })
 })

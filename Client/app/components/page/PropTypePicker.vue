@@ -7,9 +7,11 @@ import { TYPE_CATALOG, type PropTypeMeta } from '~/domain/props'
 const props = withDefaults(defineProps<{
   /** Currently selected type when used as a retype picker */
   current?: PropType
+  /** Singleton types already present on the page (shown as «уже есть» and disabled) */
+  disabledTypes?: PropType[]
   /** Focus the search field on mount (desktop) */
   autofocus?: boolean
-}>(), { current: undefined, autofocus: false })
+}>(), { current: undefined, disabledTypes: () => [], autofocus: false })
 
 const emit = defineEmits<{ pick: [meta: PropTypeMeta] }>()
 const query = ref('')
@@ -26,6 +28,7 @@ const filtered = computed(() => {
 })
 const basic = computed(() => filtered.value.filter(t => t.group === 'basic'))
 const system = computed(() => filtered.value.filter(t => t.group === 'system'))
+const isDisabled = (type: PropType) => props.disabledTypes.includes(type)
 
 onMounted(async () => {
   if (!props.autofocus) return
@@ -96,9 +99,11 @@ onMounted(async () => {
           v-for="item in system"
           :key="item.type"
           type="button"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2 py-1.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          :disabled="isDisabled(item.type)"
+          class="flex min-h-11 w-full items-center gap-2.5 rounded-item px-2 py-1.5 text-left transition-colors lg:min-h-9.5"
+          :class="isDisabled(item.type) ? 'cursor-default opacity-50' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
           :aria-pressed="current === item.type"
-          @click="emit('pick', item)"
+          @click="!isDisabled(item.type) && emit('pick', item)"
         >
           <span class="flex size-7 shrink-0 items-center justify-center rounded-opt bg-card text-toned">
             <UIcon
@@ -115,6 +120,10 @@ onMounted(async () => {
             name="i-lucide-check"
             class="size-4 shrink-0 text-accent"
           />
+          <span
+            v-else-if="isDisabled(item.type)"
+            class="shrink-0 text-xs text-dimmed"
+          >уже есть</span>
           <span
             v-else-if="!current"
             class="shrink-0 text-xs text-dimmed"

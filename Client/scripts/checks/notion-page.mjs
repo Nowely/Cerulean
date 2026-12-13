@@ -201,9 +201,12 @@ export default [
     await dlg.getByRole('button', { name: /Время создания/ }).click()
     await dlg.waitFor({ state: 'hidden' })
     expect((await propsBlock.innerText()).includes('Создано'), 'Создано did not appear immediately on record')
-    // 1-tap instant creation of Флажок + 1-tap toggle
+    // 1-tap instant creation of Флажок + verify Время создания is now disabled («уже есть»)
     await propsBlock.locator('[data-add-prop]').click()
     await dlg.waitFor()
+    const createdBtn = dlg.getByRole('button', { name: /Время создания/ })
+    expect(await createdBtn.isDisabled(), 'already-added Время создания should be disabled')
+    expect((await createdBtn.innerText()).includes('уже есть'), `expected уже есть badge: ${await createdBtn.innerText()}`)
     await dlg.getByRole('button', { name: /Флажок/ }).click()
     await dlg.waitFor({ state: 'hidden' })
     const cb = propsBlock.getByRole('checkbox', { name: 'Флажок' })
