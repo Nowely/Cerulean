@@ -153,11 +153,6 @@ export function pageBadge(page: Page, records: Rec[], now: number, today: Rec[] 
   return null
 }
 
-export function recordBadge(subitems: Rec[], now: number, opts: { late?: boolean } = {}): Badge | null {
-  const late = opts.late === false ? 0 : overdue(subitems, now).length
-  return late ? { text: `${late} просрочено`, tone: 'warn' } : null
-}
-
 /** The line under a page title: «6 купить · 2 заканчиваются», «3 дела · 1 просрочено», «2 уточнить» */
 export function pageSubline(page: Page, records: Rec[], now: number, today: Rec[] = []): string {
   if (page.kind === 'today') {

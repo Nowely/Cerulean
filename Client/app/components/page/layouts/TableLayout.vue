@@ -147,12 +147,11 @@ const totalCols = computed(() => 1 + cols.value.length + (showNote.value ? 1 : 0
 function width(col: ListedProp): number {
   if (col.key === 'due' || col.type === 'date') return 160
   if (col.type === 'created' || col.type === 'updated') return 148
-  if (col.type === 'checkbox') return 96
+  if (col.type === 'checkbox') return 108
   if (col.prop?.normProp) return 120
   if (col.prop?.name === 'Количество') return 124
   if (col.type === 'select') return 156
   if (col.type === 'number') return 112
-  if (col.type === 'relation') return 120
   return 184
 }
 </script>

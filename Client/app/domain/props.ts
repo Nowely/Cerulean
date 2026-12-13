@@ -30,8 +30,7 @@ export const TYPE_NAMES: Record<PropType, string> = {
   checkbox: 'флажок',
   url: 'ссылка',
   created: 'создано',
-  updated: 'изменено',
-  relation: 'связь'
+  updated: 'изменено'
 }
 
 export const TYPE_ICONS: Record<PropType, string> = {
@@ -42,8 +41,7 @@ export const TYPE_ICONS: Record<PropType, string> = {
   checkbox: 'i-lucide-check-square',
   url: 'i-lucide-link-2',
   created: 'i-lucide-clock-3',
-  updated: 'i-lucide-history',
-  relation: 'i-lucide-link'
+  updated: 'i-lucide-history'
 }
 
 export interface PropTypeMeta {

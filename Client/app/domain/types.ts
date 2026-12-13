@@ -25,7 +25,7 @@ export interface Due {
   repeat?: RepeatRule
 }
 
-export type PropType = 'text' | 'number' | 'select' | 'date' | 'checkbox' | 'url' | 'created' | 'updated' | 'relation'
+export type PropType = 'text' | 'number' | 'select' | 'date' | 'checkbox' | 'url' | 'created' | 'updated'
 
 /** Visibility of a property on a record card (Notion-style) */
 export type PropDisplay = 'always' | 'nonEmpty' | 'never'

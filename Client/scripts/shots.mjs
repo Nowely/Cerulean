@@ -36,7 +36,7 @@ const scenarios = [
   } },
   { name: 'MobileHomeMenu', device: MOBILE, run: async (p) => {
     await openHome(p)
-    await p.getByRole('button', { name: 'Действия с Главной' }).click()
+    await p.getByRole('button', { name: 'Меню Главной' }).click()
     await settle(p, 600)
   } },
   { name: 'MobileFolded', device: MOBILE, run: async (p) => {
@@ -92,12 +92,12 @@ const scenarios = [
   } },
   { name: 'MobileWrite', device: MOBILE, run: async (p) => {
     await openHome(p)
-    await p.getByRole('textbox', { name: 'Новая запись' }).fill('купить кефир и творог')
+    await p.getByRole('textbox', { name: 'Запись', exact: true }).first().fill('купить кефир и творог')
     await settle(p, 400)
   } },
   { name: 'MobileSent', device: MOBILE, run: async (p) => {
     await openHome(p)
-    const field = p.getByRole('textbox', { name: 'Новая запись' })
+    const field = p.getByRole('textbox', { name: 'Запись', exact: true }).first()
     await field.fill('купить кефир и творог')
     await p.keyboard.press('Enter')
     await field.blur()
@@ -105,7 +105,7 @@ const scenarios = [
   } },
   { name: 'MobileSeries', device: MOBILE, run: async (p) => {
     await openHome(p)
-    const field = p.getByRole('textbox', { name: 'Новая запись' })
+    const field = p.getByRole('textbox', { name: 'Запись', exact: true }).first()
     await field.fill('купить кефир и творог')
     await p.keyboard.press('Enter')
     await field.fill('масло')
@@ -169,7 +169,7 @@ const scenarios = [
     await open(p, '/journal')
     await p.context().setOffline(true)
     await settle(p, 300)
-    await p.getByRole('textbox', { name: 'Новая запись' }).fill('батарейки для пульта')
+    await p.getByRole('textbox', { name: 'Запись', exact: true }).first().fill('батарейки для пульта')
     await p.keyboard.press('Enter')
     await settle(p, 600)
   } },
@@ -198,7 +198,7 @@ const scenarios = [
     await p.unroute(OPENAI)
     await p.route(OPENAI, () => {})
     await open(p, '/')
-    const field = p.getByRole('textbox', { name: 'Новая запись' })
+    const field = p.getByRole('textbox', { name: 'Запись', exact: true }).first()
     await field.fill('кефир и сметана')
     await p.keyboard.press('Enter')
     await field.blur()
@@ -334,7 +334,7 @@ const scenarios = [
   } },
   { name: 'HomeMenu', device: DESKTOP, run: async (p) => {
     await openHome(p)
-    await p.getByRole('button', { name: 'Действия с Главной' }).click()
+    await p.getByRole('button', { name: 'Меню Главной' }).click()
     await settle(p, 600)
   } },
   { name: 'HomeRecent', device: DESKTOP, run: async (p) => {
@@ -343,12 +343,12 @@ const scenarios = [
   } },
   { name: 'HomeWrite', device: DESKTOP, run: async (p) => {
     await openHome(p)
-    await p.getByRole('textbox', { name: 'Новая запись' }).fill('купить кефир, творог, сметану и ещё хлеб к ужину, и не забыть про корм для кота, он почти закончился')
+    await p.getByRole('textbox', { name: 'Запись', exact: true }).first().fill('купить кефир, творог, сметану и ещё хлеб к ужину, и не забыть про корм для кота, он почти закончился')
     await settle(p, 400)
   } },
   { name: 'HomeSent', device: DESKTOP, run: async (p) => {
     await openHome(p)
-    const field = p.getByRole('textbox', { name: 'Новая запись' })
+    const field = p.getByRole('textbox', { name: 'Запись', exact: true }).first()
     await field.fill('купить кефир и творог')
     await p.keyboard.press('Enter')
     await field.fill('масло')
@@ -570,18 +570,19 @@ async function openHome(page) {
 /** A row of the «⋯» of Главная: a sheet on a phone, a popover on desktop */
 async function homeMenu(page, item) {
   const desktop = page.viewportSize().width >= 1024
-  const toggle = item === 'Компактные строки'
-  await page.getByRole('button', { name: 'Действия с Главной' }).click()
+  const compact = item === 'Компактные строки' || item === 'Компактный'
+  await page.getByRole('button', { name: 'Меню Главной' }).click()
   await settle(page, 500)
-  if (desktop) await page.getByRole(toggle ? 'menuitemcheckbox' : 'menuitem', { name: item }).click()
-  else await page.getByRole('dialog').getByRole(toggle ? 'switch' : 'button', { name: item }).click()
-  if (toggle && !desktop) {
-    await page.keyboard.press('Escape')
+  if (compact) {
+    await page.getByRole('menuitemradio', { name: 'Компактный' }).click()
+  } else if (desktop) {
+    await page.getByRole('menuitem', { name: item }).click()
+  } else {
+    await page.getByRole('dialog').getByRole('button', { name: item }).click()
   }
-  // The sheet hands focus back to «⋯» once it has closed: drop it so no focus ring shows
-  await settle(page, 1000)
+  await settle(page, 600)
   await page.evaluate(() => {
-    if (document.activeElement?.getAttribute('aria-label') === 'Действия с Главной') document.activeElement.blur()
+    if (document.activeElement?.getAttribute('aria-label') === 'Меню Главной') document.activeElement.blur()
   })
   await settle(page, 200)
 }
@@ -618,12 +619,13 @@ async function recentPages(page) {
   await settle(page, 400)
 }
 
-/** Sends a line from the composer on screen; the keyboard goes down unless `keep` */
+/** Sends a line from the unified FlowField composer */
 async function send(page, text, blur = true) {
-  const field = page.getByRole('textbox', { name: 'Новая запись' })
+  const field = page.getByRole('textbox', { name: 'Запись', exact: true }).first()
+  await field.click()
   await field.fill(text)
   await page.keyboard.press('Enter')
-  if (blur) await field.blur()
+  if (blur) await page.keyboard.press('Escape')
   await settle(page, 500)
 }
 

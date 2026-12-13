@@ -269,10 +269,6 @@ export function applyView(page: Page, records: Rec[], view: ViewDef, now: number
   return groupRecords(sorted, view.groupBy, page, now)
 }
 
-export function viewCount(page: Page, records: Rec[], view: ViewDef | undefined): number {
-  return view ? filterRecords(records, view, undefined, Date.now(), page).length : records.length
-}
-
 /** «Очистить купленное»: the ticked records a view shows (v22, N9) */
 export function doneIn(records: Rec[], view: ViewDef, page?: Page): Rec[] {
   return filterRecords(records, view, undefined, Date.now(), page).filter(r => r.done)

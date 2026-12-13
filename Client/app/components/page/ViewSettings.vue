@@ -114,7 +114,7 @@ const filterText = computed(() => {
 })
 const filterStacked = computed(() => !isDesktop.value && textW(filterText.value, 15) > 220)
 
-const sortableProps = computed(() => props.page.props.filter(p => !p.normProp && p.type !== 'relation' && !props.page.props.some(x => x.normProp === p.id)))
+const sortableProps = computed(() => props.page.props.filter(p => !p.normProp && !props.page.props.some(x => x.normProp === p.id)))
 const sortItems = computed(() => [
   { label: 'Вручную', value: 'manual' },
   { label: 'По сроку', value: 'due' },

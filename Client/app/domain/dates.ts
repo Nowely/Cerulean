@@ -206,10 +206,6 @@ export function isOverdue(due: Due | null | undefined, now: number): boolean {
   return !!due && due.date < dayKey(now)
 }
 
-export function isDueToday(due: Due | null | undefined, now: number): boolean {
-  return !!due && due.date === dayKey(now)
-}
-
 /** Day header in Журнал: «Сегодня, 19 октября», «Вчера», «17 октября», «17 октября 2025» */
 export function formatDay(t: number, now: number): string {
   const diff = daysBetween(dayKey(now), dayKey(t))

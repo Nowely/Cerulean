@@ -316,7 +316,7 @@ function fromModel(item: ModelItem, page: Page, department = true, now = Date.no
   if (item.values) {
     for (const [propId, raw] of Object.entries(item.values)) {
       const prop = page.props.find(p => p.id === propId)
-      if (!prop || isSystemPropType(prop.type) || prop.type === 'relation') continue
+      if (!prop || isSystemPropType(prop.type)) continue
       if (!department && prop.id === deptProp?.id) continue
       const clean = raw.trim()
       if (!clean) continue

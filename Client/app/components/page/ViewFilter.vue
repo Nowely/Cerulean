@@ -22,7 +22,7 @@ function patch(p: Partial<ViewDef>) {
 
 // ---------- Universal sorting (built-ins + any property + direction) ----------
 
-const sortableProps = computed(() => props.page.props.filter(p => !isNorm(props.page, p) && p.type !== 'relation'))
+const sortableProps = computed(() => props.page.props.filter(p => !isNorm(props.page, p)))
 const sortItems = computed(() => [
   { label: 'Вручную', value: 'manual' },
   { label: 'По сроку', value: 'due' },
@@ -81,7 +81,7 @@ function setDone(v: 'open' | 'done' | 'all') {
 const selections = computed(() => props.view.selectFilters ?? {})
 const selectProps = computed(() => props.page.props.filter(p => p.type === 'select'))
 const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
-const otherProps = computed(() => props.page.props.filter(p => p.type !== 'select' && p.type !== 'relation' && !isNorm(props.page, p)))
+const otherProps = computed(() => props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
 const orphanFields = computed(() => Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
 
 const propRuleOf = (id: Id): FilterRule | undefined =>

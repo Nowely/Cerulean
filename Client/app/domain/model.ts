@@ -206,7 +206,3 @@ export async function checkConnection(c: Connection): Promise<'ok' | 'key' | 'mo
     return e.reason === 'timeout' || e.reason === 'aborted' ? 'other' : e.reason
   }
 }
-
-export function maskKey(key: string): string {
-  return key.length > 8 ? `${key.slice(0, 3)}…${key.slice(-4)}` : '…'
-}
