@@ -134,7 +134,7 @@ defineExpose({
   <!-- System timestamps («Время создания», «Время изменения»): always read-only -->
   <span
     v-else-if="system"
-    class="flex min-w-0 items-center gap-1.5 truncate text-15 text-toned tabular-nums"
+    class="flex min-w-0 items-center gap-1.5 truncate text-sm text-toned tabular-nums lg:text-15"
     :class="table ? 'min-h-8' : 'min-h-7'"
   >
     <UIcon
@@ -334,7 +334,7 @@ defineExpose({
     </button>
     <button
       type="button"
-      class="hit-44 relative flex min-h-7.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-item px-2 text-left text-15 transition-colors hover:bg-hover active:bg-pressed"
+      class="hit-44 relative flex min-h-7.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-item px-2 text-left text-sm transition-colors hover:bg-hover active:bg-pressed lg:text-15"
       :class="low ? 'font-medium text-warn-ink' : 'text-highlighted'"
       :aria-label="`${prop?.name}: ${display || 'Добавить'}`"
       @click="edit"

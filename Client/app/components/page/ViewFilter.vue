@@ -7,10 +7,10 @@ import { useDataStore } from '~/stores/data'
 import { collects, doneChoice, DUE_CHIPS } from '~/domain/collect'
 import { isNorm, optionColor, readNumber, TYPE_ICONS } from '~/domain/props'
 import { filterRecords } from '~/domain/views'
-import { plural } from '~/domain/text'
+import { fold, plural } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
 
-export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'due' | 'done' | 'asking' }
+export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'sort' | 'due' | 'done' | 'asking' }
 
 const props = defineProps<{ page: Page, view: ViewDef, field: FilterField | null }>()
 const emit = defineEmits<{ open: [field: FilterField], close: [] }>()
@@ -52,6 +52,11 @@ const effectiveDir = computed<'asc' | 'desc'>(() => {
   if (props.view.sort === 'created' || props.view.sort === 'updated') return 'desc'
   return 'asc'
 })
+const sortLabel = computed(() => {
+  const base = sortItems.value.find(i => i.value === sortKey.value)?.label ?? 'Вручную'
+  if (!isSorted.value) return base
+  return `${base} ${effectiveDir.value === 'desc' ? '↓' : '↑'}`
+})
 function toggleDir() {
   patch({ sortDir: effectiveDir.value === 'asc' ? 'desc' : 'asc' })
 }
@@ -84,6 +89,31 @@ const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s =>
 const otherProps = computed(() => props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
 const orphanFields = computed(() => Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
 
+const propQuery = ref('')
+watch(() => [props.page.id, props.view.id], () => {
+  propQuery.value = ''
+})
+const hasAsking = computed(() => props.page.kind === 'inbox' || collects(props.view) || Boolean(props.view.asking))
+const showPropSearch = computed(() =>
+  Number(hasDone.value) + selectProps.value.length + otherProps.value.length + orphanFields.value.length + 1 + Number(hasAsking.value) >= 6
+)
+const foldedQuery = computed(() => showPropSearch.value ? fold(propQuery.value.trim()) : '')
+const matchLabel = (label: string) => !foldedQuery.value || fold(label).includes(foldedQuery.value)
+const showDoneRow = computed(() => hasDone.value && matchLabel(shop.value ? 'Куплено' : 'Сделано'))
+const filteredSelectProps = computed(() => foldedQuery.value ? selectProps.value.filter(p => fold(p.name).includes(foldedQuery.value)) : selectProps.value)
+const filteredOtherProps = computed(() => foldedQuery.value ? otherProps.value.filter(p => fold(p.name).includes(foldedQuery.value)) : otherProps.value)
+const filteredOrphanFields = computed(() => foldedQuery.value ? orphanFields.value.filter(([id]) => fold(`Удалённое свойство ${id}`).includes(foldedQuery.value)) : orphanFields.value)
+const showDueRow = computed(() => matchLabel('Срок'))
+const showAskingRow = computed(() => hasAsking.value && matchLabel('Ждут уточнения'))
+const hasFilteredRows = computed(() =>
+  showDoneRow.value
+  || filteredSelectProps.value.length > 0
+  || filteredOtherProps.value.length > 0
+  || filteredOrphanFields.value.length > 0
+  || showDueRow.value
+  || showAskingRow.value
+)
+
 const propRuleOf = (id: Id): FilterRule | undefined =>
   props.view.filter.find(r => r.field === id && !(r.op === 'empty' && stockAmountIds.value.has(id)))
 
@@ -106,7 +136,10 @@ function propRuleWords(p: PropDef): string {
 }
 
 const activePropRulesCount = computed(() => otherProps.value.filter(p => !!propRuleOf(p.id)).length)
-const nonDefaultDone = computed(() => hasDone.value && done.value !== (props.page.hasDone ? 'open' : 'all'))
+const defaultDone = computed<'open' | 'all'>(() =>
+  props.view.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collects(props.view)) ? 'open' : 'all'
+)
+const nonDefaultDone = computed(() => hasDone.value && done.value !== defaultDone.value)
 const filterCount = computed(() =>
   Object.values(selections.value).filter(values => values.length).length
   + activePropRulesCount.value
@@ -181,147 +214,241 @@ const choiceCounts = computed(() => {
 })
 function resetFilters() {
   const stockRules = props.view.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
-  const defaultDone: FilterRule[] = props.page.hasDone ? [{ field: 'done', op: 'is', value: false }] : []
-  patch({ selectFilters: {}, dues: [], asking: false, filter: [...defaultDone, ...stockRules] })
+  const defaultDoneRule: FilterRule[] = defaultDone.value === 'open' ? [{ field: 'done', op: 'is', value: false }] : []
+  patch({ selectFilters: {}, dues: [], asking: false, filter: [...defaultDoneRule, ...stockRules] })
 }
 </script>
 
 <template>
-  <div class="flex flex-col px-2 pb-2 text-15 lg:text-sm">
+  <div class="flex flex-col px-1.5 pb-1.5 text-sm">
     <template v-if="!field">
       <div
         v-if="filterCount"
-        class="flex items-center justify-between px-2.5 pb-1 text-13 text-toned"
+        class="flex items-center justify-between px-2.5 pb-1 text-xs text-toned"
       >
         <span>{{ filterCount }} {{ plural(filterCount, ['фильтр', 'фильтра', 'фильтров']) }}</span>
         <button
           type="button"
-          class="hit-44 relative cursor-pointer text-accent-ink hover:underline"
+          class="hit-44 relative cursor-pointer font-medium text-accent-ink hover:underline"
           @click="resetFilters"
         >
           Сбросить
         </button>
       </div>
-      <p class="px-2.5 pt-1 pb-1.5 text-cap text-toned">
-        Сортировка
-      </p>
-      <div
-        v-if="collects(view)"
-        class="flex min-h-10 items-center px-2.5 text-toned"
-        role="group"
-        aria-label="Сортировка: По сроку"
-        aria-disabled="true"
-      >
-        По сроку
-      </div>
-      <div
-        v-else
-        class="flex min-h-10 items-center gap-1"
-      >
-        <label class="flex min-w-0 flex-1 items-center">
-          <span class="sr-only">Сортировка</span>
-          <USelect
-            v-model="sortKey"
-            :items="sortItems"
-            variant="ghost"
-            :ui="{ base: 'px-2.5' }"
-            class="w-full"
-          />
-        </label>
-        <button
-          v-if="isSorted"
-          type="button"
-          class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          :aria-label="effectiveDir === 'asc' ? 'По возрастанию. Переключить на убывание' : 'По убыванию. Переключить на возрастание'"
-          @click="toggleDir"
+      <template v-if="view.layout !== 'calendar'">
+        <div
+          v-if="collects(view)"
+          class="flex min-h-10 items-center gap-2.5 px-2.5 text-toned"
+          role="group"
+          aria-label="Сортировка: По сроку"
+          aria-disabled="true"
         >
           <UIcon
-            :name="effectiveDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
-            class="size-4"
+            name="i-lucide-arrow-up-down"
+            class="size-4 shrink-0 text-dimmed"
           />
-        </button>
-      </div>
-      <p class="px-2.5 pt-3.5 pb-1 text-cap text-toned">
+          <span class="flex-1 text-highlighted">Сортировка</span>
+          <span class="text-13 text-toned">По сроку</span>
+        </div>
+        <div
+          v-else
+          class="flex items-center gap-1"
+        >
+          <button
+            type="button"
+            class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+            aria-haspopup="dialog"
+            :aria-label="`Сортировка: ${sortLabel}`"
+            @click="emit('open', { kind: 'sort' })"
+          >
+            <UIcon
+              name="i-lucide-arrow-up-down"
+              class="size-4 shrink-0"
+              :class="isSorted ? 'text-accent-ink' : 'text-dimmed'"
+            />
+            <span class="flex-1 text-highlighted">Сортировка</span>
+            <span
+              class="max-w-[50%] truncate text-right text-13"
+              :class="isSorted ? 'font-medium text-accent-ink' : 'text-toned'"
+            >{{ sortLabel }}</span>
+            <UIcon
+              name="i-lucide-chevron-right"
+              class="size-4 shrink-0 text-dimmed"
+            />
+          </button>
+          <button
+            v-if="isSorted"
+            type="button"
+            class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+            :aria-label="effectiveDir === 'asc' ? 'По возрастанию. Переключить на убывание' : 'По убыванию. Переключить на возрастание'"
+            @click="toggleDir"
+          >
+            <UIcon
+              :name="effectiveDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
+              class="size-4"
+            />
+          </button>
+        </div>
+        <div
+          class="mx-2 my-1 border-t border-default"
+          role="separator"
+        />
+      </template>
+      <p
+        class="px-2.5 pb-1 text-cap text-toned"
+        :class="view.layout === 'calendar' ? 'pt-0.5' : 'pt-1'"
+      >
         Фильтр
       </p>
+      <div
+        v-if="showPropSearch"
+        data-vaul-no-drag
+        class="px-1.5 pb-1.5"
+      >
+        <div class="flex h-9 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent">
+          <UIcon
+            name="i-lucide-search"
+            class="size-3.75 shrink-0 text-dimmed"
+          />
+          <input
+            v-model="propQuery"
+            type="text"
+            autocomplete="off"
+            placeholder="Найти поле…"
+            aria-label="Найти поле фильтра"
+            class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
+            @keydown.esc="(e) => { if (propQuery) { e.stopPropagation(); propQuery = '' } }"
+          >
+          <button
+            v-if="propQuery"
+            type="button"
+            class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-dimmed hover:text-highlighted"
+            aria-label="Очистить поиск полей"
+            @click="propQuery = ''"
+          >
+            <UIcon
+              name="i-lucide-x"
+              class="size-3.5"
+            />
+          </button>
+        </div>
+      </div>
       <button
-        v-if="hasDone"
+        v-if="showDoneRow"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'done' })"
       >
+        <UIcon
+          name="i-lucide-circle-check"
+          class="size-4 shrink-0"
+          :class="nonDefaultDone ? 'text-accent-ink' : 'text-dimmed'"
+        />
         <span class="flex-1 text-highlighted">{{ shop ? 'Куплено' : 'Сделано' }}</span>
-        <span class="text-toned">{{ dones.find(d => d.value === done)?.label }}</span>
+        <span
+          class="text-13"
+          :class="nonDefaultDone ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ dones.find(d => d.value === done)?.label }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
         />
       </button>
       <button
-        v-for="p in selectProps"
+        v-if="showDueRow"
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        @click="emit('open', { kind: 'due' })"
+      >
+        <UIcon
+          name="i-lucide-calendar"
+          class="size-4 shrink-0"
+          :class="dues.length ? 'text-accent-ink' : 'text-dimmed'"
+        />
+        <span class="flex-1 text-highlighted">Срок</span>
+        <span
+          class="min-w-0 truncate text-13"
+          :class="dues.length ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ dueWords }}</span>
+        <UIcon
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+      <button
+        v-for="p in filteredSelectProps"
         :key="p.id"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'select', id: p.id })"
       >
-        <span class="flex-1 text-highlighted">{{ p.name }}</span>
-        <span class="min-w-0 truncate text-toned">{{ selectionWords(p.id) }}</span>
+        <UIcon
+          :name="TYPE_ICONS.select"
+          class="size-4 shrink-0"
+          :class="selections[p.id]?.length ? 'text-accent-ink' : 'text-dimmed'"
+        />
+        <span class="flex-1 truncate text-highlighted">{{ p.name }}</span>
+        <span
+          class="min-w-0 truncate text-13"
+          :class="selections[p.id]?.length ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ selectionWords(p.id) }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
         />
       </button>
       <button
-        v-for="p in otherProps"
+        v-for="p in filteredOtherProps"
         :key="p.id"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'prop', id: p.id })"
       >
         <UIcon
           :name="TYPE_ICONS[p.type]"
-          class="size-4 shrink-0 text-dimmed"
+          class="size-4 shrink-0"
+          :class="propRuleOf(p.id) ? 'text-accent-ink' : 'text-dimmed'"
         />
         <span class="flex-1 truncate text-highlighted">{{ p.name }}</span>
-        <span class="min-w-0 truncate text-toned">{{ propRuleWords(p) }}</span>
+        <span
+          class="min-w-0 truncate text-13"
+          :class="propRuleOf(p.id) ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ propRuleWords(p) }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
         />
       </button>
       <button
-        v-for="[id] in orphanFields"
+        v-for="[id] in filteredOrphanFields"
         :key="id"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'select', id })"
       >
-        <span class="flex-1">Удалённое свойство: {{ id }}</span>
+        <UIcon
+          name="i-lucide-circle-alert"
+          class="size-4 shrink-0 text-dimmed"
+        />
+        <span class="flex-1 truncate">Удалённое свойство: {{ id }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
         />
       </button>
       <button
-        type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        @click="emit('open', { kind: 'due' })"
-      >
-        <span class="flex-1 text-highlighted">Срок</span>
-        <span class="min-w-0 truncate text-toned">{{ dueWords }}</span>
-        <UIcon
-          name="i-lucide-chevron-right"
-          class="size-4 shrink-0 text-dimmed"
-        />
-      </button>
-      <button
-        v-if="page.kind === 'inbox' || collects(view) || view.asking"
+        v-if="showAskingRow"
         type="button"
         role="checkbox"
         :aria-checked="!!view.asking"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="patch({ asking: !view.asking })"
       >
+        <UIcon
+          name="i-lucide-help-circle"
+          class="size-4 shrink-0"
+          :class="view.asking ? 'text-accent-ink' : 'text-dimmed'"
+        />
         <span class="flex-1">Ждут уточнения</span>
         <UIcon
           v-if="view.asking"
@@ -329,6 +456,65 @@ function resetFilters() {
           class="size-4 shrink-0 text-accent-ink"
         />
       </button>
+      <div
+        v-if="!hasFilteredRows"
+        class="flex items-center justify-between gap-2 px-2.5 py-2.5 text-sm text-toned"
+      >
+        <span>Полей не найдено</span>
+        <button
+          type="button"
+          class="hit-44 relative cursor-pointer text-accent-ink hover:underline"
+          @click="propQuery = ''"
+        >
+          Сбросить
+        </button>
+      </div>
+    </template>
+
+    <template v-else-if="field.kind === 'sort'">
+      <div
+        role="radiogroup"
+        aria-label="Сортировка"
+        class="flex flex-col"
+      >
+        <button
+          v-for="item in sortItems"
+          :key="item.value"
+          type="button"
+          role="radio"
+          :aria-checked="sortKey === item.value"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="sortKey = item.value"
+        >
+          <span
+            class="min-w-0 flex-1 truncate"
+            :class="sortKey === item.value ? 'font-medium text-accent-ink' : 'text-highlighted'"
+          >{{ item.label }}</span>
+          <UIcon
+            v-if="sortKey === item.value"
+            name="i-lucide-check"
+            class="size-4 shrink-0 text-accent-ink"
+          />
+        </button>
+      </div>
+      <template v-if="isSorted">
+        <div
+          class="mx-2 my-1 border-t border-default"
+          role="separator"
+        />
+        <button
+          type="button"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="toggleDir"
+        >
+          <UIcon
+            :name="effectiveDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
+            class="size-4 shrink-0 text-accent-ink"
+          />
+          <span class="flex-1">Направление</span>
+          <span class="text-13 font-medium text-accent-ink">{{ effectiveDir === 'asc' ? 'По возрастанию' : 'По убыванию' }}</span>
+        </button>
+      </template>
     </template>
 
     <template v-else-if="field.kind === 'select'">

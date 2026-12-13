@@ -9,7 +9,7 @@ import { useUiStore } from '~/stores/ui'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { formatDayShort } from '~/domain/dates'
-import { count, plural, RECORD_FORMS } from '~/domain/text'
+import { count, into, plural, RECORD_FORMS } from '~/domain/text'
 import AppScreen from '~/components/shell/AppScreen.vue'
 import DeskHeader from '~/components/shell/DeskHeader.vue'
 import BackHeader from '~/components/shell/BackHeader.vue'
@@ -50,11 +50,12 @@ function restore(i: Item) {
   if (i.kind === 'page') {
     data.restorePage(i.page.id)
     const id = i.page.id
-    notify(`Страница ${i.page.title || 'Без названия'} вернулась`, { label: 'Открыть', run: () => router.push(`/p/${id}`) })
+    notify(`Страница «${i.page.title || 'Без названия'}» вернулась`, { label: 'Открыть', run: () => router.push(`/p/${id}`) })
   } else {
     data.restoreRecords([i.rec.id])
-    const pageId = i.rec.pageId
-    notify(`Запись вернулась в ${data.pages[pageId]?.title || 'Без названия'}`, { label: 'Открыть', run: () => router.push(`/p/${pageId}`) })
+    const pageId = data.records[i.rec.id]?.pageId ?? i.rec.pageId
+    const where = data.pages[pageId]?.title || 'Без названия'
+    notify(`Запись вернулась ${into(where)}`, { label: 'Открыть', run: () => router.push(`/p/${pageId}`) })
   }
 }
 
@@ -82,11 +83,11 @@ function purge(i: Item) {
   })
 }
 
-/** The row's «⋯»: the way back first, in accent ink, then the heavy one in warn */
-const menuOf = (i: Item): MenuItem[][] => [[
-  { label: 'Вернуть', icon: 'i-lucide-undo-2', accent: true, onSelect: () => restore(i) },
-  { label: 'Удалить навсегда', icon: 'i-lucide-trash-2', danger: true, onSelect: () => purge(i) }
-]]
+/** The row's «⋯»: the way back first, in accent ink, separated from permanent delete */
+const menuOf = (i: Item): MenuItem[][] => [
+  [{ label: 'Вернуть', icon: 'i-lucide-undo-2', accent: true, onSelect: () => restore(i) }],
+  [{ label: 'Удалить навсегда', icon: 'i-lucide-trash-2', danger: true, onSelect: () => purge(i) }]
+]
 
 /** «1 страница (4 записи) и 2 записи»: the count says what goes with a page too */
 const what = computed(() => {
@@ -104,7 +105,10 @@ function empty() {
     title: 'Очистить Корзину?',
     text: `${what.value} ${plural(n, ['удалится', 'удалятся', 'удалятся'])} навсегда. Вернуть ${one ? 'её' : 'их'} будет нельзя.`,
     action: 'Удалить навсегда',
-    run: () => data.emptyTrash()
+    run: () => {
+      data.emptyTrash()
+      notify('Корзина очищена', undefined, 3000)
+    }
   })
 }
 </script>

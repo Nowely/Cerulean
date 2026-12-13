@@ -209,7 +209,7 @@ function toTop() {
     </template>
 
     <div
-      class="mx-auto min-h-full w-full px-2.5 pt-2 pb-4"
+      class="mx-auto min-h-full w-full px-2.5 pt-1.5 pb-3 lg:pt-2 lg:pb-4"
       :class="{ 'lg:max-w-196 lg:px-8': !side }"
       data-home
       @click="tapFree"
@@ -222,7 +222,7 @@ function toTop() {
       <!-- Top shortcuts: Входящие, Сегодня, Журнал -->
       <div
         role="list"
-        class="space-y-0.5"
+        class="space-y-0"
       >
         <HomeRow
           :page="data.inbox"

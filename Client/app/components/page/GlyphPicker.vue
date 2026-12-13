@@ -256,11 +256,34 @@ function openNow() {
           class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           data-vaul-no-drag
         >
+          <p class="px-5 pt-2 pb-0.5 text-cap text-toned">
+            Цвет
+          </p>
+          <div
+            class="flex justify-between px-3"
+            role="group"
+            aria-label="Цвет"
+          >
+            <button
+              v-for="c in PAGE_CHOICES"
+              :key="c ?? 'none'"
+              type="button"
+              class="flex size-10 cursor-pointer items-center justify-center"
+              :aria-label="c ? COLOR_NAMES[c] : 'Без цвета'"
+              :aria-pressed="c === color"
+              @click="emit('change', { color: c })"
+            >
+              <span
+                class="size-5.5 rounded-full"
+                :style="{ background: swatch(c), boxShadow: c === color ? `0 0 0 2px var(--elev), 0 0 0 3.5px ${swatch(c)}` : undefined }"
+              />
+            </button>
+          </div>
           <div
             v-if="recommendations.length"
             class="px-3 pt-2"
           >
-            <p class="px-3 text-cap text-toned">
+            <p class="px-2 text-cap text-toned">
               Подходят
             </p>
             <div
@@ -272,20 +295,23 @@ function openNow() {
                 v-for="x in recommendations"
                 :key="x.glyph"
                 type="button"
-                class="flex h-12 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
+                class="flex h-11 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
                 :aria-label="x.name"
                 :aria-pressed="x.glyph === current"
                 @click="emit('change', { glyph: x.glyph })"
               >
                 <UIcon
                   :name="GLYPHS[x.glyph]"
-                  class="size-5.5"
+                  class="size-5"
                 />
               </button>
             </div>
           </div>
+          <p class="px-5 pt-2 text-cap text-toned">
+            Значок
+          </p>
           <div
-            class="grid grid-cols-6 gap-x-1.5 gap-y-1 px-3 pt-1.5"
+            class="grid grid-cols-6 gap-x-1.5 gap-y-0.5 px-3 pt-1 pb-2"
             role="group"
             aria-label="Значок"
           >
@@ -293,7 +319,7 @@ function openNow() {
               v-for="x in icons"
               :key="x.glyph"
               type="button"
-              class="flex h-12 cursor-pointer items-center justify-center rounded-card"
+              class="flex h-11 cursor-pointer items-center justify-center rounded-card"
               :class="x.glyph === current ? '' : 'text-toned active:bg-pressed'"
               :style="x.glyph === current ? { background: `var(--b-${color ?? 'gray'})`, color: tint, boxShadow: `inset 0 0 0 1.5px ${tint}` } : undefined"
               :aria-label="x.name"
@@ -302,39 +328,16 @@ function openNow() {
             >
               <UIcon
                 :name="GLYPHS[x.glyph]"
-                class="size-5.5"
+                class="size-5"
               />
             </button>
           </div>
           <p
             v-if="!icons.length"
-            class="px-6 pt-3.5 text-15 text-toned"
+            class="px-5 pt-3 text-sm text-toned"
           >
             Такого значка нет. Попробуй другое слово.
           </p>
-          <p class="px-6 pt-3.5 pb-0.5 text-cap text-toned">
-            Цвет
-          </p>
-          <div
-            class="flex justify-between px-3.5"
-            role="group"
-            aria-label="Цвет"
-          >
-            <button
-              v-for="c in PAGE_CHOICES"
-              :key="c ?? 'none'"
-              type="button"
-              class="flex size-11 cursor-pointer items-center justify-center"
-              :aria-label="c ? COLOR_NAMES[c] : 'Без цвета'"
-              :aria-pressed="c === color"
-              @click="emit('change', { color: c })"
-            >
-              <span
-                class="size-6 rounded-full"
-                :style="{ background: swatch(c), boxShadow: c === color ? `0 0 0 2px var(--elev), 0 0 0 4px ${swatch(c)}` : undefined }"
-              />
-            </button>
-          </div>
         </div>
       </div>
     </template>

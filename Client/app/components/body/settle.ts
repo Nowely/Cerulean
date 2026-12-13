@@ -11,7 +11,7 @@ interface Unit {
 
 /** The line boxes of a body's blocks: a paragraph of three lines gives three units */
 function lines(root: Element, out: Unit[]) {
-  root.querySelectorAll('p, h2, hr').forEach((el) => {
+  root.querySelectorAll('p, h2, hr, pre, .body-toggle-summary').forEach((el) => {
     const r = el.getBoundingClientRect()
     if (!r.height) return
     if (el.tagName === 'HR') {

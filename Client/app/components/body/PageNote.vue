@@ -54,8 +54,9 @@ function onFocus(v: boolean) {
 /** Lines of the note, whatever their kinds: a paragraph of three lines counts three, a divider one */
 function countLines(root: Element): number {
   let n = 0
-  root.querySelectorAll('p, h2, hr').forEach((el) => {
+  root.querySelectorAll('p, h2, hr, pre, .body-toggle-summary').forEach((el) => {
     const h = el.getBoundingClientRect().height
+    if (!h) return
     if (el.tagName === 'HR') n += 1
     else n += Math.max(1, Math.round(h / (parseFloat(getComputedStyle(el).lineHeight) || 24)))
   })

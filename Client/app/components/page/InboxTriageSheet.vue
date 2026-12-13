@@ -31,6 +31,7 @@ const online = useOnline()
 const loading = ref(false)
 const source = ref<'ai' | 'rules'>('rules')
 const rows = ref<TriageRow[]>([])
+let manualIds = new Set<Id>()
 let controller: AbortController | null = null
 
 const targetPages = computed(() => data.livePages.filter(p => p.kind === 'page' && !onlyCollects(p)))
@@ -51,6 +52,7 @@ function buildRulesPreview(list: Rec[]): TriageRow[] {
 
 async function prepare() {
   controller?.abort()
+  manualIds = new Set()
   const openList = props.records.filter(r => !r.done && !r.parentId).slice(0, 25)
   rows.value = buildRulesPreview(openList)
   source.value = 'rules'
@@ -69,7 +71,10 @@ async function prepare() {
     if (mine.signal.aborted) return
     const valid = new Set(targetPages.value.map(p => p.id))
     const byId = new Map(assignments.map(a => [a.id, a.pageId]))
+    const currentById = new Map(rows.value.map(r => [r.rec.id, r]))
     rows.value = openList.map((rec) => {
+      const existing = currentById.get(rec.id)
+      if (existing && manualIds.has(rec.id)) return existing
       const aiId = byId.get(rec.id)
       const pageId = aiId && valid.has(aiId) ? aiId : 'skip'
       return { rec, pageId, checked: pageId !== 'skip' }
@@ -94,8 +99,15 @@ watch(open, (v) => {
 }, { immediate: true })
 
 function setRowPage(row: TriageRow, val: string) {
+  manualIds.add(row.rec.id)
   row.pageId = val
   row.checked = val !== 'skip'
+}
+
+function toggleRow(row: TriageRow) {
+  if (row.pageId === 'skip') return
+  manualIds.add(row.rec.id)
+  row.checked = !row.checked
 }
 
 const readyRows = computed(() => rows.value.filter(r => r.checked && r.pageId !== 'skip'))
@@ -162,36 +174,46 @@ function applyAll() {
 
       <div
         v-else
+        data-vaul-no-drag
         class="flex max-h-80 flex-col gap-1.5 overflow-y-auto pr-0.5"
       >
         <div
           v-for="row in rows"
           :key="row.rec.id"
-          class="flex flex-wrap items-center gap-2 rounded-card border border-line bg-card/55 px-2.5 py-2"
+          class="flex flex-col gap-1.5 rounded-card border border-line bg-card/55 px-2.5 py-2 sm:flex-row sm:items-center sm:gap-2"
         >
-          <button
-            type="button"
-            role="checkbox"
-            :aria-checked="row.checked && row.pageId !== 'skip'"
-            :aria-label="`Выбрать «${row.rec.text}»`"
-            :disabled="row.pageId === 'skip'"
-            class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border transition-colors disabled:cursor-default disabled:opacity-40"
-            :class="row.checked && row.pageId !== 'skip' ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-            @click="row.checked = !row.checked"
-          >
-            <UIcon
-              v-if="row.checked && row.pageId !== 'skip'"
-              name="i-lucide-check"
-              class="size-3.25 stroke-[2.5]"
-            />
-          </button>
-          <span class="min-w-0 flex-1 truncate text-15 text-highlighted">{{ row.rec.text }}</span>
+          <div class="flex min-w-0 flex-1 items-center gap-2.5">
+            <button
+              type="button"
+              role="checkbox"
+              :aria-checked="row.checked && row.pageId !== 'skip'"
+              :aria-label="`Выбрать «${row.rec.text}»`"
+              :disabled="row.pageId === 'skip'"
+              class="hit-44 relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border transition-colors disabled:cursor-default disabled:opacity-40"
+              :class="row.checked && row.pageId !== 'skip' ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
+              @click="toggleRow(row)"
+            >
+              <UIcon
+                v-if="row.checked && row.pageId !== 'skip'"
+                name="i-lucide-check"
+                class="size-3.25 stroke-[2.5]"
+              />
+            </button>
+            <button
+              type="button"
+              class="min-w-0 flex-1 truncate text-left text-15 text-highlighted"
+              :class="row.pageId === 'skip' ? 'cursor-default text-toned' : 'cursor-pointer'"
+              @click="toggleRow(row)"
+            >
+              {{ row.rec.text }}
+            </button>
+          </div>
           <USelect
             :model-value="row.pageId"
             :items="pageItems"
             size="sm"
             variant="ghost"
-            class="w-44 shrink-0"
+            class="w-full shrink-0 sm:w-44"
             :aria-label="`Страница для «${row.rec.text}»`"
             @update:model-value="v => setRowPage(row, String(v))"
           />

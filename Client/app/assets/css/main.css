@@ -58,35 +58,35 @@
   --text-30--line-height: 1.2;
 
   /* Roles from «Шрифт» in the doc: mobile value here, desktop value in the lg block */
-  --text-title: 20px;
-  --text-title--line-height: 26px;
+  --text-title: 18px;
+  --text-title--line-height: 24px;
   --text-title--letter-spacing: -0.015em;
   --text-title--font-weight: 600;
-  --text-sheet: 20px;
-  --text-sheet--line-height: 1.3;
+  --text-sheet: 15px;
+  --text-sheet--line-height: 1.35;
   --text-sheet--font-weight: 600;
-  --text-record: 16px;
-  --text-record--line-height: 1.35;
-  --text-row: 16px;
+  --text-record: 14px;
+  --text-record--line-height: 1.38;
+  --text-row: 14px;
   --text-row--line-height: 1.3;
-  --text-row--font-weight: 600;
-  --text-body: 16px;
+  --text-row--font-weight: 500;
+  --text-body: 14px;
   --text-body--line-height: 1.45;
-  --text-meta: 14px;
+  --text-meta: 12.5px;
   --text-meta--line-height: 1.35;
   /* Every group label: sections, page groups, Доска columns, Настройки groups, picker and Поиск groups, Журнал days */
-  --text-cap: 12px;
-  --text-cap--line-height: 20px;
+  --text-cap: 11.5px;
+  --text-cap--line-height: 18px;
   --text-cap--letter-spacing: 0.02em;
   --text-cap--font-weight: 500;
-  --text-caption: 13px;
+  --text-caption: 11.5px;
   --text-caption--line-height: 1.35;
   --text-caption--font-weight: 500;
-  --text-input: 16px;
+  --text-input: 14px;
   --text-input--line-height: 1.4;
-  /* An option pill typed into (the property editor): the input minimum on touch, 28 high; the reading pill on desktop */
-  --text-opt: 16px;
-  --text-opt--line-height: 28px;
+  /* An option pill typed into (the property editor): crisp 14px by default, 16px on iOS WebKit to avoid Safari zoom */
+  --text-opt: 14px;
+  --text-opt--line-height: 24px;
 
   /* Radii: 12 composer, cards, buttons · 10 chips, segments, rows, 36px tiles · 8 menu items ·
      7 badges and 24px tiles · 6 option pills · 5 for 18px tiles · 20 sheet tops. Circles only for checkbox and dot. */
@@ -142,11 +142,12 @@
     --text-row--font-weight: 500;
     --text-body: 15px;
     --text-meta: 13px;
+    --text-cap: 12px;
+    --text-cap--line-height: 20px;
     --text-caption: 12px;
   }
 }
 
-/* Inputs stay at 16px on touch screens, otherwise iOS zooms the page on focus */
 @media (width >= 56.25rem) and (pointer: fine) {
   :root {
     --text-input: 14px;
@@ -159,18 +160,33 @@
    sync window holds the phone sheet's content too (item 22) */
 [data-side],
 [data-phone-type] {
-  --text-title: 20px;
-  --text-title--line-height: 26px;
-  --text-sheet: 20px;
-  --text-record: 16px;
-  --text-row: 16px;
-  --text-row--font-weight: 600;
-  --text-body: 16px;
-  --text-meta: 14px;
-  --text-caption: 13px;
-  --text-input: 16px;
-  --text-opt: 16px;
-  --text-opt--line-height: 28px;
+  --text-title: 18px;
+  --text-title--line-height: 24px;
+  --text-sheet: 15px;
+  --text-record: 14px;
+  --text-row: 14px;
+  --text-row--font-weight: 500;
+  --text-body: 14px;
+  --text-meta: 12.5px;
+  --text-cap: 11.5px;
+  --text-cap--line-height: 18px;
+  --text-caption: 11.5px;
+  --text-input: 14px;
+  --text-opt: 14px;
+  --text-opt--line-height: 24px;
+}
+
+/* iOS WebKit zooms any focused input < 16px; bump only on touch iOS without inflating Android Chrome or desktop */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    :root,
+    [data-side],
+    [data-phone-type] {
+      --text-input: 16px;
+      --text-opt: 16px;
+      --text-opt--line-height: 28px;
+    }
+  }
 }
 
 /* Token utilities: bg-canvas, bg-sel, text-accent-ink, bg-page-green-bg, shadow-float… */
@@ -432,6 +448,11 @@
 /* A strip that scrolls sideways fades over its last 32px instead of cutting a tab in half */
 @utility fade-end {
   mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+
+/* A swiped row fades its text cleanly before the overlaid action tray instead of slicing a glyph in half */
+@utility swipe-fade {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--swipe-cut, 0px) - 20px), transparent calc(100% - var(--swipe-cut, 0px)));
 }
 
 /* A sheet's scroll area ends above the notice at its foot with a 24pt fade, so the notice never lies on a row */

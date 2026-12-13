@@ -60,9 +60,11 @@ function escape(e: KeyboardEvent) {
   if ((e.target as Element | null)?.closest?.('input, textarea, [contenteditable="true"]')) return
   const layers = [...document.querySelectorAll('[data-dismissable-layer], [data-places], [data-home-menu], [data-composer-add-menu]')]
   if (layers.some(el => !el.querySelector('[role="tooltip"]'))) return
+  const bulkCancel = document.querySelector<HTMLElement>('[data-bulk-cancel]')
+  if (bulkCancel) return bulkCancel.click()
   const field = homeField.value
   if (field?.isOpen()) return field.close()
-  if (route.path.startsWith('/r/')) document.querySelector<HTMLElement>('[data-record-back]')?.click()
+  if (route.path.startsWith('/r/') || route.path.startsWith('/t/')) document.querySelector<HTMLElement>('[data-record-back]')?.click()
 }
 useEventListener(window, 'keydown', escape)
 

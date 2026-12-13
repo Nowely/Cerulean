@@ -4,7 +4,7 @@ import { BASE, DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
 export default [
-  // 1. Single-view pages hide redundant tab chrome («Список» / «Сделано») and offer one unified «Настроить» panel
+  // 1. Single-view pages hide redundant tab chrome («Список» / «Сделано») and offer one compact «Настройки страницы» hub
   { id: 'np-1-single-view-clean', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     await p.locator('[data-home] [data-name]', { hasText: /^Быстрый старт$/ }).first().click()
@@ -16,13 +16,16 @@ export default [
     const custBox = await custBtn.boundingBox()
     expect(!!custBox && custBox.x > 250, `customize icon should sit on the right side: ${JSON.stringify(custBox)}`)
     await custBtn.click()
-    const sheet = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
+    const sheet = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })
     await sheet.waitFor()
-    expect(await sheet.getByRole('radio', { name: 'Таблица' }).isVisible(), 'visual layout switcher missing')
-    expect(await sheet.getByText('Поля и свойства').isVisible(), 'unified properties section missing')
-    expect(await sheet.getByRole('button', { name: 'Включить запасы' }).isVisible(), 'stock toggle missing')
-    // Switch layout directly to Table and verify TableLayout renders with header icons
-    await sheet.getByRole('radio', { name: 'Таблица' }).click()
+    expect(await sheet.getByRole('button', { name: /Поля и свойства/ }).isVisible(), 'unified properties drill-down missing')
+    expect(await sheet.getByRole('button', { name: /Параметры страницы/ }).isVisible(), 'page options drill-down missing')
+    // Drill into «Макет» and switch directly to Table
+    await sheet.getByRole('button', { name: /Макет/ }).click()
+    const layoutSheet = p.getByRole('dialog', { name: 'Макет', exact: true })
+    await layoutSheet.waitFor()
+    await layoutSheet.getByRole('radio', { name: 'Таблица' }).click()
+    await p.keyboard.press('Escape')
     await p.keyboard.press('Escape')
     await p.locator('[data-phone-table]').waitFor()
   } },
@@ -65,13 +68,13 @@ export default [
     await p.locator('[data-page-bar]').waitFor()
     expect(!(await p.locator('[data-page-bar] [role="tablist"]').count()), 'Идеи should not show tabs with 1 view')
     await p.locator('[data-page-customize]').click()
-    const pop = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
-    await pop.getByRole('button', { name: 'Добавить вкладку вида' }).click()
+    const pop = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })
+    await pop.getByRole('button', { name: 'Новый вид' }).click()
     await p.getByRole('dialog', { name: 'Новый вид', exact: true }).getByRole('button', { name: /Таблица/ }).click()
     await p.locator('[data-page-bar] [role="tab"]').first().waitFor()
     expect(await p.locator('[data-page-bar] [role="tab"]').count() === 2, 'adding a second view did not reveal 2 tabs')
     await p.locator('[data-page-customize]').click()
-    await p.getByRole('dialog', { name: 'Настроить вид', exact: true }).getByRole('button', { name: 'Удалить вид' }).click()
+    await p.getByRole('dialog', { name: 'Настройки страницы', exact: true }).getByRole('button', { name: 'Удалить вид' }).click()
     await p.waitForTimeout(150)
     expect(!(await p.locator('[data-page-bar] [role="tablist"]').count()), 'deleting second view did not hide tablist')
   } },
@@ -154,15 +157,19 @@ export default [
 
     // Switching Купить to Table keeps «Купить» name and toggling «Количество» actually hides its column
     await p.locator('[data-page-customize]').click()
-    const pop = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
-    await pop.getByRole('radio', { name: 'Таблица' }).click()
+    const pop = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })
+    await pop.getByRole('button', { name: /Макет/ }).click()
+    await p.getByRole('dialog', { name: 'Макет', exact: true }).getByRole('radio', { name: 'Таблица' }).click()
     await p.waitForTimeout(150)
     const tabNames = await p.locator('[data-page-bar] [role="tab"]').allInnerTexts()
     expect(tabNames[0] === 'Купить', `switching Купить to table overwrote tab name: ${tabNames[0]}`)
     expect(await p.getByRole('columnheader', { name: 'Количество' }).isVisible(), 'Количество columnheader missing in table')
-    await pop.getByRole('switch', { name: 'Количество' }).click()
+    await p.keyboard.press('Escape')
+    await pop.getByRole('button', { name: /Поля и свойства/ }).click()
+    await p.getByRole('dialog', { name: 'Поля и свойства', exact: true }).getByRole('switch', { name: 'Количество' }).click()
     await p.waitForTimeout(150)
     expect(!(await p.getByRole('columnheader', { name: 'Количество' }).count()), 'toggling Количество off did not hide table column')
+    await p.keyboard.press('Escape')
     await p.keyboard.press('Escape')
   } },
 
@@ -194,7 +201,7 @@ export default [
     const propsBlock = p.locator('[data-record-values]')
     await propsBlock.waitFor()
     await propsBlock.locator('[data-add-prop]').click()
-    const dlg = p.getByRole('dialog', { name: 'Новое свойство' })
+    const dlg = p.getByRole('dialog', { name: 'Тип свойства' })
     await dlg.waitFor()
     expect(await dlg.getByText('Системные').isVisible(), 'system property group missing')
     // 1-tap instant creation of Время создания
@@ -239,11 +246,11 @@ export default [
     await p.goto(`${BASE}/r/${appleId}`)
     const propsBlock = p.locator('[data-record-values]')
     await propsBlock.waitFor()
-    // Click «Осталось» label → set to «Всегда скрывать»
+    // Click «Осталось» label → set to «Скрывать»
     await propsBlock.locator('[data-prop-label]', { hasText: 'Осталось' }).click()
     const menu = p.getByRole('dialog', { name: /Осталось/ })
     await menu.waitFor()
-    await menu.getByRole('button', { name: 'Всегда скрывать' }).click()
+    await menu.getByRole('button', { name: 'Скрывать' }).click()
     await menu.waitFor({ state: 'hidden' })
     expect(!(await propsBlock.locator('[data-prop-label]', { hasText: 'Осталось' }).count()), 'hidden property stayed visible')
     // Expand inline hidden properties via «Ещё N свойств»
@@ -256,25 +263,34 @@ export default [
     expect(await propsBlock.locator('[data-prop-label]', { hasText: 'Осталось' }).isVisible(), 'hidden property missing after inline expand')
   } },
 
-  // 12. Unified in-place drill-down in ViewSettings + «Флажки выполнения» toggle
+  // 12. Unified in-place drill-down in Настройки страницы + «Флажки выполнения» toggle
   { id: 'np-12-settings-drilldown-and-hasdone', device: DESKTOP, run: async (p) => {
     await open(p, '/', true)
     await p.locator('[data-home] [data-name]', { hasText: /^Задачи$/ }).first().click()
     await p.locator('[data-page-customize]').click()
-    const dlg = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
+    const dlg = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })
     await dlg.waitFor()
-    // Drill into «Новое свойство» inside the same overlay and 1-tap create «Время изменения»
-    await dlg.getByRole('button', { name: 'Новое свойство' }).click()
-    const createDlg = p.getByRole('dialog', { name: 'Новое свойство', exact: true })
+    // Drill into «Поля и свойства» -> «Новое свойство» and 1-tap create «Время изменения»
+    await dlg.getByRole('button', { name: /Поля и свойства/ }).click()
+    const propsDlg = p.getByRole('dialog', { name: 'Поля и свойства', exact: true })
+    await propsDlg.waitFor()
+    await propsDlg.getByRole('button', { name: 'Новое свойство' }).click()
+    const createDlg = p.getByRole('dialog', { name: 'Тип свойства', exact: true })
     await createDlg.waitFor()
     await createDlg.getByRole('button', { name: /Время изменения/ }).click()
-    // Returns smoothly to «Настроить вид» with «Изменено» toggled ON
+    // Returns smoothly to «Поля и свойства» with «Изменено» toggled ON
+    await propsDlg.waitFor()
+    expect(await propsDlg.getByRole('switch', { name: 'Изменено' }).getAttribute('aria-checked') === 'true', 'new system property not enabled in view')
+    // Back to hub -> «Параметры страницы» -> toggle «Флажки выполнения» OFF
+    await p.keyboard.press('Escape')
     await dlg.waitFor()
-    expect(await dlg.getByRole('switch', { name: 'Изменено' }).getAttribute('aria-checked') === 'true', 'new system property not enabled in view')
-    // Toggle «Флажки выполнения» OFF → checkboxes disappear from rows
-    const hasDoneSwitch = dlg.getByRole('switch', { name: 'Флажки выполнения' })
+    await dlg.getByRole('button', { name: /Параметры страницы/ }).click()
+    const optsDlg = p.getByRole('dialog', { name: 'Параметры страницы', exact: true })
+    await optsDlg.waitFor()
+    const hasDoneSwitch = optsDlg.getByRole('switch', { name: 'Флажки выполнения' })
     expect(await hasDoneSwitch.getAttribute('aria-checked') === 'true', 'Задачи should start with hasDone=true')
     await hasDoneSwitch.click()
+    await p.keyboard.press('Escape')
     await p.keyboard.press('Escape')
     await p.waitForTimeout(150)
     expect(await p.locator('main [role="checkbox"]').count() === 0, 'turning off Флажки выполнения left checkboxes on rows')
@@ -285,8 +301,10 @@ export default [
     await open(p, '/', true)
     await p.locator('[data-home] [data-name]', { hasText: /^Покупки$/ }).first().click()
     await p.locator('[data-page-customize]').click()
-    const pop = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
-    await pop.getByRole('radio', { name: 'Таблица' }).click()
+    const pop = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })
+    await pop.getByRole('button', { name: /Макет/ }).click()
+    await p.getByRole('dialog', { name: 'Макет', exact: true }).getByRole('radio', { name: 'Таблица' }).click()
+    await p.keyboard.press('Escape')
     await p.keyboard.press('Escape')
     const table = p.locator('[data-phone-table]')
     await table.waitFor()

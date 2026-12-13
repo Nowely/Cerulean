@@ -211,17 +211,19 @@ function deleteOption(option: PropOption) {
               />
             </button>
           </div>
-          <button
-            type="button"
-            class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-opt text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
-            :aria-label="`Удалить вариант «${o.name}»`"
-            @click="deleteOption(o)"
-          >
-            <UIcon
-              name="i-lucide-trash-2"
-              class="size-4"
-            />
-          </button>
+          <div class="ml-2 border-l border-line pl-2">
+            <button
+              type="button"
+              class="hit-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-opt text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+              :aria-label="`Удалить вариант «${o.name}»`"
+              @click="deleteOption(o)"
+            >
+              <UIcon
+                name="i-lucide-trash-2"
+                class="size-4"
+              />
+            </button>
+          </div>
         </div>
       </div>
     </div>

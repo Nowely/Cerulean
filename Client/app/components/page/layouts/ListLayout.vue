@@ -41,8 +41,16 @@ const props = defineProps<{
   clearable?: boolean
   /** When the page was opened before this visit: records written from elsewhere after it take the fresh tint */
   seen?: number
+  /** Page multi-select mode is active */
+  selecting?: boolean
+  selectedIds?: Set<Id>
 }>()
-const emit = defineEmits<{ open: [rec: Rec] }>()
+const emit = defineEmits<{
+  'open': [rec: Rec]
+  'start-select': [id: Id]
+  'toggle-select': [id: Id, shiftKey: boolean]
+  'visible-ids': [ids: Id[]]
+}>()
 const data = useDataStore()
 const notify = useNotify()
 const now = useNow()
@@ -202,7 +210,7 @@ const drag = useDragSort({
   onPress: id => rows.get(id)?.openMenu(),
   // Groups by date, and a list without groups, take no rows from another group: the row goes back
   accepts: (_id, from, to) => from === to || !!groupProp.value,
-  disabled: () => !!props.readonly || stockSessions.value.size > 0
+  disabled: () => !!props.readonly || !!props.selecting || stockSessions.value.size > 0
 })
 /** The row's own keys already move it (Alt+↑/↓ on its text), so the list leaves them alone */
 function item(id: Id) {
@@ -281,9 +289,16 @@ function dropTree(drop: TreeDrop) {
 }
 
 const tree = useListTreeHold({
-  disabled: id => !!props.readonly || isDesktop.value || stockSessions.value.has(id) || id in data.leaving,
+  disabled: id => !!props.readonly || !!props.selecting || isDesktop.value || stockSessions.value.has(id) || id in data.leaving,
   target: drop => !!treeDestination(drop),
   drop: dropTree
+})
+watch(() => props.selecting, (on) => {
+  if (on) {
+    drag.cancel()
+    tree.close()
+    stockSessions.value = new Map()
+  }
 })
 const heldRecord = computed(() => tree.held.value ? data.records[tree.held.value.id] : undefined)
 const heldItems = computed(() => tree.held.value ? rows.get(tree.held.value.id)?.holdItems ?? [] : [])
@@ -312,7 +327,20 @@ const inlineDone = computed(() => props.doneRecords ?? [])
 const inlineDoneLabel = computed(() => props.doneLabel ?? (isListPage(props.page) ? 'Куплено' : 'Сделано'))
 const showDoneRows = computed(() => doneOpen.value || (!!props.searching && total.value === 0 && inlineDone.value.length > 0))
 
-const clears = computed(() => props.clearable && !props.readonly && props.page.hasDone
+const visibleIds = computed<Id[]>(() => {
+  const out: Id[] = []
+  for (const g of shown.value) {
+    if (folded.value.has(g.key)) continue
+    for (const row of visibleTree(g.records)) out.push(row.rec.id)
+  }
+  if (showDoneRows.value) {
+    for (const r of inlineDone.value) out.push(r.id)
+  }
+  return out
+})
+watch(visibleIds, ids => emit('visible-ids', ids), { immediate: true })
+
+const clears = computed(() => props.clearable && !props.readonly && !props.selecting && props.page.hasDone
   && props.view.filter.some(r => r.field === 'done' && r.value === true) && props.records.some(r => r.done))
 /** Instant, to Корзина, with «Отменить» (medium weight: several records at once, nothing lost) */
 function clearDone() {
@@ -329,7 +357,7 @@ function clearInlineDone() {
   <div ref="root">
     <h3
       v-if="doneCaption"
-      class="flex min-h-9 items-center px-4 pt-3 text-cap leading-6 text-toned lg:px-0 lg:pb-1 lg:leading-5"
+      class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 text-toned lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
     >
       Сделано
     </h3>
@@ -345,7 +373,7 @@ function clearInlineDone() {
       >
         <button
           type="button"
-          class="flex min-h-9 w-full cursor-pointer items-center gap-1 px-4 pt-3 text-left text-cap leading-6 lg:px-0 lg:pb-1 lg:leading-5"
+          class="hit-44 relative flex min-h-8 w-full cursor-pointer items-center gap-1 px-4 pt-2 pb-0.5 text-left text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
           :class="g.tone === 'warn' ? 'text-warn' : drag.joining.value === g.key && !pillOf(g) ? 'text-accent-ink' : 'text-toned hover:text-highlighted'"
           :aria-expanded="!folded.has(g.key)"
           @click="toggleFold(g.key)"
@@ -385,14 +413,14 @@ function clearInlineDone() {
             :class="[LIFTED, { 'opacity-0': tree.held.value?.id === row.rec.id && tree.held.value.offset }]"
             :style="{ paddingLeft: `${row.depth * 32}px` }"
             :data-tree-row="row.rec.id"
-            v-bind="readonly || row.depth ? {} : item(row.rec.id)"
+            v-bind="readonly || selecting || row.depth ? {} : item(row.rec.id)"
             @pointerdown="tree.down($event, row.rec.id)"
           >
             <span
               v-if="tree.over.value?.target === row.rec.id && treeLine"
               class="pointer-events-none absolute right-2 z-10 h-0.5 rounded-full bg-accent before:absolute before:top-1/2 before:-left-1 before:size-2 before:-translate-y-1/2 before:rounded-full before:bg-accent"
               :class="tree.over.value.zone === 'before' ? 'top-0' : 'bottom-0'"
-              :style="{ left: `${48 + treeLine.depth * 32}px` }"
+              :style="{ left: `${44 + treeLine.depth * 32}px` }"
               data-tree-drop-line
             />
             <RecordRow
@@ -401,25 +429,30 @@ function clearInlineDone() {
               :page="page"
               :view="view"
               :readonly="readonly"
+              :selectable="!readonly"
+              :selecting="selecting"
+              :selected="Boolean(selecting && selectedIds?.has(row.rec.id))"
               :reveal="row.rec.addedAt >= (since ?? Number.POSITIVE_INFINITY)"
               :tint="seen !== undefined && row.rec.via === 'chat' && row.rec.addedAt > seen"
               :leaving="row.depth === 0 && row.rec.id in data.leaving"
               :lifted="drag.lifted.value === row.rec.id || tree.held.value?.id === row.rec.id"
               :drop-target="treeHighlight === row.rec.id"
-              :grip="readonly || row.depth ? undefined : drag.handle(row.rec.id)"
+              :grip="readonly || selecting || row.depth ? undefined : drag.handle(row.rec.id)"
               :tree-fold="row.depth < 2"
               :nest-under="previousSibling(row.rec, g.records)"
               :tree-actions="true"
               :stock-stepper="true"
               :purchase="row.depth === 0 && !readonly && (!view.from || view.from === 'self')"
               @open="emit('open', row.rec)"
+              @select="emit('start-select', row.rec.id)"
+              @toggle-select="s => emit('toggle-select', row.rec.id, s)"
               @shift="by => shift(row.rec, by)"
               @nest="parent => nest(row.rec, parent)"
               @outdent="outdent(row.rec)"
               @stock-open="stockOpen"
             />
             <!-- The long press for screen readers (keyboards have Alt+↑/↓ on the row) -->
-            <template v-if="!readonly && !row.depth">
+            <template v-if="!readonly && !selecting && !row.depth">
               <button
                 type="button"
                 class="sr-only"
@@ -444,7 +477,7 @@ function clearInlineDone() {
     <button
       v-if="hidden > 0"
       type="button"
-      class="mx-2 mt-1 flex h-11 cursor-pointer items-center rounded-item px-3 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5 lg:text-sm"
+      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5 lg:text-sm"
       @click="limit += STEP * 2"
     >
       Показать ещё {{ hidden }}
@@ -452,7 +485,7 @@ function clearInlineDone() {
     <button
       v-if="clears"
       type="button"
-      class="mx-1.5 mt-1 flex h-11 cursor-pointer items-center rounded-item px-2.5 text-base text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:text-15"
+      class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:text-sm"
       @click="clearDone"
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}
@@ -466,11 +499,11 @@ function clearInlineDone() {
     <!-- Collapsible completed section («Сделано» / «Куплено») at the bottom of open checkbox lists -->
     <section
       v-if="inlineDone.length"
-      class="mt-3 border-t border-line/70 pt-2"
+      class="mt-2 border-t border-line/70 pt-1.5 lg:mt-3 lg:pt-2"
       :aria-label="`${inlineDoneLabel}: ${inlineDone.length}`"
       data-done-section
     >
-      <div class="flex min-h-9 items-center gap-2 pr-3 pl-4 lg:px-0">
+      <div class="flex min-h-8 items-center gap-2 pr-3 pl-4 lg:min-h-9 lg:px-0">
         <button
           type="button"
           class="hit-44 relative flex cursor-pointer items-center gap-1.5 text-cap text-toned transition-colors hover:text-highlighted"
@@ -488,7 +521,7 @@ function clearInlineDone() {
         </button>
         <span class="flex-1" />
         <button
-          v-if="showDoneRows && clearable && !readonly"
+          v-if="showDoneRows && clearable && !readonly && !selecting"
           type="button"
           class="hit-44 relative cursor-pointer rounded-item px-2 py-1 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           @click="clearInlineDone"
@@ -514,9 +547,14 @@ function clearInlineDone() {
               :page="page"
               :view="doneView ?? view"
               :readonly="readonly"
+              :selectable="!readonly"
+              :selecting="selecting"
+              :selected="Boolean(selecting && selectedIds?.has(r.id))"
               :leaving="r.id in data.leaving"
               :stock-stepper="true"
               @open="emit('open', r)"
+              @select="emit('start-select', r.id)"
+              @toggle-select="s => emit('toggle-select', r.id, s)"
             />
           </li>
         </ul>

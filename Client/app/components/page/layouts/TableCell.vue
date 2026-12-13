@@ -75,7 +75,7 @@ function save() {
 
 <template>
   <div
-    class="group/cell flex h-[43px] min-w-0 items-center overflow-hidden px-3"
+    class="group/cell flex h-[39px] min-w-0 items-center overflow-hidden px-2.5 lg:h-[43px] lg:px-3"
     :class="{ 'whitespace-nowrap': column.key === 'due' || prop?.type === 'date' || system }"
   >
     <PropValue
@@ -87,7 +87,7 @@ function save() {
     />
     <span
       v-else-if="system"
-      class="truncate text-13 text-toned tabular-nums"
+      class="truncate text-xs text-toned tabular-nums lg:text-13"
     >{{ text }}</span>
     <button
       v-else-if="prop?.type === 'checkbox'"
@@ -96,7 +96,7 @@ function save() {
       :aria-checked="checked"
       :aria-label="`${column.name} — ${rec.text}`"
       :disabled="readonly"
-      class="flex h-11 w-full cursor-pointer items-center disabled:cursor-default"
+      class="flex h-10 w-full cursor-pointer items-center disabled:cursor-default lg:h-11"
       @click="toggleCheckbox"
     >
       <span
@@ -113,7 +113,7 @@ function save() {
     <button
       v-else-if="stock && stockConfig && !readonly"
       type="button"
-      class="h-11 w-full min-w-0 cursor-pointer truncate text-left transition-colors hover:text-highlighted"
+      class="h-10 w-full min-w-0 cursor-pointer truncate text-left transition-colors hover:text-highlighted lg:h-11"
       :class="stockLow(rec, stock) ? 'text-warn' : 'text-toned'"
       :aria-label="`${column.name}: ${stockText || 'Добавить'} — ${rec.text}`"
       @click="stockOpen = true"
@@ -136,7 +136,7 @@ function save() {
       <template #trigger>
         <button
           type="button"
-          class="flex h-11 w-full min-w-0 cursor-pointer items-center text-left"
+          class="flex h-10 w-full min-w-0 cursor-pointer items-center text-left lg:h-11"
           :aria-label="`${prop.name}: ${text || 'Добавить'} — ${rec.text}`"
           :aria-expanded="choosing"
         >
@@ -162,7 +162,7 @@ function save() {
       ref="input"
       v-model="draft"
       :type="prop?.type === 'url' ? 'url' : 'text'"
-      class="h-9 min-w-0 w-full rounded-item bg-default px-1.5 text-input text-highlighted ring ring-accent outline-none placeholder:text-dimmed"
+      class="h-8.5 min-w-0 w-full rounded-item bg-default px-1.5 text-input text-highlighted ring ring-accent outline-none placeholder:text-dimmed lg:h-9"
       :aria-label="`${column.name} — ${rec.text}`"
       :inputmode="prop?.type === 'number' ? 'decimal' : prop?.type === 'url' ? 'url' : undefined"
       :placeholder="prop?.type === 'url' ? 'https://…' : undefined"
@@ -172,7 +172,7 @@ function save() {
     >
     <div
       v-else-if="prop?.type === 'url' && typeof value === 'string' && value.trim()"
-      class="flex h-11 w-full min-w-0 items-center gap-1"
+      class="flex h-10 w-full min-w-0 items-center gap-1 lg:h-11"
     >
       <a
         v-if="href"
@@ -185,7 +185,7 @@ function save() {
       <button
         v-else
         type="button"
-        class="h-11 min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted"
+        class="h-10 min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted lg:h-11"
         :disabled="readonly"
         @click="edit"
       >
@@ -206,7 +206,7 @@ function save() {
     </div>
     <div
       v-else-if="prop?.type === 'number' && !readonly"
-      class="flex h-11 w-full min-w-0 items-center gap-1"
+      class="flex h-10 w-full min-w-0 items-center gap-1 lg:h-11"
     >
       <button
         type="button"
@@ -218,7 +218,7 @@ function save() {
       </button>
       <button
         type="button"
-        class="h-11 min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted tabular-nums"
+        class="h-10 min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted tabular-nums lg:h-11"
         :aria-label="`${column.name}: ${text || 'Добавить'} — ${rec.text}`"
         @click="edit"
       >
@@ -236,7 +236,7 @@ function save() {
     <button
       v-else
       type="button"
-      class="h-11 w-full min-w-0 truncate text-left text-highlighted disabled:cursor-default"
+      class="h-10 w-full min-w-0 truncate text-left text-highlighted disabled:cursor-default lg:h-11"
       :disabled="readonly"
       :aria-label="`${column.name}: ${text || 'Добавить'} — ${rec.text}`"
       @click="edit"

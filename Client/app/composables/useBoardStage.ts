@@ -1,9 +1,16 @@
-// The active stage column of a page's Board view. On a phone (and desktop side composer), a new record
-// written while viewing a board column inherits that column's select value automatically.
+// The active stage column of a page's Board view. On a phone, a new record written in FlowField
+// inherits the active column's select option (or due date on due-grouped boards) automatically.
 import { ref } from 'vue'
 import type { Id } from '~/domain/types'
 
-const stage = ref<{ pageId: Id, propId: Id, optionId: Id | null } | null>(null)
+export interface BoardStageAim {
+  pageId: Id
+  propId?: Id
+  optionId?: Id | null
+  dueDate?: string | null
+}
+
+const stage = ref<BoardStageAim | null>(null)
 
 export function useBoardStage() {
   return stage

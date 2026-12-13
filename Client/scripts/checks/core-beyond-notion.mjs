@@ -52,8 +52,10 @@ export default [
     await p.locator('[data-page-bar]').waitFor()
     // Switch Цели to Board layout
     await p.locator('[data-page-customize]').click()
-    const pop = p.getByRole('dialog', { name: 'Настроить вид', exact: true })
-    await pop.getByRole('radio', { name: 'Доска' }).click()
+    const pop = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })
+    await pop.getByRole('button', { name: /Макет/ }).click()
+    await p.getByRole('dialog', { name: 'Макет', exact: true }).getByRole('radio', { name: 'Доска' }).click()
+    await p.keyboard.press('Escape')
     await p.keyboard.press('Escape')
     await p.waitForTimeout(200)
 
@@ -68,6 +70,26 @@ export default [
     await p.keyboard.press('Enter')
     await p.waitForTimeout(250)
     expect((await secondCol.innerText()).includes('Прочитать 12 книг'), 'new board card not created inside target column')
+
+    // Drag the new card from second column back into first column via pointer drag-and-drop
+    const firstCol = cols.nth(0)
+    const card = secondCol.locator('[data-board-card]', { hasText: 'Прочитать 12 книг' }).first()
+    const cardBox = await card.boundingBox()
+    const colBox = await firstCol.boundingBox()
+    expect(cardBox && colBox, 'missing card or column bounding box for board drag')
+    await p.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2)
+    await p.mouse.down()
+    await p.mouse.move(cardBox.x + cardBox.width / 2 - 20, cardBox.y + cardBox.height / 2, { steps: 4 })
+    await p.locator('[data-board-ghost]').waitFor()
+    await p.mouse.move(colBox.x + colBox.width / 2, colBox.y + 80, { steps: 8 })
+    await p.mouse.up()
+    await p.waitForTimeout(250)
+    expect((await firstCol.innerText()).includes('Прочитать 12 книг'), 'dragged board card did not land in first column')
+    const notice = p.locator('[data-notice]')
+    await notice.waitFor()
+    await notice.getByRole('button', { name: 'Отменить' }).click()
+    await p.waitForTimeout(250)
+    expect((await secondCol.innerText()).includes('Прочитать 12 книг'), 'undo did not return dragged board card to second column')
   } },
 
   // 3. CalendarLayout desktop +N overflow popover and quick-add
@@ -287,5 +309,61 @@ export default [
     await open(p, '/journal', false)
     expect(await p.locator('[data-composer]').count() === 1, `expected single unified FlowField on desktop /journal, got ${await p.locator('[data-composer]').count()}`)
     expect(await p.locator('main [data-composer]').count() === 0, 'duplicate composer rendered inside desktop /journal main column')
+  } },
+
+  // 8. Rich note blocks: Callout (::), Code block (``` + copy), Toggle (>> + collapse/persist)
+  { id: 'cbn-rich-blocks', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const recId = await store(p, (data) => {
+      const page = data.createPage({ title: 'Заметки', hasDone: false })
+      const rec = data.addRecord({ pageId: page.id, text: 'Блоки редактора' })
+      return rec.id
+    })
+    await flush(p)
+    await open(p, `/r/${recId}`, false)
+    const editor = p.locator('.body-text[role="textbox"]').first()
+    await editor.waitFor()
+    await editor.click()
+
+    // 1) Callout via :: input rule
+    await p.keyboard.type(':: Важное напоминание')
+    await p.locator('[data-type="callout"]').waitFor()
+    await p.keyboard.press('Enter')
+    await p.keyboard.press('Enter')
+
+    // 2) Code block via slash command (/код) + copy button
+    await p.keyboard.type('/код')
+    const slash = p.getByRole('listbox', { name: 'Вставить' })
+    await slash.waitFor()
+    await p.keyboard.press('Enter')
+    await p.locator('[data-type="codeBlock"]').waitFor()
+    await p.keyboard.type('const x = 42')
+    const copyBtn = p.locator('.body-code-copy').first()
+    await copyBtn.click()
+    expect((await copyBtn.innerText()).includes('Скопировано'), `expected copy feedback, got ${await copyBtn.innerText()}`)
+
+    // Exit code block with triple Enter and create Toggle via >> input rule
+    await p.keyboard.press('Enter')
+    await p.keyboard.press('Enter')
+    await p.keyboard.press('Enter')
+    await p.keyboard.type('>> Секция деталей')
+    const toggle = p.locator('[data-type="details"]').first()
+    await toggle.waitFor()
+    await p.keyboard.press('Enter')
+    await p.keyboard.type('Скрытый текст внутри')
+
+    // Collapse toggle -> hides content and persists after save & reload
+    await toggle.locator('.body-toggle-btn').click()
+    await p.waitForTimeout(550)
+    expect((await toggle.getAttribute('data-open')) === 'false', 'toggle did not collapse')
+    expect(!(await toggle.locator('.body-toggle-content').isVisible()), 'collapsed toggle content is still visible')
+    await flush(p)
+
+    await open(p, `/r/${recId}`, false)
+    const reloaded = p.locator('[data-type="details"]').first()
+    await reloaded.waitFor()
+    expect((await reloaded.getAttribute('data-open')) === 'false', 'collapsed toggle state did not persist after reload')
+    await reloaded.locator('.body-toggle-btn').click()
+    expect(await reloaded.locator('.body-toggle-content').isVisible(), 're-expanded toggle content did not appear')
   } }
 ]

@@ -74,9 +74,9 @@ const tail = useFreshTail(() => full.value ? props.rec.id : undefined, bodyBox)
 
 const PROP_FORMS: [string, string, string] = ['свойство', 'свойства', 'свойств']
 const DISPLAY_OPTIONS: { mode: PropDisplay, label: string }[] = [
-  { mode: 'always', label: 'Всегда показывать' },
-  { mode: 'nonEmpty', label: 'Скрывать, если пусто' },
-  { mode: 'never', label: 'Всегда скрывать' }
+  { mode: 'always', label: 'Всегда' },
+  { mode: 'nonEmpty', label: 'Если заполнено' },
+  { mode: 'never', label: 'Скрывать' }
 ]
 
 // A just-created empty property stays visible until its editor closes.
@@ -236,18 +236,18 @@ function openPlace() {
 
     <!-- Structured Notion 2-column properties table flush on the document left axis -->
     <div
-      class="mt-3 px-4 text-15 lg:mt-3.5 lg:px-0"
+      class="mt-2.5 px-4 text-record lg:mt-3.5 lg:px-0 lg:text-15"
       :class="!full ? 'lg:px-4' : ''"
       data-record-values
     >
       <div
         v-if="renderedRows.length || rec.tags.includes('clarify')"
-        class="flex flex-col gap-0.5"
+        class="flex flex-col gap-0"
       >
         <div
           v-for="p in renderedRows"
           :key="p.key"
-          class="flex min-h-9 items-center gap-3"
+          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
         >
           <!-- Clickable property label for custom/system properties: edit, card visibility, delete -->
           <AdaptiveOverlay
@@ -261,14 +261,14 @@ function openPlace() {
             <template #trigger>
               <button
                 type="button"
-                class="-ml-1.5 flex w-29.5 shrink-0 cursor-pointer items-center gap-2 rounded-item px-1.5 py-1 text-left text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-35.5"
+                class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2 lg:text-13"
                 :aria-label="`Свойство «${p.name}»`"
                 :aria-expanded="labelMenuKey === p.key"
                 data-prop-label
               >
                 <UIcon
                   :name="p.prop.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
-                  class="size-3.75 shrink-0 text-dimmed"
+                  class="size-3.5 shrink-0 text-dimmed"
                 />
                 <span class="truncate">{{ p.name }}</span>
               </button>
@@ -276,7 +276,7 @@ function openPlace() {
             <div class="flex flex-col pb-1">
               <button
                 type="button"
-                class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
                 @click="editProperty(p.prop)"
               >
                 <UIcon
@@ -293,7 +293,7 @@ function openPlace() {
                 v-for="opt in DISPLAY_OPTIONS"
                 :key="opt.mode"
                 type="button"
-                class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
                 :aria-pressed="propDisplayOf(p.prop) === opt.mode"
                 @click="setDisplay(p.prop, opt.mode)"
               >
@@ -308,25 +308,25 @@ function openPlace() {
                 <div class="mx-3 my-1 border-t border-default" />
                 <button
                   type="button"
-                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+                  class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
                   @click="deleteProperty(p.prop)"
                 >
                   <UIcon
                     name="i-lucide-trash-2"
                     class="size-4 shrink-0"
                   />
-                  <span>Удалить свойство</span>
+                  <span>Удалить со страницы</span>
                 </button>
               </template>
             </div>
           </AdaptiveOverlay>
           <span
             v-else
-            class="flex w-28 shrink-0 items-center gap-2 text-13 text-toned sm:w-34"
+            class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13"
           >
             <UIcon
               :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
-              class="size-3.75 shrink-0 text-dimmed"
+              class="size-3.5 shrink-0 text-dimmed"
             />
             <span class="truncate">{{ p.name }}</span>
           </span>
@@ -345,12 +345,12 @@ function openPlace() {
 
         <div
           v-if="rec.tags.includes('clarify')"
-          class="flex min-h-9 items-center gap-3"
+          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
         >
-          <span class="flex w-28 shrink-0 items-center gap-2 text-13 text-toned sm:w-34">
+          <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13">
             <UIcon
               name="i-lucide-folder-input"
-              class="size-3.75 shrink-0 text-dimmed"
+              class="size-3.5 shrink-0 text-dimmed"
             />
             <span class="truncate">Страница</span>
           </span>
@@ -381,21 +381,21 @@ function openPlace() {
         <button
           v-if="hiddenRows.length"
           type="button"
-          class="hit-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1 rounded-item px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          class="hit-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           :aria-expanded="showHidden"
           data-toggle-hidden-props
           @click="showHidden = !showHidden"
         >
           <UIcon
             :name="showHidden ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-            class="size-3.75 shrink-0"
+            class="size-3.5 shrink-0"
           />
           <span>{{ showHidden ? 'Скрыть пустые' : `Ещё ${hiddenRows.length} ${plural(hiddenRows.length, PROP_FORMS)}` }}</span>
         </button>
         <button
           v-if="page?.kind === 'page'"
           type="button"
-          class="hit-44 relative z-10 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          class="hit-44 relative z-10 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           :class="!hiddenRows.length ? '-ml-2' : ''"
           aria-label="Добавить свойство"
           aria-haspopup="dialog"
@@ -404,7 +404,7 @@ function openPlace() {
         >
           <UIcon
             name="i-lucide-plus"
-            class="size-3.75 shrink-0"
+            class="size-3.5 shrink-0"
           />
           <span>Добавить свойство</span>
         </button>
@@ -414,7 +414,7 @@ function openPlace() {
     <!-- Document canvas: separated cleanly from properties by a subtle hairline -->
     <div
       ref="bodyBox"
-      class="relative isolate mt-2.5 border-t border-line pt-3 pb-1 lg:mt-3.5 lg:pt-3.5"
+      class="relative isolate mt-2 border-t border-line pt-2.5 pb-1 lg:mt-3.5 lg:pt-3.5"
       :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': editable }]"
     >
       <!-- The paragraph just sent «В заметку» (v24, И3) -->

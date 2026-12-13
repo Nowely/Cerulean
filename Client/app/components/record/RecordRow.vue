@@ -6,7 +6,7 @@
 // Shift+F10 opens «⋯», Alt+↑/↓ moves the row. The right side shows properties, never when it was made (v22); the
 // quantity sits right after the name (Josh 28 Oct, 7). In Входящие every open row ends with a move button that opens the
 // places list at the row (Josh 28 Oct, 10). A ticked row leaves its list after a moment, fading (Josh 28 Oct, 12).
-import { computed, nextTick, onMounted, ref, useTemplateRef, type FunctionalComponent } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch, type FunctionalComponent } from 'vue'
 import { LazyUContextMenu, LazyUDropdownMenu, LazyUTooltip } from '#components'
 import type { Id, Page, PropDef, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -40,6 +40,10 @@ const props = withDefaults(defineProps<{
   /** Preview keeps reading and ticking only: no swipe, no hover actions */
   readonly?: boolean
   selected?: boolean
+  /** Offers «Выбрать» in the row menu to enter page multi-select */
+  selectable?: boolean
+  /** Page multi-select mode is active */
+  selecting?: boolean
   /** Subitems under a record: a step is often a whole sentence, so it wraps instead of being cut */
   wrap?: boolean
   /** Written while the page is open: the row comes into view when it appears */
@@ -61,9 +65,17 @@ const props = withDefaults(defineProps<{
   stockStepper?: boolean
   purchase?: boolean
   dropTarget?: boolean
-}>(), { readonly: false, selected: false, wrap: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
+}>(), { readonly: false, selected: false, selectable: false, selecting: false, wrap: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
 
-const emit = defineEmits<{ 'open': [], 'shift': [by: -1 | 1], 'nest': [parent: Rec], 'outdent': [], 'stock-open': [id: Id, open: boolean] }>()
+const emit = defineEmits<{
+  'open': []
+  'shift': [by: -1 | 1]
+  'nest': [parent: Rec]
+  'outdent': []
+  'stock-open': [id: Id, open: boolean]
+  'select': []
+  'toggle-select': [shiftKey: boolean]
+}>()
 
 const data = useDataStore()
 const journal = useJournalStore()
@@ -73,7 +85,7 @@ const { isDesktop } = useScreen()
 const actions = useRecordActions()
 const templates = useTemplates()
 const el = useTemplateRef<HTMLElement>('el')
-const ACTIONS_WIDTH = 184
+const ACTIONS_WIDTH = 186
 const swipe = useSwipe(el, ACTIONS_WIDTH, useTemplateRef<HTMLElement>('box'))
 
 // Until the menu code is in (useLater) the row, its hover buttons and «⋯» stand without their menus and
@@ -177,21 +189,28 @@ function step(by: number) {
   data.updateRecord(props.rec.id, { values: { ...props.rec.values, [stock.value.prop.id]: Math.max(0, stock.value.value + by) } })
 }
 
-const menu = computed(() => [
-  [
+const menu = computed(() => {
+  const tree = [
     ...(props.treeActions && props.nestUnder ? [{ label: `Вложить в «${props.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => emit('nest', props.nestUnder!) }] : []),
-    ...(props.treeActions && props.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: () => emit('outdent') }] : []),
-    { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
-    // v24 fixes (20): «на другую страницу»; a record of a page can be made a template right after it (v24, И9)
-    { label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) },
-    ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
-    { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
-    { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
-  ],
-  [
-    { label: 'Удалить', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: remove }
+    ...(props.treeActions && props.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: () => emit('outdent') }] : [])
   ]
-])
+  const org = [
+    { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
+    ...(props.selectable && !props.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('select') }] : []),
+    { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
+    { label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }
+  ]
+  const tools = [
+    ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
+    { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
+  ]
+  return [
+    ...(tree.length ? [tree] : []),
+    org,
+    tools,
+    [{ label: 'Удалить', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: remove }]
+  ]
+})
 
 const text = useTemplateRef<HTMLElement>('text')
 /** A delete from the keyboard or the menu: the focus goes on to the next row (the one above after the last), not to the page */
@@ -219,6 +238,17 @@ const GRIP = [[9, 6], [15, 6], [9, 12], [15, 12], [9, 18], [15, 18]] as const
 // Keys on the row's text, its one Tab stop
 function onKey(e: KeyboardEvent) {
   if (props.readonly) return
+  if (props.selecting) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-row-text]')]
+      rows[rows.indexOf(e.currentTarget as HTMLElement) + (e.key === 'ArrowUp' ? -1 : 1)]?.focus()
+    } else if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault()
+      emit('toggle-select', e.shiftKey)
+    }
+    return
+  }
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.altKey) {
     e.preventDefault()
     emit('shift', e.key === 'ArrowUp' ? -1 : 1)
@@ -246,8 +276,18 @@ function toggle() {
 }
 const allPlaces = usePlaces()
 /** Every open record in Входящие ends with it; a ticked one has none, and a preview only reads */
-const moving = computed(() => inbox.value && !props.rec.done && !props.readonly)
+const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
 const movePop = ref(false)
+watch(() => props.selecting, (on) => {
+  if (on) {
+    swipe.close()
+    movePop.value = false
+    menuOpen.value = false
+  }
+})
+watch(() => swipe.dragging.value, (dragging) => {
+  if (dragging) movePop.value = false
+})
 /** Every page but Входящие (and never Сегодня), then «Новая страница» */
 const movePlaces = computed(() => allPlaces.value.filter(p => p.kind !== 'inbox'))
 /** With a model its place is the list's first row, tinted like the field's chip (Apple Mail's suggested mailbox) */
@@ -268,57 +308,62 @@ function moveTo(to: Id | { name: string }) {
     class="relative"
     :class="{ 'z-5': movePop, 'mf3-row-enter': reveal && fresh }"
   >
-    <!-- Swipe actions grow from the right edge over the row's values; the mark and the text stay in place (B1) -->
+    <!-- Swipe actions slide over the right edge of the row without reflowing text or changing row height -->
     <div
-      v-if="!readonly && !isDesktop"
-      class="absolute inset-y-0.5 right-1 z-1 flex justify-end gap-1 overflow-hidden"
-      :class="[swipe.offset.value === 0 ? 'invisible' : '', swipe.dragging.value ? '' : 'transition-[width] duration-200 ease-out-soft']"
-      :style="{ width: `${-swipe.offset.value}px` }"
+      v-if="!readonly && !isDesktop && !selecting"
+      class="absolute inset-y-0 right-1 z-2 overflow-hidden"
+      :class="{ 'pointer-events-none': swipe.offset.value === 0 }"
+      :style="{ width: `${ACTIONS_WIDTH}px` }"
       :aria-hidden="swipe.offset.value === 0"
     >
-      <button
-        type="button"
-        class="flex w-22 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.75 rounded-chip bg-elevated text-xs font-medium text-highlighted active:bg-accented"
-        :tabindex="swipe.offset.value === 0 ? -1 : 0"
-        @click="swipe.close(); actions.move([rec.id])"
+      <div
+        class="flex h-full w-full items-center justify-end gap-1 bg-[var(--row-bg,var(--bg))] py-0.5 pl-1.5"
+        :class="swipe.dragging.value ? 'will-change-transform' : 'transition-transform duration-200 ease-out-soft'"
+        :style="{ transform: `translateX(${Math.max(0, ACTIONS_WIDTH + swipe.offset.value)}px)` }"
       >
-        <UIcon
-          name="i-lucide-arrow-right"
-          class="size-4.5"
-        />Переместить
-      </button>
-      <button
-        type="button"
-        class="flex w-22 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.75 rounded-chip bg-warn text-xs font-medium text-on-accent active:opacity-90"
-        :tabindex="swipe.offset.value === 0 ? -1 : 0"
-        @click="swipe.close(); actions.remove([rec.id])"
-      >
-        <UIcon
-          name="i-lucide-trash-2"
-          class="size-4.5"
-        />Удалить
-      </button>
+        <button
+          type="button"
+          class="flex h-full max-h-14 w-22 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-elevated text-xs font-medium text-highlighted active:bg-accented"
+          :tabindex="swipe.offset.value === 0 ? -1 : 0"
+          @click="swipe.close(); actions.move([rec.id])"
+        >
+          <UIcon
+            name="i-lucide-folder-input"
+            class="size-4.5"
+          />Переместить
+        </button>
+        <button
+          type="button"
+          class="flex h-full max-h-14 w-22 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-warn-fill text-xs font-medium text-on-warn active:opacity-90"
+          :tabindex="swipe.offset.value === 0 ? -1 : 0"
+          @click="swipe.close(); actions.remove([rec.id])"
+        >
+          <UIcon
+            name="i-lucide-trash-2"
+            class="size-4.5"
+          />Удалить
+        </button>
+      </div>
     </div>
 
     <component
       :is="later.ready.value && isDesktop ? LazyUContextMenu : Bare"
       :items="menu"
-      :disabled="readonly"
+      :disabled="readonly || selecting"
     >
       <div
         ref="el"
-        class="group/row relative mx-1 flex min-h-11 items-start rounded-chip pr-3 lg:mx-0 lg:min-h-10 lg:pr-1.5"
+        class="group/row relative mx-1 flex min-h-10.5 items-start rounded-chip pr-2.5 lg:mx-0 lg:min-h-10 lg:pr-1.5"
         :class="[
           dropTarget ? 'bg-accent-soft ring-2 ring-inset ring-accent' : selected ? 'bg-sel' : lifted ? '' : 'bg-[var(--row-bg,var(--bg))] lg:hover:bg-hover',
           // A computer marks «new» with a bar at the left edge, as a filled row means «open» there (computer delta, item 13)
-          { 'fresh-tint': fresh && !isDesktop, 'fresh-bar': fresh && isDesktop, 'animate-leave': leaving },
-          swipe.dragging.value ? '' : 'transition-[padding] duration-200 ease-out-soft',
+          { 'fresh-tint': fresh && !isDesktop, 'fresh-bar': fresh && isDesktop, 'animate-leave': leaving, 'swipe-fade': swipe.offset.value !== 0 },
           // The browser keeps vertical scroll and leaves the sideways drag to the swipe (no pointercancel)
-          readonly ? '' : 'touch-pan-y'
+          readonly || selecting ? '' : 'touch-pan-y'
         ]"
-        :style="swipe.offset.value ? { paddingRight: `${12 - swipe.offset.value}px` } : undefined"
-        @pointerdown.capture="!readonly && swipe.onStart($event)"
-        @pointermove="!readonly && !lifted && swipe.onMove($event)"
+        :style="swipe.offset.value ? { '--swipe-cut': `${Math.min(ACTIONS_WIDTH, -swipe.offset.value)}px` } : undefined"
+        @pointerdown.capture="!readonly && !selecting && swipe.onStart($event)"
+        @pointermove="!readonly && !selecting && !lifted && swipe.onMove($event)"
         @pointerup="swipe.onEnd($event)"
         @pointercancel="swipe.onEnd($event)"
         @click.capture="swipe.swallowClick"
@@ -326,7 +371,7 @@ function moveTo(to: Id | { name: string }) {
         <!-- Desktop: the ⋮⋮ handle in the gutter left of the row, on hover and keyboard focus, so the text never moves -->
         <component
           :is="later.ready.value ? LazyUTooltip : Bare"
-          v-if="grip && isDesktop && !readonly"
+          v-if="grip && isDesktop && !readonly && !selecting"
           text="Перетащить"
         >
           <span
@@ -350,13 +395,34 @@ function moveTo(to: Id | { name: string }) {
             </svg>
           </span>
         </component>
+        <!-- Multi-select checkbox replaces the leading mark (and stock gutter) while selecting -->
+        <button
+          v-if="selecting"
+          type="button"
+          role="checkbox"
+          :aria-checked="selected"
+          :aria-label="`Выбрать «${rec.text}»`"
+          class="hit-44 relative mt-0.25 flex size-9.5 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
+          @click="emit('toggle-select', $event.shiftKey)"
+        >
+          <span
+            class="flex size-4.5 items-center justify-center rounded-[5px] border transition-colors"
+            :class="selected ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
+          >
+            <UIcon
+              v-if="selected"
+              name="i-lucide-check"
+              class="size-3 stroke-[2.5]"
+            />
+          </span>
+        </button>
         <!-- Запасы (MobileStock): no tick, the text on the gutter and the norm under it -->
         <RecordMark
-          v-if="!hasStock || (purchase && view?.stock?.mode === 'buy')"
+          v-else-if="!hasStock || (purchase && view?.stock?.mode === 'buy')"
           :rec="rec"
           :page="page"
           :tabbable="readonly"
-          class="lg:mt-0.5 lg:size-9"
+          class="mt-0.25 lg:mt-0.5 lg:size-9"
           @toggle="toggle"
         />
         <span
@@ -369,8 +435,8 @@ function moveTo(to: Id | { name: string }) {
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.5 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
-            @click="emit('open')"
+            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
+            @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
             @keydown="onKey"
           >
             <span
@@ -379,7 +445,7 @@ function moveTo(to: Id | { name: string }) {
             >{{ nb(rec.text) }}</span>
             <span
               v-if="noteLine && !hasStock"
-              class="line-clamp-2 text-sm leading-4.75 break-words text-toned"
+              class="line-clamp-2 text-meta leading-4.25 break-words text-toned"
               data-row-note
             >{{ noteLine }}</span>
             <span
@@ -397,10 +463,11 @@ function moveTo(to: Id | { name: string }) {
           <span
             v-if="waiting || subs.length || right.length"
             class="mt-2 flex shrink-0 items-center gap-1.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
+            :class="{ 'pointer-events-none': selecting }"
           >
             <span v-if="waiting">ждёт сети</span>
             <button
-              v-if="subs.length && treeFold"
+              v-if="subs.length && treeFold && !selecting"
               type="button"
               class="hit-44 relative flex cursor-pointer items-center gap-1 rounded-item text-toned"
               :aria-label="`Подпункты ${rec.text}: ${subsDone} из ${subs.length}`"
@@ -427,7 +494,7 @@ function moveTo(to: Id | { name: string }) {
               :prop="r.prop"
               :due="r.due"
               :day="day"
-              :readonly="readonly"
+              :readonly="readonly || selecting"
             />
           </span>
         </div>
@@ -435,11 +502,12 @@ function moveTo(to: Id | { name: string }) {
         <QuantityChip
           v-if="showQtyChip"
           class="ml-1.5 self-start"
+          :class="{ 'pointer-events-none': selecting }"
           :page="page"
           :rec="rec"
           :prop="qtyProp"
           :stock="primaryStock"
-          :readonly="readonly"
+          :readonly="readonly || selecting"
         />
 
         <template
@@ -447,7 +515,7 @@ function moveTo(to: Id | { name: string }) {
           :key="config.amountProp"
         >
           <span
-            v-if="readonly || (leaving && purchase && view?.stock?.mode === 'buy')"
+            v-if="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
             class="mt-2 ml-1.5 inline-flex h-6.5 shrink-0 items-center rounded-item px-2 text-13 font-medium tabular-nums lg:mt-1.75"
             :class="stockLow(rec, config) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
           >{{ stepperText(rec, page, config, false) }}</span>
@@ -464,12 +532,14 @@ function moveTo(to: Id | { name: string }) {
         <!-- Older pages without an explicit stock configuration keep their existing stepper. -->
         <span
           v-if="stock"
-          class="mt-1.5 ml-1 flex shrink-0 items-center gap-1.5 lg:mt-1"
+          class="mt-1.25 ml-1 flex shrink-0 items-center gap-1.5 lg:mt-1"
+          :class="{ 'pointer-events-none opacity-65': selecting }"
         >
           <button
             type="button"
             class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-[9px] border border-default bg-default text-highlighted active:bg-pressed"
             :aria-label="`Меньше: ${rec.text}`"
+            :disabled="selecting"
             @click="step(-1)"
           >
             <UIcon
@@ -485,6 +555,7 @@ function moveTo(to: Id | { name: string }) {
             type="button"
             class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-[9px] border border-default bg-default text-highlighted active:bg-pressed"
             :aria-label="`Больше: ${rec.text}`"
+            :disabled="selecting"
             @click="step(1)"
           >
             <UIcon
@@ -498,7 +569,7 @@ function moveTo(to: Id | { name: string }) {
              on keyboard focus and while its list is open (computer delta, item 19) -->
         <span
           v-if="moving"
-          class="relative -mr-2 ml-0.5 flex shrink-0 lg:mt-0.5 lg:mr-0"
+          class="relative -mr-1.5 ml-0.5 flex shrink-0 lg:mt-0.5 lg:mr-0"
         >
           <component
             :is="later.ready.value && isDesktop && !movePop ? LazyUTooltip : Bare"
@@ -506,7 +577,7 @@ function moveTo(to: Id | { name: string }) {
           >
             <button
               type="button"
-              class="flex size-11 cursor-pointer items-center justify-center rounded-chip text-toned active:bg-pressed lg:size-9 lg:hover:bg-hover"
+              class="hit-44 relative mt-0.25 flex size-10 cursor-pointer items-center justify-center rounded-chip text-toned active:bg-pressed lg:mt-0 lg:size-9 lg:hover:bg-hover"
               :class="{ 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100': !movePop }"
               :aria-label="`Переместить «${rec.text}»`"
               aria-haspopup="dialog"
@@ -517,7 +588,7 @@ function moveTo(to: Id | { name: string }) {
             >
               <UIcon
                 name="i-lucide-folder-input"
-                class="size-5"
+                class="size-4.5"
               />
             </button>
           </component>
@@ -535,7 +606,7 @@ function moveTo(to: Id | { name: string }) {
 
         <!-- Desktop: the actions on hover, after the values; zero idle dead-zone at rest -->
         <span
-          v-if="!readonly && isDesktop && !lifted"
+          v-if="!readonly && !selecting && isDesktop && !lifted"
           class="mt-1 ml-1 shrink-0 items-center gap-0.5"
           :class="menuOpen ? 'flex' : 'hidden group-hover/row:flex group-focus-within/row:flex'"
         >
@@ -592,7 +663,7 @@ function moveTo(to: Id | { name: string }) {
           </component>
         </span>
         <!-- Phone: «⋯» is a sheet, opened by a long press that lets go without moving, and by screen readers -->
-        <template v-else-if="!readonly && !isDesktop">
+        <template v-else-if="!readonly && !selecting && !isDesktop">
           <button
             type="button"
             class="sr-only"

@@ -112,6 +112,45 @@ describe('data store', () => {
     expect(data.pages[books.id]).toBeUndefined()
   })
 
+  it('refuses to soft-delete system pages (Сегодня and Входящие)', async () => {
+    const { data } = await fresh()
+    const today = data.livePages.find(p => p.kind === 'today')!
+    data.removePage(today.id)
+    data.removePage(data.inbox.id)
+    expect(data.pages[today.id]?.deletedAt).toBeNull()
+    expect(data.pages[data.inbox.id]?.deletedAt).toBeNull()
+  })
+
+  it('re-homes restored records and subitems to Входящие when their original page was deleted', async () => {
+    const { data } = await fresh()
+    const page = data.createPage({ title: 'Временная' })
+    const parent = data.addRecord({ pageId: page.id, text: 'Главная задача' })
+    const child = data.addRecord({ pageId: page.id, parentId: parent.id, text: 'Подпункт' })
+    data.removeRecords([child.id])
+    data.removePage(page.id)
+
+    data.restoreRecords([child.id])
+    expect(data.records[child.id]?.deletedAt).toBeNull()
+    expect(data.records[child.id]?.pageId).toBe(data.inbox.id)
+    expect(data.records[child.id]?.parentId).toBeNull()
+    expect(data.recordsOf(data.inbox.id).some(r => r.id === child.id)).toBe(true)
+  })
+
+  it('preserves parent-child nesting when bulk restore receives child before parent', async () => {
+    const { data } = await fresh()
+    const page = data.createPage({ title: 'Проект' })
+    const parent = data.addRecord({ pageId: page.id, text: 'Этап 1' })
+    const child = data.addRecord({ pageId: page.id, parentId: parent.id, text: 'Шаг 1.1' })
+
+    data.removeRecords([child.id, parent.id])
+    data.restoreRecords([child.id, parent.id])
+
+    expect(data.records[parent.id]?.deletedAt).toBeNull()
+    expect(data.records[child.id]?.deletedAt).toBeNull()
+    expect(data.records[child.id]?.parentId).toBe(parent.id)
+    expect(data.subitemsOf(parent.id).map(r => r.id)).toEqual([child.id])
+  })
+
   it('shows a link on both sides, once, and undoes it from either', async () => {
     const { data, dbName } = await fresh({ demo: true })
     const find = (text: string) => data.liveRecords.find(r => r.text === text)!

@@ -151,7 +151,7 @@ export default [
   // 1 (С1). The row is the first of «Данные»; the other rows are as they were
   { id: 's3-1-row', device: MOBILE, run: async (p) => {
     await device(p, fakeBucket())
-    const rows = await p.locator('section[aria-labelledby="s-data"] > div > button').evaluateAll(xs => xs.map(x => x.querySelector('span.text-15, span.text-base')?.textContent.trim()).filter(Boolean))
+    const rows = await p.locator('section[aria-labelledby="s-data"] > div > button').evaluateAll(xs => xs.map(x => x.querySelector('span.text-sm, span.text-15, span.text-base')?.textContent.trim()).filter(Boolean))
     expect(rows[0] === 'Синхронизация', `rows of «Данные»: ${rows}`)
     expect(JSON.stringify(rows.slice(1)) === JSON.stringify(['Не удалять при нехватке места', 'Сохранить копию', 'Загрузить копию', 'Корзина', 'Удалить всё'].filter(r => rows.includes(r))), `the rest: ${rows}`)
     expect(await rowHint(p) === 'Выключена', `hint: ${await rowHint(p)}`)

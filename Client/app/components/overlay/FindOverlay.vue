@@ -142,12 +142,13 @@ function closeScreen() {
   if (!route.query.peek) open.value = false
 }
 
-/** «Записать «гараж»»: Поиск closes onto Главная, whose composer sends the words like any send */
+/** «Записать «гараж»»: closes Поиск and sends through Главная's composer without hijacking an open desktop page */
 function write() {
   const t = q.value.trim()
   if (!t) return
   ui.outbox = t
-  void router.replace('/')
+  if (isDesktop.value) find.close()
+  else void router.replace('/')
 }
 
 function onKey(e: KeyboardEvent) {
@@ -210,6 +211,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
         </div>
         <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-default px-4 pb-3">
           <USelect
+            v-if="data.sectionList.length"
             v-model="sectionValue"
             :items="sections"
             :icon="section ? 'i-lucide-check' : undefined"
@@ -325,7 +327,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
                 Ничего не нашлось
               </p>
               <p class="mt-1 max-w-105 text-sm text-toned">
-                {{ section ? `Сейчас поиск только в секции «${section.name}». Выбери «Все секции», чтобы искать везде.` : 'Попробуй другое слово или начало слова.' }}
+                {{ section ? `Сейчас поиск только в секции «${section.name}». Выбери «Все секции», чтобы искать везде.` : status !== 'all' ? 'Попробуй переключить фильтр статуса на «Все».' : 'Попробуй другое слово или начало слова.' }}
               </p>
               <div class="-mx-2.5 mt-2 flex flex-wrap gap-1">
                 <button
@@ -335,6 +337,14 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
                   @click="sectionId = null"
                 >
                   Искать везде
+                </button>
+                <button
+                  v-if="status !== 'all'"
+                  type="button"
+                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                  @click="status = 'all'"
+                >
+                  Показать все
                 </button>
                 <button
                   type="button"
@@ -347,9 +357,20 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
             </li>
             <li
               v-else-if="!flat.length"
-              class="px-2 py-6 text-meta text-toned"
+              class="px-2 py-6"
+              role="presentation"
             >
-              Пока нет записей
+              <p class="text-meta text-toned">
+                {{ status === 'due' ? 'Нет недавних записей со сроком.' : status === 'open' ? 'Нет недавних открытых записей.' : section ? `В секции «${section.name}» пока ничего не открывали.` : 'Пока ничего не открывали. Начните вводить запрос.' }}
+              </p>
+              <button
+                v-if="status !== 'all' || section"
+                type="button"
+                class="-mx-2.5 mt-1.5 h-8 cursor-pointer rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                @click="status = 'all'; sectionId = null"
+              >
+                Показать все
+              </button>
             </li>
           </ul>
           <!-- Nothing found: no preview pane, the list takes the width -->

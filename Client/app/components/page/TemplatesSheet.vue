@@ -8,6 +8,7 @@ import { useRouter } from '#imports'
 import type { Id, Page } from '~/domain/types'
 import { useScreen } from '~/composables/useScreen'
 import { useTemplates } from '~/composables/useTemplates'
+import { useBackLayer } from '~/composables/useBackLayer'
 import { templateBrings } from '~/domain/recordTemplates'
 import { UDrawer, UPopover, UTooltip } from '#components'
 
@@ -20,6 +21,9 @@ const open = defineModel<boolean>('open', { default: false })
 const { isDesktop } = useScreen()
 const router = useRouter()
 const templates = useTemplates()
+useBackLayer(() => !isDesktop.value && open.value, () => {
+  open.value = false
+})
 
 const name = computed(() => props.page.title || 'Без названия')
 const rows = computed(() => (props.page.templates ?? []).map(t => ({ id: t.id, name: t.name, brings: templateBrings(t) })))
@@ -59,7 +63,7 @@ const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 roun
       : { title: 'Шаблоны', content: { 'aria-label': `Шаблоны: ${name}`, 'onCloseAutoFocus': closed } }"
   >
     <template #content>
-      <div :class="reference ? 'w-85 px-1.5 pt-3 pb-1.5' : 'pb-5.5'">
+      <div :class="reference ? 'w-85 px-1.5 pt-3 pb-1.5' : 'pb-[max(env(safe-area-inset-bottom),1.375rem)]'">
         <div :class="reference ? 'px-2.5 pb-2' : 'flex min-h-11 flex-col justify-center px-5 pt-0.5'">
           <h2
             class="truncate text-highlighted"

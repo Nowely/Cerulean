@@ -40,19 +40,19 @@ const { isDesktop } = useScreen()
 <template>
   <div
     v-if="isDesktop"
-    class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line py-3 first-of-type:border-t-0"
+    class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line py-2.5 first-of-type:border-t-0"
   >
     <div class="min-w-0 flex-[1_1_16rem]">
       <!-- The name stays ink; on desktop the warning is the button's («Удалить всё») -->
       <div
-        class="text-15 font-medium"
+        class="text-sm font-medium"
         :class="dimmed ? 'text-dimmed' : 'text-highlighted'"
       >
         {{ label }}
       </div>
       <p
         v-if="deskHint ?? hint"
-        class="mt-0.5 text-sm leading-snug"
+        class="mt-0.5 text-13 leading-snug"
         :class="[hintTone === 'warn' && !deskHint ? 'text-warn-ink' : 'text-toned', dot ? 'flex items-center gap-2' : '']"
       >
         <span
@@ -71,13 +71,13 @@ const { isDesktop } = useScreen()
     <component
       :is="opens ? 'button' : 'div'"
       :type="opens ? 'button' : undefined"
-      class="flex min-h-12 w-full items-start gap-3 border-t border-line px-4 py-2.5 text-left transition-colors first:border-t-0"
+      class="flex min-h-11 w-full items-start gap-2.5 border-t border-line px-4 py-2 text-left transition-colors first:border-t-0"
       :class="[opens ? 'cursor-pointer hover:bg-hover active:bg-pressed' : '', tone === 'warn' ? 'text-warn-ink' : dimmed ? 'text-dimmed' : 'text-highlighted']"
       @click="opens && $emit('open')"
     >
       <UIcon
         :name="icon"
-        class="mt-0.5 size-4.5 shrink-0"
+        class="mt-0.5 size-4 shrink-0"
         :class="tone === 'warn' ? '' : dimmed ? 'text-dimmed' : 'text-toned'"
       />
       <span
@@ -85,10 +85,10 @@ const { isDesktop } = useScreen()
         :class="valueWraps ? 'flex flex-wrap items-center gap-x-3 gap-y-0.5' : ''"
       >
         <span :class="valueWraps ? 'min-w-0 flex-auto' : 'block'">
-          <span class="block text-15 font-medium">{{ label }}</span>
+          <span class="block text-sm font-medium">{{ label }}</span>
           <span
             v-if="hint"
-            class="mt-0.5 block text-13 leading-snug"
+            class="mt-0.5 block text-xs leading-snug"
             :class="[hintTone === 'warn' ? 'text-warn-ink' : 'text-toned', valueWraps ? 'truncate' : '']"
           ><span
             v-if="warnDot"
@@ -98,12 +98,12 @@ const { isDesktop } = useScreen()
         </span>
         <span
           v-if="value && valueWraps"
-          class="text-15 whitespace-nowrap text-toned"
+          class="text-13 whitespace-nowrap text-toned"
         >{{ value }}</span>
       </span>
       <span
         v-if="value && !valueWraps"
-        class="max-w-[45%] shrink-0 self-center truncate text-sm"
+        class="max-w-[45%] shrink-0 self-center truncate text-13"
         :class="valueTone === 'accent' ? 'font-medium text-accent-ink' : 'text-toned'"
       >{{ value }}</span>
       <span
@@ -120,7 +120,7 @@ const { isDesktop } = useScreen()
     </component>
     <div
       v-if="below && !opens"
-      class="px-4 pb-3"
+      class="px-4 pb-2.5"
     >
       <slot />
     </div>

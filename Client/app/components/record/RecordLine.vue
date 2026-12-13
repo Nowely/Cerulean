@@ -11,6 +11,7 @@ import { nb, splitMatch } from '~/domain/text'
 import { bodyOf, isEmptyDoc } from '~/domain/body'
 import RecordMark from '../common/RecordMark.vue'
 import DueButton from './DueButton.vue'
+import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -22,6 +23,8 @@ const props = withDefaults(defineProps<{
   query?: string
   density?: 'card' | 'list'
   selected?: boolean
+  /** Multi-select mode active on a collecting list */
+  selecting?: boolean
   /** Right of the text, 14 muted: the weekday under «На неделе» («ср», «завтра»); line 2 then names the place only */
   end?: string
   /** `end` is overdue («было вчера»): muted 500, as a collecting view's one warn word is its summary line's (v24) */
@@ -32,11 +35,13 @@ const props = withDefaults(defineProps<{
   note?: boolean
   /** Interactive 1-tap due date button on the right (used in Сегодня) */
   dueEdit?: boolean
+  /** Optional contextual «⋯» menu (used in Сегодня); omitted elsewhere */
+  menu?: MenuItem[][]
   /** Why it is in «Связано» (v23), after the place in place of the date: «в тексте», ««Сначала дочитать …»» */
   reason?: string
-}>(), { place: true, brief: false, query: '', density: 'card', selected: false, end: '', endLate: false, aside: false, note: undefined, dueEdit: false, reason: '' })
+}>(), { place: true, brief: false, query: '', density: 'card', selected: false, selecting: false, end: '', endLate: false, aside: false, note: undefined, dueEdit: false, menu: undefined, reason: '' })
 
-const emit = defineEmits<{ open: [] }>()
+const emit = defineEmits<{ 'open': [], 'toggle-select': [shiftKey: boolean] }>()
 const data = useDataStore()
 const now = useNow()
 const toggleRec = useToggleDone()
@@ -53,26 +58,56 @@ const parts = computed(() => splitMatch(props.rec.text, props.query))
 const tag = computed(() => props.rec.tags.includes('offline') ? 'ждёт сети' : props.rec.tags.includes('clarify') ? 'уточнить' : '')
 const hasLine2 = computed(() => (props.place && where.value) || when.value || tag.value || props.reason)
 const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf(props.rec)))
+const hasMenu = computed(() => !props.selecting && Boolean(props.menu?.length))
+
+function onRowClick(e: MouseEvent) {
+  if (props.selecting) emit('toggle-select', e.shiftKey)
+  else emit('open')
+}
 </script>
 
 <template>
   <div
-    class="flex items-start"
-    :class="density === 'card' ? 'min-h-11 pr-3 pl-0.5' : 'min-h-11 pr-3'"
+    class="group/line flex items-start rounded-chip"
+    :class="[
+      density === 'card' ? 'min-h-10.5 pr-2.5 pl-0.5' : hasMenu ? 'min-h-10.5 pr-1' : 'min-h-10.5 pr-2.5',
+      selecting && selected ? 'bg-sel' : ''
+    ]"
   >
+    <button
+      v-if="selecting"
+      type="button"
+      role="checkbox"
+      :aria-checked="selected"
+      :aria-label="`Выбрать «${rec.text}»`"
+      class="hit-44 relative mt-0.25 flex size-10 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
+      @click="emit('toggle-select', $event.shiftKey)"
+    >
+      <span
+        class="flex size-5 items-center justify-center rounded-[5px] border transition-colors"
+        :class="selected ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
+      >
+        <UIcon
+          v-if="selected"
+          name="i-lucide-check"
+          class="size-3.25 stroke-[2.5]"
+        />
+      </span>
+    </button>
     <RecordMark
+      v-else
       :rec="rec"
       :page="page"
       :size="density === 'card' ? 'sm' : 'md'"
       :area="density === 'card' ? 'tight' : 'row'"
-      :class="density === 'list' ? 'lg:mt-0.5 lg:size-9' : ''"
+      :class="density === 'list' ? 'mt-0.25 lg:mt-0.5 lg:size-9' : 'mt-0.5'"
       @toggle="toggleRec(rec)"
     />
     <button
       type="button"
-      class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-2 pr-1.5 text-left"
-      :class="[density === 'card' ? 'text-15' : 'pl-0.5 text-record leading-[1.35]', selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
-      @click="emit('open')"
+      class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-1.5 pr-1.5 text-left transition-colors lg:hover:bg-hover"
+      :class="[density === 'card' ? 'text-15' : 'pl-0.5 text-record leading-[1.35]', !selecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
+      @click="onRowClick"
     >
       <span
         class="line-clamp-2 max-w-full break-words text-highlighted"
@@ -100,8 +135,8 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
       </span>
     </button>
     <span
-      v-if="dueEdit && rec.due"
-      class="mt-2.5 ml-2 flex shrink-0 items-center gap-2 lg:mt-2"
+      v-if="dueEdit && rec.due && !selecting"
+      class="mt-2 ml-2 flex shrink-0 items-center gap-2"
       @click.stop
     >
       <UIcon
@@ -118,7 +153,7 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
     </span>
     <span
       v-else-if="end || hasNote"
-      class="mt-2.5 ml-2 flex shrink-0 items-center gap-2.5 text-meta text-toned lg:mt-2"
+      class="mt-2 ml-2 flex shrink-0 items-center gap-2.5 text-meta text-toned"
       :class="{ 'font-medium': endLate }"
     >
       <UIcon
@@ -127,6 +162,17 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
         class="size-4"
         aria-label="есть заметка"
       />{{ end }}
+    </span>
+    <span
+      v-if="hasMenu"
+      class="mt-0.5 ml-1 shrink-0 lg:opacity-0 lg:transition-opacity lg:group-hover/line:opacity-100 lg:group-focus-within/line:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
+      @click.stop
+    >
+      <ActionMenu
+        :items="menu!"
+        :title="rec.text"
+        :label="`Действия: ${rec.text}`"
+      />
     </span>
   </div>
 </template>

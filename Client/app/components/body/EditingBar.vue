@@ -33,7 +33,10 @@ const KINDS: { kind: BodyKind, label: string, icon: string, keys: string }[] = [
   { kind: 'heading', label: 'Заголовок', icon: 'i-cer-body-heading', keys: '# пробел' },
   { kind: 'bullet', label: 'Список', icon: 'i-cer-body-list', keys: '- пробел' },
   { kind: 'ordered', label: 'Нумерованный список', icon: 'i-cer-body-numbered', keys: '1. пробел' },
-  { kind: 'quote', label: 'Цитата', icon: 'i-cer-body-quote', keys: '> пробел' }
+  { kind: 'quote', label: 'Цитата', icon: 'i-cer-body-quote', keys: '> пробел' },
+  { kind: 'callout', label: 'Выноска', icon: 'i-lucide-lightbulb', keys: ':: пробел' },
+  { kind: 'code', label: 'Блок кода', icon: 'i-lucide-code-2', keys: '```' },
+  { kind: 'toggle', label: 'Сворачиваемый блок', icon: 'i-lucide-chevron-right-square', keys: '>> пробел' }
 ]
 
 /** The bar's buttons never take the focus from the text; the address field does */
@@ -157,129 +160,130 @@ function more(h: Hit) {
         </button>
       </BarTip>
 
-      <!-- The caret: the kind of its line is pressed, a second tap makes it a paragraph again -->
-      <template v-if="face === 'caret'">
+      <div class="flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex-initial lg:overflow-visible">
+        <!-- The caret: the kind of its line is pressed, a second tap makes it a paragraph again -->
+        <template v-if="face === 'caret'">
+          <BarTip
+            v-for="k in KINDS"
+            :key="k.kind"
+            :label="k.label"
+            :keys="k.keys"
+          >
+            <button
+              type="button"
+              class="ebt"
+              :class="st.kind === k.kind ? 'ebt-on' : ''"
+              :aria-label="k.label"
+              :aria-pressed="st.kind === k.kind"
+              @click="act?.toggle(k.kind)"
+            >
+              <!-- The heading is the letter «H» (main flow, item 14): the glyph read as a menu -->
+              <span
+                v-if="k.kind === 'heading'"
+                class="text-15 leading-none font-bold"
+                aria-hidden="true"
+              >H</span>
+              <UIcon
+                v-else
+                :name="k.icon"
+                class="ebg"
+              />
+            </button>
+          </BarTip>
+        </template>
+
+        <!-- A selection: bold, italic, a link -->
+        <template v-else>
+          <BarTip
+            label="Жирный"
+            keys="Ctrl B"
+          >
+            <button
+              type="button"
+              class="ebt ebl font-semibold"
+              :class="st.bold ? 'ebt-on' : ''"
+              aria-label="Жирный"
+              :aria-pressed="st.bold"
+              @click="act?.mark('bold')"
+            >
+              <span aria-hidden="true">Ж</span>
+            </button>
+          </BarTip>
+          <BarTip
+            label="Курсив"
+            keys="Ctrl I"
+          >
+            <button
+              type="button"
+              class="ebt ebl"
+              :class="st.italic ? 'ebt-on' : ''"
+              aria-label="Курсив"
+              :aria-pressed="st.italic"
+              @click="act?.mark('italic')"
+            >
+              <span
+                aria-hidden="true"
+                class="[font-style:oblique]"
+              >К</span>
+            </button>
+          </BarTip>
+          <BarTip
+            label="Ссылка"
+            keys="Ctrl K"
+          >
+            <button
+              type="button"
+              class="ebt"
+              aria-label="Ссылка"
+              @click="act?.link()"
+            >
+              <UIcon
+                name="i-cer-body-link"
+                class="ebg"
+              />
+            </button>
+          </BarTip>
+        </template>
+
         <BarTip
-          v-for="k in KINDS"
-          :key="k.kind"
-          :label="k.label"
-          :keys="k.keys"
+          label="Упомянуть"
+          keys="@"
         >
           <button
             type="button"
             class="ebt"
-            :class="st.kind === k.kind ? 'ebt-on' : ''"
-            :aria-label="k.label"
-            :aria-pressed="st.kind === k.kind"
-            @click="act?.toggle(k.kind)"
+            aria-label="Упомянуть"
+            @click="act?.mention()"
           >
-            <!-- The heading is the letter «H» (main flow, item 14): the glyph read as a menu -->
-            <span
-              v-if="k.kind === 'heading'"
-              class="text-15 leading-none font-bold"
-              aria-hidden="true"
-            >H</span>
             <UIcon
-              v-else
-              :name="k.icon"
+              name="i-cer-body-at"
               class="ebg"
             />
           </button>
         </BarTip>
-      </template>
 
-      <!-- A selection: bold, italic, a link -->
-      <template v-else>
+        <!-- The product's empty checkbox ring: «Сделать подпунктом» on a record, «Сделать записью» on a page note (v24) -->
         <BarTip
-          label="Жирный"
-          keys="Ctrl B"
-        >
-          <button
-            type="button"
-            class="ebt ebl font-semibold"
-            :class="st.bold ? 'ebt-on' : ''"
-            aria-label="Жирный"
-            :aria-pressed="st.bold"
-            @click="act?.mark('bold')"
-          >
-            <span aria-hidden="true">Ж</span>
-          </button>
-        </BarTip>
-        <BarTip
-          label="Курсив"
-          keys="Ctrl I"
-        >
-          <button
-            type="button"
-            class="ebt ebl"
-            :class="st.italic ? 'ebt-on' : ''"
-            aria-label="Курсив"
-            :aria-pressed="st.italic"
-            @click="act?.mark('italic')"
-          >
-            <span
-              aria-hidden="true"
-              class="[font-style:oblique]"
-            >К</span>
-          </button>
-        </BarTip>
-        <BarTip
-          label="Ссылка"
-          keys="Ctrl K"
+          v-if="face === 'select' && s?.canSub"
+          :label="s.subLabel"
         >
           <button
             type="button"
             class="ebt"
-            aria-label="Ссылка"
-            @click="act?.link()"
+            :aria-label="s.subLabel"
+            @click="act?.toSub()"
           >
-            <UIcon
-              name="i-cer-body-link"
-              class="ebg"
+            <span
+              class="size-5 rounded-full border-[1.5px] border-ring lg:size-4.5"
+              aria-hidden="true"
             />
           </button>
         </BarTip>
-      </template>
-
-      <BarTip
-        label="Упомянуть"
-        keys="@"
-      >
-        <button
-          type="button"
-          class="ebt"
-          aria-label="Упомянуть"
-          @click="act?.mention()"
-        >
-          <UIcon
-            name="i-cer-body-at"
-            class="ebg"
-          />
-        </button>
-      </BarTip>
-
-      <!-- The product's empty checkbox ring: «Сделать подпунктом» on a record, «Сделать записью» on a page note (v24) -->
-      <BarTip
-        v-if="face === 'select' && s?.canSub"
-        :label="s.subLabel"
-      >
-        <button
-          type="button"
-          class="ebt"
-          :aria-label="s.subLabel"
-          @click="act?.toSub()"
-        >
-          <span
-            class="size-5 rounded-full border-[1.5px] border-ring lg:size-4.5"
-            aria-hidden="true"
-          />
-        </button>
-      </BarTip>
+      </div>
     </template>
 
     <!-- No «Готово» on a computer: Esc ends the editing, Enter applies the address (computer delta, item 17) -->
     <template v-if="face !== 'mention' && !isDesktop">
-      <span class="flex-1" />
       <BarTip
         label="Esc"
       >

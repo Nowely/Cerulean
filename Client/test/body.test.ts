@@ -165,4 +165,87 @@ describe('bodies', () => {
     expect(eggs.mentions).toEqual([milk.id])
     expect(mentionIds(eggs.body)).toEqual([milk.id])
   })
+
+  it('handles callout, codeBlock, and details blocks across lines, mentions, markdown, search, and distill', async () => {
+    const { distillOffline } = await import('~/domain/distill')
+    const rich = doc(
+      {
+        type: 'callout',
+        attrs: { icon: 'bulb' },
+        content: [
+          p(t('Купить '), m('milk', 'Молоко'), t(' сегодня')),
+          p(t('Проверить срок годности'))
+        ]
+      },
+      {
+        type: 'codeBlock',
+        attrs: { language: 'ts' },
+        content: [t('const fence = "```"\nconsole.log(fence)')]
+      },
+      {
+        type: 'details',
+        attrs: { open: false },
+        content: [
+          { type: 'detailsSummary', content: [t('Подробности рецепта')] },
+          {
+            type: 'detailsContent',
+            content: [
+              p(t('Взбить яйца с '), m('milk', 'Молоко')),
+              { type: 'bulletList', content: [li(t('добавить соль'))] }
+            ]
+          }
+        ]
+      }
+    )
+
+    expect(isEmptyDoc(rich)).toBe(false)
+    expect(isEmptyDoc(doc({ type: 'callout', content: [p()] }))).toBe(true)
+    expect(isEmptyDoc(doc({ type: 'codeBlock', content: [] }))).toBe(true)
+
+    const lines = linesOf(rich)
+    expect(lines.map(l => l.kind)).toEqual(['callout', 'callout', 'code', 'toggle', 'p', 'ul'])
+    expect(lines[2]?.lang).toBe('ts')
+    expect(mentionIds(rich)).toEqual(['milk'])
+    expect(mentionReason(rich, 'milk', nameOf)).toBe('Купить Молоко сегодня')
+    expect(docText(rich, nameOf)).toContain('Подробности рецепта')
+    expect(docText(rich, nameOf)).toContain('console.log(fence)')
+
+    const md = bodyMarkdown(rich, nameOf)
+    expect(md).toBe([
+      '> [!NOTE]',
+      '> Купить [[Молоко]] сегодня',
+      '>',
+      '> Проверить срок годности',
+      '',
+      '````ts',
+      'const fence = "```"',
+      'console.log(fence)',
+      '````',
+      '',
+      '<details>',
+      '<summary>Подробности рецепта</summary>',
+      '',
+      'Взбить яйца с [[Молоко]]',
+      '',
+      '- добавить соль',
+      '</details>'
+    ].join('\n'))
+
+    // Distillation skips code blocks and horizontal rules, but extracts actionable lines from callout & toggle
+    const distilled = distillOffline(rich, nameOf, Date.UTC(2026, 11, 13, 12, 0))
+    expect(distilled.map(c => c.text)).toEqual([
+      'Купить Молоко',
+      'Проверить срок годности',
+      'Подробности рецепта',
+      'Взбить яйца с Молоко',
+      'Добавить соль'
+    ])
+    expect(distilled.some(c => c.text.includes('console.log'))).toBe(false)
+
+    // Snapshot round-trip keeps rich blocks intact with FORMAT = 1 compatibility
+    const d = demo()
+    d.records[0]!.body = rich
+    const parsed = parseSnapshot(toJSON({ ...d, settings: {} as never, learned: {} }))
+    expect(parsed.records[0]!.body).toEqual(rich)
+  })
 })

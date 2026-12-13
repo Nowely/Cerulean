@@ -45,7 +45,7 @@ defineProps<{
     >{{ late.text }}</span>
     <span
       v-else-if="card.open"
-      class="shrink-0 text-13 leading-5 text-dimmed tabular-nums"
+      class="shrink-0 text-xs leading-5 text-dimmed tabular-nums"
       data-open
     ><span class="sr-only">открытых: </span>{{ card.open }}</span>
   </template>
@@ -84,14 +84,14 @@ defineProps<{
           />
           <span
             v-else-if="card.open"
-            class="shrink-0 text-13 leading-5 text-dimmed tabular-nums"
+            class="shrink-0 text-xs leading-5 text-dimmed tabular-nums"
             data-open
           ><span class="sr-only">открытых: </span>{{ card.open }}</span>
         </template>
       </span>
       <span
         v-if="!compact && card.line"
-        class="min-w-0 truncate text-13 leading-4.5 text-toned"
+        class="min-w-0 truncate text-meta leading-4.25 text-toned"
         data-line
       >{{ card.line }}</span>
     </span>
