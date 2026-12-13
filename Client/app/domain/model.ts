@@ -1,8 +1,13 @@
 // Авто with the user's own model, called straight from the browser with the user's key: OpenAI, Anthropic,
 // OpenRouter or any OpenAI-compatible API. The key goes to that service and nowhere else.
 import type OpenAI from 'openai'
-import type { ModelChoice, Page, Provider, Settings } from './types'
-import { INSTRUCTIONS, SCHEMA, promptInput, readResult, type ModelResult } from './prompt'
+import type { Id, ModelChoice, Page, Provider, Settings } from './types'
+import {
+  DISTILL_INSTRUCTIONS, DISTILL_SCHEMA, distillInput, readDistillResult,
+  INSTRUCTIONS, SCHEMA, promptInput, readResult,
+  TRIAGE_INSTRUCTIONS, TRIAGE_SCHEMA, triageInput, readTriageResult,
+  type ModelResult
+} from './prompt'
 
 export type { ModelItem, ModelResult } from './prompt'
 
@@ -113,44 +118,78 @@ async function viaAnthropic(c: Connection, body: object, signal?: AbortSignal): 
   return res.json()
 }
 
-/** `signal` cancels a reading the person typed past: it fails with ModelError('aborted') (main flow, item 23) */
-export async function askModel(c: Connection, text: string, pages: Page[], now: number, signal?: AbortSignal): Promise<ModelResult> {
+async function runStructured(
+  c: Connection,
+  opts: { name: string, toolDesc: string, instructions: string, input: string, schema: Record<string, unknown> },
+  signal?: AbortSignal
+): Promise<unknown> {
   const model = modelOf(c)
-  const input = promptInput(text, pages, now)
-
   if (c.provider === 'anthropic') {
-    // A forced tool call is how Claude answers in a given shape
     const res = await viaAnthropic(c, {
       model,
       max_tokens: 1024,
-      system: INSTRUCTIONS,
-      messages: [{ role: 'user', content: input }],
-      tools: [{ name: 'file_line', description: 'Files the line into the organiser', input_schema: SCHEMA }],
-      tool_choice: { type: 'tool', name: 'file_line' }
+      system: opts.instructions,
+      messages: [{ role: 'user', content: opts.input }],
+      tools: [{ name: opts.name, description: opts.toolDesc, input_schema: opts.schema }],
+      tool_choice: { type: 'tool', name: opts.name }
     }, signal)
-    return readResult(res.content?.find(b => b.type === 'tool_use')?.input)
+    return res.content?.find(b => b.type === 'tool_use')?.input
   }
-
   if (c.provider === 'openai') {
     const res = await viaOpenAI(c, client => client.responses.create({
       model,
-      // Reasoning models think briefly; a model typed in by hand may not take the setting at all
       ...(/^(gpt-[5-9]|o\d)/.test(model) ? { reasoning: { effort: 'low' as const } } : {}),
-      instructions: INSTRUCTIONS,
-      input,
-      text: { format: { type: 'json_schema', name: 'filing', strict: true, schema: SCHEMA } },
+      instructions: opts.instructions,
+      input: opts.input,
+      text: { format: { type: 'json_schema', name: opts.name, strict: true, schema: opts.schema } },
       store: false
     }, { signal }), signal)
-    return readResult(res.output_text)
+    return res.output_text
   }
-
-  // OpenRouter and other OpenAI-compatible APIs all speak Chat Completions
   const res = await viaOpenAI(c, client => client.chat.completions.create({
     model,
-    messages: [{ role: 'system', content: INSTRUCTIONS }, { role: 'user', content: input }],
-    response_format: { type: 'json_schema', json_schema: { name: 'filing', strict: true, schema: SCHEMA } }
+    messages: [{ role: 'system', content: opts.instructions }, { role: 'user', content: opts.input }],
+    response_format: { type: 'json_schema', json_schema: { name: opts.name, strict: true, schema: opts.schema } }
   }, { signal }), signal)
-  return readResult(res.choices[0]?.message?.content)
+  return res.choices[0]?.message?.content
+}
+
+/** `signal` cancels a reading the person typed past: it fails with ModelError('aborted') (main flow, item 23) */
+export async function askModel(c: Connection, text: string, pages: Page[], now: number, signal?: AbortSignal, pinnedPageId?: Id | null): Promise<ModelResult> {
+  const raw = await runStructured(c, {
+    name: 'file_line',
+    toolDesc: 'Files the line into the organiser',
+    instructions: INSTRUCTIONS,
+    input: promptInput(text, pages, now, pinnedPageId),
+    schema: SCHEMA
+  }, signal)
+  return readResult(raw)
+}
+
+/** One batched BYOK AI call classifying up to 25 Inbox items across existing pages. */
+export async function askBatchTriage(c: Connection, items: { id: Id, text: string }[], pages: Page[], signal?: AbortSignal): Promise<{ id: Id, pageId: Id | null }[]> {
+  if (!items.length) return []
+  const raw = await runStructured(c, {
+    name: 'triage_inbox',
+    toolDesc: 'Assigns inbox items to existing organiser pages',
+    instructions: TRIAGE_INSTRUCTIONS,
+    input: triageInput(items, pages),
+    schema: TRIAGE_SCHEMA
+  }, signal)
+  return readTriageResult(raw)
+}
+
+/** One BYOK AI call distilling a free-form note into concise actionable items. */
+export async function askDistill(c: Connection, text: string, now: number, signal?: AbortSignal): Promise<{ text: string, date: string | null, time: string | null }[]> {
+  if (!text.trim()) return []
+  const raw = await runStructured(c, {
+    name: 'distill_note',
+    toolDesc: 'Extracts concise actionable items from a note',
+    instructions: DISTILL_INSTRUCTIONS,
+    input: distillInput(text, now),
+    schema: DISTILL_SCHEMA
+  }, signal)
+  return readDistillResult(raw)
 }
 
 /**

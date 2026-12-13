@@ -13,26 +13,15 @@ export async function open(page, path, demo = true) {
   await page.waitForTimeout(500)
 }
 
-/** Sends a line from the screen's field: the layered FlowField on Главная and pages, Журнал's composer elsewhere */
+/** Sends a line from the unified FlowField composer */
 export async function send(page, text) {
-  const composer = page.locator('[data-composer]')
-  // Журнал keeps its own composer; on a computer Главная's field sits beside it in the left column
-  const journal = new URL(page.url()).pathname.startsWith('/journal')
-  if (!journal && await composer.isVisible().catch(() => false)) {
-    const title = page.getByRole('textbox', { name: 'Запись', exact: true })
-    await title.click()
-    await title.fill(text)
-    await page.keyboard.press('Enter')
-    await page.waitForTimeout(300)
-    await page.keyboard.press('Escape')
-    await page.waitForTimeout(200)
-    return
-  }
-  const field = page.getByRole('textbox', { name: 'Новая запись' })
-  await field.fill(text)
+  const title = page.getByRole('textbox', { name: 'Запись', exact: true }).first()
+  await title.click()
+  await title.fill(text)
   await page.keyboard.press('Enter')
-  await field.blur()
-  await page.waitForTimeout(500)
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
 }
 
 /** The data store, read in the page */

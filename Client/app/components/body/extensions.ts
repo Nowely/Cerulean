@@ -24,6 +24,7 @@ export const SLASH_ITEMS: SlashItem[] = [
   { kind: 'bullet', label: 'Список', keys: '-', icon: 'i-cer-body-list' },
   { kind: 'ordered', label: 'Нумерованный список', keys: '1.', icon: 'i-cer-body-numbered' },
   { kind: 'quote', label: 'Цитата', keys: '>', icon: 'i-cer-body-quote' },
+  { kind: 'hr', label: 'Разделитель', keys: '---', icon: 'i-lucide-minus' },
   { kind: 'mention', label: 'Упомянуть', keys: '@', icon: 'i-cer-body-at' }
 ]
 
@@ -67,8 +68,14 @@ function mentionExtension(key: PluginKey, hooks: MentionHooks) {
     suggestion: {
       char: '@',
       pluginKey: key,
-      allowSpaces: false,
-      ...(hooks.allow ? { allow: () => hooks.allow!() } : {}),
+      allowSpaces: true,
+      allow: ({ state, range }) => {
+        if (hooks.allow && !hooks.allow()) return false
+        const query = state.doc.textBetween(range.from + 1, range.to)
+        if (/^\s/.test(query) || /\s{2,}/.test(query)) return false
+        if (query.includes(' ') && !hooks.mentionItems(query).length) return false
+        return true
+      },
       items: ({ query }) => hooks.mentionItems(query),
       render: () => ({
         onStart: p => hooks.onMention(p),

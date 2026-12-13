@@ -6,6 +6,7 @@ import { cleanRecordText, dropListVerb, dropPrefix, dueWords, isSearch, parseDue
 import { dayKey } from './dates'
 import { capitalize, fold } from './text'
 import { applyDepartment, departmentProp } from './departmentMemory'
+import { isSystemPropType, readDate, readNumber, safeHref } from './props'
 
 /** What Журнал's guess line says while typing: where the send goes and how many records it makes there */
 export type Preview
@@ -309,25 +310,55 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
 }
 
 /** A record the model asked for, mapped onto the page's properties */
-function fromModel(item: ModelItem, page: Page, department = true): Draft | null {
+function fromModel(item: ModelItem, page: Page, department = true, now = Date.now()): Draft | null {
   const values: Rec['values'] = {}
+  const deptProp = departmentProp(page)
+  if (item.values) {
+    for (const [propId, raw] of Object.entries(item.values)) {
+      const prop = page.props.find(p => p.id === propId)
+      if (!prop || isSystemPropType(prop.type) || prop.type === 'relation') continue
+      if (!department && prop.id === deptProp?.id) continue
+      const clean = raw.trim()
+      if (!clean) continue
+      if (prop.type === 'select') {
+        const opt = prop.options?.find(o => o.id === clean || fold(o.name) === fold(clean))
+        if (opt) values[prop.id] = opt.id
+      } else if (prop.type === 'number') {
+        const n = readNumber(clean)
+        if (n !== null) values[prop.id] = n
+      } else if (prop.type === 'checkbox') {
+        if (/^(true|да|yes|1|\+)$/i.test(clean)) values[prop.id] = true
+      } else if (prop.type === 'date') {
+        const d = readDate(clean, now)
+        if (d) values[prop.id] = d
+      } else if (prop.type === 'url') {
+        if (safeHref(clean)) values[prop.id] = clean
+      } else {
+        values[prop.id] = clean
+      }
+    }
+  }
   const qtyProp = page.props.find(p => p.name === 'Количество')
-  if (item.qty && qtyProp) values[qtyProp.id] = item.qty
+  if (item.qty && qtyProp && !(qtyProp.id in values)) values[qtyProp.id] = item.qty
   if (item.option) {
-    const departmentProp = isListPage(page) ? page.props.find(p => p.type === 'select') : undefined
-    for (const prop of page.props.filter(p => p.type === 'select' && (department || p !== departmentProp))) {
+    const shopDept = isListPage(page) ? page.props.find(p => p.type === 'select') : undefined
+    for (const prop of page.props.filter(p => p.type === 'select' && (department || p !== shopDept))) {
+      if (prop.id in values) continue
       const o = prop.options?.find(x => fold(x.name) === fold(item.option!))
       if (o) values[prop.id] = o.id
     }
   }
   // No department from the model: the rules guess it, so a model never files worse than the rules
-  const select = departmentProp(page)
-  if (department && select && !values[select.id]) {
-    const option = guessOption(item.text, select)
-    if (option) values[select.id] = option
+  if (department && deptProp && !values[deptProp.id]) {
+    const option = guessOption(item.text, deptProp)
+    if (option) values[deptProp.id] = option
   }
-  const date = item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null
+  const parsedDate = item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null
+  const date = parsedDate ?? (item.repeat ? dayKey(now) : null)
   const time = item.time && /^\d{1,2}:\d{2}$/.test(item.time) ? item.time.replace(/^0(\d)/, '$1') : undefined
+  const due: Due | null = date
+    ? { date, ...(time ? { time } : {}), ...(item.repeat ? { repeat: item.repeat } : {}) }
+    : null
   const text = capitalize(item.text)
-  return text ? { text, due: date ? (time ? { date, time } : { date }) : null, values: applyDepartment(page, text, values, department) } : null
+  return text ? { text, due, values: applyDepartment(page, text, values, department) } : null
 }

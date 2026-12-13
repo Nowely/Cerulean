@@ -1,8 +1,9 @@
 // A view is a saved way to look at a page: which records, in what order, grouped how
 import type { Due, DueChip, FilterRule, GroupBy, Id, Page, PropDef, Rec, ViewDef } from './types'
-import { addDays, dayKey } from './dates'
+import { addDays, dayKey, formatDue } from './dates'
 import { fold, ofProp } from './text'
 import { searchText } from './body'
+import { formatRecordProp } from './props'
 import { matchesStock } from './stock'
 
 export interface Group {
@@ -13,15 +14,40 @@ export interface Group {
   records: Rec[]
 }
 
-function matches(rec: Rec, rule: FilterRule): boolean {
+function matches(rec: Rec, rule: FilterRule, page?: Page, now = Date.now()): boolean {
+  const prop = page?.props.find(p => p.id === rule.field)
   const value = rule.field === 'done'
     ? rec.done
     : rule.field === 'due'
       ? rec.due?.date ?? null
-      : rec.values[rule.field] ?? null
-  const empty = value === null || value === ''
+      : prop?.type === 'created'
+        ? rec.addedAt
+        : prop?.type === 'updated'
+          ? (rec.updatedAt ?? rec.addedAt)
+          : prop?.type === 'checkbox'
+            ? rec.values[rule.field] === true
+            : rec.values[rule.field] ?? null
+  const empty = prop?.type === 'checkbox'
+    ? value !== true
+    : value === null || value === '' || value === false
   if (rule.op === 'empty') return empty
   if (rule.op === 'notEmpty') return !empty
+  if (rule.op === 'is') {
+    if ((prop?.type === 'created' || prop?.type === 'updated') && typeof value === 'number' && typeof rule.value === 'string') {
+      const today = dayKey(now)
+      const d = dayKey(value)
+      if (rule.value === 'today') return d === today
+      if (rule.value === 'week') return d >= addDays(today, -6) && d <= today
+    }
+    return value === rule.value
+  }
+  if (rule.op === 'isNot') return value !== rule.value
+  if (rule.op === 'contains') {
+    if (typeof value !== 'string' || typeof rule.value !== 'string') return false
+    return fold(value).includes(fold(rule.value))
+  }
+  if (rule.op === 'gt') return typeof value === 'number' && typeof rule.value === 'number' && value > rule.value
+  if (rule.op === 'lt') return typeof value === 'number' && typeof rule.value === 'number' && value < rule.value
   return value === rule.value
 }
 
@@ -102,29 +128,96 @@ export function asListed(r: Rec, leaving?: Leaving): Rec {
  * `leaving`: rows a tick is taking out stay in the views they belonged to before the tick, struck through, until they
  * leave: a row ticked on «Купить» never shows up on «Запасы» or, yet, on «Куплено»
  */
-export function filterRecords(records: Rec[], view: ViewDef, leaving?: Leaving, now = Date.now()): Rec[] {
-  const fits = (r: Rec) => view.filter.every(rule => matches(r, rule)) && (!view.stock || matchesStock(r, view.stock)) && matchesChips(r, view, now)
+export function filterRecords(records: Rec[], view: ViewDef, leaving?: Leaving, now = Date.now(), page?: Page): Rec[] {
+  const fits = (r: Rec) => view.filter.every(rule => matches(r, rule, page, now)) && (!view.stock || matchesStock(r, view.stock)) && matchesChips(r, view, now)
   return records.filter(r => fits(asListed(r, leaving)))
 }
 
 const byOrder = (a: Rec, b: Rec) => a.order - b.order
 
 /** «9:30» sorts before «10:00»; a day without a time goes after the timed ones */
-const dueKey = (r: Rec) => r.due ? `${r.due.date} ${r.due.time?.padStart(5, '0') ?? '99'}` : '~'
+const dueKey = (r: Rec) => r.due ? `${r.due.date} ${r.due.time?.padStart(5, '0') ?? '99'}` : ''
 
-export function sortRecords(records: Rec[], sort: ViewDef['sort']): Rec[] {
+export interface SortOpts {
+  page?: Page
+  propId?: Id
+  dir?: 'asc' | 'desc'
+}
+
+export function sortRecords(records: Rec[], sort: ViewDef['sort'], opts?: SortOpts): Rec[] {
   const list = [...records]
-  if (sort === 'name') return list.sort((a, b) => a.text.localeCompare(b.text, 'ru'))
+  const prop = opts?.propId && opts?.page ? opts.page.props.find(p => p.id === opts.propId) : undefined
+  if (prop) {
+    const sign = opts?.dir === 'desc' ? -1 : 1
+    if (prop.type === 'created') return list.sort((a, b) => sign * (a.addedAt - b.addedAt) || byOrder(a, b))
+    if (prop.type === 'updated') return list.sort((a, b) => sign * ((a.updatedAt ?? a.addedAt) - (b.updatedAt ?? b.addedAt)) || byOrder(a, b))
+    if (prop.type === 'checkbox') {
+      return list.sort((a, b) => sign * (Number(a.values[prop.id] === true) - Number(b.values[prop.id] === true)) || byOrder(a, b))
+    }
+    const optionIndex = prop.type === 'select'
+      ? new Map((prop.options ?? []).map((o, i) => [o.id, i]))
+      : null
+    return list.sort((a, b) => {
+      const va = a.values[prop.id]
+      const vb = b.values[prop.id]
+      const ea = va === null || va === undefined || va === '' || (optionIndex ? !optionIndex.has(String(va)) : false)
+      const eb = vb === null || vb === undefined || vb === '' || (optionIndex ? !optionIndex.has(String(vb)) : false)
+      // Empties always stay at the bottom regardless of asc/desc (Notion standard)
+      if (ea && eb) return byOrder(a, b)
+      if (ea) return 1
+      if (eb) return -1
+      const cmp = prop.type === 'number' && typeof va === 'number' && typeof vb === 'number'
+        ? va - vb
+        : optionIndex
+          ? (optionIndex.get(String(va)) ?? 0) - (optionIndex.get(String(vb)) ?? 0)
+          : String(va).localeCompare(String(vb), 'ru')
+      return cmp !== 0 ? sign * cmp : byOrder(a, b)
+    })
+  }
+  const dir = opts?.dir
+  if (sort === 'name') {
+    const sign = dir === 'desc' ? -1 : 1
+    return list.sort((a, b) => sign * a.text.localeCompare(b.text, 'ru') || byOrder(a, b))
+  }
   if (sort === 'due') {
+    const sign = dir === 'desc' ? -1 : 1
     return list.sort((a, b) => {
       const da = dueKey(a)
       const db = dueKey(b)
-      return da === db ? byOrder(a, b) : da < db ? -1 : 1
+      if (!da && !db) return byOrder(a, b)
+      if (!da) return 1
+      if (!db) return -1
+      return da === db ? byOrder(a, b) : sign * (da < db ? -1 : 1)
     })
   }
-  if (sort === 'created') return list.sort((a, b) => b.addedAt - a.addedAt || byOrder(a, b))
-  if (sort === 'updated') return list.sort((a, b) => (b.updatedAt ?? b.addedAt) - (a.updatedAt ?? a.addedAt) || byOrder(a, b))
+  if (sort === 'created') {
+    const sign = dir === 'asc' ? 1 : -1
+    return list.sort((a, b) => sign * (a.addedAt - b.addedAt) || byOrder(a, b))
+  }
+  if (sort === 'updated') {
+    const sign = dir === 'asc' ? 1 : -1
+    return list.sort((a, b) => sign * ((a.updatedAt ?? a.addedAt) - (b.updatedAt ?? b.addedAt)) || byOrder(a, b))
+  }
   return list.sort(byOrder)
+}
+
+/** Opt-in numeric metric strip at the bottom of List / Table views («Итого: 14 850 ₽»). */
+export function computeViewSummary(page: Page, records: Rec[], summary: ViewDef['summary']): { label: string, formatted: string, count: number, filled: number, value: number } | null {
+  if (!summary) return null
+  const prop = page.props.find(p => p.id === summary.propId && p.type === 'number')
+  if (!prop) return null
+  const nums: number[] = []
+  for (const r of records) {
+    const v = r.values[prop.id]
+    if (typeof v === 'number' && Number.isFinite(v)) nums.push(v)
+  }
+  const total = nums.reduce((acc, n) => acc + n, 0)
+  const raw = summary.op === 'avg' ? (nums.length ? total / nums.length : 0) : total
+  const value = Math.round(raw * 100) / 100
+  const numText = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value)
+  const formatted = prop.unit ? `${numText} ${prop.unit}` : numText
+  const prefix = summary.op === 'avg' ? 'Среднее' : 'Итого'
+  return { label: `${prefix} (${prop.name}): ${formatted}`, formatted, count: records.length, filled: nums.length, value }
 }
 
 /** «Без отдела», «Без статуса»: the group of records without a value of a «Выбор» */
@@ -171,16 +264,18 @@ export function groupRecords(records: Rec[], groupBy: GroupBy, page: Page, now: 
 
 /** Records of a view in display order, grouped. Groups have an empty label when the view is not grouped. */
 export function applyView(page: Page, records: Rec[], view: ViewDef, now: number, leaving?: Leaving): Group[] {
-  return groupRecords(sortRecords(filterRecords(records, view, leaving, now), view.sort), view.groupBy, page, now)
+  const filtered = filterRecords(records, view, leaving, now, page)
+  const sorted = sortRecords(filtered, view.sort, { page, propId: view.sortProp, dir: view.sortDir })
+  return groupRecords(sorted, view.groupBy, page, now)
 }
 
 export function viewCount(page: Page, records: Rec[], view: ViewDef | undefined): number {
-  return view ? filterRecords(records, view).length : records.length
+  return view ? filterRecords(records, view, undefined, Date.now(), page).length : records.length
 }
 
 /** «Очистить купленное»: the ticked records a view shows (v22, N9) */
-export function doneIn(records: Rec[], view: ViewDef): Rec[] {
-  return filterRecords(records, view).filter(r => r.done)
+export function doneIn(records: Rec[], view: ViewDef, page?: Page): Rec[] {
+  return filterRecords(records, view, undefined, Date.now(), page).filter(r => r.done)
 }
 
 /** A send on a calendar's selected day: a record without its own date lands on that day (v22, G6) */
@@ -223,8 +318,17 @@ export function groupOptions(page: Page): { value: GroupBy, label: string }[] {
   ]
 }
 
-/** Search inside one page: text and body */
-export function matchesQuery(rec: Rec, q: string): boolean {
+/** Search inside one page: title, body, formatted property values, and due date */
+export function matchesQuery(rec: Rec, q: string, page?: Page, now = Date.now()): boolean {
   const f = fold(q.trim())
-  return !f || fold(rec.text).includes(f) || fold(searchText(rec)).includes(f)
+  if (!f) return true
+  if (fold(rec.text).includes(f) || fold(searchText(rec)).includes(f)) return true
+  if (rec.due && fold(formatDue(rec.due, now)).includes(f)) return true
+  if (page) {
+    for (const p of page.props) {
+      const val = formatRecordProp(p, rec, now)
+      if (val && fold(val).includes(f)) return true
+    }
+  }
+  return false
 }

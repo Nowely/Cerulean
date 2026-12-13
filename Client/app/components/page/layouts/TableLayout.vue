@@ -5,9 +5,11 @@ import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { usePropSheets } from '~/composables/usePropSheets'
+import { useToggleDone } from '~/composables/useToggleDone'
 import { useNotify } from '~/composables/useNotify'
-import { filterRecords, sortRecords } from '~/domain/views'
+import { computeViewSummary, filterRecords, sortRecords } from '~/domain/views'
 import { propList, TYPE_ICONS } from '~/domain/props'
+import { count, RECORD_FORMS } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import TableCell from './TableCell.vue'
@@ -18,6 +20,7 @@ const emit = defineEmits<{ open: [rec: Rec], add: [text: string] }>()
 const data = useDataStore()
 const now = useNow()
 const propSheets = usePropSheets()
+const toggleRec = useToggleDone()
 const notify = useNotify()
 
 const colMenuKey = ref<string | null>(null)
@@ -26,32 +29,41 @@ const draft = ref('')
 const addInput = useTemplateRef<HTMLInputElement>('addInput')
 
 function toggle(rec: Rec) {
-  const context = !props.readonly && !rec.parentId && (!props.view.from || props.view.from === 'self')
-    ? { pageId: props.page.id, viewId: props.view.id }
-    : undefined
-  const result = data.toggleDone(rec.id, context)
-  if (result === 'invalid-norm') notify('Укажите неотрицательную норму запаса перед покупкой')
-  else if (result === 'conflict') notify('Запись изменилась. Обновите её и попробуйте снова')
+  toggleRec(rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: true })
 }
 
 function patchView(patch: Partial<ViewDef>) {
-  const page = data.pages[props.page.id]
-  if (!page) return
-  data.updatePage(page.id, { views: page.views.map(v => v.id === props.view.id ? { ...v, ...patch } : v) })
+  data.updateView(props.page.id, props.view.id, patch)
 }
 
-function sortKeyFor(col: ListedProp): ViewDef['sort'] | null {
-  if (col.key === 'due') return 'due'
-  if (col.type === 'created') return 'created'
-  if (col.type === 'updated') return 'updated'
-  return null
+function isColumnSorted(col: ListedProp): boolean {
+  if (col.key === 'due') return !props.view.sortProp && props.view.sort === 'due'
+  if (col.prop) return props.view.sortProp === col.prop.id || (!props.view.sortProp && ((col.type === 'created' && props.view.sort === 'created') || (col.type === 'updated' && props.view.sort === 'updated')))
+  return false
 }
 
-function toggleColumnSort(col: ListedProp) {
-  const target = sortKeyFor(col)
+function sortColumn(col: ListedProp, dir: 'asc' | 'desc') {
   colMenuKey.value = null
-  if (!target) return
-  patchView({ sort: props.view.sort === target ? 'manual' : target })
+  if (col.key === 'due') {
+    patchView({ sort: 'due', sortProp: undefined, sortDir: dir })
+  } else if (col.prop) {
+    patchView({ sort: 'manual', sortProp: col.prop.id, sortDir: dir })
+  }
+}
+
+function clearSort() {
+  colMenuKey.value = null
+  patchView({ sort: 'manual', sortProp: undefined, sortDir: undefined })
+}
+
+function toggleNameSort() {
+  if (props.readonly) return
+  if (!props.view.sortProp && props.view.sort === 'name') {
+    if (props.view.sortDir === 'desc') patchView({ sort: 'manual', sortDir: undefined })
+    else patchView({ sort: 'name', sortDir: 'desc' })
+  } else {
+    patchView({ sort: 'name', sortProp: undefined, sortDir: 'asc' })
+  }
 }
 
 function editColumn(col: ListedProp) {
@@ -69,10 +81,7 @@ function hideColumn(col: ListedProp) {
     patchView({ shown: prevShown.filter(k => k !== 'due') })
     notify(`Колонка «${col.name}» скрыта`, {
       label: 'Отменить',
-      run: () => {
-        const page = data.pages[pageId]
-        if (page) data.updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, shown: prevShown } : v) })
-      }
+      run: () => data.updateView(pageId, viewId, { shown: prevShown })
     })
     return
   }
@@ -80,10 +89,7 @@ function hideColumn(col: ListedProp) {
   if (!prevHidden.includes(col.key)) patchView({ hiddenCols: [...prevHidden, col.key] })
   notify(`Колонка «${col.name}» скрыта`, {
     label: 'Отменить',
-    run: () => {
-      const page = data.pages[pageId]
-      if (page) data.updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, hiddenCols: prevHidden } : v) })
-    }
+    run: () => data.updateView(pageId, viewId, { hiddenCols: prevHidden })
   })
 }
 
@@ -107,8 +113,14 @@ function cancelAdd() {
   adding.value = false
 }
 
+const topRecords = computed(() => sortRecords(
+  filterRecords(props.records, props.view, data.leaving, now.value, props.page),
+  props.view.sort,
+  { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
+))
+const summary = computed(() => computeViewSummary(props.page, topRecords.value, props.view.summary))
 const rows = computed(() => {
-  const records = sortRecords(filterRecords(props.records, props.view, data.leaving, now.value), props.view.sort)
+  const records = topRecords.value
   if (props.view.from && props.view.from !== 'self') return records.map(rec => ({ rec, depth: 0 }))
   const result: { rec: Rec, depth: number }[] = []
   const seen = new Set<string>()
@@ -169,14 +181,24 @@ function width(col: ListedProp): number {
       </colgroup>
       <thead>
         <tr class="bg-side text-left text-13 text-toned">
-          <th class="sticky left-0 z-10 h-9 min-w-44 border-r border-b border-line bg-side px-3 font-medium">
-            <span class="inline-flex items-center gap-1.5">
+          <th class="sticky left-0 z-10 h-9 min-w-44 border-r border-b border-line bg-side p-0 font-medium">
+            <button
+              type="button"
+              class="flex h-full w-full cursor-pointer items-center gap-1.5 px-3 text-left transition-colors hover:bg-hover hover:text-highlighted disabled:cursor-default disabled:hover:bg-transparent"
+              :disabled="readonly"
+              @click="toggleNameSort"
+            >
               <UIcon
                 name="i-lucide-type"
                 class="size-3.5 shrink-0 text-dimmed"
               />
-              Название
-            </span>
+              <span class="truncate">Название</span>
+              <UIcon
+                v-if="!view.sortProp && view.sort === 'name'"
+                :name="view.sortDir === 'desc' ? 'i-lucide-arrow-down' : 'i-lucide-arrow-up'"
+                class="ml-auto size-3.5 shrink-0 text-accent-ink"
+              />
+            </button>
           </th>
           <th
             v-for="c in cols"
@@ -204,6 +226,11 @@ function width(col: ListedProp): number {
                     class="size-3.5 shrink-0 text-dimmed"
                   />
                   <span class="truncate">{{ c.name }}</span>
+                  <UIcon
+                    v-if="isColumnSorted(c)"
+                    :name="(view.sortDir ?? (c.type === 'created' || c.type === 'updated' ? 'desc' : 'asc')) === 'desc' ? 'i-lucide-arrow-down' : 'i-lucide-arrow-up'"
+                    class="ml-auto size-3.5 shrink-0 text-accent-ink"
+                  />
                 </button>
               </template>
               <div class="flex flex-col pb-1">
@@ -220,22 +247,48 @@ function width(col: ListedProp): number {
                   <span>Изменить свойство</span>
                 </button>
                 <button
-                  v-if="sortKeyFor(c)"
                   type="button"
                   class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-                  :aria-pressed="view.sort === sortKeyFor(c)"
-                  @click="toggleColumnSort(c)"
+                  @click="sortColumn(c, 'asc')"
                 >
                   <UIcon
-                    name="i-lucide-arrow-up-down"
+                    name="i-lucide-arrow-up"
                     class="size-4 shrink-0 text-toned"
                   />
-                  <span class="min-w-0 flex-1 truncate">Сортировать</span>
+                  <span class="min-w-0 flex-1 truncate">По возрастанию</span>
                   <UIcon
-                    v-if="view.sort === sortKeyFor(c)"
+                    v-if="isColumnSorted(c) && view.sortDir === 'asc'"
                     name="i-lucide-check"
                     class="size-4 shrink-0 text-accent"
                   />
+                </button>
+                <button
+                  type="button"
+                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                  @click="sortColumn(c, 'desc')"
+                >
+                  <UIcon
+                    name="i-lucide-arrow-down"
+                    class="size-4 shrink-0 text-toned"
+                  />
+                  <span class="min-w-0 flex-1 truncate">По убыванию</span>
+                  <UIcon
+                    v-if="isColumnSorted(c) && (view.sortDir === 'desc' || (!view.sortDir && (c.type === 'created' || c.type === 'updated')))"
+                    name="i-lucide-check"
+                    class="size-4 shrink-0 text-accent"
+                  />
+                </button>
+                <button
+                  v-if="isColumnSorted(c)"
+                  type="button"
+                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                  @click="clearSort"
+                >
+                  <UIcon
+                    name="i-lucide-x"
+                    class="size-4 shrink-0"
+                  />
+                  <span>Сбросить сортировку</span>
                 </button>
                 <button
                   type="button"
@@ -395,5 +448,13 @@ function width(col: ListedProp): number {
         </tr>
       </tfoot>
     </table>
+  </div>
+  <div
+    v-if="summary"
+    class="flex items-center justify-between gap-2 px-4 pt-2 pb-1 text-13 text-toned tabular-nums lg:px-0"
+    data-view-summary
+  >
+    <span class="font-medium text-highlighted">{{ summary.label }}</span>
+    <span class="text-dimmed">{{ count(summary.count, RECORD_FORMS) }}</span>
   </div>
 </template>

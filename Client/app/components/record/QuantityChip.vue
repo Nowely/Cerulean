@@ -312,7 +312,7 @@ onBeforeUnmount(closeStepper)
   </AdaptiveOverlay>
 
   <StockEditor
-    v-if="stock && (stockOpen || !rec.parentId)"
+    v-if="stock && stockOpen"
     v-model:open="stockOpen"
     :page="page"
     :rec="current"

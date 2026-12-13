@@ -396,7 +396,7 @@ export const useJournalStore = defineStore('journal', () => {
     const entry = JSON.stringify(data.entries.find(e => e.id === filed.entryId))
     const kept = note.trim() ? opts.keepTitle({ pageId: filed.pages[0]!, text: title, due: null, values: {}, note: '', by: 'auto' }) : null
     try {
-      const result = await askModel(data.settings, title, targets(), ctx.now)
+      const result = await askModel(data.settings, title, targets(), ctx.now, undefined, ctx.place?.pageId ?? null)
       if (!hasModel() || before !== JSON.stringify(filed.ids.map(id => data.records[id])) || entry !== JSON.stringify(data.entries.find(e => e.id === filed.entryId))) return
       if (data.settings.aiSplit === false && filed.ids.length > 1) return
       if (data.settings.aiRoute === false && filed.pages.length > 1) return

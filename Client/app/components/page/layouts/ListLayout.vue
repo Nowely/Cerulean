@@ -13,7 +13,8 @@ import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
 import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { applyView, groupRecords, type Group } from '~/domain/views'
+import { useViewFolded } from '~/composables/useViewFolded'
+import { applyView, computeViewSummary, groupRecords, type Group } from '~/domain/views'
 import { optionOf } from '~/domain/props'
 import { isListPage } from '~/domain/auto'
 import { count, RECORD_FORMS } from '~/domain/text'
@@ -70,15 +71,16 @@ const groups = computed(() => {
   return applyView(props.page, records, props.view, now.value, data.leaving)
     .map(g => ({ ...g, records: g.records.map(r => live.get(r.id) ?? r) }))
 })
+const summary = computed(() => computeViewSummary(props.page, groups.value.flatMap(g => g.records), props.view.summary))
 /** Moves and deletions keep their «Отменить» for 8 s */
 const UNDO_MS = 8000
 
-// ---------- folding ----------
+// ---------- folding (local-only so S3 LWW never clobbers remote page schema) ----------
 
-const folded = computed(() => new Set(props.view.folded ?? []))
+const viewFolded = useViewFolded()
+const folded = computed(() => viewFolded.get(props.page.id, props.view.id, props.view.folded))
 function toggleFold(key: string) {
-  const next = folded.value.has(key) ? [...folded.value].filter(k => k !== key) : [...folded.value, key]
-  data.updatePage(props.page.id, { views: props.page.views.map(v => v.id === props.view.id ? { ...v, folded: next } : v) })
+  viewFolded.toggle(props.page.id, props.view.id, key, props.view.folded)
 }
 
 function disableLeaving(el: Element) {
@@ -520,6 +522,14 @@ function clearInlineDone() {
         </ul>
       </Transition>
     </section>
+    <div
+      v-if="summary"
+      class="mt-2 flex items-center justify-between gap-2 border-t border-line px-4 pt-2.5 pb-1 text-13 text-toned tabular-nums lg:px-0"
+      data-view-summary
+    >
+      <span class="font-medium text-highlighted">{{ summary.label }}</span>
+      <span class="text-dimmed">{{ count(summary.count, RECORD_FORMS) }}</span>
+    </div>
   </div>
   <RecordHoldMenu
     v-if="tree.held.value && heldRecord"

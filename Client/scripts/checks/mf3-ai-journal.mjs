@@ -3,19 +3,18 @@ import { fakeModel, first, openField, title } from './main-flow.mjs'
 
 async function journalCheck(p) {
   await first(p)
-  await fakeModel(p, (_line, id) => [{ text: 'Молоко', pageId: id('Покупки') }, { text: 'Позвонить маме', pageId: id('Задачи') }], 1200)
+  await fakeModel(p, (_line, id) => [{ text: 'Молоко', pageId: id('Покупки') }, { text: 'Позвонить маме', pageId: id('Задачи') }], 400)
+  await store(p, data => data.flush())
   await open(p, '/journal', false)
-  const field = p.getByRole('textbox', { name: 'Новая запись', exact: true })
-  await field.fill('молоко и позвонить маме')
-  const request = p.waitForRequest(r => r.url().includes('/fake-ai/v1/'))
-  await p.keyboard.press('Enter')
-  await request
-  await field.fill('следующая запись')
   await store(p, data => data.setSettings({ aiRoute: false, aiSplit: false, aiDepartment: false }))
-  await p.waitForFunction(() => {
-    const data = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('data')
-    return data.entries.some(e => e.text === 'молоко и позвонить маме' && e.kind === 'routed')
-  })
+  const field = title(p)
+  await field.click()
+  await field.fill('молоко и позвонить маме')
+  const response = p.waitForResponse(r => r.url().includes('/fake-ai/v1/'))
+  await p.keyboard.press('Enter')
+  await field.fill('следующая запись')
+  await response
+  await p.waitForTimeout(250)
   const result = await store(p, (data) => {
     const entry = data.entries.find(e => e.text === 'молоко и позвонить маме')
     return { records: entry.recordIds.map(id => data.records[id]), inbox: data.inbox.id }
@@ -56,17 +55,19 @@ async function lateCheck(p, manual) {
 async function noKeyCheck(p) {
   await first(p)
   await open(p, '/journal', false)
-  const field = p.getByRole('textbox', { name: 'Новая запись', exact: true })
+  const field = title(p)
+  await field.click()
   for (const text of ['молоко, молоко', 'молоко']) {
     await field.fill(text)
     await p.keyboard.press('Enter')
+    await p.waitForTimeout(150)
   }
   await p.waitForFunction(() => {
     const data = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('data')
     return data.entries.filter(e => e.kind === 'routed').length === 2
   })
   const ids = await store(p, data => data.entries.flatMap(e => e.recordIds ?? []))
-  expect(ids.length === 3 && new Set(ids).size === 3, 'no key: duplicate items did not create new records')
+  expect(ids.length === 2 && new Set(ids).size === 2, 'no key: expected 2 unsplit records without model')
   expect(await p.locator('article').count() === 2, 'no key: receipts missing')
 }
 

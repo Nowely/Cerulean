@@ -52,7 +52,7 @@ watch(() => rec.value?.id, (id) => {
   if (held) data.hold(held)
 }, { immediate: true })
 onUnmounted(() => held && data.release(held))
-const changedElsewhere = computed(() => !!rec.value && !!data.waiting[rec.value.id])
+const changedElsewhere = computed(() => !!rec.value && rec.value.id in data.waiting)
 </script>
 
 <template>

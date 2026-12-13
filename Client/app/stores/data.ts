@@ -1,10 +1,11 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import type { BodyDoc, BodyNode, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, TemplateKey } from '~/domain/types'
+import type { BodyDoc, BodyNode, Due, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, TemplateKey, ViewDef } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
 import { bodyOf, isEmptyDoc, mentionIds, mentionReason, unmention, type BodyOwner } from '~/domain/body'
+import { nextRepeatDate } from '~/domain/dates'
 import { KINDS, plain, Storage, type Kind, type Touched } from '~/db/idb'
 import { TabSync, type Change } from '~/db/sync'
 import { mergeSnapshot, type Snapshot } from '~/domain/export'
@@ -118,8 +119,8 @@ export const useDataStore = defineStore('data', () => {
   const persisted = ref<boolean | null>(null)
   /** The record open on its own page here: a change to its fields from another tab waits for «Обновить» */
   const holding = ref<Id | null>(null)
-  /** Another tab's version of the held record, until «Обновить» or until this tab writes the record itself */
-  const waiting = ref<Record<Id, Rec>>({})
+  /** Another tab's version of the held record (null when purged elsewhere), until «Обновить» or a local write */
+  const waiting = ref<Record<Id, Rec | null>>({})
   const storage = shallowRef<Storage | null>(null)
   /** Sync through a bucket: its key and its state, this browser only (`stores/cloud.ts`); null while it is off */
   const cloud = ref<CloudMeta | null>(null)
@@ -356,17 +357,19 @@ export const useDataStore = defineStore('data', () => {
   }
   const changed = () => listeners.forEach(fn => fn())
 
-  function tell(kind: Kind | 'meta', ids: Id[]) {
+  function tell(kind: Kind | 'meta', ids: Id[], remote = false) {
     seq++
     for (const id of ids) touched.set(`${kind}:${id}`, seq)
     if (!sync) return
     if (!outgoing) {
-      const change: Change = outgoing = {}
+      const change: Change = outgoing = remote ? { remote: true } : {}
       // One message per task, sent when the writes made in it are stored
       queueMicrotask(() => {
         outgoing = null
         void storage.value?.flush().then(() => sync?.post(change))
       })
+    } else if (!remote) {
+      delete outgoing.remote
     }
     outgoing[kind] = [...(outgoing[kind] ?? []), ...ids]
   }
@@ -379,23 +382,31 @@ export const useDataStore = defineStore('data', () => {
       apply(loaded)
       readMeta(loaded.meta)
       waiting.value = {}
+      if (!change.remote) changed()
       return
     }
     const start = seq
     const mine = (kind: Kind | 'meta', id: Id) => (touched.get(`${kind}:${id}`) ?? 0) > start
+    let applied = false
     for (const kind of KINDS) {
       const ids = change[kind]
       if (!ids?.length) continue
       const values = await db.getMany(kind, ids)
       ids.forEach((id, i) => {
-        if (!mine(kind, id)) take(kind, id, values[i])
+        if (!mine(kind, id)) {
+          take(kind, id, values[i])
+          applied = true
+        }
       })
     }
     const keys = change.meta?.filter(k => !mine('meta', k))
     if (keys?.length) {
       const values = await db.getMeta(keys)
       readMeta(new Map(keys.map((k, i) => [k, values[i]])))
+      applied = true
     }
+    // Non-leader tab edits wake the leader tab's cloud sync without re-triggering on S3 pulls
+    if (applied && !change.remote) changed()
   }
 
   function take(kind: Kind, id: Id, value: Page | Rec | Section | Entry | undefined) {
@@ -407,7 +418,7 @@ export const useDataStore = defineStore('data', () => {
       const here = records.value[id]
       // The record open here waits; a version with no change to its fields goes in quietly
       if (id === holding.value && here && !(rec && same(here, rec, true))) {
-        waiting.value[id] = rec ?? { ...here, deletedAt: Date.now() }
+        waiting.value[id] = rec ?? null
       } else {
         delete waiting.value[id]
         into(records.value, id, rec)
@@ -442,12 +453,12 @@ export const useDataStore = defineStore('data', () => {
     if (holding.value === id) hold(null)
   }
 
-  /** «Обновить»: the version from the other tab replaces the one on screen */
+  /** «Обновить»: the version from the other tab replaces (or removes, if purged) the one on screen */
   function takeWaiting(id: Id) {
+    if (!(id in waiting.value)) return
     const rec = waiting.value[id]
-    if (!rec) return
     delete waiting.value[id]
-    into(records.value, id, rec)
+    into(records.value, id, rec ?? undefined)
   }
 
   function apply(data: Dataset) {
@@ -756,6 +767,13 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
+  /** Patches one view on a page through a single clean write path. */
+  function updateView(pageId: Id, viewId: Id, patch: Partial<ViewDef>) {
+    const page = pages.value[pageId]
+    if (!page) return
+    updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, ...patch } : v) })
+  }
+
   /** Deleting an option: records that had it lose the value */
   function removeOption(pageId: Id, propId: Id, optionId: Id) {
     const page = pages.value[pageId]
@@ -767,12 +785,14 @@ export const useDataStore = defineStore('data', () => {
       props: page.props.map(p => p.id === propId ? { ...p, options: (p.options ?? []).filter(o => o.id !== optionId) } : p),
       views: page.views.map((v) => {
         const selected = v.selectFilters?.[propId]
-        if (!selected?.includes(optionId)) return v
-        const selectFilters = { ...v.selectFilters }
-        const remaining = selected.filter(id => id !== optionId)
-        if (remaining.length) selectFilters[propId] = remaining
-        else delete selectFilters[propId]
-        return { ...v, selectFilters }
+        const selectFilters = selected?.includes(optionId) ? { ...v.selectFilters } : v.selectFilters
+        if (selected?.includes(optionId) && selectFilters) {
+          const remaining = selected.filter(id => id !== optionId)
+          if (remaining.length) selectFilters[propId] = remaining
+          else delete selectFilters[propId]
+        }
+        const filter = v.filter.filter(f => !(f.field === propId && f.op === 'is' && f.value === optionId))
+        return { ...v, ...(selectFilters ? { selectFilters } : {}), filter }
       })
     })
     setValues(propId, new Map(allOf(pageId).filter(r => r.values[propId] === optionId).map(r => [r.id, null])))
@@ -795,10 +815,12 @@ export const useDataStore = defineStore('data', () => {
       views: page.views.map((v) => {
         const selectFilters = v.selectFilters && { ...v.selectFilters }
         if (type !== 'select' && selectFilters) delete selectFilters[propId]
+        const dropSummary = v.summary?.propId === propId && type !== 'number'
         return {
           ...v,
           ...(selectFilters ? { selectFilters } : {}),
-          filter: v.filter.filter(f => f.field !== propId || f.op !== 'is'),
+          ...(dropSummary ? { summary: null } : {}),
+          filter: v.filter.filter(f => f.field !== propId || f.op === 'empty' || f.op === 'notEmpty'),
           groupBy: v.groupBy === propId && type !== 'select' ? null : v.groupBy
         }
       })
@@ -823,9 +845,15 @@ export const useDataStore = defineStore('data', () => {
       views: page.views.map((v) => {
         const selectFilters = v.selectFilters && { ...v.selectFilters }
         if (selectFilters) for (const id of ids) delete selectFilters[id]
+        const hiddenCols = v.hiddenCols?.filter(k => !ids.includes(k))
+        const dropSort = v.sortProp && ids.includes(v.sortProp)
+        const dropSummary = v.summary && ids.includes(v.summary.propId)
         return {
           ...v,
           ...(selectFilters ? { selectFilters } : {}),
+          ...(hiddenCols ? { hiddenCols } : {}),
+          ...(dropSort ? { sortProp: undefined, sortDir: undefined } : {}),
+          ...(dropSummary ? { summary: null } : {}),
           shown: v.shown.filter(k => !ids.includes(k)),
           filter: v.filter.filter(f => !ids.includes(f.field)),
           groupBy: v.groupBy === propId ? null : v.groupBy
@@ -866,6 +894,19 @@ export const useDataStore = defineStore('data', () => {
       saveMany('records', children)
     }
     if (rec.text !== was) follow(id, was, rec.text)
+  }
+
+  /** Unified record property write API (with optional manual department learning). */
+  function setRecordValue(id: Id, propId: Id, value: Rec['values'][string], opts: { teach?: boolean } = {}) {
+    const rec = records.value[id]
+    if (!rec) return
+    const before = rec.values[propId]
+    const { [propId]: _old, ...rest } = rec.values
+    updateRecord(id, { values: hasValue(value) ? { ...rest, [propId]: value } : rest })
+    if (opts.teach) {
+      const prop = pages.value[rec.pageId]?.props.find(p => p.id === propId)
+      if (prop?.type === 'select') teachDepartment(id, propId, before, value)
+    }
   }
 
   /** Only explicit manual choices call this; undo is guarded against later page edits. */
@@ -917,12 +958,11 @@ export const useDataStore = defineStore('data', () => {
     return result
   }
 
+  /** Uses cached `byParent` index (O(subtree) instead of O(all records)) so ListLayout renders stay O(rows). */
   function canPlaceSubtree(id: Id, parentId: Id | null) {
     const rec = records.value[id]
     const parent = parentId ? records.value[parentId] : null
     if (!rec || rec.deletedAt || (parentId && (!parent || parent.deletedAt || parent.pageId !== rec.pageId))) return false
-    const tree = descendants([id])
-    if (parentId && tree.some(r => r.id === parentId)) return false
     let depth = 0
     const ancestors = new Set<Id>()
     for (let at = parent; at; at = at.parentId ? records.value[at.parentId] : undefined) {
@@ -931,9 +971,21 @@ export const useDataStore = defineStore('data', () => {
       depth++
       if (at.parentId && !records.value[at.parentId]) return false
     }
-    const depths = new Map<Id, number>([[id, 0]])
-    for (const child of tree.slice(1)) depths.set(child.id, (depths.get(child.parentId!) ?? 3) + 1)
-    return depth + Math.max(...depths.values()) <= 2
+    const map = byParent.value
+    let maxSub = 0
+    const seen = new Set<Id>([id])
+    const queue: [Id, number][] = [[id, 0]]
+    for (let i = 0; i < queue.length; i++) {
+      const [cur, d] = queue[i]!
+      if (d > maxSub) maxSub = d
+      for (const child of map.get(cur) ?? []) {
+        if (child.id === parentId) return false
+        if (seen.has(child.id)) continue
+        seen.add(child.id)
+        queue.push([child.id, d + 1])
+      }
+    }
+    return depth + maxSub <= 2
   }
 
   /** Change a subtree's parent and position without creating cycles or a fourth list level. */
@@ -1125,9 +1177,19 @@ export const useDataStore = defineStore('data', () => {
     before: Rec
     after: Rec
   }>()
-  function toggleDone(id: Id, context?: { pageId: Id, viewId: Id }): 'invalid-norm' | 'conflict' | undefined {
+  const repeats = new Map<Id, Due>()
+  function toggleDone(id: Id, context?: { pageId: Id, viewId: Id }): 'invalid-norm' | 'conflict' | { kind: 'repeated', before: Due, next: Due } | undefined {
     const rec = records.value[id]
     if (!rec) return
+    const pendingRepeat = repeats.get(id)
+    if (pendingRepeat && id in leaving.value) {
+      clearTimeout(leaveTimers.get(id))
+      leaveTimers.delete(id)
+      repeats.delete(id)
+      leaving.value = withoutLeaving(leaving.value, id)
+      updateRecord(id, { due: pendingRepeat })
+      return
+    }
     const pending = purchases.get(id)
     if (pending && context?.pageId === pending.pageId && context.viewId === pending.viewId) {
       const { before, after, amountProp } = pending
@@ -1187,9 +1249,24 @@ export const useDataStore = defineStore('data', () => {
       if (id in waiting.value) return 'conflict'
       if (!bought) return 'invalid-norm'
     }
+    const recurring = !bought && !rec.done && !(id in leaving.value) && !!rec.due?.repeat
     clearTimeout(leaveTimers.get(id))
     leaveTimers.delete(id)
     purchases.delete(id)
+    repeats.delete(id)
+    if (recurring && rec.due) {
+      const beforeDue: Due = { ...rec.due, ...(rec.due.repeat ? { repeat: { ...rec.due.repeat } } : {}) }
+      const nextDue: Due = { ...beforeDue, date: nextRepeatDate(rec.due, now) }
+      repeats.set(id, beforeDue)
+      leaving.value = addLeaving(leaving.value, id, false)
+      leaveTimers.set(id, setTimeout(() => {
+        leaveTimers.delete(id)
+        repeats.delete(id)
+        leaving.value = withoutLeaving(leaving.value, id)
+      }, LEAVE_MS))
+      updateRecord(id, { done: false, doneAt: undefined, tickedAt: now, due: nextDue })
+      return { kind: 'repeated', before: beforeDue, next: nextDue }
+    }
     if (id in leaving.value) {
       leaving.value = withoutLeaving(leaving.value, id)
     } else {
@@ -1198,6 +1275,7 @@ export const useDataStore = defineStore('data', () => {
       leaveTimers.set(id, setTimeout(() => {
         leaveTimers.delete(id)
         purchases.delete(id)
+        repeats.delete(id)
         leaving.value = withoutLeaving(leaving.value, id)
       }, LEAVE_MS))
     }
@@ -1444,7 +1522,19 @@ export const useDataStore = defineStore('data', () => {
     const list = page.templates ?? []
     const at = list.findIndex(t => t.name === rec.text)
     const had = list[at]
-    const tpl: RecTemplate = { id: had?.id ?? uid('t'), name: rec.text, body: copyDoc(bodyOf(rec)), subs: subitemsOf(rec.id).map(s => s.text) }
+    const values: Rec['values'] = {}
+    for (const p of page.props) {
+      if (isSystemPropType(p.type)) continue
+      const v = rec.values[p.id]
+      if (v !== null && v !== undefined && v !== '' && v !== false) values[p.id] = v
+    }
+    const tpl: RecTemplate = {
+      id: had?.id ?? uid('t'),
+      name: rec.text,
+      body: copyDoc(bodyOf(rec)),
+      subs: subitemsOf(rec.id).map(s => s.text),
+      ...(Object.keys(values).length ? { values } : {})
+    }
     placeTemplate(page.id, tpl, had ? at : list.length)
     return { tpl, page, updated: !!had, undo: () => placeTemplate(page.id, had ?? tpl, had ? at : null) }
   }
@@ -1464,11 +1554,15 @@ export const useDataStore = defineStore('data', () => {
     return { ...found, undo: () => placeTemplate(found.page.id, found.tpl, at) }
   }
 
-  /** A record made by a template (v24, item 6) gets a copy of its body and its subitems, unticked */
+  /** A record made by a template (v24, item 6) gets a copy of its body, subitems (unticked), and saved property values */
   function fillFromTemplate(recId: Id, tplId: Id) {
     const found = templateOf(tplId)
     const rec = records.value[recId]
     if (!found || !rec) return
+    if (found.tpl.values && Object.keys(found.tpl.values).length) {
+      const merged = { ...found.tpl.values, ...rec.values }
+      updateRecord(rec.id, { values: merged })
+    }
     const body = copyDoc(found.tpl.body)
     if (body) setBody({ kind: 'record', id: rec.id }, body)
     for (const text of found.tpl.subs) addRecord({ pageId: rec.pageId, parentId: rec.id, text, via: rec.via })
@@ -1588,7 +1682,11 @@ export const useDataStore = defineStore('data', () => {
     cloud.value = kept?.cloud ?? null
     gone.value = kept?.gone ?? noneGone()
     stamps.value = kept?.stamps ?? { settings: 0, learned: 0 }
-    const meta = new Map<string, unknown>([['settings', settings.value], ['learned', words]])
+    const meta = new Map<string, unknown>([
+      ['settings', settings.value],
+      ['learned', words],
+      ['schemaVersion', MIGRATION_VERSION]
+    ])
     if (kept) for (const [k, v] of Object.entries(kept)) meta.set(k, v)
     await storage.value?.replaceAll(data, meta)
     sync?.post({ all: true })
@@ -1724,13 +1822,13 @@ export const useDataStore = defineStore('data', () => {
       if (values.length) {
         void storage.value?.putMany(kind, values)
         for (const v of values) take(kind, v.id, plain(v))
-        tell(kind, values.map(v => v.id))
+        tell(kind, values.map(v => v.id), true)
       }
       const ids = m.drop[kind]
       if (ids.length) {
         void storage.value?.delete(kind, ids)
         for (const id of ids) take(kind, id, undefined)
-        tell(kind, ids)
+        tell(kind, ids, true)
       }
     }
     if (!same(gone.value, m.gone)) {
@@ -1760,13 +1858,13 @@ export const useDataStore = defineStore('data', () => {
       if (ids.length) {
         void storage.value?.delete(kind, ids)
         for (const id of ids) take(kind, id, undefined)
-        tell(kind, ids)
+        tell(kind, ids, true)
       }
       const renamed = (f.here[kind] as (Page | Rec | Section | Entry)[]).filter(x => here(kind, x.id) !== x)
       if (renamed.length) {
         void storage.value?.putMany(kind, renamed)
         for (const x of renamed) take(kind, x.id, plain(x))
-        tell(kind, renamed.map(x => x.id))
+        tell(kind, renamed.map(x => x.id), true)
       }
     }
     if (f.here.learned && f.here.learned.value !== learned.value) {
@@ -1790,9 +1888,9 @@ export const useDataStore = defineStore('data', () => {
     livePages, liveRecords, inbox, clarify, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
-    createPage, createFromTemplate, createNamed, updatePage, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
+    createPage, createFromTemplate, createNamed, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
-    addRecord, updateRecord, toggleLink, toggleDone, leaving, checkMoveRecords, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
+    addRecord, updateRecord, setRecordValue, toggleLink, toggleDone, leaving, checkMoveRecords, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
     appendParagraph, templateOf, makeTemplate, updateTemplate, removeTemplate, fillFromTemplate,
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,

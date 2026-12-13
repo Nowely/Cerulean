@@ -6,6 +6,8 @@ import type { Kind } from './idb'
 export type Change = Partial<Record<Kind | 'meta', string[]>> & {
   /** Everything was replaced (import, «Удалить всё»): read it all again */
   all?: boolean
+  /** Originated from a remote S3 pull rather than a local edit (do not re-trigger cloud upload) */
+  remote?: boolean
 }
 
 export class TabSync {

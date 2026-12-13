@@ -13,13 +13,16 @@ import { bodyOf, docText, firstWords } from '~/domain/body'
 import { FOCUS_PROXY_ID } from '~/composables/useCreatePage'
 import { propList } from '~/domain/props'
 import { pageColor } from '~/domain/look'
-import { onlyCollects } from '~/domain/collect'
+import { collected, onlyCollects } from '~/domain/collect'
+import { dueToday } from '~/domain/summary'
+import { canDistill } from '~/domain/distill'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 import SectionSheet from './SectionSheet.vue'
 import PageTile from '../common/PageTile.vue'
 
 const DescriptionDialog = defineAsyncComponent(() => import('./DescriptionDialog.vue'))
 const TemplatesSheet = defineAsyncComponent(() => import('./TemplatesSheet.vue'))
+const DistillSheet = defineAsyncComponent(() => import('../body/DistillSheet.vue'))
 
 const props = defineProps<{
   page: Page
@@ -39,9 +42,16 @@ const section = computed(() => props.page.sectionId ? data.sections[props.page.s
 const system = computed(() => props.page.kind === 'inbox')
 const describing = ref(false)
 const moving = ref(false)
+const distilling = ref(false)
 
 async function copy() {
-  const text = toMarkdown([props.page], data.liveRecords.filter(r => r.pageId === props.page.id), [], Date.now(), data.nameOf)
+  const now = Date.now()
+  const list = props.page.kind === 'today'
+    ? dueToday(data.liveRecords, now)
+    : onlyCollects(props.page) && props.page.views[0]
+      ? collected(props.page.views[0], data.liveRecords, now)
+      : data.liveRecords.filter(r => r.pageId === props.page.id)
+  const text = toMarkdown([props.page], list, [], now, data.nameOf)
   try {
     await navigator.clipboard.writeText(text.replace(/^# Cerulean\n\n/, ''))
     notify('Страница скопирована как текст', undefined, 3000)
@@ -105,6 +115,9 @@ const items = computed<MenuItem[][]>(() => {
     // nothing is filed by words (v24 fixes, 16)
     if (!onlyCollects(props.page)) first.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', onSelect: () => describing.value = true })
     first.push({ label: 'Заметка к странице', icon: 'i-cer-note', value: noteWords.value || undefined, onSelect: note })
+    if (!props.home && !onlyCollects(props.page) && canDistill(bodyOf(props.page))) {
+      first.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', onSelect: () => distilling.value = true })
+    }
     if (props.home) first.push({ label: 'Значок и цвет', icon: 'i-lucide-palette', onSelect: () => edit('glyph') })
     first.push({ label: 'Переместить в секцию', icon: 'i-lucide-arrow-right', value: section.value?.name ?? 'Мои страницы', onSelect: () => moving.value = true })
   }
@@ -158,5 +171,12 @@ const items = computed<MenuItem[][]>(() => {
     v-model:open="templating"
     :page="page"
     :anchor="templatesAt"
+  />
+
+  <DistillSheet
+    v-if="distilling"
+    v-model:open="distilling"
+    :target="{ kind: 'page', pageId: page.id }"
+    :doc="bodyOf(page)"
   />
 </template>

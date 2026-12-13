@@ -27,7 +27,7 @@ import { useRecordFrom } from '~/composables/useRightPage'
 import { askModel, ModelError, type ModelResult } from '~/domain/model'
 import { fieldDate, readLine, readModel, type LineContext, type LineDraft } from '~/domain/auto'
 import { cleanRecordText, readDue } from '~/domain/parse'
-import { dayAim, dayKey, dueChoices, formatDue } from '~/domain/dates'
+import { dayAim, dayKey, dueChoices, formatDue, formatRepeat } from '~/domain/dates'
 import { into } from '~/domain/text'
 import { pageColor } from '~/domain/look'
 import { departmentProp } from '~/domain/departmentMemory'
@@ -35,11 +35,16 @@ import { optionOf } from '~/domain/props'
 import { DOCK_LINE } from '~/composables/useDockEdge'
 import { useCollecting } from '~/composables/useCollecting'
 import { useCalendarDay } from '~/composables/useCalendarDay'
+import { useBoardStage } from '~/composables/useBoardStage'
 import { collects, firstDay, onlyCollects } from '~/domain/collect'
+import { extractCapture } from '~/domain/capture'
 import ComposerField from './ComposerField.vue'
+import ComposerTray from './ComposerTray.vue'
 import MentionRow from './MentionRow.vue'
 import PlaceChip from './PlaceChip.vue'
 import PlacesPopover from './PlacesPopover.vue'
+import AdaptiveOverlay from '~/components/overlay/AdaptiveOverlay.vue'
+import DatePicker from '~/components/record/DatePicker.vue'
 import UpdateBanner from '~/components/shell/UpdateBanner.vue'
 
 const props = withDefaults(defineProps<{
@@ -143,6 +148,10 @@ const rows = ref<Record<string, Id>>({})
 const pop = ref<'main' | number | null>(null)
 /** Progressive-disclosure «+» popover inside the card */
 const addMenu = ref(false)
+/** Unified DatePicker overlay for custom date, exact time, and repeat rule */
+const duePickerOpen = ref(false)
+/** Target-page property IDs whose offline capture chip the user explicitly dismissed with × */
+const skippedProps = ref<Set<Id>>(new Set())
 useBackLayer(() => !isDesktop.value && addMenu.value, () => {
   addMenu.value = false
 }, 1)
@@ -152,6 +161,7 @@ useBackLayer(() => !isDesktop.value && open.value, close, 0)
 watch(open, v => emit('open', v))
 watch(title, (t) => {
   if (t.trim()) return
+  if (skippedProps.value.size) skippedProps.value = new Set()
   if (noteBy.value === 'model') {
     note.value = ''
     noteOpen.value = false
@@ -297,7 +307,7 @@ async function read(t: string) {
   const mine = new AbortController()
   reader = mine
   try {
-    const result = await askModel(data.settings, t, journal.targets(), Date.now(), mine.signal)
+    const result = await askModel(data.settings, t, journal.targets(), Date.now(), mine.signal, place.value?.pageId ?? null)
     if (mine.signal.aborted || title.value !== t) return
     if (data.settings.keyState !== 'ok') data.setSettings({ keyState: 'ok' })
     reading.value = { stamp: t, result }
@@ -342,6 +352,9 @@ const single = computed<LineDraft | null>(() => {
 })
 const chipPage = computed(() => place.value?.pageId ?? single.value?.pageId ?? data.inbox.id)
 const chipPageObj = computed(() => data.pages[chipPage.value])
+watch(chipPage, () => {
+  if (skippedProps.value.size) skippedProps.value = new Set()
+})
 const chipAuto = computed(() => !place.value && chipPage.value !== data.inbox.id)
 const chipSparkles = computed(() => props.mode === 'home' && modelOn.value && !place.value && chipPage.value === data.inbox.id && !template.value && !desktopToday.value)
 /** With a model, Главная's list starts with «Авто»; it carries the tick while the model chooses */
@@ -363,10 +376,21 @@ const chipColor = computed(() => (desktopToday.value || props.mode === 'today') 
 /** The date in the title line, explicit manual due, or the model's own; null once cleared */
 const date = computed(() => fieldDate(title.value, now.value, noDate.value))
 const modelDue = computed(() => fresh.value && single.value?.due && noModelDue.value !== title.value && !readDue(title.value, now.value).due ? single.value.due : null)
-const due = computed(() => date.value?.due ?? manualDue.value ?? modelDue.value)
-const dueText = computed(() => due.value ? formatDue(due.value, now.value) : '')
+const due = computed(() => manualDue.value ?? date.value?.due ?? modelDue.value)
+const dueText = computed(() => {
+  if (!due.value) return ''
+  const base = formatDue(due.value, now.value)
+  return due.value.repeat ? `${base} · ${formatRepeat(due.value.repeat)}` : base
+})
 const marks = computed(() => date.value?.spans ?? [])
 const quickDues = computed(() => dueChoices(now.value))
+
+/** Deterministic offline schema-aware capture (URL + explicit unit-matched numbers) on the target page */
+const captured = computed(() =>
+  list.value || !hasWords.value
+    ? { values: {}, chips: [], rest: title.value }
+    : extractCapture(title.value, chipPageObj.value, { skip: skippedProps.value })
+)
 
 /** Detected shopping department for the adaptive interior footer */
 const detectedDept = computed(() => {
@@ -384,11 +408,11 @@ const screenDay = computed(() => {
   return day.value ? dayAim(day.value, now.value) : null
 })
 /** Composer input is actively focused or interacting with its menus/dictation (hides selected page chip at rest) */
-const inputActive = computed(() => open.value || pop.value !== null || addMenu.value || speech.listening.value)
+const inputActive = computed(() => open.value || pop.value !== null || addMenu.value || duePickerOpen.value || speech.listening.value)
 /** Stacked multi-row form layout while active, showing a split list, or holding an unsent note */
 const expanded = computed(() => inputActive.value || !!list.value || !!(noteOpen.value || note.value.trim()))
 /** Adaptive interior metadata footer: appears only during active input when useful context is present */
-const showTray = computed(() => inputActive.value && !list.value && !!(due.value || detectedDept.value || template.value || screenDay.value || (modelOn.value && chipAuto.value && hasWords.value)))
+const showTray = computed(() => inputActive.value && !list.value && !!(due.value || detectedDept.value || captured.value.chips.length || template.value || screenDay.value || (modelOn.value && chipAuto.value && hasWords.value)))
 
 /**
  * Calm Notion-minimal prompt: shows an example until the person's first record exists (only on Inbox / Quick Start),
@@ -426,13 +450,14 @@ function close() {
   open.value = false
   pop.value = null
   addMenu.value = false
+  duePickerOpen.value = false
   field.value?.blur()
   noteEl.value?.blur()
 }
 function closePop() {
   pop.value = null
   void nextTick(() => {
-    if (!shell.value?.contains(document.activeElement) && !addMenu.value) open.value = false
+    if (!shell.value?.contains(document.activeElement) && !addMenu.value && !duePickerOpen.value) open.value = false
   })
 }
 function target(id: Id | null) {
@@ -440,6 +465,7 @@ function target(id: Id | null) {
   byTemplate.value = null
   pop.value = null
   addMenu.value = false
+  duePickerOpen.value = false
   picked.value = id
   manualPin.value = !!id
   openField()
@@ -447,7 +473,7 @@ function target(id: Id | null) {
 function focusOut(e: FocusEvent) {
   const to = e.relatedTarget as Node | null
   if (to && shell.value?.contains(to)) return
-  if (pop.value !== null || addMenu.value) return
+  if (pop.value !== null || addMenu.value || duePickerOpen.value) return
   open.value = false
 }
 function outsideAddMenu(e: PointerEvent) {
@@ -456,7 +482,7 @@ function outsideAddMenu(e: PointerEvent) {
   if (addMenuBox.value?.contains(t) || t?.closest('[data-composer-add]')) return
   addMenu.value = false
   void nextTick(() => {
-    if (!shell.value?.contains(document.activeElement) && pop.value === null) open.value = false
+    if (!shell.value?.contains(document.activeElement) && pop.value === null && !duePickerOpen.value) open.value = false
   })
 }
 function addMenuKey(e: KeyboardEvent) {
@@ -557,12 +583,31 @@ function dismissNote() {
 }
 function pickQuickDue(dateKey: string) {
   addMenu.value = false
-  if (manualDue.value?.date === dateKey) {
+  if (manualDue.value?.date === dateKey && !manualDue.value.time && !manualDue.value.repeat) {
     manualDue.value = null
   } else {
     if (date.value) noDate.value = date.value.words
     manualDue.value = { date: dateKey }
   }
+  focusTitle()
+}
+function openDuePicker() {
+  addMenu.value = false
+  pop.value = null
+  duePickerOpen.value = true
+}
+function onDuePicked(next: Due | null) {
+  if (!next) {
+    dropDate()
+    return
+  }
+  if (date.value) noDate.value = date.value.words
+  manualDue.value = next
+}
+function dropCaptured(propId: Id) {
+  const next = new Set(skippedProps.value)
+  next.add(propId)
+  skippedProps.value = next
   focusTitle()
 }
 function insertMention() {
@@ -643,6 +688,7 @@ interface Typed {
   manualPin: boolean
   desktopToday: boolean
   byTemplate: Id | null
+  skippedProps: Id[]
 }
 
 /** After a send: Главная's cards light up, and the notice names where the records went that do not show here */
@@ -678,6 +724,7 @@ function undoSend(f: Filed, typed: Typed) {
   manualPin.value = typed.manualPin
   desktopToday.value = typed.desktopToday
   byTemplate.value = typed.byTemplate
+  skippedProps.value = new Set(typed.skippedProps)
   open.value = true
   focusTitle()
 }
@@ -700,18 +747,31 @@ function send(stay = true) {
   speech.stop()
   pop.value = null
   addMenu.value = false
+  duePickerOpen.value = false
   const m = modelDrafts.value
   const ready = !!m?.length && fresh.value
+  const cap = captured.value
   let drafts: LineDraft[]
   if (ready && m!.length === 1) {
     const d0 = m![0]!
     const shown = noteBy.value === 'model' || !d0.note
-    drafts = [{ ...d0, text: shown ? d0.text : typedTitle(t), note: note.value.trim(), due: due.value ?? d0.due, pageId: chipPage.value, by: place.value?.by ?? 'auto' }]
+    const mergedValues = cap.chips.length ? { ...cap.values, ...d0.values } : d0.values
+    drafts = [{ ...d0, text: shown ? d0.text : typedTitle(t), note: note.value.trim(), due: due.value ?? d0.due, pageId: chipPage.value, values: mergedValues, by: place.value?.by ?? 'auto' }]
   } else {
-    drafts = ready ? m! : readLine(title.value, note.value, ctx.value).drafts
-    if (manualDue.value && drafts.length === 1 && !drafts[0]!.due) {
-      drafts = [{ ...drafts[0]!, due: manualDue.value }]
+    const sourceTitle = !ready && cap.chips.length && rules.value.drafts.length <= 1 ? cap.rest : title.value
+    drafts = ready ? m! : readLine(sourceTitle, note.value, ctx.value).drafts
+    if (drafts.length === 1) {
+      const d0 = drafts[0]!
+      const targetCap = cap.chips.length ? extractCapture(title.value, data.pages[d0.pageId], { skip: skippedProps.value }) : null
+      const mergedValues = targetCap?.chips.length ? { ...targetCap.values, ...d0.values } : d0.values
+      drafts = [{ ...d0, due: manualDue.value ?? d0.due, values: mergedValues }]
     }
+  }
+  const boardStage = useBoardStage().value
+  if (boardStage?.optionId) {
+    drafts = drafts.map(d => d.pageId === boardStage.pageId && !(boardStage.propId in d.values)
+      ? { ...d, values: { ...d.values, [boardStage.propId]: boardStage.optionId } }
+      : d)
   }
   if (!drafts.length) return
   const tpl = template.value
@@ -729,7 +789,8 @@ function send(stay = true) {
     picked: picked.value,
     manualPin: manualPin.value,
     desktopToday: desktopToday.value,
-    byTemplate: byTemplate.value
+    byTemplate: byTemplate.value,
+    skippedProps: [...skippedProps.value]
   }
   const filed = journal.write(t, drafts, { here, links: typed.links })
   if (tpl) for (const id of filed.ids) data.fillFromTemplate(id, tpl.id)
@@ -783,7 +844,8 @@ function sendOutbox(raw: string) {
     picked: null,
     manualPin: false,
     desktopToday: false,
-    byTemplate: null
+    byTemplate: null,
+    skippedProps: []
   }
   const filed = journal.write(t, drafts, { here, links: [] })
   last = { text: t, links: [], ids: filed.ids, entryId: filed.entryId }
@@ -814,6 +876,7 @@ function reset() {
   rows.value = {}
   if (props.mode !== 'home') picked.value = null
   byTemplate.value = null
+  skippedProps.value = new Set()
   reading.value = null
 }
 
@@ -831,9 +894,10 @@ watch(() => data.writeFailed, (f) => {
 
 function noteKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
-    if (addMenu.value) {
+    if (addMenu.value || duePickerOpen.value) {
       e.stopPropagation()
       addMenu.value = false
+      duePickerOpen.value = false
       return
     }
     close()
@@ -846,9 +910,10 @@ function noteKey(e: KeyboardEvent) {
 }
 function titleKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
-    if (addMenu.value) {
+    if (addMenu.value || duePickerOpen.value) {
       e.stopPropagation()
       addMenu.value = false
+      duePickerOpen.value = false
       return
     }
     close()
@@ -945,6 +1010,23 @@ function titleKey(e: KeyboardEvent) {
             name="i-lucide-check"
             class="size-4 shrink-0 text-accent"
           />
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed"
+          :class="due?.repeat || due?.time ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
+          data-composer-date-picker-btn
+          @pointerdown.prevent
+          @mousedown.prevent
+          @click="openDuePicker"
+        >
+          <UIcon
+            name="i-lucide-calendar-clock"
+            class="size-4 shrink-0"
+            :class="due?.repeat || due?.time ? 'text-accent' : 'text-toned'"
+          />
+          <span class="min-w-0 flex-1 truncate">Выбрать дату и повтор…</span>
         </button>
         <template v-if="targetTemplates.length">
           <div
@@ -1196,90 +1278,40 @@ function titleKey(e: KeyboardEvent) {
         </form>
 
         <!-- Adaptive interior metadata footer inside the single card (hidden when empty) -->
-        <div
+        <ComposerTray
           v-if="showTray"
-          class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-b-2xl border-t border-line bg-card/55 px-3 py-1.5 text-xs dark:border-line2/80"
-          data-composer-tray
-        >
-          <div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-            <button
-              v-if="due"
-              type="button"
-              class="relative inline-flex cursor-pointer items-center gap-1 rounded-item font-medium whitespace-nowrap text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
-              :aria-label="`Срок: ${dueText}. Убрать срок`"
-              data-date-chip
-              @pointerdown.prevent
-              @mousedown.prevent
-              @click="dropDate"
-            >
-              <UIcon
-                name="i-lucide-calendar"
-                class="size-3.5 shrink-0"
-              />
-              <span>{{ dueText }}</span>
-              <UIcon
-                name="i-lucide-x"
-                class="size-3.5 shrink-0 opacity-75"
-              />
-            </button>
-            <span
-              v-else-if="screenDay"
-              class="inline-flex items-center gap-1 text-toned"
-            >
-              <UIcon
-                name="i-lucide-calendar"
-                class="size-3.5 shrink-0 text-dimmed"
-              />
-              <span>На {{ screenDay }}</span>
-            </span>
-            <span
-              v-if="detectedDept"
-              class="inline-flex items-center gap-1 text-toned"
-              data-tray-dept
-            >
-              <UIcon
-                name="i-lucide-tag"
-                class="size-3.5 shrink-0 text-dimmed"
-              />
-              <span>{{ detectedDept }}</span>
-            </span>
-            <button
-              v-if="template"
-              type="button"
-              class="relative inline-flex cursor-pointer items-center gap-1 font-medium text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
-              :aria-label="`Шаблон: ${template.name}. Убрать шаблон`"
-              @pointerdown.prevent
-              @mousedown.prevent
-              @click="byTemplate = null; focusTitle()"
-            >
-              <UIcon
-                name="cer:stamp"
-                class="size-3.5 shrink-0"
-              />
-              <span>{{ template.name }}</span>
-              <UIcon
-                name="i-lucide-x"
-                class="size-3.5 shrink-0 opacity-75"
-              />
-            </button>
-            <span
-              v-if="modelOn && chipAuto && hasWords && !due && !detectedDept && !template"
-              class="inline-flex items-center gap-1 text-toned"
-            >
-              <UIcon
-                name="i-lucide-sparkles"
-                class="size-3.5 shrink-0 text-accent"
-              />
-              <span>Подобрано ИИ</span>
-            </span>
-          </div>
-          <span
-            v-if="hasWords"
-            class="hidden shrink-0 text-dimmed lg:inline"
-            aria-hidden="true"
-          >Enter ↵</span>
-        </div>
+          :due="due"
+          :due-text="dueText"
+          :screen-day="screenDay"
+          :detected-dept="detectedDept"
+          :captured="captured.chips"
+          :template="template"
+          :show-ai-hint="modelOn && chipAuto && hasWords && !due && !detectedDept && !captured.chips.length && !template"
+          :has-words="hasWords"
+          @drop-due="dropDate"
+          @drop-captured="dropCaptured"
+          @drop-template="byTemplate = null; focusTitle()"
+        />
       </div>
     </div>
+
+    <AdaptiveOverlay
+      v-if="duePickerOpen"
+      v-model:open="duePickerOpen"
+      title="Срок и повтор"
+      width="w-80"
+      align="start"
+      @closed="focusTitle"
+    >
+      <DatePicker
+        :date="due?.date ?? null"
+        :time="due?.time"
+        :repeat="due?.repeat"
+        show-time
+        show-repeat
+        @change="onDuePicked"
+        @close="duePickerOpen = false"
+      />
+    </AdaptiveOverlay>
   </div>
 </template>

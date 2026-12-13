@@ -17,8 +17,9 @@ import { useSwipe } from '~/composables/useSwipe'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useTemplates } from '~/composables/useTemplates'
 import { useLater } from '~/composables/useLater'
-import { useNotify } from '~/composables/useNotify'
+import { useToggleDone } from '~/composables/useToggleDone'
 import { usePlaces } from '~/composables/usePlaces'
+import { useNotify } from '~/composables/useNotify'
 import { isOverdue } from '~/domain/dates'
 import { into, nb } from '~/domain/text'
 import { hasValue, isSystemPropType, optionOf } from '~/domain/props'
@@ -66,6 +67,7 @@ const emit = defineEmits<{ 'open': [], 'shift': [by: -1 | 1], 'nest': [parent: R
 
 const data = useDataStore()
 const journal = useJournalStore()
+const notify = useNotify()
 const now = useNow()
 const { isDesktop } = useScreen()
 const actions = useRecordActions()
@@ -238,14 +240,9 @@ function onKey(e: KeyboardEvent) {
 
 // ---------- Входящие: the move button (Josh 28 Oct, 10; Todoist «Move to…», Things «Move») ----------
 
-const notify = useNotify()
+const toggleRec = useToggleDone()
 function toggle() {
-  const context = props.purchase && !props.readonly && !props.rec.parentId && props.view
-    ? { pageId: props.page.id, viewId: props.view.id }
-    : undefined
-  const result = data.toggleDone(props.rec.id, context)
-  if (result === 'invalid-norm') notify('Укажите неотрицательную норму запаса перед покупкой')
-  else if (result === 'conflict') notify('Запись изменилась. Обновите её и попробуйте снова')
+  toggleRec(props.rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: props.purchase })
 }
 const allPlaces = usePlaces()
 /** Every open record in Входящие ends with it; a ticked one has none, and a preview only reads */

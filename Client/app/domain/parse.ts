@@ -1,6 +1,6 @@
 // What simple rules can read from a line without a model: dates, quantities, lists, questions
-import type { Due } from './types'
-import { addDays, dayKey } from './dates'
+import type { Due, RepeatRule } from './types'
+import { addDays, dayKey, keyToDate } from './dates'
 import { capitalize } from './text'
 
 /**
@@ -29,6 +29,16 @@ const WEEKDAY_STEMS: [RegExp, number][] = [
   [/^(пятниц[ау]|пт)/, 5],
   [/^(суббот[ау]|сб)/, 6],
   [/^(воскресенье|вс)/, 0]
+]
+
+const REPEAT_WEEKDAYS: [RegExp, number][] = [
+  [/^понедельник/, 1],
+  [/^вторник/, 2],
+  [/^сред/, 3],
+  [/^четверг/, 4],
+  [/^пятниц/, 5],
+  [/^суббот/, 6],
+  [/^воскресень/, 0]
 ]
 
 const MONTH_STEMS = ['янв', 'фев', 'мар', 'апр', 'ма', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
@@ -60,8 +70,9 @@ function strip(text: string, re: RegExp, spans: Span[]): [string, RegExpMatchArr
 }
 
 /**
- * Finds a due date and time in Russian text and returns the text without them:
+ * Finds a due date, time, and recurrence rule in Russian text and returns the text without them:
  * «позвонить стоматологу сегодня в 10» → «позвонить стоматологу», сегодня 10:00.
+ * «поливать цветы каждую среду» → «поливать цветы», следующая среда, repeat weekly.
  */
 export function parseDue(text: string, now: number): { due: Due | null, rest: string } {
   const { due, rest } = readDue(text, now)
@@ -75,7 +86,52 @@ export function readDue(text: string, now: number): { due: Due | null, rest: str
   const today = dayKey(now)
   let date: string | null = null
   let time: string | undefined
+  let repeat: RepeatRule | undefined
+  let repeatWeekday: number | null = null
   let m: RegExpMatchArray | null
+
+  // Recurrence phrases first so «каждый вторник» / «по вторникам» isn't split from «вторник»
+  ;[rest, m] = strip(rest, /\s(по\s+будням|каждый\s+будний\s+день)(?=[\s,.!]|$)/i, spans)
+  if (m) repeat = { every: 1, unit: 'day', weekdays: true }
+
+  if (!repeat) {
+    ;[rest, m] = strip(rest, /\s(каждый\s+день|ежедневно)(?=[\s,.!]|$)/i, spans)
+    if (m) repeat = { every: 1, unit: 'day' }
+  }
+
+  if (!repeat) {
+    ;[rest, m] = strip(rest, /\s(?:по\s+(понедельникам|вторникам|средам|четвергам|пятницам|субботам|воскресеньям)|(?:каждый|каждую|каждое)\s+(понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье))(?=[\s,.!]|$)/i, spans)
+    if (m) {
+      const w = (m[1] ?? m[2] ?? '').toLowerCase()
+      repeatWeekday = REPEAT_WEEKDAYS.find(([re]) => re.test(w))?.[1] ?? null
+      repeat = { every: 1, unit: 'week' }
+    }
+  }
+
+  if (!repeat) {
+    ;[rest, m] = strip(rest, /\s(каждую\s+неделю|еженедельно|раз\s+в\s+неделю)(?=[\s,.!]|$)/i, spans)
+    if (m) repeat = { every: 1, unit: 'week' }
+  }
+
+  if (!repeat) {
+    ;[rest, m] = strip(rest, /\s(каждый\s+месяц|ежемесячно|раз\s+в\s+месяц)(?=[\s,.!]|$)/i, spans)
+    if (m) repeat = { every: 1, unit: 'month' }
+  }
+
+  if (!repeat) {
+    ;[rest, m] = strip(rest, /\s(каждый\s+год|ежегодно|раз\s+в\s+год)(?=[\s,.!]|$)/i, spans)
+    if (m) repeat = { every: 1, unit: 'year' }
+  }
+
+  if (!repeat) {
+    ;[rest, m] = strip(rest, /\sкаждые\s+(\d+)\s+(дн(?:я|ей)|недел[иь]|месяц(?:а|ев)|год(?:а)?|лет)(?=[\s,.!]|$)/i, spans)
+    if (m) {
+      const n = Math.max(1, Number(m[1]))
+      const u = m[2]!.toLowerCase()
+      const unit: RepeatRule['unit'] = u.startsWith('нед') ? 'week' : u.startsWith('мес') ? 'month' : (u.startsWith('год') || u.startsWith('лет')) ? 'year' : 'day'
+      repeat = { every: n, unit }
+    }
+  }
 
   ;[rest, m] = strip(rest, /\s(до\s+|к\s+)?(сегодня|завтра|послезавтра)(?=[\s,.!]|$)/i, spans)
   if (m) date = addDays(today, { сегодня: 0, завтра: 1, послезавтра: 2 }[m[2]!.toLowerCase() as 'сегодня'] ?? 0)
@@ -135,7 +191,7 @@ export function readDue(text: string, now: number): { due: Due | null, rest: str
       if ((part === 'вечера' || part === 'дня') && h < 12) h += 12
       else if (!part && h >= 1 && h <= 7) h += 12
       time = `${h}:${min ?? '00'}`
-      if (!date) {
+      if (!date && !repeat) {
         const nowD = new Date(now)
         const mins = nowD.getHours() * 60 + nowD.getMinutes()
         date = h * 60 + Number(min ?? 0) > mins ? today : addDays(today, 1)
@@ -143,8 +199,24 @@ export function readDue(text: string, now: number): { due: Due | null, rest: str
     }
   }
 
+  if (!date && repeat) {
+    if (repeatWeekday !== null) {
+      const cur = new Date(now).getDay()
+      const diff = (repeatWeekday - cur + 7) % 7
+      date = addDays(today, diff)
+    } else if (repeat.weekdays) {
+      let d = today
+      while (keyToDate(d).getDay() === 0 || keyToDate(d).getDay() === 6) d = addDays(d, 1)
+      date = d
+    } else {
+      date = today
+    }
+  }
+
   rest = rest.replace(/\s+/g, ' ').replace(/[\s,;:.-]+$/, '').replace(/^[\s,;:.-]+/, '').trim()
-  const due = date ? (time ? { date, time } : { date }) : null
+  const due: Due | null = date
+    ? { date, ...(time ? { time } : {}), ...(repeat ? { repeat } : {}) }
+    : null
   return { due, rest, spans: due ? joinSpans(text, spans) : [] }
 }
 

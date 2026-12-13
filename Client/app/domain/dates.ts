@@ -1,10 +1,11 @@
 // Dates as the interface writes them: «сегодня, 10:00», «сб, 25 окт», «Сегодня, 19 октября»
-import type { Due } from './types'
+import type { Due, RepeatRule } from './types'
 import { plural } from './text'
 
 const WEEKDAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
 const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+export const MONTHS_NOM = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь']
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -25,9 +26,78 @@ export function addDays(key: string, n: number): string {
   return dayKey(d)
 }
 
+/** Add whole calendar months while clamping to the target month's last day (e.g. Jan 31 + 1m -> Feb 28/29). */
+export function addMonths(key: string, n: number, anchorDay?: number): string {
+  const [y, m, d] = key.split('-').map(Number)
+  const targetDay = anchorDay ?? d!
+  const total = (y! * 12 + (m! - 1)) + n
+  const ny = Math.floor(total / 12)
+  const nm = ((total % 12) + 12) % 12
+  const maxDay = new Date(ny, nm + 1, 0).getDate()
+  return `${ny}-${pad(nm + 1)}-${pad(Math.min(targetDay, maxDay))}`
+}
+
 /** Whole days from `a` to `b` (positive when b is later) */
 export function daysBetween(a: string, b: string): number {
   return Math.round((keyToDate(b).getTime() - keyToDate(a).getTime()) / 86400000)
+}
+
+/** 42-cell Monday-first calendar grid for a YYYY-MM month */
+export function monthGrid(ym: string): string[] {
+  const first = `${ym}-01`
+  const dow = (keyToDate(first).getDay() + 6) % 7
+  const start = addDays(first, -dow)
+  return Array.from({ length: 42 }, (_, i) => addDays(start, i))
+}
+
+/** Next calendar date for a recurring due item; always strictly after today so overdue items recover cleanly. */
+export function nextRepeatDate(due: Due, now: number): string {
+  const r = due.repeat
+  const today = dayKey(now)
+  if (!r) return due.date
+  const step = Math.max(1, Math.round(r.every || 1))
+  if (r.weekdays && r.unit === 'day') {
+    let cur = due.date >= today ? due.date : today
+    do {
+      cur = addDays(cur, 1)
+    } while (keyToDate(cur).getDay() === 0 || keyToDate(cur).getDay() === 6)
+    return cur
+  }
+  if (r.unit === 'day') {
+    const base = due.date >= today ? due.date : today
+    return addDays(base, step)
+  }
+  if (r.unit === 'week') {
+    let cur = addDays(due.date, step * 7)
+    while (cur <= today) cur = addDays(cur, step * 7)
+    return cur
+  }
+  const anchorDay = Number(due.date.split('-')[2] ?? 1)
+  if (r.unit === 'month') {
+    let cur = addMonths(due.date, step, anchorDay)
+    while (cur <= today) cur = addMonths(cur, step, anchorDay)
+    return cur
+  }
+  let cur = addMonths(due.date, step * 12, anchorDay)
+  while (cur <= today) cur = addMonths(cur, step * 12, anchorDay)
+  return cur
+}
+
+/** Short human-readable Russian label for a repeat rule («каждый день», «по будням», «каждую неделю», «каждые 3 мес.»). */
+export function formatRepeat(repeat: RepeatRule | undefined): string {
+  if (!repeat) return ''
+  if (repeat.weekdays && repeat.unit === 'day') return 'по будням'
+  const n = Math.max(1, Math.round(repeat.every || 1))
+  if (n === 1) {
+    if (repeat.unit === 'day') return 'каждый день'
+    if (repeat.unit === 'week') return 'каждую неделю'
+    if (repeat.unit === 'month') return 'каждый месяц'
+    return 'каждый год'
+  }
+  if (repeat.unit === 'day') return `каждые ${n} ${plural(n, ['день', 'дня', 'дней'])}`
+  if (repeat.unit === 'week') return `каждые ${n} ${plural(n, ['неделю', 'недели', 'недель'])}`
+  if (repeat.unit === 'month') return `каждые ${n} ${plural(n, ['месяц', 'месяца', 'месяцев'])}`
+  return `каждые ${n} ${plural(n, ['год', 'года', 'лет'])}`
 }
 
 export function clock(t: number): string {
@@ -112,6 +182,23 @@ export function dueChoices(now: number): { key: string, label: string }[] {
     { key: today, label: 'Сегодня' },
     { key: tomorrow, label: 'Завтра' },
     { key: sat, label: `В субботу, ${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}` }
+  ]
+}
+
+/** Quick preset chips for DatePicker: Сегодня, Завтра, Суббота, След. пн */
+export function datePresets(now: number): { key: string, label: string }[] {
+  const today = dayKey(now)
+  const tomorrow = addDays(today, 1)
+  let sat = addDays(today, 2)
+  while (keyToDate(sat).getDay() !== 6) sat = addDays(sat, 1)
+  let mon = addDays(today, 1)
+  while (keyToDate(mon).getDay() !== 1) mon = addDays(mon, 1)
+  if (mon === tomorrow) mon = addDays(mon, 7)
+  return [
+    { key: today, label: 'Сегодня' },
+    { key: tomorrow, label: 'Завтра' },
+    { key: sat, label: 'Суббота' },
+    { key: mon, label: 'След. пн' }
   ]
 }
 

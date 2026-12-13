@@ -94,7 +94,7 @@ type AiFeature = 'aiRoute' | 'aiSplit' | 'aiDepartment' | 'aiIcon'
 const aiFeatures: { id: AiFeature, label: string, icon: string, needsKey: boolean, hint: string }[] = [
   { id: 'aiRoute', label: 'Раскладывать по страницам', icon: 'i-lucide-git-branch', needsKey: true, hint: 'Куда положить запись, решает модель' },
   { id: 'aiSplit', label: 'Делить строку на записи', icon: 'i-lucide-list', needsKey: true, hint: '«Хлеб и позвонить маме» станет двумя' },
-  { id: 'aiDepartment', label: 'Отдел для покупок', icon: 'i-lucide-shopping-basket', needsKey: false, hint: 'Отдел выбирает модель' },
+  { id: 'aiDepartment', label: 'Отдел для покупок', icon: 'i-lucide-shopping-basket', needsKey: true, hint: 'Отдел выбирает модель' },
   { id: 'aiIcon', label: 'Значок для новых страниц', icon: 'i-lucide-sparkles', needsKey: false, hint: 'Значок по названию выбирает модель' }
 ]
 // A page that only collects files nothing by words, so it has no «Что сюда класть» (v24 fixes, 16)

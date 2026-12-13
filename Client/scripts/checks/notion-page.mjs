@@ -1,5 +1,5 @@
 // Unified Notion-like flexible page, collapsible «Сделано», inline row editors, 1-tap counter, and Notion record view.
-import { DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
+import { BASE, DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
 
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
@@ -125,7 +125,7 @@ export default [
     await open(p, '/', true)
     const appleId = await store(p, data => data.liveRecords.find(r => r.text === 'Яблоки')?.id)
     expect(!!appleId, 'demo Яблоки not found')
-    await p.goto(`http://localhost:3000/r/${appleId}`)
+    await p.goto(`${BASE}/r/${appleId}`)
     const propsBlock = p.locator('[data-record-values]')
     await propsBlock.waitFor()
     // Left label «Осталось» + right inline stepper (− / value / +)
@@ -190,7 +190,7 @@ export default [
   { id: 'np-9-system-props-1tap', device: MOBILE, run: async (p) => {
     await open(p, '/', true)
     const appleId = await store(p, data => data.liveRecords.find(r => r.text === 'Яблоки')?.id)
-    await p.goto(`http://localhost:3000/r/${appleId}`)
+    await p.goto(`${BASE}/r/${appleId}`)
     const propsBlock = p.locator('[data-record-values]')
     await propsBlock.waitFor()
     await propsBlock.locator('[data-add-prop]').click()
@@ -236,7 +236,7 @@ export default [
   { id: 'np-11-record-label-visibility', device: DESKTOP, run: async (p) => {
     await open(p, '/', true)
     const appleId = await store(p, data => data.liveRecords.find(r => r.text === 'Яблоки')?.id)
-    await p.goto(`http://localhost:3000/r/${appleId}`)
+    await p.goto(`${BASE}/r/${appleId}`)
     const propsBlock = p.locator('[data-record-values]')
     await propsBlock.waitFor()
     // Click «Осталось» label → set to «Всегда скрывать»

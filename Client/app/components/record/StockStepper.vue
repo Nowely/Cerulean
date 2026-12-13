@@ -120,7 +120,7 @@ onBeforeUnmount(close)
     </button>
   </span>
   <StockEditor
-    v-if="text || editorOpen"
+    v-if="editorOpen"
     v-model:open="editorOpen"
     :page="page"
     :rec="current"

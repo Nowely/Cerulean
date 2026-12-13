@@ -20,7 +20,7 @@ export function isPlainDoneView(page: Pick<Page, 'stocks'>, view: ViewDef): bool
   if (view.from && view.from !== 'self') return false
   if (view.stock) return false
   if (view.groupBy) return false
-  if (view.sort !== 'manual') return false
+  if (view.sort !== 'manual' || view.sortProp || view.summary) return false
   if (view.named) return false
   if (!CANONICAL_DONE_NAMES.has(view.name.trim().toLowerCase())) return false
   if (view.dues?.length || view.asking) return false

@@ -4,9 +4,9 @@ import type { Layout } from '~/domain/types'
 const emit = defineEmits<{ select: [layout: Layout] }>()
 const layouts: { value: Layout, name: string, icon: string }[] = [
   { value: 'list', name: 'Список', icon: 'i-lucide-list' },
-  { value: 'table', name: 'Таблица', icon: 'i-lucide-table' },
+  { value: 'table', name: 'Таблица', icon: 'i-lucide-table-2' },
   { value: 'board', name: 'Доска', icon: 'i-lucide-columns-3' },
-  { value: 'calendar', name: 'Календарь', icon: 'i-lucide-calendar-days' }
+  { value: 'calendar', name: 'Календарь', icon: 'i-lucide-calendar' }
 ]
 </script>
 

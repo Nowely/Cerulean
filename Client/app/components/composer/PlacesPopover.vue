@@ -10,6 +10,7 @@ import { useBackLayer } from '~/composables/useBackLayer'
 import { useScreen } from '~/composables/useScreen'
 import type { Id, Page } from '~/domain/types'
 import { pageColor } from '~/domain/look'
+import { fold } from '~/domain/text'
 import PageTile from '../common/PageTile.vue'
 
 const props = withDefaults(defineProps<{
@@ -35,18 +36,20 @@ const box = useTemplateRef<HTMLElement>('box')
 const room = ref<number | null>(null)
 /** Under a row: below it, unless there is more room above */
 const up = ref(!props.below)
+const search = ref('')
 function measure() {
   const el = box.value?.parentElement
   if (!el) return
   const r = el.getBoundingClientRect()
+  const vpHeight = window.visualViewport?.height ?? window.innerHeight
   // The tallest status bar and notch is 59px, and 16 more keep it clear of the header's edge
   const above = r.top - 8 - 75
   if (!props.below) {
-    room.value = Math.max(176, above)
+    room.value = Math.max(176, Math.min(above, vpHeight - 96))
     return
   }
   // The field and its dock take the screen's last 96px
-  const below = window.innerHeight - r.bottom - 8 - 96
+  const below = vpHeight - r.bottom - 8 - 96
   const needs = (box.value?.scrollHeight ?? 0)
   up.value = below < needs && above > below
   room.value = Math.max(176, up.value ? above : below)
@@ -62,22 +65,31 @@ function key(e: KeyboardEvent) {
   e.stopPropagation()
   // Esc in the name field gives the row back; the list stays
   if (naming.value) return back()
+  if (search.value) {
+    search.value = ''
+    return
+  }
   emit('close')
 }
 onMounted(() => {
   measure()
+  window.visualViewport?.addEventListener('resize', measure)
   document.addEventListener('pointerdown', outside, true)
   document.addEventListener('keydown', key, true)
 })
 onBeforeUnmount(() => {
+  window.visualViewport?.removeEventListener('resize', measure)
   document.removeEventListener('pointerdown', outside, true)
   document.removeEventListener('keydown', key, true)
 })
 
+const showSearch = computed(() => props.pages.length > 8)
 const rows = computed(() => {
   const first = props.suggested ? props.pages.filter(p => p.id === props.suggested) : []
-  return [...first, ...props.pages.filter(p => p.id !== props.suggested)]
-    .map(p => ({ page: p, on: p.id === props.current, sug: p.id === props.suggested }))
+  const all = [...first, ...props.pages.filter(p => p.id !== props.suggested)]
+  const q = fold(search.value.trim())
+  const filtered = q ? all.filter(p => fold(p.title || 'Без названия').includes(q)) : all
+  return filtered.map(p => ({ page: p, on: p.id === props.current, sug: p.id === props.suggested }))
 })
 
 // ---------- «Новая страница» ----------
@@ -128,8 +140,24 @@ function startNaming() {
     >
       {{ label }}
     </div>
+    <div
+      v-if="showSearch"
+      class="mb-1 flex h-8.5 items-center gap-1.5 rounded-item bg-card px-2.5"
+    >
+      <UIcon
+        name="i-lucide-search"
+        class="size-3.5 shrink-0 text-dimmed"
+      />
+      <input
+        v-model="search"
+        type="search"
+        placeholder="Найти страницу…"
+        aria-label="Найти страницу"
+        class="min-w-0 flex-1 bg-transparent text-13 text-highlighted outline-none placeholder:text-dimmed"
+      >
+    </div>
     <button
-      v-if="auto"
+      v-if="auto && !search.trim()"
       type="button"
       class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 text-highlighted transition-colors active:bg-pressed lg:hover:bg-hover"
       :class="{ 'bg-accent-soft text-accent-ink': auto.on }"

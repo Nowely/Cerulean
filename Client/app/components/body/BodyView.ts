@@ -3,6 +3,7 @@
 // does not move when the editor takes over. A render function: no stray whitespace between blocks.
 import { defineComponent, h, type PropType, type VNode, type VNodeChild } from 'vue'
 import type { BodyDoc, BodyNode, Id } from '~/domain/types'
+import { safeHref } from '~/domain/props'
 import MentionChip from './MentionChip.vue'
 
 export default defineComponent({
@@ -19,7 +20,10 @@ export default defineComponent({
       for (const m of n.marks ?? []) {
         if (m.type === 'bold') out = h('strong', out)
         else if (m.type === 'italic') out = h('em', out)
-        else if (m.type === 'link' && m.attrs?.href) out = h('a', { href: m.attrs.href, target: '_blank', rel: 'noopener noreferrer nofollow' }, out)
+        else if (m.type === 'link' && m.attrs?.href) {
+          const href = safeHref(String(m.attrs.href))
+          if (href) out = h('a', { href, target: '_blank', rel: 'noopener noreferrer nofollow' }, out)
+        }
       }
       return out
     }
