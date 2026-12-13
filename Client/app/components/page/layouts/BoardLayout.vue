@@ -22,6 +22,7 @@ import { nb } from '~/domain/text'
 import { recordSummary } from '~/domain/summary'
 import { isNorm, optionColor } from '~/domain/props'
 import RecordMark from '../../common/RecordMark.vue'
+import CheckBox from '../../common/CheckBox.vue'
 import OptionPill from '../../common/OptionPill.vue'
 import AddRow from '../../common/AddRow.vue'
 import ActionMenu, { type MenuItem } from '../../overlay/ActionMenu.vue'
@@ -359,7 +360,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
 <template>
   <div
     v-if="!byDue && !prop"
-    class="mx-5 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
+    class="mx-4 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
   >
     Для доски нужно свойство «Выбор»: его варианты станут колонками, например «Надо», «В процессе», «Сделано».
     <UButton
@@ -372,7 +373,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
   </div>
   <div
     v-else-if="!columns.length"
-    class="mx-5 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
+    class="mx-4 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
   >
     У свойства «{{ prop?.name }}» пока нет вариантов — добавьте хотя бы один, чтобы появились колонки доски.
     <UButton
@@ -393,7 +394,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     <div
       v-if="!isDesktop"
       class="flex flex-wrap gap-1.5 px-4 pt-2.5 pb-1.5 transition-colors"
-      :class="drag.active.value?.mode === 'mobile' ? 'sticky top-0 z-20 border-b border-line bg-default/95 backdrop-blur-xs' : ''"
+      :class="drag.active.value?.mode === 'mobile' ? 'sticky top-0 z-20 border-b border-line bg-canvas/95 backdrop-blur-xs' : ''"
       role="tablist"
       aria-label="Колонки"
     >
@@ -453,48 +454,43 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           <span class="font-normal text-dimmed tabular-nums">{{ c.records.length }}</span>
         </h3>
 
-        <template
+        <div
           v-for="(r, idx) in c.records"
           :key="r.id"
+          class="relative"
         >
           <div
             v-if="dropLineBefore(c, idx)"
             data-board-drop-line
-            class="h-0.5 rounded-full bg-accent"
+            class="pointer-events-none absolute -top-1.25 inset-x-0 z-10 flex items-center"
             aria-hidden="true"
-          />
+          >
+            <span class="-ml-0.5 size-1.5 shrink-0 rounded-full bg-accent" />
+            <span class="h-0.5 flex-1 rounded-full bg-accent" />
+          </div>
           <article
             :data-board-card="r.id"
-            class="group/card flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-all lg:raised lg:min-h-0 lg:p-0"
+            class="group/card flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-[opacity,border-color,background-color] lg:raised lg:min-h-0 lg:p-0"
             :class="[
-              selecting && selectedIds?.has(r.id) ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev',
+              selecting && selectedIds?.has(r.id) ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev dark:border-line2',
               drag.active.value?.id === r.id ? 'opacity-35' : '',
-              !dragDisabled ? 'touch-pan-y lg:cursor-grab lg:active:cursor-grabbing' : ''
+              !dragDisabled ? 'select-none [-webkit-touch-callout:none] touch-pan-y lg:cursor-grab lg:active:cursor-grabbing' : ''
             ]"
             @pointerdown="e => drag.onCardPointerDown(e, r.id, c.id)"
             @keydown="e => onCardKeydown(e, r, c, idx)"
           >
-            <button
+            <span
               v-if="selecting"
-              type="button"
-              role="checkbox"
               data-board-no-drag
-              :aria-checked="Boolean(selectedIds?.has(r.id))"
-              :aria-label="`Выбрать «${r.text}»`"
-              class="mt-0.5 flex size-9 shrink-0 cursor-pointer items-center justify-center"
-              @click="emit('toggle-select', r.id, $event.shiftKey)"
+              class="mt-0.5 shrink-0"
             >
-              <span
-                class="flex size-5 items-center justify-center rounded-[5px] border transition-colors"
-                :class="selectedIds?.has(r.id) ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-              >
-                <UIcon
-                  v-if="selectedIds?.has(r.id)"
-                  name="i-lucide-check"
-                  class="size-3.25 stroke-[2.5]"
-                />
-              </span>
-            </button>
+              <CheckBox
+                :checked="Boolean(selectedIds?.has(r.id))"
+                :label="`Выбрать «${r.text}»`"
+                hit="tight"
+                @toggle="e => emit('toggle-select', r.id, e.shiftKey)"
+              />
+            </span>
             <span
               v-else
               data-board-no-drag
@@ -516,7 +512,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                 @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
               >
                 <span
-                  class="text-record lg:text-15"
+                  class="text-record"
                   :class="r.done ? 'text-dimmed line-through' : 'text-highlighted'"
                 >{{ nb(r.text) }}</span>
                 <span
@@ -575,14 +571,26 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               </button>
             </div>
           </article>
-        </template>
+          <div
+            v-if="idx === c.records.length - 1 && dropLineAtEnd(c)"
+            data-board-drop-line
+            class="pointer-events-none absolute -bottom-1.25 inset-x-0 z-10 flex items-center"
+            aria-hidden="true"
+          >
+            <span class="-ml-0.5 size-1.5 shrink-0 rounded-full bg-accent" />
+            <span class="h-0.5 flex-1 rounded-full bg-accent" />
+          </div>
+        </div>
 
         <div
-          v-if="dropLineAtEnd(c)"
+          v-if="!c.records.length && dropLineAtEnd(c)"
           data-board-drop-line
-          class="h-0.5 rounded-full bg-accent"
+          class="pointer-events-none flex items-center py-1"
           aria-hidden="true"
-        />
+        >
+          <span class="-ml-0.5 size-1.5 shrink-0 rounded-full bg-accent" />
+          <span class="h-0.5 flex-1 rounded-full bg-accent" />
+        </div>
 
         <p
           v-if="!c.records.length && !dropLineAtEnd(c)"
@@ -607,16 +615,21 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     >
       <div
         data-board-ghost
-        class="pointer-events-none fixed top-0 left-0 z-50 rounded-card border border-accent/50 bg-elev px-3 py-2.5 shadow-float"
+        class="pointer-events-none fixed top-0 left-0 z-50 rounded-card border border-line2 bg-elev pr-3 py-1.5 shadow-float"
         :style="ghostStyle"
         aria-hidden="true"
       >
-        <div class="flex items-start gap-2">
-          <span
-            class="mt-1 size-2 shrink-0 rounded-full bg-accent"
-          />
-          <div class="min-w-0 flex-1">
-            <div class="truncate text-record font-medium text-highlighted lg:text-15">
+        <div class="flex items-start">
+          <span class="shrink-0">
+            <RecordMark
+              :rec="draggedRec"
+              :page="page"
+              area="tight"
+              :tabbable="false"
+            />
+          </span>
+          <div class="min-w-0 flex-1 pt-1.5">
+            <div class="truncate text-record text-highlighted">
               {{ nb(draggedRec.text) }}
             </div>
             <div

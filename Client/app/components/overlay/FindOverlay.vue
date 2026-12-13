@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // Поиск. A full screen on a phone; on desktop a Ctrl K dialog with the found item previewed on the right.
-// Both use the same rows: without a query «Открыто недавно» (v24), with one «Страницы» then «Записи».
+// Both share FindHitRow and useFindRows (one result look, one filter set, one empty-state copy).
 // A result opens as a preview (it is a link, not navigation); «Открыть» or ↵ opens it full. Поиск stays in
 // history with its query and section (?find=…&in=…), so back from a result returns to the same results (v22, G11).
 // Nothing found offers «Искать везде» with a section chosen, and «Записать «…»», a send from Главная (v22, N19).
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from '#imports'
 import type { Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -12,24 +12,19 @@ import { useUiStore } from '~/stores/ui'
 import { useScreen } from '~/composables/useScreen'
 import { useFind } from '~/composables/useFind'
 import { encodeTarget, pathOf, type Target } from '~/composables/usePeek'
-import { useFindRows } from '~/composables/useFindRows'
+import { FIND_STATUSES, findEmptyMessage, findHitKey } from '~/composables/useFindRows'
 import { useNow } from '~/composables/useNow'
-import { useToggleDone } from '~/composables/useToggleDone'
 import { search, type Hit, type SearchStatus } from '~/domain/search'
 import { openedHits } from '~/domain/opened'
 import { useOpened } from '~/composables/useOpened'
-import { splitMatch } from '~/domain/text'
-import PageTile from '../common/PageTile.vue'
-import RecordMark from '../common/RecordMark.vue'
 import PageView from '../page/PageView.vue'
 import RecordView from '../record/RecordView.vue'
+import FindHitRow from './FindHitRow.vue'
 import FindScreen from './FindScreen.vue'
 
 const data = useDataStore()
 const ui = useUiStore()
 const now = useNow()
-const toggleRec = useToggleDone()
-const { pageLine, recLine } = useFindRows()
 const { isDesktop } = useScreen()
 const find = useFind()
 const opened = useOpened()
@@ -37,17 +32,27 @@ const route = useRoute()
 const router = useRouter()
 
 const q = ref('')
+const debouncedQ = ref('')
+let qTimer: ReturnType<typeof setTimeout> | undefined
+watch(q, (v) => {
+  clearTimeout(qTimer)
+  if (!v.trim()) {
+    debouncedQ.value = ''
+    return
+  }
+  qTimer = setTimeout(() => {
+    debouncedQ.value = v
+  }, 80)
+})
+onBeforeUnmount(() => clearTimeout(qTimer))
+
 /** One section, or every section */
 const sectionId = ref<Id | null>(null)
 const status = ref<SearchStatus>('all')
-const STATUSES: { value: SearchStatus, label: string }[] = [
-  { value: 'all', label: 'Все' },
-  { value: 'open', label: 'Открытые' },
-  { value: 'due', label: 'Со сроком' }
-]
 /** Back from a result: Поиск shows what it showed, and the phone keeps the keyboard down */
 const restored = ref(false)
 const active = ref(0)
+const activeKey = ref<string | null>(null)
 const input = useTemplateRef<HTMLInputElement>('input')
 const listEl = useTemplateRef<HTMLUListElement>('listEl')
 
@@ -59,14 +64,18 @@ const open = computed({
 })
 watch(open, async (v) => {
   if (!v) return
+  clearTimeout(qTimer)
   const kept = route.query.find
   const inSection = route.query.in
   restored.value = typeof kept === 'string' && !!kept
-  q.value = typeof kept === 'string' && kept ? kept : ui.findQuery
+  const nextQ = typeof kept === 'string' && kept ? kept : ui.findQuery
+  q.value = nextQ
+  debouncedQ.value = nextQ
   sectionId.value = typeof inSection === 'string' && data.sections[inSection] ? inSection : null
   status.value = 'all'
   ui.findQuery = ''
   active.value = 0
+  activeKey.value = null
   await nextTick()
   input.value?.focus()
 }, { immediate: true })
@@ -85,14 +94,16 @@ const sectionValue = computed({
 const section = computed(() => sectionId.value ? data.sections[sectionId.value] : undefined)
 
 const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
+  if (!open.value) return []
   const inSection = sectionId.value
-  if (!q.value.trim()) {
+  const term = debouncedQ.value.trim()
+  if (!term) {
     // The six things opened last, pages and records, newest first (v24, item 16)
     const hits = openedHits(opened.list.value, data.pages, data.records, inSection)
       .filter(h => status.value === 'all' ? true : h.kind === 'record' && (status.value === 'open' ? !h.rec.done : (!h.rec.done && !!h.rec.due)))
     return hits.length ? [{ label: 'Открыто недавно', hits }] : []
   }
-  const hits = search(q.value, data.livePages.filter(p => p.kind !== 'today'), data.liveRecords, {
+  const hits = search(term, data.livePages.filter(p => p.kind !== 'today'), data.liveRecords, {
     titlesOnly: false,
     sectionId: inSection,
     status: status.value,
@@ -104,17 +115,43 @@ const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
     { label: 'Записи', hits: hits.filter(h => h.kind === 'record') }
   ].filter(g => g.hits.length)
 })
-const flat = computed(() => groups.value.flatMap(g => g.hits))
-watch(flat, () => {
-  active.value = 0
+
+const indexedGroups = computed(() => {
+  let idx = 0
+  return groups.value.map(g => ({
+    label: g.label,
+    items: g.hits.map(hit => ({ hit, key: findHitKey(hit), idx: idx++ }))
+  }))
 })
+const flat = computed(() => groups.value.flatMap(g => g.hits))
+watch(flat, (list) => {
+  if (activeKey.value) {
+    const keep = list.findIndex(h => findHitKey(h) === activeKey.value)
+    if (keep >= 0) {
+      active.value = keep
+      return
+    }
+  }
+  active.value = 0
+  activeKey.value = list[0] ? findHitKey(list[0]) : null
+})
+function selectIdx(idx: number) {
+  active.value = idx
+  const hit = flat.value[idx]
+  activeKey.value = hit ? findHitKey(hit) : null
+}
 watch(active, (idx) => {
   void nextTick(() => {
     listEl.value?.querySelector<HTMLElement>(`[data-find-idx="${idx}"]`)?.scrollIntoView({ block: 'nearest' })
   })
 })
 const current = computed(() => flat.value[active.value])
-const none = computed(() => !!q.value.trim() && !flat.value.length)
+const none = computed(() => !!debouncedQ.value.trim() && !flat.value.length)
+const emptyCopy = computed(() => findEmptyMessage({
+  hasQuery: !!debouncedQ.value.trim(),
+  sectionName: section.value?.name,
+  status: status.value
+}))
 
 const targetOf = (h: Hit): Target => h.kind === 'page' ? { kind: 'page', id: h.page.id } : { kind: 'record', id: h.rec.id }
 
@@ -151,21 +188,28 @@ function write() {
   else void router.replace('/')
 }
 
+function clearOrClose() {
+  if (q.value) {
+    q.value = ''
+    debouncedQ.value = ''
+    input.value?.focus()
+  } else {
+    open.value = false
+  }
+}
+
 function onKey(e: KeyboardEvent) {
   if (e.key === 'ArrowDown') {
     e.preventDefault()
-    active.value = Math.min(flat.value.length - 1, active.value + 1)
+    selectIdx(Math.min(Math.max(0, flat.value.length - 1), active.value + 1))
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
-    active.value = Math.max(0, active.value - 1)
-  } else if (e.key === 'Enter' && current.value) {
+    selectIdx(Math.max(0, active.value - 1))
+  } else if (e.key === 'Enter' && current.value && e.target === input.value) {
     e.preventDefault()
     void go(current.value, 'full')
   }
 }
-
-const parts = (text: string) => splitMatch(text, q.value.trim())
-const indexOf = (h: Hit) => flat.value.indexOf(h)
 </script>
 
 <template>
@@ -181,7 +225,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
         @keydown="onKey"
       >
         <div class="shrink-0 px-4 pt-3.5 pb-3">
-          <label class="flex h-11 items-center gap-2.5 rounded-chip border border-line bg-card pl-3 text-toned dark:border-line2">
+          <label class="flex h-11 items-center gap-2.5 rounded-chip border border-line bg-card pl-3 text-toned transition-colors focus-within:border-accent dark:border-line2 dark:focus-within:border-accent">
             <UIcon
               name="i-lucide-search"
               class="size-4.5 shrink-0"
@@ -189,7 +233,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
             <input
               ref="input"
               v-model="q"
-              class="h-11 min-w-0 flex-1 bg-transparent text-17 text-highlighted outline-none placeholder:text-dimmed"
+              class="h-11 min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
               placeholder="Найти"
               aria-label="Найти"
               role="combobox"
@@ -200,7 +244,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
               type="button"
               class="flex size-11 shrink-0 cursor-pointer items-center justify-center hover:text-highlighted"
               :aria-label="q ? 'Стереть' : 'Закрыть'"
-              @click="q ? (q = '') : (open = false)"
+              @click="clearOrClose"
             >
               <UIcon
                 name="i-lucide-x"
@@ -223,7 +267,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
             </template>
           </USelect>
           <button
-            v-for="st in STATUSES"
+            v-for="st in FIND_STATUSES"
             :key="st.value"
             type="button"
             class="inline-flex h-8 cursor-pointer items-center rounded-chip px-2.5 text-13 transition-colors"
@@ -239,12 +283,12 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
             id="find-list"
             ref="listEl"
             role="listbox"
-            class="min-h-0 overflow-y-auto p-2"
+            class="min-h-0 overflow-y-auto overscroll-contain p-2"
             :class="none ? 'flex-1' : 'w-3/5 shrink-0 border-r border-default'"
             aria-label="Найденное"
           >
             <template
-              v-for="g in groups"
+              v-for="g in indexedGroups"
               :key="g.label"
             >
               <li
@@ -254,65 +298,23 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
                 {{ g.label }}
               </li>
               <li
-                v-for="h in g.hits"
-                :key="h.kind + (h.kind === 'page' ? h.page.id : h.rec.id)"
+                v-for="item in g.items"
+                :key="item.key"
                 role="option"
-                :data-find-idx="indexOf(h)"
-                :aria-selected="indexOf(h) === active"
+                :data-find-idx="item.idx"
+                :aria-selected="item.idx === active"
                 class="flex min-h-11 cursor-pointer items-start gap-3 rounded-chip px-2"
-                :class="indexOf(h) === active ? 'bg-elevated' : 'hover:bg-muted'"
-                @mouseenter="active = indexOf(h)"
-                @click="pick(h)"
+                :class="item.idx === active ? 'bg-elevated' : 'hover:bg-muted'"
+                @mouseenter="selectIdx(item.idx)"
+                @click="pick(item.hit)"
               >
-                <template v-if="h.kind === 'page'">
-                  <span class="mt-2.25 flex size-4.5 shrink-0 items-center justify-center">
-                    <PageTile :glyph="h.page.glyph" />
-                  </span>
-                  <span class="flex min-w-0 flex-1 flex-col py-2">
-                    <span class="truncate text-sm font-medium text-highlighted">
-                      <template v-if="q.trim() && parts(h.page.title).mid">{{ parts(h.page.title).pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ parts(h.page.title).mid }}</mark>{{ parts(h.page.title).post }}</template>
-                      <template v-else>{{ h.page.title || 'Без названия' }}</template>
-                    </span>
-                    <span
-                      v-if="pageLine(h.page)"
-                      class="truncate text-13 text-toned"
-                    >{{ pageLine(h.page) }}</span>
-                    <span
-                      v-if="h.snippet"
-                      class="truncate text-13 text-toned"
-                    >{{ h.snippet.pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ h.snippet.mid }}</mark>{{ h.snippet.post }}</span>
-                  </span>
-                </template>
-                <template v-else>
-                  <!-- The mark takes the glyph's 18px column, its hit box overhanging, so every name starts at one x -->
-                  <RecordMark
-                    :rec="h.rec"
-                    :page="data.pages[h.rec.pageId]"
-                    size="sm"
-                    area="tight"
-                    class="-mx-2.75 lg:-mx-2.25"
-                    @toggle="toggleRec(h.rec)"
-                  />
-                  <span class="flex min-w-0 flex-1 flex-col py-2">
-                    <span
-                      class="truncate text-sm"
-                      :class="h.rec.done ? 'text-dimmed line-through' : 'text-highlighted'"
-                    >
-                      <template v-if="q.trim() && parts(h.rec.text).mid">{{ parts(h.rec.text).pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ parts(h.rec.text).mid }}</mark>{{ parts(h.rec.text).post }}</template>
-                      <template v-else>{{ h.rec.text }}</template>
-                    </span>
-                    <span
-                      v-if="recLine(h.rec)"
-                      class="truncate text-13 text-toned"
-                    >{{ recLine(h.rec) }}</span>
-                    <span
-                      v-if="h.snippet"
-                      class="truncate text-13 text-toned"
-                    >{{ h.snippet.pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ h.snippet.mid }}</mark>{{ h.snippet.post }}</span>
-                  </span>
-                </template>
+                <FindHitRow
+                  :hit="item.hit"
+                  :query="debouncedQ"
+                  layout="desktop"
+                />
                 <UKbd
-                  v-if="indexOf(h) === active"
+                  v-if="item.idx === active"
                   value="enter"
                   class="self-center"
                 />
@@ -323,11 +325,11 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
               class="px-2 pt-4"
               role="presentation"
             >
-              <p class="text-15 text-highlighted">
+              <p class="text-record font-medium text-highlighted">
                 Ничего не нашлось
               </p>
               <p class="mt-1 max-w-105 text-sm text-toned">
-                {{ section ? `Сейчас поиск только в секции «${section.name}». Выбери «Все секции», чтобы искать везде.` : status !== 'all' ? 'Попробуй переключить фильтр статуса на «Все».' : 'Попробуй другое слово или начало слова.' }}
+                {{ emptyCopy }}
               </p>
               <div class="-mx-2.5 mt-2 flex flex-wrap gap-1">
                 <button
@@ -361,7 +363,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
               role="presentation"
             >
               <p class="text-meta text-toned">
-                {{ status === 'due' ? 'Нет недавних записей со сроком.' : status === 'open' ? 'Нет недавних открытых записей.' : section ? `В секции «${section.name}» пока ничего не открывали.` : 'Пока ничего не открывали. Начните вводить запрос.' }}
+                {{ emptyCopy }}
               </p>
               <button
                 v-if="status !== 'all' || section"
@@ -376,7 +378,7 @@ const indexOf = (h: Hit) => flat.value.indexOf(h)
           <!-- Nothing found: no preview pane, the list takes the width -->
           <div
             v-if="!none"
-            class="min-h-0 flex-1 overflow-y-auto py-4"
+            class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-4"
           >
             <template v-if="current">
               <div class="flex items-center px-4 pb-2">

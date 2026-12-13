@@ -85,6 +85,14 @@ function onEscape(e: KeyboardEvent) {
 }
 /** While a notice shows at a sheet's foot, the scroll area ends above it with a 24pt fade (v24 fixes, 17) */
 const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
+const modalBody = useTemplateRef<HTMLElement>('modalBody')
+const popoverBody = useTemplateRef<HTMLElement>('popoverBody')
+const drawerBody = useTemplateRef<HTMLElement>('drawerBody')
+watch([() => props.title, () => props.back], () => {
+  if (modalBody.value) modalBody.value.scrollTop = 0
+  if (popoverBody.value) popoverBody.value.scrollTop = 0
+  if (drawerBody.value) drawerBody.value.scrollTop = 0
+})
 </script>
 
 <template>
@@ -139,7 +147,8 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
           <slot name="close" />
         </div>
         <div
-          class="min-h-0 flex-1 overflow-y-auto"
+          ref="modalBody"
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           :class="windowed ? 'px-4 pb-4' : ['px-3', $slots.footer ? 'pb-2' : 'pb-3']"
         >
           <slot />
@@ -167,7 +176,7 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
         :class="width ?? 'w-96'"
       >
         <div
-          class="flex shrink-0 items-center gap-1.5 pt-2 pb-1 pr-3.5"
+          class="flex shrink-0 items-center gap-1.5 pt-2 pr-3.5 pb-1"
           :class="back ? 'pl-1.5' : 'pl-3.5'"
         >
           <UButton
@@ -193,7 +202,10 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
           </div>
           <slot name="close" />
         </div>
-        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <div
+          ref="popoverBody"
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2"
+        >
           <slot />
         </div>
       </div>
@@ -257,7 +269,9 @@ const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
             <slot name="close" />
           </div>
           <div
-            class="min-h-0 flex-1 overflow-y-auto px-3"
+            ref="drawerBody"
+            data-vaul-no-drag
+            class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3"
             :class="sheetNotice?.showing ? 'fade-foot pb-6' : 'pb-[max(env(safe-area-inset-bottom),1rem)]'"
           >
             <slot />

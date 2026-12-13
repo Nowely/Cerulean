@@ -25,7 +25,7 @@ import { usePlaces } from '~/composables/usePlaces'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { useRecordFrom } from '~/composables/useRightPage'
 import { askModel, ModelError, type ModelResult } from '~/domain/model'
-import { fieldDate, readLine, readModel, type LineContext, type LineDraft } from '~/domain/auto'
+import { readLine, readModel, type LineContext, type LineDraft } from '~/domain/auto'
 import { cleanRecordText, readDue } from '~/domain/parse'
 import { dayAim, dayKey, dueChoices, formatDue, formatRepeat } from '~/domain/dates'
 import { into } from '~/domain/text'
@@ -374,9 +374,13 @@ const chipName = computed(() => {
 const chipGlyph = computed(() => (desktopToday.value || props.mode === 'today') ? 'cal' : chipPageObj.value?.glyph ?? null)
 const chipColor = computed(() => (desktopToday.value || props.mode === 'today') ? null : pageColor(chipPageObj.value))
 
-/** The date in the title line, explicit manual due, or the model's own; null once cleared */
-const date = computed(() => fieldDate(title.value, now.value, noDate.value))
-const modelDue = computed(() => fresh.value && single.value?.due && noModelDue.value !== title.value && !readDue(title.value, now.value).due ? single.value.due : null)
+/** The date in the title line (reused from rules.value), explicit manual due, or the model's own; null once cleared */
+const date = computed(() => rules.value.date)
+const modelDue = computed(() => {
+  if (!fresh.value || !single.value?.due || noModelDue.value === title.value || date.value) return null
+  if (noDate.value && readDue(title.value, now.value).due) return null
+  return single.value.due
+})
 const due = computed(() => manualDue.value ?? date.value?.due ?? modelDue.value)
 const dueText = computed(() => {
   if (!due.value) return ''
@@ -491,6 +495,7 @@ function addMenuKey(e: KeyboardEvent) {
   e.stopPropagation()
   e.preventDefault()
   addMenu.value = false
+  focusTitle()
 }
 onMounted(() => {
   document.addEventListener('pointerdown', outsideAddMenu, true)
@@ -1130,7 +1135,7 @@ function titleKey(e: KeyboardEvent) {
               ref="noteEl"
               v-model="note"
               rows="1"
-              class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-sm leading-5 text-toned outline-none placeholder:text-dimmed"
+              class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-input leading-5 text-toned outline-none placeholder:text-dimmed"
               style="caret-color: var(--accent)"
               placeholder="Подробности или заметка…"
               aria-label="Заметка"

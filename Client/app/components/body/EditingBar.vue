@@ -134,7 +134,7 @@ function more(h: Hit) {
         autocomplete="off"
         placeholder="Адрес ссылки"
         aria-label="Адрес ссылки"
-        class="h-10 min-w-0 flex-1 bg-transparent pl-3.5 text-base text-highlighted outline-none placeholder:text-dimmed lg:h-9 lg:pl-3"
+        class="h-10 min-w-0 flex-1 bg-transparent pl-3.5 text-input text-highlighted outline-none placeholder:text-dimmed lg:h-9 lg:pl-3"
         @keydown.enter.prevent="applyLink"
         @keydown.esc.prevent="act?.cancelLink()"
       >

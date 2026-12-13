@@ -1,9 +1,31 @@
-// What a Поиск row says under its name, the same on a phone and in the desktop dialog:
-// a page its section («в Личное», none for Входящие), a record its path and date («в Задачи · сегодня, 10:00»).
+// Shared search metadata, status chips, hit keys, and empty-state copy across FindOverlay (desktop) and FindScreen (phone).
 import type { Page, Rec } from '~/domain/types'
+import type { Hit, SearchStatus } from '~/domain/search'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { formatDue, isOverdue } from '~/domain/dates'
+
+export const FIND_STATUSES: { value: SearchStatus, label: string }[] = [
+  { value: 'all', label: 'Все' },
+  { value: 'open', label: 'Открытые' },
+  { value: 'due', label: 'Со сроком' }
+]
+
+export function findHitKey(h: Hit): string {
+  return `${h.kind}:${h.kind === 'page' ? h.page.id : h.rec.id}`
+}
+
+export function findEmptyMessage(opts: { hasQuery: boolean, sectionName?: string, status: SearchStatus }): string {
+  if (opts.hasQuery) {
+    if (opts.sectionName) return `Поиск идёт только в секции «${opts.sectionName}». Выберите «Все секции», чтобы искать везде.`
+    if (opts.status !== 'all') return 'Попробуйте переключить фильтр статуса на «Все».'
+    return 'Попробуйте другое слово или начало слова.'
+  }
+  if (opts.status === 'due') return 'Нет недавних записей со сроком.'
+  if (opts.status === 'open') return 'Нет недавних открытых записей.'
+  if (opts.sectionName) return `В секции «${opts.sectionName}» пока ничего не открывали.`
+  return 'Пока ничего не открывали. Начните вводить запрос.'
+}
 
 export function useFindRows() {
   const data = useDataStore()

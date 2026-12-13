@@ -13,6 +13,7 @@ import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
 import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
+import { hasOpenSwipe } from '~/composables/useSwipe'
 import { useViewFolded } from '~/composables/useViewFolded'
 import { applyView, computeViewSummary, groupRecords, type Group } from '~/domain/views'
 import { optionOf } from '~/domain/props'
@@ -289,7 +290,7 @@ function dropTree(drop: TreeDrop) {
 }
 
 const tree = useListTreeHold({
-  disabled: id => !!props.readonly || !!props.selecting || isDesktop.value || stockSessions.value.has(id) || id in data.leaving,
+  disabled: id => !!props.readonly || !!props.selecting || isDesktop.value || hasOpenSwipe() || stockSessions.value.has(id) || id in data.leaving,
   target: drop => !!treeDestination(drop),
   drop: dropTree
 })
@@ -477,7 +478,7 @@ function clearInlineDone() {
     <button
       v-if="hidden > 0"
       type="button"
-      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5 lg:text-sm"
+      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
       @click="limit += STEP * 2"
     >
       Показать ещё {{ hidden }}
@@ -485,7 +486,7 @@ function clearInlineDone() {
     <button
       v-if="clears"
       type="button"
-      class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:text-sm"
+      class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-sm text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9"
       @click="clearDone"
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}

@@ -294,18 +294,18 @@ function runCacheReset() {
       <!-- Accessible 1-tap update bar right beside the top status banner whenever a new PWA version is ready -->
       <div
         v-if="updateWaiting"
-        class="mx-4 mt-2 flex items-center gap-2.5 rounded-card bg-accent-soft px-3.5 py-2 text-sm text-highlighted lg:mx-0"
+        class="mx-4 mt-2 flex items-center gap-2.5 rounded-card bg-accent-soft py-1.5 pr-1.5 pl-3.5 text-sm text-highlighted lg:mx-0"
         role="status"
         data-settings-update-banner
       >
         <UIcon
-          name="i-lucide-rotate-cw"
+          name="i-lucide-refresh-cw"
           class="size-4 shrink-0 text-accent-ink"
         />
         <span class="min-w-0 flex-1 leading-snug">Есть новая версия</span>
         <button
           type="button"
-          class="hit-44 relative shrink-0 cursor-pointer rounded-item px-2.5 py-1 text-sm font-medium text-accent-ink transition-colors hover:bg-accent/10 active:bg-accent/15"
+          class="hit-44 relative shrink-0 cursor-pointer rounded-item px-2.5 py-1.5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent/10 active:bg-accent/15"
           @click="applyUpdate"
         >
           Обновить
@@ -510,7 +510,7 @@ function runCacheReset() {
           </SettingRow>
           <button
             type="button"
-            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 border-t border-line px-4 py-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:px-0 lg:py-2.5"
+            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 border-t border-line px-4 py-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:-mx-2 lg:w-[calc(100%+16px)] lg:rounded-item lg:px-2 lg:py-2.5"
             :aria-expanded="aiOptionsOpen"
             aria-controls="ai-options-panel"
             @click="aiOptionsOpen = !aiOptionsOpen"

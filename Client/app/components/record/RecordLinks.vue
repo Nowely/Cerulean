@@ -68,7 +68,7 @@ function addLinked(text: string) {
             :color="l.hit.page.color"
           />
           <span class="flex min-w-0 flex-1 flex-col py-1">
-            <span class="truncate text-15 text-highlighted">{{ l.hit.page.title || 'Без названия' }}</span>
+            <span class="truncate text-record text-highlighted">{{ l.hit.page.title || 'Без названия' }}</span>
             <span
               v-if="pageLine(l, l.hit.page)"
               class="truncate text-caption text-toned"
@@ -87,7 +87,7 @@ function addLinked(text: string) {
     <AddRow
       v-if="!readonly"
       label="Связанная запись"
-      class="pt-0.5"
+      class="-mx-1 pt-0.5 lg:mx-0"
       data-hub-add
       @add="addLinked"
     />

@@ -176,7 +176,7 @@
   --text-opt--line-height: 24px;
 }
 
-/* iOS WebKit zooms any focused input < 16px; bump only on touch iOS without inflating Android Chrome or desktop */
+/* iOS WebKit zooms any focused input < 16px; enforce a 16px floor globally on touch iOS without inflating Android Chrome or desktop */
 @supports (-webkit-touch-callout: none) {
   @media (pointer: coarse) {
     :root,
@@ -185,6 +185,12 @@
       --text-input: 16px;
       --text-opt: 16px;
       --text-opt--line-height: 28px;
+    }
+
+    input,
+    textarea,
+    select {
+      font-size: max(16px, 1em);
     }
   }
 }
@@ -234,6 +240,8 @@
   --color-side-hover: var(--side-hover);
   --color-side-sel: var(--side-sel);
   --color-rail: var(--rail);
+  --color-qr-fg: var(--qr-fg);
+  --color-qr-bg: var(--qr-bg);
 
   --color-page-green: var(--c-green);
   --color-page-blue: var(--c-blue);

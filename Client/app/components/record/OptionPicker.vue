@@ -3,12 +3,12 @@
 // edit an option's name/color, or delete it directly inside the picker without leaving the list/table/record.
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropOption } from '~/domain/types'
-import { COLOR_NAMES, PAGE_COLORS } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { nextColor, optionColor } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
+import ColorSwatches from '../common/ColorSwatches.vue'
 
 const props = defineProps<{
   page: Page
@@ -116,7 +116,7 @@ function deleteOption(option: PropOption) {
           v-model="query"
           type="text"
           autocomplete="off"
-          class="h-full min-w-0 flex-1 bg-transparent text-15 text-highlighted outline-none placeholder:text-dimmed"
+          class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
           placeholder="Найти или создать…"
           aria-label="Найти или создать вариант"
           @keydown.enter.prevent="onSearchEnter"
@@ -127,7 +127,7 @@ function deleteOption(option: PropOption) {
     <button
       v-if="trimmed && !exactMatch"
       type="button"
-      class="flex min-h-10.5 w-full cursor-pointer items-center gap-2 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+      class="flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
       @click="createAndPick"
     >
       <span class="shrink-0 text-13 text-toned">Создать</span>
@@ -142,10 +142,10 @@ function deleteOption(option: PropOption) {
       :key="o.id"
       class="flex flex-col"
     >
-      <div class="group/opt flex min-h-10.5 items-center rounded-chip pr-1 transition-colors hover:bg-hover">
+      <div class="group/opt flex min-h-10 items-center rounded-chip pr-1 transition-colors hover:bg-hover">
         <button
           type="button"
-          class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-3 text-left text-base text-highlighted active:bg-pressed lg:min-h-9.5 lg:text-15"
+          class="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-3 text-left text-sm text-highlighted active:bg-pressed lg:min-h-9.5"
           :aria-pressed="o.id === value"
           @click="emit('pick', o.id)"
         >
@@ -184,33 +184,20 @@ function deleteOption(option: PropOption) {
           v-model="editName"
           type="text"
           autocomplete="off"
-          class="h-8.5 w-full rounded-opt bg-default px-2 text-15 text-highlighted ring-1 ring-inset ring-line outline-none focus:ring-accent"
+          class="h-8.5 w-full rounded-opt bg-default px-2 text-input text-highlighted ring-1 ring-inset ring-line outline-none focus:ring-accent"
           aria-label="Название варианта"
           @blur="saveEdit(o)"
           @keydown.enter.prevent="saveEdit(o); editingId = null"
           @keydown.esc.stop="editingId = null"
         >
-        <div
-          class="flex items-center justify-between gap-1"
-          role="group"
-          :aria-label="`Цвет варианта «${o.name}»`"
-        >
-          <div class="flex flex-wrap gap-0.5">
-            <button
-              v-for="c in PAGE_COLORS"
-              :key="c"
-              type="button"
-              class="flex size-7 cursor-pointer items-center justify-center rounded-full"
-              :aria-label="COLOR_NAMES[c]"
-              :aria-pressed="optionColor(options, o) === c"
-              @click="setOptionColor(o, c)"
-            >
-              <span
-                class="size-4.5 rounded-full"
-                :style="{ background: `var(--c-${c})`, boxShadow: optionColor(options, o) === c ? `0 0 0 2px var(--card), 0 0 0 3.5px var(--c-${c})` : undefined }"
-              />
-            </button>
-          </div>
+        <div class="flex items-center justify-between gap-1">
+          <ColorSwatches
+            :model-value="optionColor(options, o)"
+            surface="surface"
+            size="sm"
+            :label="`Цвет варианта «${o.name}»`"
+            @update:model-value="c => c && setOptionColor(o, c)"
+          />
           <div class="ml-2 border-l border-line pl-2">
             <button
               type="button"
@@ -238,7 +225,7 @@ function deleteOption(option: PropOption) {
     <button
       v-if="value"
       type="button"
-      class="mt-0.5 flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-chip border-t border-default px-3 text-left text-15 text-toned transition-colors hover:bg-hover active:bg-pressed"
+      class="mt-0.5 flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-chip border-t border-default px-3 text-left text-sm text-toned transition-colors hover:bg-hover active:bg-pressed"
       @click="emit('pick', null)"
     >
       Убрать

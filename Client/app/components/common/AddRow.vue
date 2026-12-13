@@ -74,7 +74,7 @@ defineExpose({ start, isOpen: open })
       @click="start"
     >
       <span
-        class="flex size-10 shrink-0 items-center justify-center text-dimmed lg:size-9"
+        class="flex size-9.5 shrink-0 items-center justify-center text-dimmed lg:size-9"
         aria-hidden="true"
       >
         <UIcon
@@ -91,10 +91,10 @@ defineExpose({ start, isOpen: open })
       data-add-line
     >
       <span
-        class="flex size-10 shrink-0 items-center justify-center lg:size-9"
+        class="flex size-9.5 shrink-0 items-center justify-center lg:size-9"
         aria-hidden="true"
       >
-        <span class="size-5 rounded-full border-[1.5px] border-ring" />
+        <span class="size-4.5 rounded-full border-[1.5px] border-ring" />
       </span>
       <input
         ref="input"

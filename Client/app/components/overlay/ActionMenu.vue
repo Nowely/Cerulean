@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // «⋯» menus: a bottom sheet on a phone, a dropdown on desktop. Same items, same order.
 // Until the menu code is in (useLater) the button stands on its own; a tap opens the menu once it is.
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import type { PageColor } from '~/domain/types'
 import { useScreen } from '~/composables/useScreen'
 import { useLater } from '~/composables/useLater'
@@ -79,15 +79,22 @@ function select(item: MenuItem) {
   pending = item
   open.value = false
   clearTimeout(fallback)
-  fallback = setTimeout(run, 800)
+  fallback = setTimeout(run, isDesktop.value ? 800 : 280)
 }
 
 function run() {
   clearTimeout(fallback)
+  fallback = undefined
   const item = pending
   pending = null
   item?.onSelect()
 }
+
+onBeforeUnmount(() => {
+  clearTimeout(fallback)
+  fallback = undefined
+  pending = null
+})
 
 // A row with a second line: the icon stays with the first line, not between the two
 const twoLines = { item: 'items-start py-2', itemLeadingIcon: 'mt-px' }

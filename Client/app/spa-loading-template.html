@@ -1,25 +1,40 @@
-<!-- Cold start (v22, G18): until the data is read, a skeleton of Главная on the page fill, never a blank screen.
-     Nuxt puts it in index.html before the app starts; app.vue shows the same markup until the data is in. -->
+<!-- Cold start (v22, G18): matches the real layout — desktop shows Главная in the left bg-side column and a clean
+     content canvas on the right; phone shows Главная with safe-area header and compact resting composer pill. -->
 <div class="flex h-dvh w-full overflow-hidden bg-canvas" aria-busy="true" aria-label="Загрузка">
-  <div class="hidden w-80 shrink-0 border-r border-line bg-side lg:block xl:w-97.5"></div>
-  <div class="flex min-w-0 flex-1 flex-col">
-    <div class="flex h-13 shrink-0 items-center gap-3 pr-4 pl-5 lg:mx-auto lg:h-15 lg:w-full lg:max-w-196 lg:px-8">
-      <span class="flex-1 text-xl font-semibold text-highlighted lg:text-30">Главная</span>
-      <span class="size-5 rounded-full bg-card lg:hidden"></span>
-      <span class="size-5 rounded-full bg-card lg:hidden"></span>
-      <span class="size-5 rounded-full bg-card"></span>
+  <!-- Home column: full width on phone, left sidebar on desktop (320px at lg, 390px at xl) -->
+  <div class="flex min-w-0 flex-1 flex-col bg-canvas lg:w-80 lg:flex-none lg:shrink-0 lg:border-r lg:border-line lg:bg-side xl:w-97.5">
+    <div class="box-content flex h-12 shrink-0 items-center gap-2 pt-[env(safe-area-inset-top)] pr-2.5 pl-4 lg:h-14 lg:pt-0">
+      <span class="flex-1 text-title text-highlighted">Главная</span>
+      <span class="size-7 rounded-item bg-card lg:bg-side-hover"></span>
+      <span class="size-7 rounded-item bg-card lg:bg-side-hover"></span>
+      <span class="size-7 rounded-item bg-card lg:bg-side-hover"></span>
     </div>
-    <div class="min-h-0 flex-1 overflow-hidden px-4 pt-2 lg:mx-auto lg:w-full lg:max-w-196 lg:px-10">
-      <div class="flex h-10.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card"></span><span class="h-3.5 w-24 rounded-full bg-card"></span></div>
-      <div class="flex h-10.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card"></span><span class="h-3.5 w-20 rounded-full bg-card"></span></div>
-      <div class="flex h-10.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card"></span><span class="h-3.5 w-22 rounded-full bg-card"></span></div>
-      <div class="mt-4 flex h-6 items-center"><span class="h-2.5 w-24 rounded-full bg-card"></span></div>
-      <div class="flex h-13.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card"></span><span class="flex flex-1 flex-col gap-1.5"><span class="h-3.5 w-28 rounded-full bg-card"></span><span class="h-3 w-3/5 rounded-full bg-card"></span></span></div>
-      <div class="flex h-13.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card"></span><span class="flex flex-1 flex-col gap-1.5"><span class="h-3.5 w-36 rounded-full bg-card"></span><span class="h-3 w-1/2 rounded-full bg-card"></span></span></div>
-      <div class="flex h-13.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card"></span><span class="flex flex-1 flex-col gap-1.5"><span class="h-3.5 w-24 rounded-full bg-card"></span><span class="h-3 w-2/5 rounded-full bg-card"></span></span></div>
+    <div class="min-h-0 flex-1 overflow-hidden px-3.5 pt-1.5">
+      <div class="flex h-10.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card lg:bg-side-hover"></span><span class="h-3.5 w-24 rounded-full bg-card lg:bg-side-hover"></span></div>
+      <div class="flex h-10.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card lg:bg-side-hover"></span><span class="h-3.5 w-20 rounded-full bg-card lg:bg-side-hover"></span></div>
+      <div class="flex h-10.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card lg:bg-side-hover"></span><span class="h-3.5 w-22 rounded-full bg-card lg:bg-side-hover"></span></div>
+      <div class="mt-3.5 flex h-6 items-center"><span class="h-2.5 w-24 rounded-full bg-card lg:bg-side-hover"></span></div>
+      <div class="flex h-12.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card lg:bg-side-hover"></span><span class="flex flex-1 flex-col gap-1.5"><span class="h-3.5 w-28 rounded-full bg-card lg:bg-side-hover"></span><span class="h-2.5 w-3/5 rounded-full bg-card lg:bg-side-hover"></span></span></div>
+      <div class="flex h-12.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card lg:bg-side-hover"></span><span class="flex flex-1 flex-col gap-1.5"><span class="h-3.5 w-36 rounded-full bg-card lg:bg-side-hover"></span><span class="h-2.5 w-1/2 rounded-full bg-card lg:bg-side-hover"></span></span></div>
+      <div class="flex h-12.5 items-center gap-2.5"><span class="size-5 shrink-0 rounded-badge bg-card lg:bg-side-hover"></span><span class="flex flex-1 flex-col gap-1.5"><span class="h-3.5 w-24 rounded-full bg-card lg:bg-side-hover"></span><span class="h-2.5 w-2/5 rounded-full bg-card lg:bg-side-hover"></span></span></div>
     </div>
-    <div class="shrink-0 px-3 pt-1 pb-[max(env(safe-area-inset-bottom),0.75rem)] lg:px-8 lg:pb-5">
-      <div class="h-20 rounded-2xl border border-line bg-elev lg:mx-auto lg:max-w-180"></div>
+    <div class="shrink-0 px-3 pt-1 pb-[max(env(safe-area-inset-bottom),0.75rem)] lg:pb-3">
+      <div class="h-11.5 rounded-2xl border border-line bg-elev"></div>
+    </div>
+  </div>
+  <!-- Desktop open-page skeleton on the right -->
+  <div class="hidden min-w-0 flex-1 flex-col bg-canvas lg:flex">
+    <div class="h-15 shrink-0"></div>
+    <div class="mx-auto w-full max-w-204 px-8 pt-2">
+      <div class="flex items-center gap-2.5">
+        <span class="size-7 rounded-tile-md bg-card"></span>
+        <span class="h-7 w-48 rounded-item bg-card"></span>
+      </div>
+      <div class="mt-6 flex flex-col gap-3">
+        <div class="flex h-10 items-center gap-3"><span class="size-4.5 rounded-full bg-card"></span><span class="h-3.5 w-56 rounded-full bg-card"></span></div>
+        <div class="flex h-10 items-center gap-3"><span class="size-4.5 rounded-full bg-card"></span><span class="h-3.5 w-44 rounded-full bg-card"></span></div>
+        <div class="flex h-10 items-center gap-3"><span class="size-4.5 rounded-full bg-card"></span><span class="h-3.5 w-64 rounded-full bg-card"></span></div>
+      </div>
     </div>
   </div>
 </div>

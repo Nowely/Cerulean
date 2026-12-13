@@ -46,8 +46,8 @@ export default {
           xs: { base: 'h-7 px-2 text-13 gap-1', leadingIcon: 'size-4', trailingIcon: 'size-4' },
           sm: { base: 'h-8 px-3 text-sm gap-1.5', leadingIcon: 'size-4', trailingIcon: 'size-4' },
           md: { base: 'h-9 px-3 text-sm gap-1.5', leadingIcon: 'size-4.5', trailingIcon: 'size-4.5' },
-          lg: { base: 'h-11 px-4 text-base gap-2', leadingIcon: 'size-5', trailingIcon: 'size-5' },
-          xl: { base: 'h-12 px-5 text-base gap-2', leadingIcon: 'size-5', trailingIcon: 'size-5' }
+          lg: { base: 'h-11 px-4 text-sm gap-2', leadingIcon: 'size-4.5', trailingIcon: 'size-4.5' },
+          xl: { base: 'h-12 px-5 text-sm gap-2', leadingIcon: 'size-4.5', trailingIcon: 'size-4.5' }
         }
       },
       compoundVariants: [

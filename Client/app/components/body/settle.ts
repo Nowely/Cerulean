@@ -1,26 +1,61 @@
-// Clean edges while a body has focus on a phone (v23, F6): the header and the bar are opaque, so the scroll settles
-// where neither edge cuts a line of text or a row, and the caret's line stays in view. It takes the nearest such stop,
-// whatever the keyboard's height; the title may go under the header for it (the header then names the record). When no
-// stop in the caret's range is clean (a long note, the caret near its top), the caret wins: the stop keeps the header's
-// edge clean, and the dock's opaque surface covers the line its own edge would cut (AppScreen, as for v24 item 14).
+// Single source of truth for body text line metrics and clean mobile scroll settling (v23, F6):
+// shared by BodyEditor, PageNote fold detection, and settleEdges so `<pre>` padding never creates phantom lines
+// and the line height always comes from CSS (`--body-lh` / computed `lineHeight`).
 
 interface Unit {
   top: number
   bottom: number
 }
 
+const BODY_BLOCKS = 'p, h2, hr, pre, .body-toggle-summary'
+
+/** Effective CSS line-height of a body element, falling back to mobile's 22px baseline */
+export function bodyLineHeight(el: Element | null | undefined): number {
+  if (!el) return 22
+  return parseFloat(getComputedStyle(el).lineHeight) || 22
+}
+
+/** Content height of a body block excluding vertical padding (critical for padded `<pre>` code blocks) */
+function blockContentBox(el: Element): { top: number, height: number, lh: number } {
+  const r = el.getBoundingClientRect()
+  const cs = getComputedStyle(el)
+  const lh = parseFloat(cs.lineHeight) || 22
+  if (el.tagName === 'PRE') {
+    const padTop = parseFloat(cs.paddingTop) || 0
+    const padBottom = parseFloat(cs.paddingBottom) || 0
+    return { top: r.top + padTop, height: Math.max(0, r.height - padTop - padBottom), lh }
+  }
+  return { top: r.top, height: r.height, lh }
+}
+
+/** Total rendered line count across all blocks inside a `.body-text` container (used by PageNote fold) */
+export function measureBodyLines(root: Element): number {
+  let count = 0
+  root.querySelectorAll(BODY_BLOCKS).forEach((el) => {
+    const r = el.getBoundingClientRect()
+    if (!r.height) return
+    if (el.tagName === 'HR') {
+      count += 1
+      return
+    }
+    const { height, lh } = blockContentBox(el)
+    count += Math.max(1, Math.round(height / lh))
+  })
+  return count
+}
+
 /** The line boxes of a body's blocks: a paragraph of three lines gives three units */
 function lines(root: Element, out: Unit[]) {
-  root.querySelectorAll('p, h2, hr, pre, .body-toggle-summary').forEach((el) => {
+  root.querySelectorAll(BODY_BLOCKS).forEach((el) => {
     const r = el.getBoundingClientRect()
     if (!r.height) return
     if (el.tagName === 'HR') {
       out.push({ top: r.top - 8, bottom: r.bottom + 8 })
       return
     }
-    const lh = parseFloat(getComputedStyle(el).lineHeight) || 24
-    const n = Math.max(1, Math.round(r.height / lh))
-    for (let i = 0; i < n; i++) out.push({ top: r.top + i * lh, bottom: r.top + (i + 1) * lh })
+    const { top, height, lh } = blockContentBox(el)
+    const n = Math.max(1, Math.round(height / lh))
+    for (let i = 0; i < n; i++) out.push({ top: top + i * lh, bottom: top + (i + 1) * lh })
   })
 }
 

@@ -13,6 +13,7 @@ import { useUiStore } from '~/stores/ui'
 import { useCreatePage } from '~/composables/useCreatePage'
 import { useHomeField, useSide } from '~/composables/useSide'
 import { useNotify } from '~/composables/useNotify'
+import { swallowNextClick } from '~/utils/swallowClick'
 import AppScreen from '~/components/shell/AppScreen.vue'
 import HomeHeader from '~/components/home/HomeHeader.vue'
 import HomeRow from '~/components/home/HomeRow.vue'
@@ -22,6 +23,7 @@ import StoreWarning from '~/components/home/StoreWarning.vue'
 import CopyRow from '~/components/home/CopyRow.vue'
 
 const RECENT_SHOWN = 5
+const DRAG_EDGE = 56
 
 const route = useRoute()
 const data = useDataStore()
@@ -37,6 +39,7 @@ watch(field, (f) => {
 }, { immediate: true })
 onBeforeUnmount(() => {
   if (side) homeField.value = null
+  cancelDrag()
 })
 
 const compact = computed(() => data.settings.homeRows === 'compact')
@@ -61,10 +64,10 @@ const dropLine = ref<{ top: number, left: number, width: number } | null>(null)
 let boxes: DragBox[] = []
 let destination: { section: Id | null, before: Id | null } | null = null
 let height = 0
+let dragPoint = { x: 0, y: 0 }
+let dragRaf = 0
 
-function startDrag(page: Page, x: number, y: number, h: number) {
-  dragging.value = page.id
-  height = h + (compact.value ? 0 : 2)
+function measureDragBoxes() {
   boxes = [...document.querySelectorAll<HTMLElement>('[data-home-section]')].map((el) => {
     const rect = el.getBoundingClientRect()
     const header = el.querySelector('h2')?.parentElement?.getBoundingClientRect()
@@ -77,9 +80,43 @@ function startDrag(page: Page, x: number, y: number, h: number) {
       })
     }
   })
-  moveDrag(x, y)
+}
+
+function tickDragScroll() {
+  dragRaf = 0
+  if (!dragging.value) return
+  const scroller = screen.value?.scroller
+  if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+    const r = scroller.getBoundingClientRect()
+    const up = dragPoint.y - r.top
+    const down = r.bottom - dragPoint.y
+    const step = up < DRAG_EDGE ? -Math.ceil((DRAG_EDGE - up) / 4) : down < DRAG_EDGE ? Math.ceil((DRAG_EDGE - down) / 4) : 0
+    if (step) {
+      const before = scroller.scrollTop
+      scroller.scrollTop += step
+      if (scroller.scrollTop !== before) {
+        measureDragBoxes()
+        updateDrag(dragPoint.x, dragPoint.y)
+      }
+    }
+  }
+  dragRaf = requestAnimationFrame(tickDragScroll)
+}
+
+function startDrag(page: Page, x: number, y: number, h: number) {
+  dragging.value = page.id
+  height = h + (compact.value ? 0 : 2)
+  dragPoint = { x, y }
+  measureDragBoxes()
+  updateDrag(x, y)
+  cancelAnimationFrame(dragRaf)
+  dragRaf = requestAnimationFrame(tickDragScroll)
 }
 function moveDrag(x: number, y: number) {
+  dragPoint = { x, y }
+  updateDrag(x, y)
+}
+function updateDrag(x: number, y: number) {
   const scroller = screen.value?.scroller?.getBoundingClientRect()
   if (!dragging.value || !scroller || y < scroller.top || y > scroller.bottom) {
     destination = null
@@ -125,28 +162,9 @@ function moveDrag(x: number, y: number) {
   }
   shifts.value = nextShifts
 }
-let releaseGuard: (() => void) | undefined
-function guardReleaseClick() {
-  releaseGuard?.()
-  const cleanup = () => {
-    clearTimeout(timer)
-    document.removeEventListener('pointerdown', cleanup, true)
-    document.removeEventListener('click', suppress, true)
-    releaseGuard = undefined
-  }
-  const suppress = (e: MouseEvent) => {
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    cleanup()
-  }
-  releaseGuard = cleanup
-  document.addEventListener('pointerdown', cleanup, true)
-  document.addEventListener('click', suppress, true)
-  const timer = setTimeout(cleanup, 500)
-}
 const notify = useNotify()
 function endDrag() {
-  guardReleaseClick()
+  swallowNextClick(500)
   const id = dragging.value
   const target = destination
   cancelDrag()
@@ -158,13 +176,14 @@ function endDrag() {
   }
 }
 function cancelDrag() {
+  cancelAnimationFrame(dragRaf)
+  dragRaf = 0
   dragging.value = null
   shifts.value = {}
   dropLine.value = null
   destination = null
   boxes = []
 }
-onBeforeUnmount(() => releaseGuard?.())
 
 function addSection() {
   ui.renameSection = data.createSection('Новая секция').id
@@ -252,7 +271,7 @@ function toTop() {
                 class="size-4.5"
               />
             </span>
-            <span class="min-w-0 flex-1 truncate text-15 leading-5.5 font-normal text-highlighted">Журнал</span>
+            <span class="min-w-0 flex-1 truncate text-row leading-5.5 font-normal text-highlighted">Журнал</span>
           </NuxtLink>
         </div>
       </div>
@@ -404,7 +423,7 @@ function toTop() {
             >
               <button
                 type="button"
-                class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left text-15 text-toned transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left text-row font-normal text-toned transition-colors hover:bg-hover active:bg-pressed"
                 @click="create({ sectionId: s.id })"
               >
                 <span class="flex size-5 shrink-0 items-center justify-center text-dimmed">

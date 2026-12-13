@@ -9,6 +9,7 @@ import { formatDue, isOverdue } from '~/domain/dates'
 import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
+import CheckBox from '../common/CheckBox.vue'
 import DueButton from './DueButton.vue'
 import DatePicker from './DatePicker.vue'
 import OptionPicker from './OptionPicker.vue'
@@ -175,20 +176,15 @@ onBeforeUnmount(closeStep)
       :aria-checked="checked"
       :aria-label="`${prop.name} — ${rec.text}`"
       :disabled="readonly"
-      class="hit-44 relative inline-flex size-6.5 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
+      class="group/chk hit-44 relative inline-flex size-6.5 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
       data-inline-prop
       @click="toggleCheckbox"
     >
-      <span
-        class="flex size-4 items-center justify-center rounded-[4px] border transition-colors"
-        :class="checked ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-      >
-        <UIcon
-          v-if="checked"
-          name="i-lucide-check"
-          class="size-3 stroke-[2.5]"
-        />
-      </span>
+      <CheckBox
+        :checked="checked"
+        size="sm"
+        static
+      />
     </button>
 
     <!-- Select option pill: 1-tap shared Notion OptionPicker -->

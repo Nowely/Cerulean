@@ -10,6 +10,7 @@ import type { Page } from '~/domain/types'
 import { bodyOf, isEmptyDoc } from '~/domain/body'
 import { useUiStore } from '~/stores/ui'
 import BodyField from './BodyField.vue'
+import { measureBodyLines } from './settle'
 
 const props = withDefaults(defineProps<{ page: Page, editable?: boolean, fill?: boolean }>(), { editable: false, fill: false })
 const ui = useUiStore()
@@ -51,21 +52,9 @@ function onFocus(v: boolean) {
   else if (empty.value) started.value = false
 }
 
-/** Lines of the note, whatever their kinds: a paragraph of three lines counts three, a divider one */
-function countLines(root: Element): number {
-  let n = 0
-  root.querySelectorAll('p, h2, hr, pre, .body-toggle-summary').forEach((el) => {
-    const h = el.getBoundingClientRect().height
-    if (!h) return
-    if (el.tagName === 'HR') n += 1
-    else n += Math.max(1, Math.round(h / (parseFloat(getComputedStyle(el).lineHeight) || 24)))
-  })
-  return n
-}
-
 function measure() {
   const text = box.value?.querySelector('.body-text')
-  long.value = !!text && countLines(text) > 4
+  long.value = !!text && measureBodyLines(text) > 4
 }
 
 let observer: ResizeObserver | null = null

@@ -139,7 +139,7 @@ function auto() {
   run?.()
 }
 
-const row = 'flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base hover:bg-muted active:bg-pressed lg:min-h-11 lg:gap-2.5 lg:px-2 lg:text-15'
+const row = 'flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm hover:bg-muted active:bg-pressed lg:min-h-10 lg:px-2'
 </script>
 
 <template>

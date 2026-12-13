@@ -6,9 +6,10 @@
  */
 @layer components {
   .body-text {
+    --body-lh: 22px;
     position: relative;
     font-size: 14px;
-    line-height: 22px;
+    line-height: var(--body-lh);
     color: var(--text);
     overflow-wrap: break-word;
     word-break: normal;
@@ -22,16 +23,16 @@
 
   @media (width >= 56.25rem) {
     .body-text {
+      --body-lh: 23px;
       font-size: 15px;
-      line-height: 23px;
     }
   }
 
   @supports (-webkit-touch-callout: none) {
     @media (pointer: coarse) {
       .body-text {
+        --body-lh: 24px;
         font-size: 16px;
-        line-height: 24px;
       }
     }
   }
@@ -119,7 +120,7 @@
     content: "";
     position: absolute;
     left: -14px;
-    top: 9px;
+    top: calc((var(--body-lh) - 5px) / 2);
     width: 5px;
     height: 5px;
     border-radius: 50%;
@@ -163,7 +164,7 @@
     outline-offset: 3px;
   }
 
-  /* Callout block: calm recessed tint, zero borders, leading lightbulb icon */
+  /* Callout block: calm recessed tint, zero borders, leading lightbulb icon aligned to --body-lh */
   .body-text .body-callout {
     display: flex;
     align-items: flex-start;
@@ -180,7 +181,7 @@
     justify-content: center;
     flex-shrink: 0;
     width: 22px;
-    height: 24px;
+    height: var(--body-lh);
     color: var(--accent-ink);
     user-select: none;
   }
@@ -194,22 +195,21 @@
     margin-top: 4px;
   }
 
-  /* Code block: clean monospace block on recessed surface with a quiet 1-tap copy pill */
+  /* Code block: borderless recessed fill, crisp floating copy pill with high contrast and coarse 44px hit box */
   .body-text .body-code {
     position: relative;
     margin: 6px 0;
     border-radius: 10px;
     background: var(--surface);
-    border: 1px solid var(--line);
   }
 
   .body-text .body-code pre {
     margin: 0;
-    padding: 12px 14px;
-    padding-top: 32px;
+    padding: 11px 14px;
+    padding-right: 92px;
     overflow-x: auto;
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-    font-size: 13.5px;
+    font-size: 13px;
     line-height: 20px;
     color: var(--ink);
     white-space: pre;
@@ -224,16 +224,17 @@
 
   .body-text .body-code-copy {
     position: absolute;
-    top: 6px;
-    right: 6px;
+    top: 7px;
+    right: 7px;
     display: inline-flex;
     align-items: center;
     height: 24px;
     padding: 0 8px;
     border: 0;
     border-radius: 6px;
-    background: var(--chip-elev);
+    background: var(--chip);
     color: var(--muted);
+    box-shadow: inset 0 0 0 1px var(--line);
     font-family: inherit;
     font-size: 12px;
     line-height: 1;
@@ -242,22 +243,44 @@
     transition: background-color 120ms ease, color 120ms ease;
   }
 
+  @media (pointer: coarse) {
+    .body-text .body-code-copy::after {
+      content: "";
+      position: absolute;
+      inset: -10px -7px;
+    }
+  }
+
   .body-text .body-code-copy:hover {
-    background: var(--chip-elev-pressed);
+    background: var(--chip-pressed);
+    color: var(--ink);
+  }
+
+  .body-text .body-code-copy:active {
+    background: var(--pressed);
     color: var(--ink);
   }
 
   .body-text .body-code-copy[data-copied="true"] {
     background: var(--accent-soft);
     color: var(--accent-ink);
+    box-shadow: none;
   }
 
-  /* Collapsible toggle (details) block: clean Notion-like disclosure arrow flush with text */
+  /* Collapsible toggle (details) block: clean Notion-like disclosure arrow aligned to --body-lh */
   .body-text .body-toggle {
     display: flex;
     align-items: flex-start;
     gap: 2px;
     margin: 4px 0;
+  }
+
+  .body-text > :first-child {
+    margin-top: 0;
+  }
+
+  .body-text > :last-child {
+    margin-bottom: 0;
   }
 
   .body-text .body-toggle-btn {
@@ -267,7 +290,7 @@
     justify-content: center;
     flex-shrink: 0;
     width: 24px;
-    height: 24px;
+    height: var(--body-lh);
     margin-left: -4px;
     padding: 0;
     border: 0;
@@ -308,7 +331,7 @@
   .body-text .body-toggle-summary {
     font-weight: 500;
     color: var(--ink);
-    min-height: 24px;
+    min-height: var(--body-lh);
   }
 
   .body-text .body-toggle-summary.is-empty::before {
@@ -347,7 +370,7 @@
     cursor: pointer;
   }
 
-  /* A mention: the glyph of the page the thing lives in and its name, never taller than the line */
+  /* A mention: the glyph of the page the thing lives in and its name, centered within --body-lh */
   .body-text .mention,
   .field-text .mention {
     display: inline-flex;
@@ -355,13 +378,13 @@
     gap: 4px;
     height: 22px;
     max-width: 100%;
-    margin-top: 1px;
+    margin-top: calc((var(--body-lh, 22px) - 22px) / 2);
     padding: 0 6px 0 5px;
     vertical-align: top;
     border-radius: 8px;
     background: var(--chip-elev);
     color: var(--ink);
-    font-size: 14px;
+    font-size: 13.5px;
     line-height: 22px;
     font-weight: 400;
     font-style: normal;
@@ -371,7 +394,7 @@
   }
 
   .body-text h2 .mention {
-    margin-top: 3px;
+    margin-top: 1px;
   }
 
   .body-text .mention:active,
@@ -395,7 +418,7 @@
     color: var(--muted);
   }
 
-  /* In the composer the chip sits on the field's 22px line, not a step below as in a 24px body line */
+  /* In the composer the chip sits on the field's 22px line */
   .field-text .mention {
     margin: 0 1px;
     cursor: default;

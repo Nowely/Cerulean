@@ -692,7 +692,7 @@ function resetFilters() {
               inputmode="decimal"
               :placeholder="activeProp.unit ? `Число (${activeProp.unit})` : 'Число'"
               :aria-label="`Значение для «${activeProp.name}»`"
-              class="h-9 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-sm text-highlighted outline-none focus:border-accent"
+              class="h-9 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-input text-highlighted outline-none focus:border-accent"
             >
             <UButton
               type="submit"
@@ -714,7 +714,7 @@ function resetFilters() {
             type="text"
             placeholder="Содержит текст…"
             :aria-label="`Содержит в «${activeProp.name}»`"
-            class="h-9 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-sm text-highlighted outline-none focus:border-accent"
+            class="h-9 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-input text-highlighted outline-none focus:border-accent"
           >
           <UButton
             type="submit"

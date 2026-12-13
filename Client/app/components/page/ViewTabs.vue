@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Clean Notion-style view tabs shown only when a page has 2+ active views.
 // A tap on the active tab opens its settings; right-click or long-press opens its quick menu.
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, ViewDef } from '~/domain/types'
 import { LAYOUT_NAMES } from '~/domain/templates'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
@@ -48,6 +48,7 @@ let pressed = false
 let start: { x: number, y: number } | null = null
 function down(e: PointerEvent, v: ViewDef) {
   if (e.pointerType === 'mouse' || props.readonly) return
+  clearTimeout(timer)
   pressed = false
   start = { x: e.clientX, y: e.clientY }
   timer = setTimeout(() => {
@@ -57,7 +58,10 @@ function down(e: PointerEvent, v: ViewDef) {
   }, 450)
 }
 function move(e: PointerEvent) {
-  if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) clearTimeout(timer)
+  if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) {
+    clearTimeout(timer)
+    start = null
+  }
 }
 function up() {
   clearTimeout(timer)
@@ -78,7 +82,19 @@ function measure() {
   const el = strip.value
   more.value = !!el && el.scrollLeft + el.clientWidth < el.scrollWidth - 1
 }
-onMounted(measure)
+let ro: ResizeObserver | null = null
+onMounted(() => {
+  measure()
+  if (strip.value && typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(measure)
+    ro.observe(strip.value)
+  }
+})
+onBeforeUnmount(() => {
+  clearTimeout(timer)
+  ro?.disconnect()
+  ro = null
+})
 watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
 </script>
 

@@ -69,8 +69,14 @@ export default defineComponent({
             'onKeydown': (e: KeyboardEvent) => e.key === 'Enter' && emit('mention', id)
           }, [h(MentionChip, { id, label })])
         }
-        case 'paragraph': return h('p', kids())
-        case 'heading': return h('h2', kids())
+        case 'paragraph': {
+          const ch = kids()
+          return h('p', ch.length ? ch : [h('br')])
+        }
+        case 'heading': {
+          const ch = kids()
+          return h('h2', ch.length ? ch : [h('br')])
+        }
         case 'bulletList': return h('ul', kids())
         case 'orderedList': return h('ol', { start: Number(n.attrs?.start ?? 1) || 1 }, kids())
         case 'listItem': return h('li', kids())
@@ -92,7 +98,7 @@ export default defineComponent({
               'aria-label': 'Скопировать код',
               'onClick': (e: MouseEvent) => copyCode(path, raw, e)
             }, copied ? 'Скопировано' : 'Копировать'),
-            h('pre', [h('code', raw)])
+            h('pre', [h('code', raw || [h('br')])])
           ])
         }
         case 'details': {
@@ -116,7 +122,14 @@ export default defineComponent({
             h('div', { class: 'body-toggle-body' }, kids())
           ])
         }
-        case 'detailsSummary': return h('div', { 'class': 'body-toggle-summary', 'data-type': 'detailsSummary' }, kids())
+        case 'detailsSummary': {
+          const ch = kids()
+          return h('div', {
+            'class': ch.length ? 'body-toggle-summary' : 'body-toggle-summary is-empty',
+            'data-type': 'detailsSummary',
+            'data-placeholder': ch.length ? undefined : 'Заголовок блока'
+          }, ch.length ? ch : [h('br')])
+        }
         case 'detailsContent': return h('div', { 'class': 'body-toggle-content', 'data-type': 'detailsContent' }, kids())
         case 'horizontalRule': return h('hr')
         default: return n.content ? kids() : null

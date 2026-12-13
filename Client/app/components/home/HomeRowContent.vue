@@ -36,7 +36,7 @@ defineProps<{
       />
     </span>
     <span
-      class="min-w-0 flex-1 truncate text-15 leading-5.5 font-normal text-highlighted"
+      class="min-w-0 flex-1 truncate text-row leading-5.5 font-normal text-highlighted"
       data-name
     >{{ name }}</span>
     <span
@@ -73,7 +73,7 @@ defineProps<{
     <span class="flex min-w-0 flex-1 flex-col gap-px">
       <span class="flex min-w-0 items-center gap-1.5">
         <span
-          class="min-w-0 truncate text-15 leading-5.5 font-medium text-highlighted"
+          class="min-w-0 truncate text-row leading-5.5 text-highlighted"
           :class="{ 'text-dimmed': page && !page.title }"
           data-name
         >{{ name }}</span>

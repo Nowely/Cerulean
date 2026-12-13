@@ -48,7 +48,7 @@ onMounted(async () => {
         ref="input"
         v-model="query"
         type="search"
-        class="h-full min-w-0 flex-1 bg-transparent text-15 text-highlighted outline-none placeholder:text-dimmed"
+        class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
         placeholder="Найти тип свойства…"
         aria-label="Найти тип свойства"
       >
@@ -74,7 +74,7 @@ onMounted(async () => {
             />
           </span>
           <span class="min-w-0 flex-1">
-            <span class="block truncate text-15 text-highlighted">{{ item.label }}</span>
+            <span class="block truncate text-sm text-highlighted">{{ item.label }}</span>
             <span class="block truncate text-xs text-dimmed">{{ item.description }}</span>
           </span>
           <UIcon
@@ -112,7 +112,7 @@ onMounted(async () => {
             />
           </span>
           <span class="min-w-0 flex-1">
-            <span class="block truncate text-15 text-highlighted">{{ item.label }}</span>
+            <span class="block truncate text-sm text-highlighted">{{ item.label }}</span>
             <span class="block truncate text-xs text-dimmed">{{ item.description }}</span>
           </span>
           <UIcon

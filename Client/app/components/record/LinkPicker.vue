@@ -138,7 +138,7 @@ const groups = computed(() => {
               <span class="size-1.5 rounded-full bg-current" />
             </span>
             <span class="flex min-w-0 flex-1 flex-col py-1">
-              <span class="truncate text-15 text-highlighted">{{ h.kind === 'page' ? h.page.title || 'Без названия' : h.rec.text }}</span>
+              <span class="truncate text-record text-highlighted">{{ h.kind === 'page' ? h.page.title || 'Без названия' : h.rec.text }}</span>
               <span
                 v-if="h.kind === 'record' || byText(h)"
                 class="truncate text-caption text-toned"

@@ -10,6 +10,7 @@ import { formatDue, formatDueBrief, isOverdue } from '~/domain/dates'
 import { nb, splitMatch } from '~/domain/text'
 import { bodyOf, isEmptyDoc } from '~/domain/body'
 import RecordMark from '../common/RecordMark.vue'
+import CheckBox from '../common/CheckBox.vue'
 import DueButton from './DueButton.vue'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 
@@ -74,26 +75,14 @@ function onRowClick(e: MouseEvent) {
       selecting && selected ? 'bg-sel' : ''
     ]"
   >
-    <button
+    <CheckBox
       v-if="selecting"
-      type="button"
-      role="checkbox"
-      :aria-checked="selected"
-      :aria-label="`Выбрать «${rec.text}»`"
-      class="hit-44 relative mt-0.25 flex size-10 shrink-0 cursor-pointer items-center justify-center lg:mt-0.5 lg:size-9"
-      @click="emit('toggle-select', $event.shiftKey)"
-    >
-      <span
-        class="flex size-5 items-center justify-center rounded-[5px] border transition-colors"
-        :class="selected ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-      >
-        <UIcon
-          v-if="selected"
-          name="i-lucide-check"
-          class="size-3.25 stroke-[2.5]"
-        />
-      </span>
-    </button>
+      :checked="selected"
+      :label="`Выбрать «${rec.text}»`"
+      hit="row"
+      class="mt-0.25 lg:mt-0.5"
+      @toggle="e => emit('toggle-select', e.shiftKey)"
+    />
     <RecordMark
       v-else
       :rec="rec"
@@ -106,7 +95,7 @@ function onRowClick(e: MouseEvent) {
     <button
       type="button"
       class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-1.5 pr-1.5 text-left transition-colors lg:hover:bg-hover"
-      :class="[density === 'card' ? 'text-15' : 'pl-0.5 text-record leading-[1.35]', !selecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
+      :class="[density === 'card' ? 'text-record leading-[1.35]' : 'pl-0.5 text-record leading-[1.35]', !selecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
       @click="onRowClick"
     >
       <span

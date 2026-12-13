@@ -4,9 +4,9 @@
 // While a body on it has focus the edges are hard (v23, F6): no fade, the header and the bar's dock opaque.
 // While the dock shows the guess line or the «@» row (v24, item 14) the list ends at a hard edge above it: the dock's top
 // padding is open, so the list runs on under it to the guess line, and the dock's surface covers whatever that edge would cut.
-// With the keys up the dock sits 8 above them, as drawn. While a body is edited on a phone the dock's surface also covers a
-// line its edge would cut when the body could not settle on whole lines (a long note with the caret near its top).
+// Preserves scroll position per history entry for Back/Forward navigation and resets to 0 on forward route switches.
 import { computed, nextTick, onBeforeUnmount, provide, ref, useTemplateRef, watch } from 'vue'
+import { useRoute } from '#imports'
 import { useScroll } from '@vueuse/core'
 import NoticeSlot from './NoticeSlot.vue'
 import { useBodyEditing } from '~/composables/useBodyEditing'
@@ -14,30 +14,93 @@ import { coverHeight, DOCK_LINE } from '~/composables/useDockEdge'
 import { useScreen } from '~/composables/useScreen'
 import { useSide } from '~/composables/useSide'
 
+// Shared per-history-position scroll memory for main screen scrollers (capped at 60 entries)
+const scrollMemory = new Map<string, number>()
+let popActive = false
+let popTimer: ReturnType<typeof setTimeout> | undefined
+let popBound = false
+
+function bindPopstate() {
+  if (popBound || typeof window === 'undefined') return
+  popBound = true
+  window.addEventListener('popstate', () => {
+    popActive = true
+    clearTimeout(popTimer)
+    popTimer = setTimeout(() => {
+      popActive = false
+    }, 300)
+  })
+}
+
+function historyKey(path: string): string {
+  const pos = typeof window !== 'undefined' ? (window.history.state?.position ?? 0) : 0
+  return `${pos}:${path}`
+}
+
+function saveScroll(key: string, top: number) {
+  scrollMemory.delete(key)
+  scrollMemory.set(key, top)
+  if (scrollMemory.size > 60) {
+    const oldest = scrollMemory.keys().next().value
+    if (oldest !== undefined) scrollMemory.delete(oldest)
+  }
+}
+
 /** The dock's column: Главная 720, Журнал 640, pages 680 */
 const props = withDefaults(defineProps<{ wide?: boolean, chat?: boolean, home?: boolean }>(), { wide: false, chat: false, home: false })
+const route = useRoute()
 const scroller = useTemplateRef<HTMLElement>('scroller')
 const { arrivedState, measure: measureEnds } = useScroll(scroller)
-// The ends move without a scroll too: the dock grows (a receipt docks, the keys come up) or rows come and go. useScroll
-// only looks again on a scroll, so a list that fitted kept «at the bottom» and lost its fade
-// A chat (Журнал) read at its end stays at its end while the dock grows (the «@» row, a docked card), as a feed does
+const side = useSide()
+bindPopstate()
+
 let atEnd = true
 const endOf = (el: HTMLElement) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2
-let resized: ResizeObserver | null = null
-watch(scroller, (el) => {
-  resized?.disconnect()
+let currentKey = historyKey(route.path)
+
+watch(scroller, (el, _prev, onCleanup) => {
   if (!el) return
   atEnd = endOf(el)
-  el.addEventListener('scroll', () => {
+  const onScroll = () => {
     atEnd = endOf(el)
-  }, { passive: true })
-  resized = new ResizeObserver(() => {
+    if (!side && !props.chat) saveScroll(currentKey, el.scrollTop)
+  }
+  el.addEventListener('scroll', onScroll, { passive: true })
+  const resized = new ResizeObserver(() => {
     if (props.chat && atEnd) el.scrollTop = el.scrollHeight
     measureEnds()
   })
   resized.observe(el)
   for (const child of el.children) resized.observe(child)
+  onCleanup(() => {
+    el.removeEventListener('scroll', onScroll)
+    resized.disconnect()
+  })
 }, { immediate: true, flush: 'post' })
+
+// Restore scroll position on Back/Forward and reset to top on forward navigation
+watch(() => route.path, (nextPath, prevPath) => {
+  if (side || props.chat) return
+  const el = scroller.value
+  if (prevPath !== undefined && el) saveScroll(currentKey, el.scrollTop)
+  const key = historyKey(nextPath)
+  currentKey = key
+  const saved = popActive ? scrollMemory.get(key) : undefined
+  if (popActive) popActive = false
+  void nextTick(() => {
+    const box = scroller.value
+    if (!box) return
+    if (saved !== undefined) {
+      box.scrollTop = saved
+      requestAnimationFrame(() => {
+        if (scroller.value) scroller.value.scrollTop = saved
+      })
+    } else if (prevPath !== undefined) {
+      box.scrollTop = 0
+    }
+  })
+}, { immediate: true })
+
 const body = useBodyEditing()
 const hard = computed(() => body.on('main'))
 const fadeTop = computed(() => !arrivedState.top && !hard.value)
@@ -48,8 +111,6 @@ const column = computed(() => props.wide ? 'lg:max-w-180' : props.chat ? 'lg:max
 const dockLine = ref(false)
 provide(DOCK_LINE, dockLine)
 const { isDesktop } = useScreen()
-/** The computer's left column: the phone's dock on the column's surface, and the one notice slot (computer delta, item 11) */
-const side = useSide()
 /** On a computer the notice shows above Главная's field only; the open page on the right has no slot of its own */
 const notices = computed(() => side || !isDesktop.value)
 /** The dock's surface reaches up: over the guess line's edge, or over the editing bar's on a phone */
@@ -65,27 +126,25 @@ function measure() {
     cover.value = el && covering.value ? coverHeight(el) : 0
   })
 }
-let sized: ResizeObserver | null = null
-watch([covering, scroller], ([on, el]) => {
-  sized?.disconnect()
-  sized = null
-  el?.removeEventListener('scroll', measure)
+watch([covering, scroller], ([on, el], _prev, onCleanup) => {
   if (!on || !el) {
     cover.value = 0
     return
   }
   el.addEventListener('scroll', measure, { passive: true })
   // The body grows and shrinks as it is typed in, the scroll area with the keys
-  sized = new ResizeObserver(measure)
+  const sized = new ResizeObserver(measure)
   sized.observe(el)
   for (const child of el.children) sized.observe(child)
   void nextTick(measure)
+  onCleanup(() => {
+    el.removeEventListener('scroll', measure)
+    sized.disconnect()
+  })
 })
 onBeforeUnmount(() => {
-  resized?.disconnect()
+  if (!side && !props.chat && scroller.value) saveScroll(currentKey, scroller.value.scrollTop)
   cancelAnimationFrame(frame)
-  sized?.disconnect()
-  scroller.value?.removeEventListener('scroll', measure)
 })
 
 defineExpose({ scroller })

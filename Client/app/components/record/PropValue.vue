@@ -13,6 +13,7 @@ import OptionPicker from './OptionPicker.vue'
 import StockEditor from './StockEditor.vue'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
+import CheckBox from '../common/CheckBox.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -134,7 +135,7 @@ defineExpose({
   <!-- System timestamps («Время создания», «Время изменения»): always read-only -->
   <span
     v-else-if="system"
-    class="flex min-w-0 items-center gap-1.5 truncate text-sm text-toned tabular-nums lg:text-15"
+    class="flex min-w-0 items-center gap-1.5 truncate text-sm text-toned tabular-nums"
     :class="table ? 'min-h-8' : 'min-h-7'"
   >
     <UIcon
@@ -153,20 +154,14 @@ defineExpose({
     :aria-checked="checked"
     :aria-label="prop.name"
     :disabled="readonly"
-    class="hit-44 relative inline-flex cursor-pointer items-center gap-2 rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
+    class="group/chk hit-44 relative inline-flex cursor-pointer items-center gap-2 rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
     :class="table ? '-ml-2 min-h-8 px-2' : 'min-h-7 px-0.5'"
     @click="toggleCheckbox"
   >
-    <span
-      class="flex size-4.5 shrink-0 items-center justify-center rounded-[5px] border transition-colors"
-      :class="checked ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-    >
-      <UIcon
-        v-if="checked"
-        name="i-lucide-check"
-        class="size-3.25 stroke-[2.5]"
-      />
-    </span>
+    <CheckBox
+      :checked="checked"
+      static
+    />
   </button>
 
   <!-- «Выбор»: shared Notion OptionPicker with search, inline create, and color/rename/delete -->

@@ -70,14 +70,17 @@ watch(inner, takeOver, { flush: 'post' })
 
 // The plain field: a hidden copy in the same grid cell gives its height
 const multi = ref(false)
-watch(text, () => nextTick(() => {
-  const el = mirror.value
-  if (!el || ready.value) return
-  const css = getComputedStyle(el)
-  const line = parseFloat(css.lineHeight) || 22
-  const m = el.scrollHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) > line * 1.5
-  if (m !== multi.value) emit('multi', multi.value = m)
-}))
+watch(text, () => {
+  if (ready.value) return
+  void nextTick(() => {
+    const el = mirror.value
+    if (!el || ready.value) return
+    const css = getComputedStyle(el)
+    const line = parseFloat(css.lineHeight) || 22
+    const m = el.scrollHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) > line * 1.5
+    if (m !== multi.value) emit('multi', multi.value = m)
+  })
+})
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {

@@ -11,7 +11,7 @@ import { useDataStore } from '~/stores/data'
 import { useScreen } from '~/composables/useScreen'
 import { useTitleCollapse } from '~/composables/useTitleCollapse'
 import AppScreen from '~/components/shell/AppScreen.vue'
-import BackLink from '~/components/shell/BackLink.vue'
+import ScreenHeader from '~/components/shell/ScreenHeader.vue'
 import PageView from '~/components/page/PageView.vue'
 import PageMenu from '~/components/page/PageMenu.vue'
 import PageTile from '~/components/common/PageTile.vue'
@@ -37,7 +37,7 @@ const view = useTemplateRef<InstanceType<typeof PageView>>('view')
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
 const flowField = useTemplateRef<InstanceType<typeof FlowField>>('flowField')
 const selecting = computed(() => Boolean(view.value?.selecting))
-// Past the title block the header names the page and its tab (v23, B2); on desktop it is the slim 44px header
+// Past the title block the header names the page and its tab (v23, B2)
 const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-rows]', 'top', () => route.params.id)
 
 /** On mobile a starter switches from «Начать с» to the docked FlowField and focuses it so the keyboard stays up */
@@ -56,78 +56,33 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
       ref="screen"
     >
       <template #header>
-        <header
-          class="relative box-content flex h-12 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 transition-colors lg:hidden"
-          :class="collapsed ? 'border-b border-line' : ''"
+        <ScreenHeader
+          back-to="/"
+          back-label="Главная"
+          :collapsed="collapsed"
+          :collapsed-title="view?.heading"
         >
-          <BackLink
-            v-slot="{ label }"
-            to="/"
-            label="Главная"
-            class="flex h-11 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors active:bg-pressed"
-            :class="{ 'max-w-[118px]': collapsed }"
-          >
-            <UIcon
-              name="i-lucide-chevron-left"
-              class="size-5.5 shrink-0"
-            /><span class="truncate">{{ label }}</span>
-          </BackLink>
-          <span class="flex-1" />
-          <span
-            class="pointer-events-none absolute left-1/2 max-w-44 -translate-x-1/2 truncate text-15 font-semibold text-highlighted"
-            :class="{ invisible: !collapsed }"
-            aria-hidden="true"
-          >{{ view?.heading }}</span>
-          <UButton
-            v-if="page.kind === 'today'"
-            icon="i-lucide-search"
-            variant="ghost"
-            square
-            size="lg"
-            aria-label="Найти на странице"
-            class="text-toned"
-            @click="view?.toggleSearch()"
-          />
-          <PageMenu
-            :page="page"
-            :can-select="view?.canSelect"
-            @settings="view?.openSettings()"
-            @select="view?.startSelect()"
-          />
-        </header>
-        <!-- Computer: Главная is beside it, so no way back; «⋯» in the window's top-right corner. Past the
-             title block the header names the page and its tab with a subtle hairline -->
-        <header
-          class="relative hidden h-15 shrink-0 transition-colors lg:block"
-          :class="collapsed ? 'border-b border-line' : ''"
-          :data-slim="collapsed || undefined"
-        >
-          <span
-            v-if="collapsed"
-            class="pointer-events-none absolute top-2 left-1/2 flex h-11 max-w-90 -translate-x-1/2 items-center text-15 font-semibold text-highlighted"
-            aria-hidden="true"
-          ><span class="truncate">{{ view?.heading }}</span></span>
-          <span
-            class="absolute top-2.5 right-3 flex items-center gap-0.5"
-            data-page-dots
-          >
-            <UButton
+          <template #actions>
+            <button
               v-if="page.kind === 'today'"
-              icon="i-lucide-search"
-              variant="ghost"
-              square
+              type="button"
+              class="hit-44 relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
               aria-label="Найти на странице"
-              class="text-toned"
               @click="view?.toggleSearch()"
-            />
+            >
+              <UIcon
+                name="i-lucide-search"
+                class="size-4.5"
+              />
+            </button>
             <PageMenu
               :page="page"
               :can-select="view?.canSelect"
               @settings="view?.openSettings()"
               @select="view?.startSelect()"
             />
-          </span>
-        </header>
+          </template>
+        </ScreenHeader>
       </template>
 
       <div
@@ -136,6 +91,7 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
       >
         <PageView
           ref="view"
+          :key="page.id"
           :page="page"
           @editing="v => editing = v"
         />

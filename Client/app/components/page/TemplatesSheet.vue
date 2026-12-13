@@ -92,7 +92,7 @@ const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 roun
                 class="size-4.5 shrink-0 text-toned"
               />
               <span class="flex min-w-0 flex-1 flex-col gap-px">
-                <span class="truncate text-base text-highlighted lg:text-15">{{ t.name }}</span>
+                <span class="truncate text-sm text-highlighted">{{ t.name }}</span>
                 <span class="truncate text-13 text-toned">{{ t.brings }}</span>
               </span>
             </button>

@@ -1,16 +1,11 @@
 // The large title collapses (v23, B2, M6): once a page's title block (title, summary, tabs) or a record's title has
 // scrolled under the header, the header names it. `mark` finds the element in the scroller whose `edge` ends the
 // block: a page's rows start where its tabs end, a record's title row ends where its properties start.
-// On desktop the slim 44px header appears above the scroller only then; the scroller moves the same 44px the other
-// way, so nothing on screen jumps.
+// Desktop headers stay fixed-height, so toggling collapsed never mutates scrollTop.
 import { nextTick, ref, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import { useScreen } from './useScreen'
-
-const SLIM = 44
 
 export function useTitleCollapse(scroller: Ref<HTMLElement | null | undefined>, mark: string, edge: 'top' | 'bottom', key: () => unknown) {
-  const { isDesktop } = useScreen()
   const collapsed = ref(false)
 
   function check() {
@@ -21,6 +16,11 @@ export function useTitleCollapse(scroller: Ref<HTMLElement | null | undefined>, 
       return
     }
     const r = el.getBoundingClientRect()
+    // Hidden markers (e.g. lg:hidden on desktop) report an empty box and must not trigger collapse
+    if (r.width === 0 && r.height === 0) {
+      collapsed.value = false
+      return
+    }
     collapsed.value = (edge === 'top' ? r.top : r.bottom) <= box.getBoundingClientRect().top + 0.5
   }
 
@@ -32,12 +32,6 @@ export function useTitleCollapse(scroller: Ref<HTMLElement | null | undefined>, 
     await nextTick()
     check()
   }, { immediate: true })
-
-  watch(collapsed, async (on) => {
-    if (!isDesktop.value || !scroller.value) return
-    await nextTick()
-    scroller.value.scrollTop += on ? SLIM : -SLIM
-  })
 
   return { collapsed, check }
 }

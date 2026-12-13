@@ -2,6 +2,7 @@
 // Supports dual-axis edge auto-scrolling, Escape cancellation before AppShell, and click suppression after drop.
 import { onBeforeUnmount, ref } from 'vue'
 import type { Id } from '~/domain/types'
+import { swallowNextClick } from '~/utils/swallowClick'
 import {
   hitTestBoardDesktop,
   hitTestBoardMobile,
@@ -57,6 +58,8 @@ export function useBoardDrag(opts: BoardDragOptions) {
 
   let raf = 0
   let lastPillId: string | null = null
+  let cachedCols: BoardColBox[] | null = null
+  let cachedPills: BoardPillBox[] | null = null
 
   function measureCols(root: HTMLElement): BoardColBox[] {
     const out: BoardColBox[] = []
@@ -87,18 +90,26 @@ export function useBoardDrag(opts: BoardDragOptions) {
     return out
   }
 
-  function updateHit(x: number, y: number) {
+  function refreshGeometry() {
+    const root = opts.root()
+    if (!root) return
+    cachedCols = measureCols(root)
+    cachedPills = active.value?.mode === 'mobile' ? measurePills(root) : null
+  }
+
+  function updateHit(x: number, y: number, remeasure = false) {
     const cur = active.value
     const root = opts.root()
     if (!cur || !root) return
-    const cols = measureCols(root)
+    if (remeasure || !cachedCols) cachedCols = measureCols(root)
+    const cols = cachedCols
     let target: BoardDropTarget | null
     if (cur.mode === 'desktop') {
       target = hitTestBoardDesktop({ x, y }, cols, cur.id)
     } else {
-      const pills = measurePills(root)
+      if (remeasure || !cachedPills) cachedPills = measurePills(root)
       const activeCol = cols[0] ?? null
-      target = hitTestBoardMobile({ x, y }, pills, activeCol, cur.id)
+      target = hitTestBoardMobile({ x, y }, cachedPills, activeCol, cur.id)
     }
     if (target && opts.canDrop && !opts.canDrop(cur.id, cur.fromColId, target.colId)) {
       target = null
@@ -146,17 +157,8 @@ export function useBoardDrag(opts: BoardDragOptions) {
         if (vert.scrollTop !== prev) moved = true
       }
     }
-    if (moved) updateHit(cur.x, cur.y)
+    if (moved) updateHit(cur.x, cur.y, true)
     raf = requestAnimationFrame(tickScroll)
-  }
-
-  function suppressNextClick() {
-    const swallow = (ev: MouseEvent) => {
-      ev.preventDefault()
-      ev.stopPropagation()
-    }
-    window.addEventListener('click', swallow, true)
-    setTimeout(() => window.removeEventListener('click', swallow, true), 140)
   }
 
   function lift() {
@@ -184,7 +186,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
       mode: p.mode
     }
     document.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('contextmenu', preventContext, true)
+    refreshGeometry()
     updateHit(p.lastX, p.lastY)
     raf = requestAnimationFrame(tickScroll)
   }
@@ -219,7 +221,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
     const cur = active.value
     cleanup()
     if (!cur) return
-    suppressNextClick()
+    swallowNextClick(240)
     if (cur.target) opts.onDrop(cur.id, cur.fromColId, cur.target.colId, cur.target.index)
   }
 
@@ -227,7 +229,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
     if (!pending || e.pointerId !== pending.pointerId) return
     const wasActive = Boolean(active.value)
     cleanup()
-    if (wasActive) suppressNextClick()
+    if (wasActive) swallowNextClick(240)
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -240,6 +242,8 @@ export function useBoardDrag(opts: BoardDragOptions) {
   function cleanup() {
     if (pending?.timer) clearTimeout(pending.timer)
     pending = null
+    cachedCols = null
+    cachedPills = null
     if (raf) {
       cancelAnimationFrame(raf)
       raf = 0
@@ -283,6 +287,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerCancel)
     if (mode === 'mobile') {
+      window.addEventListener('contextmenu', preventContext, true)
       window.addEventListener('touchmove', onTouchMove, { passive: false })
       pending.timer = setTimeout(lift, MOBILE_HOLD_MS)
     }

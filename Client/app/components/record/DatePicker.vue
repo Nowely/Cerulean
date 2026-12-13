@@ -213,7 +213,7 @@ function clear() {
           type="time"
           :value="timeInputValue"
           aria-label="Своё время"
-          class="h-8 min-w-28 flex-1 rounded-item border border-line bg-default px-2 text-13 text-highlighted tabular-nums outline-none focus:border-accent"
+          class="h-8 min-w-28 flex-1 rounded-item border border-line bg-default px-2 text-input text-highlighted tabular-nums outline-none focus:border-accent lg:text-13"
           @change="onCustomTime"
         >
       </div>
