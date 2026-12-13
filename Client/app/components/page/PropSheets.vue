@@ -7,6 +7,7 @@ import type { Id, PropDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { useScreen } from '~/composables/useScreen'
+import { isStockProperty } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import PropList from './PropList.vue'
 import PropEditor from './PropEditor.vue'
@@ -26,7 +27,7 @@ const open = ref(false)
 watch(sheet, (s) => {
   if (s) open.value = true
   confirming.value = false
-})
+}, { immediate: true })
 // Gone with its page (deleted elsewhere): nothing left to show
 watch(page, (p) => {
   if (sheet.value && (!p || p.deletedAt)) open.value = false
@@ -120,12 +121,14 @@ function closed() {
       #footer
     >
       <UButton
+        v-if="page && sheet?.propId && !isStockProperty(page, sheet.propId)"
         variant="ghost"
         class="-ml-2.5 px-2.5 text-sm font-medium text-warn-ink"
         @click="editor?.removeProp()"
       >
         Удалить свойство
       </UButton>
+      <span v-else />
       <UButton
         color="primary"
         variant="solid"

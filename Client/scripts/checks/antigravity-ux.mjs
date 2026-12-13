@@ -131,7 +131,7 @@ export default [
     expect(!(await noteBox(p).count()) && !(await tray(p).count()), 'note field or adaptive footer stayed open after send')
   } },
 
-  // 4. Adaptive interior footer shows detected due date + shopping department
+  // 4. Adaptive interior footer shows detected due date without guessing department when no AI model is connected
   { id: 'ag-4-adaptive-tray-dept', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     await titleBox(p).click()
@@ -143,7 +143,7 @@ export default [
     await p.waitForTimeout(200)
     expect(await tray(p).isVisible(), 'adaptive footer not shown for dated shopping item')
     expect((await text(p.locator('[data-date-chip]'))).includes('завтра, 10:00'), `date chip: ${await text(p.locator('[data-date-chip]'))}`)
-    expect(await text(p.locator('[data-tray-dept]')) === 'Молочное', `dept in footer: ${await text(p.locator('[data-tray-dept]'))}`)
+    expect(!(await p.locator('[data-tray-dept]').count()), 'department should not auto-guess without AI model')
     // Dropping date leaves typed words intact
     await p.locator('[data-date-chip]').click()
     await p.waitForTimeout(120)

@@ -5,14 +5,13 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { useRouter } from '#imports'
-import type { Id, Layout, Page, Rec, ViewDef } from '~/domain/types'
+import type { Id, Layout, Page, PropDef, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { usePeek } from '~/composables/usePeek'
-import { usePropSheets } from '~/composables/usePropSheets'
 import { useNotify } from '~/composables/useNotify'
 import { dueToday, dueThisWeek, overdue } from '~/domain/summary'
 import { collected, collects, DUE_CHIPS, onlyCollects, togglePicked } from '~/domain/collect'
@@ -50,6 +49,7 @@ const TableLayout = defineAsyncComponent(() => import('./layouts/TableLayout.vue
 const CalendarLayout = defineAsyncComponent(() => import('./layouts/CalendarLayout.vue'))
 const ViewSettings = defineAsyncComponent(() => import('./ViewSettings.vue'))
 const ViewFilter = defineAsyncComponent(() => import('./ViewFilter.vue'))
+const PropEditor = defineAsyncComponent(() => import('./PropEditor.vue'))
 
 const props = withDefaults(defineProps<{ page: Page, container?: 'full' | 'preview' | 'glance' }>(), { container: 'full' })
 const emit = defineEmits<{ editing: [boolean] }>()
@@ -186,7 +186,13 @@ const activeGroupLabel = computed(() => {
   if (view.value.groupBy === 'due') return 'По сроку'
   return props.page.props.find(p => p.id === view.value.groupBy)?.name ?? ''
 })
-const activeSortLabel = computed(() => view.value.sort === 'due' ? 'По сроку' : view.value.sort === 'name' ? 'По названию' : '')
+const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
+  due: 'По сроку',
+  name: 'По названию',
+  created: 'Сначала новые',
+  updated: 'По изменению'
+}
+const activeSortLabel = computed(() => SORT_LABELS[view.value.sort] ?? '')
 watch(() => props.page.id, () => {
   viewId.value = null
 })
@@ -229,13 +235,32 @@ function addView(layout: Layout) {
 
 const settingsOpen = ref(false)
 const barSettings = settingsOpen
-const settingsLevel = ref<'main' | 'filter'>('main')
+const settingsLevel = ref<'main' | 'filter' | 'prop-create' | 'prop-edit'>('main')
 type FilterField = { kind: 'select', id: Id } | { kind: 'due' | 'done' }
 const filterField = ref<FilterField | null>(null)
 const filterFromSettings = ref(false)
-useBackLayer(() => settingsOpen.value && settingsLevel.value === 'filter' && filterFromSettings.value, () => {
+const editingPropId = ref<Id | null>(null)
+const propConfirming = ref(false)
+const settingsBackAvailable = computed(() =>
+  settingsLevel.value === 'filter'
+    ? (!!filterField.value || filterFromSettings.value)
+    : settingsLevel.value === 'prop-create' || settingsLevel.value === 'prop-edit'
+)
+function settingsBack() {
+  if (settingsLevel.value === 'filter') {
+    if (filterField.value) filterField.value = null
+    else if (filterFromSettings.value) settingsLevel.value = 'main'
+    return
+  }
+  if (settingsLevel.value === 'prop-edit' && propConfirming.value) {
+    propConfirming.value = false
+    return
+  }
+  editingPropId.value = null
+  propConfirming.value = false
   settingsLevel.value = 'main'
-}, 2)
+}
+useBackLayer(() => settingsOpen.value && settingsBackAvailable.value && !filterField.value, settingsBack, 2)
 useBackLayer(() => settingsOpen.value && !!filterField.value, () => {
   filterField.value = null
 }, 3)
@@ -247,11 +272,15 @@ const filterTitle = computed(() => {
   if (field.kind === 'select') return props.page.props.find(p => p.id === field.id)?.name ?? `Удалённое свойство: ${field.id}`
   return 'Фильтр и сортировка'
 })
-const filterBackAvailable = computed(() => settingsLevel.value === 'filter' && (!!filterField.value || filterFromSettings.value))
-function filterBack() {
-  if (filterField.value) filterField.value = null
-  else if (filterFromSettings.value) settingsLevel.value = 'main'
-}
+const settingsTitle = computed(() => {
+  if (settingsLevel.value === 'filter') return filterTitle.value
+  if (settingsLevel.value === 'prop-create') return 'Новое свойство'
+  if (settingsLevel.value === 'prop-edit') {
+    if (propConfirming.value) return ''
+    return props.page.props.find(p => p.id === editingPropId.value)?.name || 'Свойство'
+  }
+  return 'Настроить вид'
+})
 const filterChips = computed(() => {
   const chips: { key: string, label: string, field: FilterField }[] = []
   for (const [id, values] of Object.entries(view.value.selectFilters ?? {})) {
@@ -355,38 +384,42 @@ function pickPages() {
   settingsOpen.value = false
 }
 
-/** «Новое свойство» in «Настроить вид»: the editor takes the sheet's place, and after «Создать» the sheet is back with it switched on */
-const propSheets = usePropSheets()
+/** In-place drill-down inside the single ViewSettings overlay — zero close/reopen sheet flicker. */
 let afterSettings: (() => void) | null = null
 function newProp() {
-  const pageId = props.page.id
-  const viewId = view.value.id
-  afterSettings = () => propSheets.create(pageId, {
-    from: 'view',
-    onCreate: (p) => {
-      const page = data.pages[pageId]
-      if (page) data.updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, shown: [...v.shown, p.id] } : v) })
-    },
-    onBack: () => {
-      settingsOpen.value = true
-    }
-  })
-  settingsOpen.value = false
+  editingPropId.value = null
+  propConfirming.value = false
+  settingsLevel.value = 'prop-create'
 }
 function editProp(propId: Id) {
-  const pageId = props.page.id
-  afterSettings = () => propSheets.edit(pageId, propId, {
-    from: 'view',
-    onBack: () => {
-      settingsOpen.value = true
-    }
-  })
-  settingsOpen.value = false
+  editingPropId.value = propId
+  propConfirming.value = false
+  settingsLevel.value = 'prop-edit'
+}
+function onInlinePropCreated(prop: PropDef) {
+  const page = data.pages[props.page.id]
+  const viewId = view.value.id
+  if (page) {
+    data.updatePage(page.id, {
+      views: page.views.map(v => v.id === viewId
+        ? {
+            ...v,
+            shown: v.shown.includes(prop.id) ? v.shown : [...v.shown, prop.id],
+            hiddenCols: (v.hiddenCols ?? []).filter(k => k !== prop.id)
+          }
+        : v)
+    })
+  }
+  editingPropId.value = null
+  propConfirming.value = false
+  settingsLevel.value = 'main'
 }
 function settingsClosed() {
   const run = afterSettings
   afterSettings = null
   settingsLevel.value = 'main'
+  editingPropId.value = null
+  propConfirming.value = false
   if (run) run()
   else settingsAnchor.value = null
 }
@@ -808,15 +841,15 @@ defineExpose({
       <AdaptiveOverlay
         v-if="!today && full"
         v-model:open="barSettings"
-        :title="settingsLevel === 'filter' ? filterTitle : 'Настроить вид'"
+        :title="settingsTitle"
         width="w-105"
         :align="settingsAlign"
         :anchor="settingsAnchor"
-        :back="filterBackAvailable ? filterBack : undefined"
+        :back="settingsBackAvailable ? settingsBack : undefined"
         @closed="settingsClosed"
       >
         <template
-          v-if="!isDesktop && filterBackAvailable"
+          v-if="!isDesktop && settingsBackAvailable"
           #close
         >
           <UButton
@@ -825,7 +858,7 @@ defineExpose({
             square
             aria-label="Назад"
             class="order-first -mr-2.5 -ml-3"
-            @click="filterBack"
+            @click="settingsBack"
           />
         </template>
         <ViewFilter
@@ -835,6 +868,15 @@ defineExpose({
           :field="filterField"
           @open="field => filterField = field"
           @close="settingsOpen = false"
+        />
+        <PropEditor
+          v-else-if="settingsLevel === 'prop-create' || settingsLevel === 'prop-edit'"
+          :key="`${page.id}:${editingPropId ?? 'new'}`"
+          v-model:confirming="propConfirming"
+          :page="page"
+          :prop-id="settingsLevel === 'prop-edit' ? editingPropId : null"
+          @back="settingsBack"
+          @created="onInlinePropCreated"
         />
         <ViewSettings
           v-else
@@ -1022,7 +1064,9 @@ defineExpose({
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
+        :can-add="full && !glance && !collecting && openView && !query.trim()"
         @open="openRecord"
+        @add="addHere"
       />
       <CalendarLayout
         v-else

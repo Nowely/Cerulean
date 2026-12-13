@@ -93,7 +93,7 @@ function edit(what: 'title' | 'glyph') {
 const items = computed<MenuItem[][]>(() => {
   const own = props.page.kind === 'page'
   const first: MenuItem[] = [
-    ...(own ? [{ label: 'Переименовать', icon: 'i-lucide-pencil', onSelect: () => edit('title') }] : []),
+    ...(own && props.home ? [{ label: 'Переименовать', icon: 'i-lucide-pencil', onSelect: () => edit('title') }] : []),
     {
       label: props.page.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного',
       icon: 'i-lucide-star',
@@ -105,7 +105,7 @@ const items = computed<MenuItem[][]>(() => {
     // nothing is filed by words (v24 fixes, 16)
     if (!onlyCollects(props.page)) first.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', onSelect: () => describing.value = true })
     first.push({ label: 'Заметка к странице', icon: 'i-cer-note', value: noteWords.value || undefined, onSelect: note })
-    first.push({ label: 'Значок и цвет', icon: 'i-lucide-palette', onSelect: () => edit('glyph') })
+    if (props.home) first.push({ label: 'Значок и цвет', icon: 'i-lucide-palette', onSelect: () => edit('glyph') })
     first.push({ label: 'Переместить в секцию', icon: 'i-lucide-arrow-right', value: section.value?.name ?? 'Мои страницы', onSelect: () => moving.value = true })
   }
   if (props.page.kind !== 'today' && !props.home) first.push({ label: 'Настроить вид', icon: 'i-lucide-sliders-horizontal', onSelect: () => emit('settings') })

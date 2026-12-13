@@ -8,7 +8,7 @@
 // popover or dialog by a click outside or Esc. `#close` is for the rare header button that does something else
 // («Готово» of the property editor). A popover that opens downwards stops short of the notice's room over the composer,
 // so a notice its choice raises shows whole there, never under it (v24 D8).
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useScreen } from '~/composables/useScreen'
 import { useLater } from '~/composables/useLater'
 import { useBackLayer } from '~/composables/useBackLayer'
@@ -56,9 +56,12 @@ const notice = useNoticeLift(() => open.value && isDesktop.value && props.dialog
 // Set only when asked: an `undefined` role would take Reka's `dialog` away
 const role = computed(() => props.alert ? { role: 'alertdialog' } : {})
 
-function openNow() {
+async function openNow() {
+  if (!later.ready.value) {
+    await later.load()
+    await nextTick()
+  }
   open.value = true
-  void later.load()
 }
 
 const reference = computed(() => props.anchor?.isConnected ? props.anchor : undefined)

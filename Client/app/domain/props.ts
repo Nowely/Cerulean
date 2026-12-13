@@ -1,9 +1,9 @@
 // A page's properties as one ordered list: its own (Количество, Отдел…) and the built-in Срок and Заметка.
 // What the list and the editor read, and how a value survives a type change. Plain data in, plain data out;
 // the store applies the result.
-import type { BuiltinProp, Id, Page, PageColor, PropDef, PropOption, PropType, Rec } from './types'
+import type { BuiltinProp, Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, Rec } from './types'
 import { PAGE_COLORS } from './types'
-import { formatDueLong } from './dates'
+import { formatAdded, formatDueLong } from './dates'
 import { parseDue } from './parse'
 
 export type Value = Rec['values'][string]
@@ -22,14 +22,68 @@ export const BUILTINS: { key: BuiltinProp, name: string, type: PropType }[] = [
   { key: 'note', name: 'Заметка', type: 'text' }
 ]
 
-export const TYPE_NAMES: Record<PropType, string> = { text: 'текст', number: 'число', select: 'выбор', date: 'дата', relation: 'связь' }
+export const TYPE_NAMES: Record<PropType, string> = {
+  text: 'текст',
+  number: 'число',
+  select: 'выбор',
+  date: 'дата',
+  checkbox: 'флажок',
+  url: 'ссылка',
+  created: 'создано',
+  updated: 'изменено',
+  relation: 'связь'
+}
 
 export const TYPE_ICONS: Record<PropType, string> = {
   text: 'i-lucide-text',
   number: 'i-lucide-hash',
   select: 'i-lucide-circle-chevron-down',
   date: 'i-lucide-calendar',
+  checkbox: 'i-lucide-check-square',
+  url: 'i-lucide-link-2',
+  created: 'i-lucide-clock-3',
+  updated: 'i-lucide-history',
   relation: 'i-lucide-link'
+}
+
+export interface PropTypeMeta {
+  type: PropType
+  label: string
+  defaultName: string
+  description: string
+  icon: string
+  group: 'basic' | 'system'
+  /** Created immediately in 1 tap with its default name */
+  quickCreate?: boolean
+}
+
+export const TYPE_CATALOG: PropTypeMeta[] = [
+  { type: 'text', label: 'Текст', defaultName: 'Текст', description: 'Короткий текст, комментарий', icon: TYPE_ICONS.text, group: 'basic' },
+  { type: 'number', label: 'Число', defaultName: 'Число', description: 'Счётчик, сумма, единицы', icon: TYPE_ICONS.number, group: 'basic' },
+  { type: 'select', label: 'Выбор', defaultName: 'Выбор', description: 'Статус, категория, тег', icon: TYPE_ICONS.select, group: 'basic' },
+  { type: 'date', label: 'Дата', defaultName: 'Дата', description: 'День или дедлайн', icon: TYPE_ICONS.date, group: 'basic' },
+  { type: 'checkbox', label: 'Флажок', defaultName: 'Флажок', description: 'Да / нет в один тап', icon: TYPE_ICONS.checkbox, group: 'basic', quickCreate: true },
+  { type: 'url', label: 'Ссылка', defaultName: 'Ссылка', description: 'Веб-адрес, открывается по тапу', icon: TYPE_ICONS.url, group: 'basic' },
+  { type: 'created', label: 'Время создания', defaultName: 'Создано', description: 'Заполняется автоматически', icon: TYPE_ICONS.created, group: 'system', quickCreate: true },
+  { type: 'updated', label: 'Время изменения', defaultName: 'Изменено', description: 'Обновляется при правках', icon: TYPE_ICONS.updated, group: 'system', quickCreate: true }
+]
+
+/** True for read-only auto-computed system property types (`created`, `updated`). */
+export const isSystemPropType = (type: PropType | undefined): boolean => type === 'created' || type === 'updated'
+
+/** Effective record-card visibility mode for a property. */
+export function propDisplayOf(prop: PropDef): PropDisplay {
+  if (prop.display) return prop.display
+  return isSystemPropType(prop.type) || prop.type === 'checkbox' ? 'always' : 'nonEmpty'
+}
+
+/** Unique property name on a page («Создано», «Создано 2», ...). */
+export function uniquePropName(page: Page, base: string): string {
+  const taken = new Set(page.props.map(p => p.name.trim().toLowerCase()))
+  if (!taken.has(base.toLowerCase())) return base
+  let n = 2
+  while (taken.has(`${base} ${n}`.toLowerCase())) n++
+  return `${base} ${n}`
 }
 
 const isBuiltin = (k: string): k is BuiltinProp => k === 'due' || k === 'note'
@@ -94,7 +148,8 @@ export function orderFromListed(page: Page, listed: (Id | BuiltinProp)[]): (Id |
   return out
 }
 
-export const hasValue = (v: Value | undefined): v is string | number => v !== null && v !== undefined && v !== ''
+export const hasValue = (v: Value | undefined): v is string | number | true =>
+  v !== null && v !== undefined && v !== '' && v !== false
 
 /** The colour of an option's dot: its own, or one by position for options made before options had colours */
 export function optionColor(options: PropOption[], option: PropOption): PageColor {
@@ -116,15 +171,44 @@ export function nextColor(options: PropOption[]): PageColor {
   return PAGE_COLORS.find(c => !used.has(c)) ?? PAGE_COLORS[options.length % PAGE_COLORS.length]!
 }
 
+/** Safe external URL (allows http/https/mailto; prepends https:// for bare domains). */
+export function safeHref(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const candidate = /^[a-z][a-z\d+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`
+  try {
+    const url = new URL(candidate)
+    if (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:') return url.href
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** Compact readable label for a URL chip (`notion.so/help`). */
+export function shortUrl(raw: string): string {
+  const clean = raw.trim().replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
+  return clean.length > 32 ? `${clean.slice(0, 31)}…` : clean
+}
+
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 
-/** A value as the record page writes it: an option's name, «10 шт», «25 октября» */
+/** A stored property value as formatted text: an option's name, «10 шт», «25 октября», «Да». */
 export function formatValue(prop: PropDef, value: Value | undefined, now: number): string {
+  if (prop.type === 'checkbox') return value === true ? 'Да' : ''
   if (!hasValue(value)) return ''
   if (prop.type === 'select') return prop.options?.find(o => o.id === value)?.name ?? ''
   if (prop.type === 'date' && typeof value === 'string' && ISO.test(value)) return formatDueLong({ date: value }, now).split(' · ')[0]!
-  const text = typeof value === 'number' ? String(value).replace('.', ',') : value
+  if (prop.type === 'url') return typeof value === 'string' ? shortUrl(value) : String(value)
+  const text = typeof value === 'number' ? String(value).replace('.', ',') : String(value)
   return prop.type === 'number' && prop.unit ? `${text} ${prop.unit}` : text
+}
+
+/** Formats any property (including auto-computed `created` and `updated`) for a given record. */
+export function formatRecordProp(prop: PropDef, rec: Rec, now: number): string {
+  if (prop.type === 'created') return formatAdded(rec.addedAt, now)
+  if (prop.type === 'updated') return formatAdded(rec.updatedAt ?? rec.addedAt, now)
+  return formatValue(prop, rec.values[prop.id], now)
 }
 
 /** A number as written, only the number: «2,5» reads, «2 л» does not */
@@ -141,10 +225,12 @@ export function readDate(text: string, now: number): string | null {
   return due && !rest.replace(/[\s,.]/g, '') ? due.date : null
 }
 
+const TRUTHY_TEXT = new Set(['да', 'true', '1', 'yes', '✓', '✔', '+'])
+
 /**
  * A type change converts what it can. Текст ↔ Выбор keeps every value (each distinct text becomes an option, found
  * by name among the options the property had before); Число and Дата become text as written; a text that reads as a
- * number or a date converts. The rest is dropped: `values` maps it to null and `dropped` lists the records.
+ * number or a date converts. System types (`created`/`updated`) are auto-computed and drop stored manual values.
  */
 export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value][], now: number, newId: () => Id) {
   const was = prop.options ?? prop.stash ?? []
@@ -155,9 +241,11 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
     if (!hasValue(value)) continue
     const text = formatValue(prop, value, now).trim()
     let next: Value = null
-    if (type === 'text') next = text || null
-    else if (type === 'number') next = readNumber(text)
+    if (isSystemPropType(type)) next = null
+    else if (type === 'text' || type === 'url') next = text || null
+    else if (type === 'number') next = typeof value === 'boolean' ? (value ? 1 : null) : readNumber(text)
     else if (type === 'date') next = readDate(text, now)
+    else if (type === 'checkbox') next = value === true || TRUTHY_TEXT.has(text.toLowerCase()) ? true : null
     else if (type === 'select' && text) {
       let o = options.find(x => x.name.toLowerCase() === text.toLowerCase())
       if (!o) {
@@ -178,7 +266,7 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
   return { prop: def, values, dropped }
 }
 
-/** «Создать» works once there is a name and, for a «Выбор», at least one named option (B12) */
-export function canCreate(draft: { name: string, type: PropType, options: PropOption[] }): boolean {
-  return !!draft.name.trim() && (draft.type !== 'select' || draft.options.some(o => o.name.trim()))
+/** A property can be created as soon as it has a non-empty name (Select options can be added inline in the picker). */
+export function canCreate(draft: { name: string, type: PropType, options?: PropOption[] }): boolean {
+  return !!draft.name.trim()
 }

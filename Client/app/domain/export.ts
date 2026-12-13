@@ -1,7 +1,7 @@
 // Export and import: the only way data moves between devices. The model key never goes into a file.
 import type { ConnectionField, Entry, Id, KeepingField, Page, PropDef, PropOption, Rec, Section, Settings } from './types'
 import type { Learned } from './rules'
-import { formatDue } from './dates'
+import { formatAdded, formatDue } from './dates'
 import { count, normalize, PAGE_FORMS, RECORD_FORMS } from './text'
 import { uid } from './ids'
 import { readPage } from './templates'
@@ -42,8 +42,11 @@ export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], n
     const due = r.due ? ` (${formatDue(r.due, now)})` : ''
     const values = page.props
       .map((p) => {
+        if (p.type === 'created') return `${p.name}: ${formatAdded(r.addedAt, now)}`
+        if (p.type === 'updated') return `${p.name}: ${formatAdded(r.updatedAt ?? r.addedAt, now)}`
         const v = r.values[p.id]
-        if (v === null || v === undefined || v === '') return ''
+        if (v === null || v === undefined || v === '' || v === false) return ''
+        if (p.type === 'checkbox') return `${p.name}: Да`
         const unit = page.stocks?.some(s => s.amountProp === p.id) ? stockUnit(r, page, p.id) : p.unit
         const text = p.type === 'select' ? p.options?.find(o => o.id === v)?.name : `${v}${unit ? ` ${unit}` : ''}`
         return text ? `${p.name}: ${text}` : ''

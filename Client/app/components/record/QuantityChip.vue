@@ -105,7 +105,8 @@ function saveEditor() {
   const clean = draft.value.trim()
   if (props.prop.type === 'number') {
     const parsed = parseQuantity(clean)
-    write(clean === '' ? null : parsed ? parsed.amount : rawValue.value ?? null)
+    const fallback = typeof rawValue.value === 'boolean' ? null : (rawValue.value ?? null)
+    write(clean === '' ? null : parsed ? parsed.amount : fallback)
   } else {
     write(clean || null)
   }

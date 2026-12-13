@@ -1,7 +1,7 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import type { BodyDoc, BodyNode, Entry, Id, Page, PropDef, PropType, Rec, RecTemplate, Section, Settings, TemplateKey } from '~/domain/types'
+import type { BodyDoc, BodyNode, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, TemplateKey } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
 import { bodyOf, isEmptyDoc, mentionIds, mentionReason, unmention, type BodyOwner } from '~/domain/body'
@@ -16,7 +16,7 @@ import { addLeaving, doneIn, dropPlace, groupRecords, leavingWithStock, topOrder
 import { purchaseStock } from '~/domain/stock'
 import { applyTemplate, TEMPLATES } from '~/domain/templates'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
-import { convertValues, hasValue, isStockProperty, orderFromListed, propKeys, propList } from '~/domain/props'
+import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList } from '~/domain/props'
 import { uid } from '~/domain/ids'
 import { copyDoc, findTemplate, withParagraph } from '~/domain/recordTemplates'
 import { retitle } from '~/domain/mention'
@@ -693,6 +693,7 @@ export const useDataStore = defineStore('data', () => {
   function addProp(pageId: Id, init: Omit<PropDef, 'id'>): PropDef | null {
     const page = pages.value[pageId]
     if (!page) return null
+    if (isSystemPropType(init.type) && page.props.some(p => p.type === init.type)) return null
     const prop: PropDef = { ...init, id: uid('f') }
     const next = { ...page, props: [...page.props, prop] }
     updatePage(pageId, { props: next.props, propOrder: propKeys(next) })
@@ -724,6 +725,37 @@ export const useDataStore = defineStore('data', () => {
     updatePage(pageId, { props, propOrder: order })
   }
 
+  /** Creates a new option on a select property (reusing an existing case-insensitive match) for inline pickers. */
+  function addPropOption(pageId: Id, propId: Id, rawName: string, color?: PageColor): PropOption | null {
+    const page = pages.value[pageId]
+    const prop = page?.props.find(p => p.id === propId && p.type === 'select')
+    const clean = rawName.trim()
+    if (!page || !prop || !clean) return null
+    const existing = (prop.options ?? []).find(o => o.name.trim().toLowerCase() === clean.toLowerCase())
+    if (existing) return existing
+    const list = prop.options ?? []
+    const option: PropOption = { id: uid('o'), name: clean, color: color ?? nextColor(list) }
+    updateProp(pageId, propId, { options: [...list, option] })
+    return option
+  }
+
+  /** Toggles completion checkboxes on a page cleanly without trapping done records invisible. */
+  function setPageHasDone(pageId: Id, hasDone: boolean) {
+    const page = pages.value[pageId]
+    if (!page || page.kind !== 'page' || page.hasDone === hasDone) return
+    if (hasDone) {
+      // Add default open filter to the primary unfiltered list view so completed items fold into «Сделано»
+      const views = page.views.map((v, i) => (i === 0 && v.layout === 'list' && !v.filter.length)
+        ? { ...v, filter: [{ field: 'done' as const, op: 'is' as const, value: false }] }
+        : v)
+      updatePage(pageId, { hasDone: true, views })
+    } else {
+      // Remove done filters so previously ticked records stay visible when checkboxes are switched off
+      const views = page.views.map(v => ({ ...v, filter: v.filter.filter(f => f.field !== 'done') }))
+      updatePage(pageId, { hasDone: false, views })
+    }
+  }
+
   /** Deleting an option: records that had it lose the value */
   function removeOption(pageId: Id, propId: Id, optionId: Id) {
     const page = pages.value[pageId]
@@ -752,6 +784,7 @@ export const useDataStore = defineStore('data', () => {
     const page = pages.value[pageId]
     const prop = page?.props.find(p => p.id === propId)
     if (!page || !prop || prop.type === type || isStockProperty(page, propId)) return null
+    if (isSystemPropType(type) && page.props.some(p => p.id !== propId && p.type === type)) return null
     const undo = keepProps(pageId, [propId])
     const entries = allOf(pageId).map(r => [r.id, r.values[propId] ?? null] as [Id, Rec['values'][string]])
     const out = convertValues(prop, type, entries, Date.now(), () => uid('o'))
@@ -1757,8 +1790,8 @@ export const useDataStore = defineStore('data', () => {
     livePages, liveRecords, inbox, clarify, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
-    createPage, createFromTemplate, createNamed, updatePage, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
-    propUsage, addProp, updateProp, moveProp, removeOption, retypeProp, removeProp,
+    createPage, createFromTemplate, createNamed, updatePage, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
+    propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
     addRecord, updateRecord, toggleLink, toggleDone, leaving, checkMoveRecords, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
     appendParagraph, templateOf, makeTemplate, updateTemplate, removeTemplate, fillFromTemplate,
     createSection, updateSection, moveSection, removeSection,

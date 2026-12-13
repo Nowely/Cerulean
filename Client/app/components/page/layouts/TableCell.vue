@@ -4,10 +4,11 @@ import type { Page, Rec } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
-import { formatValue, hasValue, optionColor, optionOf, readNumber } from '~/domain/props'
+import { formatRecordProp, formatValue, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl } from '~/domain/props'
 import { stockLow, stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
+import OptionPicker from '../../record/OptionPicker.vue'
 import PropValue from '../../record/PropValue.vue'
 import StockEditor from '../../record/StockEditor.vue'
 
@@ -20,7 +21,10 @@ const stockOpen = ref(false)
 const draft = ref('')
 const input = useTemplateRef<HTMLInputElement>('input')
 const prop = computed(() => props.column.prop)
+const system = computed(() => isSystemPropType(prop.value?.type))
 const value = computed(() => prop.value ? props.rec.values[prop.value.id] : null)
+const checked = computed(() => value.value === true)
+const href = computed(() => prop.value?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
 const pill = computed(() => optionOf(prop.value, value.value))
 const stock = computed(() => prop.value?.normProp ? { amountProp: prop.value.id, normProp: prop.value.normProp } : null)
 const stockConfig = computed(() => props.page.stocks?.find(s => s.amountProp === prop.value?.id && s.normProp === prop.value?.normProp))
@@ -32,21 +36,25 @@ const stockText = computed(() => {
   const unit = stockUnit(props.rec, props.page, stock.value.amountProp)
   return `${String(amount).replace('.', ',')}/${String(norm).replace('.', ',')}${unit === 'шт' ? '' : ` ${unit}`}`
 })
-const text = computed(() => prop.value ? formatValue(prop.value, value.value, now.value) : '')
+const text = computed(() => prop.value ? formatRecordProp(prop.value, props.rec, now.value) : '')
 
-function setValue(v: string | number | null) {
+function setValue(v: string | number | boolean | null) {
   if (!prop.value) return
   const before = props.rec.values[prop.value.id]
   const { [prop.value.id]: _old, ...rest } = props.rec.values
   data.updateRecord(props.rec.id, { values: hasValue(v) ? { ...rest, [prop.value.id]: v } : rest })
   if (prop.value.type === 'select') data.teachDepartment(props.rec.id, prop.value.id, before, v)
 }
+function toggleCheckbox() {
+  if (props.readonly || prop.value?.type !== 'checkbox') return
+  setValue(checked.value ? null : true)
+}
 function choose(v: string | null) {
   setValue(v)
   choosing.value = false
 }
 async function edit() {
-  if (props.readonly) return
+  if (props.readonly || system.value) return
   draft.value = value.value == null ? '' : prop.value?.type === 'number' ? String(value.value).replace('.', ',') : String(value.value)
   editing.value = true
   await nextTick()
@@ -68,7 +76,7 @@ function save() {
 <template>
   <div
     class="group/cell flex h-[43px] min-w-0 items-center overflow-hidden px-3"
-    :class="{ 'whitespace-nowrap': column.key === 'due' || prop?.type === 'date' }"
+    :class="{ 'whitespace-nowrap': column.key === 'due' || prop?.type === 'date' || system }"
   >
     <PropValue
       v-if="column.key === 'due' || prop?.type === 'date'"
@@ -77,6 +85,31 @@ function save() {
       :due="column.key === 'due'"
       :readonly="readonly"
     />
+    <span
+      v-else-if="system"
+      class="truncate text-13 text-toned tabular-nums"
+    >{{ text }}</span>
+    <button
+      v-else-if="prop?.type === 'checkbox'"
+      type="button"
+      role="checkbox"
+      :aria-checked="checked"
+      :aria-label="`${column.name} — ${rec.text}`"
+      :disabled="readonly"
+      class="flex h-11 w-full cursor-pointer items-center disabled:cursor-default"
+      @click="toggleCheckbox"
+    >
+      <span
+        class="flex size-4.5 items-center justify-center rounded-[5px] border transition-colors"
+        :class="checked ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default hover:border-toned'"
+      >
+        <UIcon
+          v-if="checked"
+          name="i-lucide-check"
+          class="size-3.25 stroke-[2.5]"
+        />
+      </span>
+    </button>
     <button
       v-else-if="stock && stockConfig && !readonly"
       type="button"
@@ -113,34 +146,12 @@ function save() {
           />
         </button>
       </template>
-      <div class="flex flex-col pb-1">
-        <button
-          v-for="o in prop.options ?? []"
-          :key="o.id"
-          type="button"
-          class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-          :aria-pressed="o.id === value"
-          @click="choose(o.id)"
-        >
-          <span class="min-w-0 flex-1"><OptionPill
-            :name="o.name"
-            :color="optionColor(prop.options!, o)"
-          /></span>
-          <UIcon
-            v-if="o.id === value"
-            name="i-lucide-check"
-            class="size-4.5 text-accent"
-          />
-        </button>
-        <button
-          v-if="hasValue(value)"
-          type="button"
-          class="flex min-h-12 w-full cursor-pointer items-center rounded-chip px-3 text-left text-base text-toned hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-          @click="choose(null)"
-        >
-          Убрать
-        </button>
-      </div>
+      <OptionPicker
+        :page="page"
+        :prop="prop"
+        :value="typeof value === 'string' ? value : null"
+        @pick="choose"
+      />
     </AdaptiveOverlay>
     <OptionPill
       v-else-if="pill"
@@ -150,13 +161,49 @@ function save() {
       v-else-if="editing"
       ref="input"
       v-model="draft"
-      class="h-9 min-w-0 w-full rounded-item bg-default px-1.5 text-input text-highlighted ring ring-accent outline-none"
+      :type="prop?.type === 'url' ? 'url' : 'text'"
+      class="h-9 min-w-0 w-full rounded-item bg-default px-1.5 text-input text-highlighted ring ring-accent outline-none placeholder:text-dimmed"
       :aria-label="`${column.name} — ${rec.text}`"
-      :inputmode="prop?.type === 'number' ? 'decimal' : undefined"
+      :inputmode="prop?.type === 'number' ? 'decimal' : prop?.type === 'url' ? 'url' : undefined"
+      :placeholder="prop?.type === 'url' ? 'https://…' : undefined"
       @keydown.enter.prevent="save"
       @keydown.esc="editing = false"
       @blur="save"
     >
+    <div
+      v-else-if="prop?.type === 'url' && typeof value === 'string' && value.trim()"
+      class="flex h-11 w-full min-w-0 items-center gap-1"
+    >
+      <a
+        v-if="href"
+        :href="href"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="min-w-0 flex-1 truncate text-accent-ink underline decoration-accent/40 underline-offset-2 hover:text-accent"
+        :aria-label="`${column.name}: ${shortUrl(value)} — ${rec.text}`"
+      >{{ shortUrl(value) }}</a>
+      <button
+        v-else
+        type="button"
+        class="h-11 min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted"
+        :disabled="readonly"
+        @click="edit"
+      >
+        {{ value }}
+      </button>
+      <button
+        v-if="!readonly"
+        type="button"
+        class="flex size-6.5 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-opacity hover:bg-hover hover:text-highlighted lg:opacity-0 lg:group-hover/cell:opacity-100 lg:focus-visible:opacity-100"
+        :aria-label="`Изменить «${column.name}»: ${rec.text}`"
+        @click.stop="edit"
+      >
+        <UIcon
+          name="i-lucide-pencil"
+          class="size-3.5"
+        />
+      </button>
+    </div>
     <div
       v-else-if="prop?.type === 'number' && !readonly"
       class="flex h-11 w-full min-w-0 items-center gap-1"

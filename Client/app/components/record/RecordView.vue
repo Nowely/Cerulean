@@ -8,18 +8,17 @@
 // words, no «+ Свойство · Связать».
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { useRouter } from '#imports'
-import type { Id, Rec } from '~/domain/types'
+import type { Id, PropDef, PropDisplay, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { useNow } from '~/composables/useNow'
+import { useNotify } from '~/composables/useNotify'
 import { usePeek } from '~/composables/usePeek'
 import { useScreen } from '~/composables/useScreen'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useFreshTail } from '~/composables/useTemplates'
-import { formatAdded } from '~/domain/dates'
-import { nb } from '~/domain/text'
-import { hasValue, isNorm, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
+import { nb, plural, RECORD_FORMS } from '~/domain/text'
+import { hasValue, isNorm, isStockProperty, isSystemPropType, propDisplayOf, propList, TYPE_ICONS, type ListedProp } from '~/domain/props'
 import RecordMark from '../common/RecordMark.vue'
 import TitleField from '../common/TitleField.vue'
 import PageTile from '../common/PageTile.vue'
@@ -41,7 +40,7 @@ const props = withDefaults(defineProps<{
   aside?: boolean
 }>(), { container: 'full', edit: false, aside: false })
 const data = useDataStore()
-const now = useNow()
+const notify = useNotify()
 const router = useRouter()
 const peek = usePeek()
 const actions = useRecordActions()
@@ -71,59 +70,77 @@ watch([() => ui.focusTitle, titleField], async ([id, field]) => {
 const bodyBox = useTemplateRef<HTMLElement>('bodyBox')
 const tail = useFreshTail(() => full.value ? props.rec.id : undefined, bodyBox)
 
-// A just-picked empty value stays until its editor closes.
+const PROP_FORMS: [string, string, string] = ['свойство', 'свойства', 'свойств']
+const DISPLAY_OPTIONS: { mode: PropDisplay, label: string }[] = [
+  { mode: 'always', label: 'Всегда показывать' },
+  { mode: 'nonEmpty', label: 'Скрывать, если пусто' },
+  { mode: 'never', label: 'Всегда скрывать' }
+]
+
+// A just-created empty property stays visible until its editor closes.
 const added = ref<Id[]>([])
+const showHidden = ref(false)
+const labelMenuKey = ref<Id | null>(null)
 watch(() => props.rec.id, () => {
   added.value = []
+  showHidden.value = false
+  labelMenuKey.value = null
 })
 const listed = computed(() => page.value ? propList(page.value) : [])
-const rows = computed(() => listed.value.filter((p) => {
-  if (p.key === 'note') return false
-  if (p.key === 'due') return !!props.rec.due || added.value.includes('due')
-  return hasValue(props.rec.values[p.key]) || added.value.includes(p.key)
-}))
-/** «+ Свойство» lists what the record does not show yet; Заметка has its own row, «Норма» goes with its number */
-const addable = computed(() => listed.value.filter(p => p.key !== 'note' && !rows.value.includes(p) && !(p.prop && isNorm(page.value!, p.prop))))
-/** System «Добавлено» row appears inside the property table only when the user explicitly enables it in view properties */
-const showAdded = computed(() => !!page.value?.views.some(v => v.shown.includes('added')))
+const cardProps = computed(() => listed.value.filter(p => p.key !== 'note' && !(p.prop && isNorm(page.value!, p.prop))))
+function isRowVisible(p: ListedProp): boolean {
+  if (added.value.includes(p.key)) return true
+  if (p.key === 'due') return !!props.rec.due
+  if (!p.prop) return false
+  const mode = propDisplayOf(p.prop)
+  if (mode === 'always') return true
+  if (mode === 'never') return false
+  return hasValue(props.rec.values[p.key])
+}
+const visibleRows = computed(() => cardProps.value.filter(isRowVisible))
+const hiddenRows = computed(() => cardProps.value.filter(p => !isRowVisible(p)))
+const renderedRows = computed(() => (!glance.value && showHidden.value) ? [...visibleRows.value, ...hiddenRows.value] : visibleRows.value)
 
 const values: Record<string, InstanceType<typeof PropValue> | null> = {}
 const keepValue = (key: string, el: unknown) => {
   values[key] = el as InstanceType<typeof PropValue> | null
 }
-const picking = ref(false)
 const propSheets = usePropSheets()
-let afterPick: (() => void) | null = null
 
-/** A pick adds just that row with its control open: a field, the options, the «Срок» sheet */
-async function reveal(key: Id) {
-  if (!added.value.includes(key)) added.value = [...added.value, key]
+/** Reveal a newly created property right on this record; open its control unless it's read-only or 1-tap checkbox. */
+async function reveal(prop: PropDef) {
+  if (!added.value.includes(prop.id)) added.value = [...added.value, prop.id]
   await nextTick()
-  values[key]?.open()
+  if (!isSystemPropType(prop.type) && prop.type !== 'checkbox') values[prop.id]?.open()
 }
-function pick(key: Id) {
-  afterPick = () => void reveal(key)
-  picking.value = false
-}
-/** «Новое свойство…»: the editor; what it makes is added to this record with its value open */
+
+/** «+ Добавить свойство»: opens the 1-tap property type catalog directly. */
 function newProp() {
-  const pageId = props.rec.pageId
-  afterPick = () => propSheets.create(pageId, { from: 'record', onBack: p => p && void reveal(p.id) })
-  picking.value = false
+  if (!page.value || page.value.kind !== 'page') return
+  propSheets.create(page.value.id, { from: 'record', onBack: p => p && void reveal(p) })
 }
-/** Nothing of the page's to add: the tap opens «Новое свойство» at once, with no sheet that says so (acceptance 1) */
-function openPicker(open: boolean) {
-  if (open && !addable.value.length) {
-    propSheets.create(props.rec.pageId, { from: 'record', onBack: p => p && void reveal(p.id) })
-    return
-  }
-  picking.value = open
+
+function editProperty(prop: PropDef) {
+  if (!page.value) return
+  labelMenuKey.value = null
+  propSheets.edit(page.value.id, prop.id, { from: 'record' })
 }
-function picked() {
-  const run = afterPick
-  afterPick = null
-  run?.()
+
+function setDisplay(prop: PropDef, mode: PropDisplay) {
+  if (!page.value) return
+  labelMenuKey.value = null
+  data.updateProp(page.value.id, prop.id, { display: mode })
 }
+
+function deleteProperty(prop: PropDef) {
+  if (!page.value) return
+  labelMenuKey.value = null
+  const done = data.removeProp(page.value.id, prop.id)
+  if (!done) return
+  const what = done.count ? ` (было в ${done.count} ${plural(done.count, RECORD_FORMS)})` : ''
+  notify(`Свойство «${prop.name}» удалено${what}`, { label: 'Отменить', run: done.undo }, 8000)
+}
+
 function valueClosed(key: Id) {
   added.value = added.value.filter(id => id !== key)
 }
@@ -222,15 +239,89 @@ function openPlace() {
       data-record-values
     >
       <div
-        v-if="rows.length || rec.tags.includes('clarify')"
+        v-if="renderedRows.length || rec.tags.includes('clarify')"
         class="flex flex-col gap-0.5"
       >
         <div
-          v-for="p in rows"
+          v-for="p in renderedRows"
           :key="p.key"
           class="flex min-h-9 items-center gap-3"
         >
-          <span class="flex w-28 shrink-0 items-center gap-2 text-13 text-toned sm:w-34">
+          <!-- Clickable property label for custom/system properties: edit, card visibility, delete -->
+          <AdaptiveOverlay
+            v-if="!glance && p.prop && page"
+            :open="labelMenuKey === p.key"
+            :title="p.name"
+            width="w-60"
+            align="start"
+            @update:open="v => labelMenuKey = v ? p.key : null"
+          >
+            <template #trigger>
+              <button
+                type="button"
+                class="-ml-1.5 flex w-29.5 shrink-0 cursor-pointer items-center gap-2 rounded-item px-1.5 py-1 text-left text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-35.5"
+                :aria-label="`Свойство «${p.name}»`"
+                :aria-expanded="labelMenuKey === p.key"
+                data-prop-label
+              >
+                <UIcon
+                  :name="p.prop.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
+                  class="size-3.75 shrink-0 text-dimmed"
+                />
+                <span class="truncate">{{ p.name }}</span>
+              </button>
+            </template>
+            <div class="flex flex-col pb-1">
+              <button
+                type="button"
+                class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                @click="editProperty(p.prop)"
+              >
+                <UIcon
+                  name="i-lucide-sliders-horizontal"
+                  class="size-4 shrink-0 text-toned"
+                />
+                <span>Изменить свойство</span>
+              </button>
+              <div class="mx-3 my-1 border-t border-default" />
+              <div class="px-3 pt-1 pb-1 text-xs font-medium text-dimmed">
+                На карточке записи
+              </div>
+              <button
+                v-for="opt in DISPLAY_OPTIONS"
+                :key="opt.mode"
+                type="button"
+                class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                :aria-pressed="propDisplayOf(p.prop) === opt.mode"
+                @click="setDisplay(p.prop, opt.mode)"
+              >
+                <span class="min-w-0 flex-1 truncate">{{ opt.label }}</span>
+                <UIcon
+                  v-if="propDisplayOf(p.prop) === opt.mode"
+                  name="i-lucide-check"
+                  class="size-4 shrink-0 text-accent"
+                />
+              </button>
+              <template v-if="!isStockProperty(page, p.prop.id)">
+                <div class="mx-3 my-1 border-t border-default" />
+                <button
+                  type="button"
+                  class="flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-15 text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+                  @click="deleteProperty(p.prop)"
+                >
+                  <UIcon
+                    name="i-lucide-trash-2"
+                    class="size-4 shrink-0"
+                  />
+                  <span>Удалить свойство</span>
+                </button>
+              </template>
+            </div>
+          </AdaptiveOverlay>
+          <span
+            v-else
+            class="flex w-28 shrink-0 items-center gap-2 text-13 text-toned sm:w-34"
+          >
             <UIcon
               :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
               class="size-3.75 shrink-0 text-dimmed"
@@ -277,84 +368,44 @@ function openPlace() {
             >уточнить</span>
           </div>
         </div>
-        <div
-          v-if="showAdded"
-          class="flex min-h-8.5 items-center gap-3 py-0.5"
-          data-record-added
-        >
-          <span class="flex w-28 shrink-0 items-center gap-2 text-13 text-toned sm:w-34">
-            <UIcon
-              name="i-lucide-clock-3"
-              class="size-3.75 shrink-0 text-dimmed"
-            />
-            <span class="truncate">Добавлено</span>
-          </span>
-          <span class="min-w-0 flex-1 truncate text-15 text-toned">{{ formatAdded(rec.addedAt, now) }}</span>
-        </div>
       </div>
 
+      <!-- Inline Notion footer: expand hidden/empty properties + direct 1-tap new property catalog -->
       <div
-        v-if="!glance && (addable.length || page?.kind === 'page')"
-        :class="rows.length || rec.tags.includes('clarify') || showAdded ? 'mt-0.5' : ''"
+        v-if="!glance && (hiddenRows.length || page?.kind === 'page')"
+        class="flex flex-wrap items-center gap-x-1 gap-y-0.5"
+        :class="renderedRows.length || rec.tags.includes('clarify') ? 'mt-0.5' : ''"
       >
-        <!-- Only values absent from the card, and «Новое свойство…» -->
-        <AdaptiveOverlay
-          :open="picking"
-          title="Добавить свойство"
-          :subtitle="rec.text"
-          width="w-72"
-          align="start"
-          @update:open="openPicker"
-          @closed="picked"
+        <button
+          v-if="hiddenRows.length"
+          type="button"
+          class="hit-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1 rounded-item px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          :aria-expanded="showHidden"
+          data-toggle-hidden-props
+          @click="showHidden = !showHidden"
         >
-          <template #trigger>
-            <button
-              type="button"
-              class="hit-44 relative z-10 -mx-2 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-              aria-label="Добавить свойство"
-              :aria-expanded="picking"
-            >
-              <UIcon
-                name="i-lucide-plus"
-                class="size-3.75 shrink-0"
-              />
-              <span>Добавить свойство</span>
-            </button>
-          </template>
-          <div class="flex flex-col pb-1">
-            <button
-              v-for="p in addable"
-              :key="p.key"
-              type="button"
-              class="flex min-h-11.5 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-              @click="pick(p.key)"
-            >
-              <UIcon
-                :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
-                class="size-4.5 shrink-0 text-toned"
-              />
-              <span class="min-w-0 flex-1 truncate text-highlighted">{{ p.name }}</span>
-              <span class="shrink-0 text-xs text-dimmed">{{ TYPE_NAMES[p.type] }}</span>
-            </button>
-            <template v-if="page?.kind === 'page'">
-              <div
-                v-if="addable.length"
-                class="mx-3 my-1.5 border-t border-default"
-              />
-              <button
-                type="button"
-                class="flex min-h-11.5 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-hover active:bg-pressed lg:min-h-10 lg:text-15"
-                aria-haspopup="dialog"
-                @click="newProp"
-              >
-                <UIcon
-                  name="i-lucide-plus"
-                  class="size-4.5 shrink-0 text-toned"
-                />Новое свойство…
-              </button>
-            </template>
-          </div>
-        </AdaptiveOverlay>
+          <UIcon
+            :name="showHidden ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+            class="size-3.75 shrink-0"
+          />
+          <span>{{ showHidden ? 'Скрыть пустые' : `Ещё ${hiddenRows.length} ${plural(hiddenRows.length, PROP_FORMS)}` }}</span>
+        </button>
+        <button
+          v-if="page?.kind === 'page'"
+          type="button"
+          class="hit-44 relative z-10 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          :class="!hiddenRows.length ? '-ml-2' : ''"
+          aria-label="Добавить свойство"
+          aria-haspopup="dialog"
+          data-add-prop
+          @click="newProp"
+        >
+          <UIcon
+            name="i-lucide-plus"
+            class="size-3.75 shrink-0"
+          />
+          <span>Добавить свойство</span>
+        </button>
       </div>
     </div>
 

@@ -375,11 +375,11 @@ describe('properties (v22 item 30)', () => {
     expect(formatValue(qty, '', NOW)).toBe('')
   })
 
-  it('creates only with a name and, for «Выбор», a named option (B12)', () => {
+  it('creates any property with a non-empty name (Select options can be added inline)', () => {
     expect(canCreate({ name: ' ', type: 'text', options: [] })).toBe(false)
     expect(canCreate({ name: 'Магазин', type: 'text', options: [] })).toBe(true)
-    expect(canCreate({ name: 'Магазин', type: 'select', options: [] })).toBe(false)
-    expect(canCreate({ name: 'Магазин', type: 'select', options: [{ id: 'o', name: ' ' }] })).toBe(false)
+    expect(canCreate({ name: 'Магазин', type: 'select', options: [] })).toBe(true)
+    expect(canCreate({ name: 'Магазин', type: 'select', options: [{ id: 'o', name: ' ' }] })).toBe(true)
     expect(canCreate({ name: 'Магазин', type: 'select', options: [{ id: 'o', name: 'Лента' }] })).toBe(true)
   })
 
