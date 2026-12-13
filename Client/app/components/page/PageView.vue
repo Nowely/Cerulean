@@ -2,7 +2,7 @@
 // One page, three containers: full (from navigation), preview (from a link: sheet or right panel)
 // and glance (beside search results). Preview reads and ticks only: no composer, no swipe, no editing
 // of the title. Glance is a look before opening: the first view as a plain list, no tabs.
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { useRouter } from '#imports'
 import type { Due, Id, Layout, Page, PropDef, Rec, ViewDef } from '~/domain/types'
@@ -13,22 +13,24 @@ import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { usePeek } from '~/composables/usePeek'
 import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { dueToday, dueThisWeek, overdue } from '~/domain/summary'
 import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects, togglePicked } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
-import { dayKey, weekday } from '~/domain/dates'
+import { dayKey, formatDue, nextRepeatDate, weekday } from '~/domain/dates'
 import { bodyOf, docText } from '~/domain/body'
 import { asListed, filterRecords, groupByDue, matchesChips, matchesQuery } from '~/domain/views'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
-import { removePageView, undoPageView } from '~/domain/stock'
+import { purchaseStock, removePageView, undoPageView } from '~/domain/stock'
 import { readLine } from '~/domain/auto'
 import { pageNamed } from '~/domain/rules'
 import { pageColor, suggestedGlyphs } from '~/domain/look'
 import { askIcon } from '~/domain/iconModel'
-import { nb } from '~/domain/text'
+import { clip, count, nb, RECORD_FORMS } from '~/domain/text'
 import { useLater } from '~/composables/useLater'
 import { useBackLayer } from '~/composables/useBackLayer'
+import type { MenuItem } from '../overlay/ActionMenu.vue'
 import PageTile from '../common/PageTile.vue'
 import TitleField from '../common/TitleField.vue'
 import GlyphPicker from './GlyphPicker.vue'
@@ -58,6 +60,7 @@ const emit = defineEmits<{ editing: [boolean] }>()
 const data = useDataStore()
 const journal = useJournalStore()
 const notify = useNotify()
+const recordActions = useRecordActions()
 const ui = useUiStore()
 const now = useNow()
 const online = useOnline()
@@ -674,7 +677,203 @@ const emptyText = computed(() => {
 const adder = useTemplateRef<InstanceType<typeof AddRow>>('adder')
 const note = useTemplateRef<InstanceType<typeof PageNote>>('note')
 const openView = computed(() => !view.value.filter.some(r => r.field === 'done' && r.value === true))
-const canAdd = computed(() => isDesktop.value && full.value && !glance.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value && !textual.value)))
+const canAdd = computed(() => isDesktop.value && full.value && !glance.value && !selecting.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value && !textual.value)))
+
+// ---------- «Сегодня» contextual row menu ----------
+
+function todayMenu(r: Rec): MenuItem[][] {
+  const hostPage = data.pages[r.pageId]
+  const openGroup: MenuItem[] = [
+    { label: 'Открыть запись', icon: 'i-lucide-arrow-up-right', onSelect: () => void router.push(`/r/${r.id}`) },
+    ...(hostPage && !hostPage.deletedAt
+      ? [{ label: `Открыть страницу «${clip(hostPage.title || 'Без названия', 24)}»`, icon: 'i-lucide-file-text', onSelect: () => void router.push(`/p/${hostPage.id}`) }]
+      : [])
+  ]
+  const orgGroup: MenuItem[] = [
+    { label: r.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => recordActions.favorite(r) },
+    ...(r.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => recordActions.move([r.id]) }])
+  ]
+  return [
+    openGroup,
+    orgGroup,
+    [{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => recordActions.remove([r.id]) }]
+  ]
+}
+
+// ---------- Page multi-select & atomic bulk actions ----------
+
+const selecting = ref(false)
+const selectedIds = shallowRef<Set<Id>>(new Set())
+const lastSelectedId = ref<Id | null>(null)
+const layoutVisibleIds = ref<Id[]>([])
+const visibleIds = computed<Id[]>(() => {
+  if (!full.value || today.value || layout.value === 'calendar') return []
+  if (collecting.value && layout.value === 'list') return collectedRows.value.map(r => r.id)
+  return layoutVisibleIds.value
+})
+const canSelect = computed(() => full.value && !today.value && !textual.value && layout.value !== 'calendar' && visibleIds.value.length > 0)
+
+function startSelect(initialId?: Id) {
+  if (!full.value || today.value || layout.value === 'calendar') return
+  const active = document.activeElement
+  if (active instanceof HTMLElement && active.closest('input, textarea, [contenteditable="true"]')) active.blur()
+  selecting.value = true
+  selectedIds.value = initialId ? new Set([initialId]) : new Set()
+  lastSelectedId.value = initialId ?? null
+}
+
+function exitSelection() {
+  if (!selecting.value && !selectedIds.value.size) return
+  selecting.value = false
+  selectedIds.value = new Set()
+  lastSelectedId.value = null
+}
+
+useBackLayer(() => !isDesktop.value && selecting.value, exitSelection, 0)
+watch(() => [props.page.id, view.value.id, layout.value], exitSelection)
+watch(visibleIds, (ids) => {
+  if (!selecting.value || !selectedIds.value.size) return
+  const allowed = new Set(ids)
+  const next = new Set([...selectedIds.value].filter(id => allowed.has(id)))
+  if (next.size !== selectedIds.value.size) selectedIds.value = next
+})
+
+function toggleSelect(id: Id, shiftKey = false) {
+  const next = new Set(selectedIds.value)
+  if (shiftKey && lastSelectedId.value && visibleIds.value.length) {
+    const a = visibleIds.value.indexOf(lastSelectedId.value)
+    const b = visibleIds.value.indexOf(id)
+    if (a >= 0 && b >= 0) {
+      const [lo, hi] = a <= b ? [a, b] : [b, a]
+      for (let i = lo; i <= hi; i++) next.add(visibleIds.value[i]!)
+      selectedIds.value = next
+      lastSelectedId.value = id
+      return
+    }
+  }
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
+  lastSelectedId.value = id
+}
+
+function toggleSelectAll() {
+  const all = visibleIds.value
+  if (all.length && all.every(id => selectedIds.value.has(id))) selectedIds.value = new Set()
+  else selectedIds.value = new Set(all)
+}
+
+const selectedRecords = computed(() =>
+  [...selectedIds.value].map(id => data.records[id]).filter((r): r is Rec => Boolean(r && !r.deletedAt))
+)
+const buyStockConfig = computed(() => !collecting.value && view.value.stock?.mode === 'buy'
+  ? (props.page.stocks ?? []).find(s => s.amountProp === view.value.stock?.amountProp && s.normProp === view.value.stock?.normProp)
+  : undefined)
+
+function isCompletable(r: Rec): boolean {
+  if (view.value.stock?.mode === 'stock') {
+    return typeof r.values[view.value.stock.amountProp] !== 'number'
+  }
+  if (r.parentId) return true
+  return collecting.value ? Boolean(data.pages[r.pageId]?.hasDone) : props.page.hasDone
+}
+
+const bulkCompletable = computed(() => selectedRecords.value.filter(isCompletable))
+const bulk = computed(() => ({
+  count: selectedRecords.value.length,
+  total: visibleIds.value.length,
+  canDone: selectedRecords.value.length
+    ? bulkCompletable.value.length > 0
+    : (view.value.stock?.mode !== 'stock' && (props.page.hasDone || collecting.value)),
+  allDone: bulkCompletable.value.length > 0 && bulkCompletable.value.every(r => r.done)
+}))
+
+function bulkToggleDone() {
+  const markDone = !bulk.value.allDone
+  const targets = bulkCompletable.value.filter(r => markDone ? !r.done : r.done)
+  if (!targets.length) return
+  const ts = Date.now()
+  const snaps: { id: Id, done: boolean, doneAt: number | undefined, tickedAt: number | undefined, due: Due | null, values: Rec['values'], stockBuy?: Rec['stockBuy'] }[] = []
+  let skipped = 0
+  for (const r of targets) {
+    const snap = {
+      id: r.id,
+      done: r.done,
+      doneAt: r.doneAt,
+      tickedAt: r.tickedAt,
+      due: r.due ? { ...r.due, repeat: r.due.repeat ? { ...r.due.repeat } : undefined } : null,
+      values: { ...r.values },
+      stockBuy: r.stockBuy ? { ...r.stockBuy } : undefined
+    }
+    if (markDone && !r.parentId && buyStockConfig.value && typeof r.values[buyStockConfig.value.amountProp] === 'number') {
+      const next = purchaseStock(r, buyStockConfig.value, ts)
+      if (!next) {
+        skipped++
+        continue
+      }
+      snaps.push(snap)
+      data.updateRecord(r.id, { done: next.done, doneAt: next.doneAt, tickedAt: next.tickedAt, values: next.values, stockBuy: next.stockBuy })
+    } else if (markDone && r.due?.repeat) {
+      snaps.push(snap)
+      data.updateRecord(r.id, { due: { ...r.due, date: nextRepeatDate(r.due, ts) }, done: false })
+    } else {
+      snaps.push(snap)
+      data.updateRecord(r.id, markDone ? { done: true, doneAt: ts, tickedAt: ts } : { done: false, doneAt: undefined, tickedAt: undefined })
+    }
+  }
+  exitSelection()
+  if (!snaps.length) {
+    if (skipped) notify('Не удалось отметить: не задана норма запаса', undefined, 4000)
+    return
+  }
+  const verb = markDone ? (props.page.template === 'shop' ? 'Куплено' : 'Отмечено') : 'Возвращено'
+  const extra = skipped ? ` (пропущено: ${skipped})` : ''
+  notify(`${verb}: ${count(snaps.length, RECORD_FORMS)}${extra}`, {
+    label: 'Отменить',
+    run: () => {
+      for (const s of snaps) {
+        if (!data.records[s.id]) continue
+        data.updateRecord(s.id, { done: s.done, doneAt: s.doneAt, tickedAt: s.tickedAt, due: s.due, values: s.values, stockBuy: s.stockBuy })
+      }
+    }
+  }, 8000)
+}
+
+function bulkSetDue(due: Due | null) {
+  const targets = selectedRecords.value
+  if (!targets.length) return
+  const snaps = targets.map(r => ({
+    id: r.id,
+    due: r.due ? { ...r.due, repeat: r.due.repeat ? { ...r.due.repeat } : undefined } : null
+  }))
+  for (const r of targets) {
+    data.updateRecord(r.id, { due: due ? { ...due } : null })
+  }
+  exitSelection()
+  const label = due ? `Срок «${formatDue(due, now.value)}»: ${count(snaps.length, RECORD_FORMS)}` : `Срок убран: ${count(snaps.length, RECORD_FORMS)}`
+  notify(label, {
+    label: 'Отменить',
+    run: () => {
+      for (const s of snaps) {
+        if (data.records[s.id]) data.updateRecord(s.id, { due: s.due })
+      }
+    }
+  }, 8000)
+}
+
+function bulkMove() {
+  const ids = selectedRecords.value.map(r => r.id)
+  if (!ids.length) return
+  recordActions.move(ids, { onMoved: exitSelection })
+}
+
+function bulkRemove() {
+  const ids = selectedRecords.value.map(r => r.id)
+  if (!ids.length) return
+  exitSelection()
+  recordActions.remove(ids)
+}
+
 /** On the page, at the end of its list; on Сегодня into Задачи, due today, so it shows where it was written */
 /**
  * «+ Новая запись» reads the line as the field does (acceptance 1): the date becomes Срок, a quantity the quantity, a
@@ -713,6 +912,16 @@ defineExpose({
   openSettings: () => void openSettingsFromMenu(),
   toggleSearch: () => toggleSearch(),
   startAdd,
+  startSelect,
+  exitSelection,
+  toggleSelectAll,
+  bulkToggleDone,
+  bulkSetDue,
+  bulkMove,
+  bulkRemove,
+  selecting,
+  canSelect,
+  bulk,
   wide,
   heading,
   undecided
@@ -1088,6 +1297,7 @@ defineExpose({
             :rec="r"
             brief
             :due-edit="full"
+            :menu="full ? todayMenu(r) : undefined"
             density="list"
             class="mx-1 lg:mx-0"
             @open="peek.peek({ kind: 'record', id: r.id })"
@@ -1123,6 +1333,7 @@ defineExpose({
               :rec="r"
               :end="full ? '' : weekday(r.due!.date, now)"
               :due-edit="full"
+              :menu="full ? todayMenu(r) : undefined"
               density="list"
               class="mx-1 lg:mx-0"
               @open="peek.peek({ kind: 'record', id: r.id })"
@@ -1166,6 +1377,7 @@ defineExpose({
               v-for="r in todayDone"
               :key="r.id"
               :rec="r"
+              :menu="full ? todayMenu(r) : undefined"
               density="list"
               class="mx-1 opacity-75 lg:mx-0"
               @open="peek.peek({ kind: 'record', id: r.id })"
@@ -1183,7 +1395,12 @@ defineExpose({
           :rec="r"
           :view="view"
           :readonly="!full"
+          :selectable="full"
+          :selecting="selecting"
+          :selected="Boolean(selecting && selectedIds.has(r.id))"
           @open="peek.peek({ kind: 'record', id: r.id })"
+          @select="startSelect(r.id)"
+          @toggle-select="s => toggleSelect(r.id, s)"
         />
         <div
           v-if="!collectedRows.length"
@@ -1215,8 +1432,13 @@ defineExpose({
           :readonly="!full"
           :clearable="!query.trim()"
           :seen="full ? seen : undefined"
+          :selecting="selecting"
+          :selected-ids="selectedIds"
           :class="glance ? 'pt-3' : bar ? '' : 'lg:pt-1'"
           @open="openRecord"
+          @start-select="startSelect"
+          @toggle-select="toggleSelect"
+          @visible-ids="ids => layoutVisibleIds = ids"
         >
           <template #empty>
             <div
@@ -1255,8 +1477,13 @@ defineExpose({
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
         :can-add="full && !glance && !collecting && openView && !query.trim()"
+        :selecting="selecting"
+        :selected-ids="selectedIds"
         @open="openRecord"
         @add="(text, values) => addHere(text, { values })"
+        @start-select="startSelect"
+        @toggle-select="toggleSelect"
+        @visible-ids="ids => layoutVisibleIds = ids"
       />
       <TableLayout
         v-else-if="layout === 'table'"
@@ -1265,8 +1492,13 @@ defineExpose({
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
         :can-add="full && !glance && !collecting && openView && !query.trim()"
+        :selecting="selecting"
+        :selected-ids="selectedIds"
         @open="openRecord"
         @add="addHere"
+        @toggle-select="toggleSelect"
+        @toggle-all="toggleSelectAll"
+        @visible-ids="ids => layoutVisibleIds = ids"
       />
       <CalendarLayout
         v-else

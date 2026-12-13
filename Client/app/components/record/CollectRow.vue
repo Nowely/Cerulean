@@ -14,8 +14,15 @@ import { rowEnd } from '~/domain/collect'
 import RecordLine from './RecordLine.vue'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 
-const props = defineProps<{ rec: Rec, view: ViewDef, readonly?: boolean }>()
-const emit = defineEmits<{ open: [] }>()
+const props = defineProps<{
+  rec: Rec
+  view: ViewDef
+  readonly?: boolean
+  selectable?: boolean
+  selecting?: boolean
+  selected?: boolean
+}>()
+const emit = defineEmits<{ 'open': [], 'select': [], 'toggle-select': [shiftKey: boolean] }>()
 const now = useNow()
 const { isDesktop } = useScreen()
 const later = useLater()
@@ -28,6 +35,7 @@ const fresh = computed(() => Date.now() - props.rec.addedAt < 5000 && !props.rec
 const items = computed<MenuItem[][]>(() => [
   [
     { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
+    ...(props.selectable && !props.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('select') }] : []),
     ...(props.rec.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }]),
     { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
     { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
@@ -43,7 +51,7 @@ const SLOP = 8
 let press: { x: number, y: number, timer: ReturnType<typeof setTimeout> } | null = null
 let swallow = false
 function down(e: PointerEvent) {
-  if (props.readonly || isDesktop.value || e.button !== 0) return
+  if (props.readonly || props.selecting || isDesktop.value || e.button !== 0) return
   cancel()
   press = {
     x: e.clientX,
@@ -79,7 +87,7 @@ Bare.inheritAttrs = false
 
 <template>
   <component
-    :is="later.ready.value && isDesktop && !readonly ? LazyUContextMenu : Bare"
+    :is="later.ready.value && isDesktop && !readonly && !selecting ? LazyUContextMenu : Bare"
     :items="desk"
   >
     <div
@@ -98,15 +106,18 @@ Bare.inheritAttrs = false
         :rec="rec"
         :end="end.text"
         :end-late="end.late"
+        :selecting="selecting"
+        :selected="selected"
         aside
         :note="!view.noteOff"
         density="list"
         @open="emit('open')"
+        @toggle-select="s => emit('toggle-select', s)"
       />
     </div>
   </component>
   <ActionMenu
-    v-if="!isDesktop && !readonly"
+    v-if="!isDesktop && !readonly && !selecting"
     v-model:open="menuOpen"
     :items="items"
     :title="rec.text"

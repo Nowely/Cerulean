@@ -17,6 +17,7 @@ import PageMenu from '~/components/page/PageMenu.vue'
 import PageTile from '~/components/common/PageTile.vue'
 import FlowField from '~/components/composer/FlowField.vue'
 import PageStarters from '~/components/page/PageStarters.vue'
+import BulkActionBar from '~/components/page/BulkActionBar.vue'
 import EditingBar from '~/components/body/EditingBar.vue'
 import { useBodyEditing } from '~/composables/useBodyEditing'
 
@@ -35,6 +36,7 @@ const barUp = computed(() => noting.value && (!isDesktop.value || body.face.valu
 const view = useTemplateRef<InstanceType<typeof PageView>>('view')
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
 const flowField = useTemplateRef<InstanceType<typeof FlowField>>('flowField')
+const selecting = computed(() => Boolean(view.value?.selecting))
 // Past the title block the header names the page and its tab (v23, B2); on desktop it is the slim 44px header
 const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-rows]', 'top', () => route.params.id)
 
@@ -88,7 +90,9 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
           />
           <PageMenu
             :page="page"
+            :can-select="view?.canSelect"
             @settings="view?.openSettings()"
+            @select="view?.startSelect()"
           />
         </header>
         <!-- Computer: Главная is beside it, so no way back; «⋯» in the window's top-right corner. Past the
@@ -118,7 +122,9 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
             />
             <PageMenu
               :page="page"
+              :can-select="view?.canSelect"
               @settings="view?.openSettings()"
+              @select="view?.startSelect()"
             />
           </span>
         </header>
@@ -136,25 +142,39 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
       </div>
 
       <template
-        v-if="!isDesktop || barUp"
+        v-if="!isDesktop || barUp || selecting"
         #dock
       >
+        <BulkActionBar
+          v-if="selecting && view"
+          :count="view.bulk.count"
+          :total="view.bulk.total"
+          :can-done="view.bulk.canDone"
+          :all-done="view.bulk.allDone"
+          :shop="page.template === 'shop'"
+          @toggle-all="view.toggleSelectAll()"
+          @done="view.bulkToggleDone()"
+          @due="d => view?.bulkSetDue(d)"
+          @move="view.bulkMove()"
+          @remove="view.bulkRemove()"
+          @cancel="view.exitSelection()"
+        />
         <template v-if="!isDesktop">
           <PageStarters
-            v-if="view?.undecided && !noting"
+            v-if="view?.undecided && !noting && !selecting"
             :page="page"
             @picked="onStarterPicked"
           />
           <FlowField
             v-else
-            v-show="!editing && !noting"
+            v-show="!editing && !noting && !selecting"
             ref="flowField"
             :key="page.id"
             :mode="page.kind === 'today' ? 'today' : 'page'"
             :page-id="page.kind === 'today' ? undefined : page.id"
           />
         </template>
-        <EditingBar v-if="barUp" />
+        <EditingBar v-if="barUp && !selecting" />
       </template>
     </AppScreen>
     <div

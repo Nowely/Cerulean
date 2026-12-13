@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
-import type { Page, Rec, ViewDef } from '~/domain/types'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import type { Id, Page, Rec, ViewDef } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
@@ -15,8 +15,22 @@ import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import TableCell from './TableCell.vue'
 import TableNoteCell from './TableNoteCell.vue'
 
-const props = defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean, canAdd?: boolean }>()
-const emit = defineEmits<{ open: [rec: Rec], add: [text: string] }>()
+const props = defineProps<{
+  page: Page
+  view: ViewDef
+  records: Rec[]
+  readonly?: boolean
+  canAdd?: boolean
+  selecting?: boolean
+  selectedIds?: Set<Id>
+}>()
+const emit = defineEmits<{
+  'open': [rec: Rec]
+  'add': [text: string]
+  'toggle-select': [id: Id, shiftKey: boolean]
+  'toggle-all': []
+  'visible-ids': [ids: Id[]]
+}>()
 const data = useDataStore()
 const now = useNow()
 const propSheets = usePropSheets()
@@ -155,6 +169,14 @@ const rows = computed(() => {
   for (const rec of records) visit(rec, 0)
   return result
 })
+watch(() => rows.value.map(r => r.rec.id), ids => emit('visible-ids', ids), { immediate: true })
+watch(() => props.selecting, (on) => {
+  if (on) {
+    colMenuKey.value = null
+    cancelAdd()
+  }
+})
+const allSelected = computed(() => rows.value.length > 0 && rows.value.every(r => props.selectedIds?.has(r.rec.id)))
 const cols = computed(() => propList(props.page).filter(p =>
   p.key !== 'note'
   && (p.key !== 'due' || props.view.shown.includes('due'))
@@ -201,6 +223,28 @@ function width(col: ListedProp): number {
         <tr class="bg-side text-left text-13 text-toned">
           <th class="sticky left-0 z-10 h-9 min-w-44 border-r border-b border-line bg-side p-0 font-medium">
             <button
+              v-if="selecting"
+              type="button"
+              role="checkbox"
+              :aria-checked="allSelected"
+              aria-label="Выбрать все строки"
+              class="flex h-full w-full cursor-pointer items-center gap-2 px-2.5 text-left transition-colors hover:bg-hover hover:text-highlighted"
+              @click="emit('toggle-all')"
+            >
+              <span
+                class="flex size-4.5 shrink-0 items-center justify-center rounded-[5px] border transition-colors"
+                :class="allSelected ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
+              >
+                <UIcon
+                  v-if="allSelected"
+                  name="i-lucide-check"
+                  class="size-3 stroke-[2.5]"
+                />
+              </span>
+              <span class="truncate">Название</span>
+            </button>
+            <button
+              v-else
               type="button"
               class="flex h-full w-full cursor-pointer items-center gap-1.5 px-3 text-left transition-colors hover:bg-hover hover:text-highlighted disabled:cursor-default disabled:hover:bg-transparent"
               :disabled="readonly || collecting"
@@ -419,17 +463,42 @@ function width(col: ListedProp): number {
         <tr
           v-for="{ rec: r, depth } in rows"
           :key="r.id"
-          class="group/trow transition-colors hover:bg-card"
+          class="group/trow transition-colors"
+          :class="selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'hover:bg-card'"
         >
           <td
-            class="sticky left-0 z-10 h-11 border-r border-b border-default bg-canvas p-0 transition-colors group-hover/trow:bg-card"
-            :class="{ 'group-last/trow:border-b-0': !canAdd || readonly }"
+            class="sticky left-0 z-10 h-11 border-r border-b border-default p-0 transition-colors"
+            :class="[
+              selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'bg-canvas group-hover/trow:bg-card',
+              { 'group-last/trow:border-b-0': !canAdd || readonly || selecting }
+            ]"
           >
             <div
               class="flex w-full min-w-44 items-center"
               :style="{ paddingLeft: `${depth * 20}px` }"
             >
+              <button
+                v-if="selecting"
+                type="button"
+                role="checkbox"
+                :aria-checked="Boolean(selectedIds?.has(r.id))"
+                :aria-label="`Выбрать «${r.text}»`"
+                class="flex size-9 shrink-0 cursor-pointer items-center justify-center"
+                @click="emit('toggle-select', r.id, $event.shiftKey)"
+              >
+                <span
+                  class="flex size-4.5 items-center justify-center rounded-[5px] border transition-colors"
+                  :class="selectedIds?.has(r.id) ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
+                >
+                  <UIcon
+                    v-if="selectedIds?.has(r.id)"
+                    name="i-lucide-check"
+                    class="size-3 stroke-[2.5]"
+                  />
+                </span>
+              </button>
               <RecordMark
+                v-else
                 :rec="r"
                 :page="page"
                 area="tight"
@@ -437,9 +506,9 @@ function width(col: ListedProp): number {
               />
               <button
                 type="button"
-                class="h-[43px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted hover:underline"
-                :class="{ 'text-dimmed line-through': r.done }"
-                @click="emit('open', r)"
+                class="h-[43px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted"
+                :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done }]"
+                @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
               >
                 {{ r.text }}
               </button>
@@ -449,34 +518,34 @@ function width(col: ListedProp): number {
             v-for="c in cols"
             :key="c.key"
             class="h-11 border-r border-b border-default p-0 align-middle"
-            :class="{ 'group-last/trow:border-b-0': !canAdd || readonly }"
+            :class="{ 'group-last/trow:border-b-0': !canAdd || readonly || selecting }"
           >
             <TableCell
               :page="page"
               :rec="r"
               :column="c"
-              :readonly="readonly"
+              :readonly="readonly || selecting"
             />
           </td>
           <td
             v-if="showNote"
             class="h-11 border-r border-b border-default px-3 text-toned"
-            :class="{ 'group-last/trow:border-b-0': !canAdd || readonly }"
+            :class="{ 'group-last/trow:border-b-0': !canAdd || readonly || selecting }"
           >
             <TableNoteCell
               :rec="r"
-              :readonly="readonly"
-              @open="emit('open', r)"
+              :readonly="readonly || selecting"
+              @open="selecting ? emit('toggle-select', r.id, false) : emit('open', r)"
             />
           </td>
           <td
             v-if="!readonly"
             class="border-b border-default"
-            :class="{ 'group-last/trow:border-b-0': !canAdd || readonly }"
+            :class="{ 'group-last/trow:border-b-0': !canAdd || readonly || selecting }"
           />
         </tr>
       </tbody>
-      <tfoot v-if="canAdd && !readonly">
+      <tfoot v-if="canAdd && !readonly && !selecting">
         <tr class="transition-colors hover:bg-hover">
           <td class="sticky left-0 z-10 h-10 bg-canvas p-0">
             <div

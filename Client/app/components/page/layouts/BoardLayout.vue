@@ -4,7 +4,7 @@
 // support per-column adding on desktop (and active-stage capture via FlowField on phone), and expose full
 // card actions in «⋯».
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { Page, PageColor, PropDef, Rec, ViewDef } from '~/domain/types'
+import type { Id, Page, PageColor, PropDef, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
@@ -27,8 +27,22 @@ import ActionMenu, { type MenuItem } from '../../overlay/ActionMenu.vue'
 import DueButton from '../../record/DueButton.vue'
 import InlinePropChip from '../../record/InlinePropChip.vue'
 
-const props = withDefaults(defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean, canAdd?: boolean }>(), { canAdd: true })
-const emit = defineEmits<{ open: [rec: Rec], add: [text: string, values?: Rec['values']] }>()
+const props = withDefaults(defineProps<{
+  page: Page
+  view: ViewDef
+  records: Rec[]
+  readonly?: boolean
+  canAdd?: boolean
+  selecting?: boolean
+  selectedIds?: Set<Id>
+}>(), { canAdd: true, selecting: false, selectedIds: undefined })
+const emit = defineEmits<{
+  'open': [rec: Rec]
+  'add': [text: string, values?: Rec['values']]
+  'start-select': [id: Id]
+  'toggle-select': [id: Id, shiftKey: boolean]
+  'visible-ids': [ids: Id[]]
+}>()
 const data = useDataStore()
 const now = useNow()
 const { isDesktop } = useScreen()
@@ -138,12 +152,16 @@ function addProp() {
   })
 }
 const nextOf = (colId: string) => columns.value[columns.value.findIndex(c => c.id === colId) + 1]
+watch(() => shown.value.flatMap(c => c.records.map(r => r.id)), ids => emit('visible-ids', ids), { immediate: true })
 const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
   const moves = columns.value
     .filter(c => c.id !== colId)
     .map(c => ({ label: `В «${c.name}»`, icon: 'i-lucide-arrow-right', pill: c.color ? { name: c.name, color: c.color } : undefined, onSelect: () => moveTo(rec, c.id) }))
   return [
-    [{ label: 'Открыть', icon: 'i-lucide-panel-right-open', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) }],
+    [
+      { label: 'Открыть', icon: 'i-lucide-panel-right-open', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) },
+      ...(props.readonly ? [] : [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('start-select', rec.id) }])
+    ],
     ...(moves.length ? [moves] : []),
     [
       { label: rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(rec) },
@@ -235,21 +253,43 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         <article
           v-for="r in c.records"
           :key="r.id"
-          class="group/card flex min-h-16 flex-wrap items-start rounded-card border border-line bg-elev py-1 pr-1 shadow-card transition-colors lg:min-h-0 lg:raised lg:p-0"
+          class="group/card flex min-h-16 flex-wrap items-start rounded-card border py-1 pr-1 shadow-card transition-colors lg:min-h-0 lg:raised lg:p-0"
+          :class="selecting && selectedIds?.has(r.id) ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev'"
         >
+          <button
+            v-if="selecting"
+            type="button"
+            role="checkbox"
+            :aria-checked="Boolean(selectedIds?.has(r.id))"
+            :aria-label="`Выбрать «${r.text}»`"
+            class="mt-0.5 flex size-9 shrink-0 cursor-pointer items-center justify-center"
+            @click="emit('toggle-select', r.id, $event.shiftKey)"
+          >
+            <span
+              class="flex size-5 items-center justify-center rounded-[5px] border transition-colors"
+              :class="selectedIds?.has(r.id) ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
+            >
+              <UIcon
+                v-if="selectedIds?.has(r.id)"
+                name="i-lucide-check"
+                class="size-3.25 stroke-[2.5]"
+              />
+            </span>
+          </button>
           <RecordMark
+            v-else
             :rec="r"
             :page="page"
             area="tight"
             class="mt-0.5"
             @toggle="toggle(r)"
           />
-          <div class="flex min-w-0 flex-1 flex-col py-1.5">
+          <div class="flex min-w-0 flex-1 flex-col py-1.5 pr-1">
             <button
               type="button"
               class="flex min-h-8 min-w-0 w-full cursor-pointer flex-col justify-center gap-0.5 py-0.5 text-left"
-              :aria-label="`Открыть «${r.text}»`"
-              @click="emit('open', r)"
+              :aria-label="selecting ? `Выбрать «${r.text}»` : `Открыть «${r.text}»`"
+              @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
             >
               <span
                 class="text-base lg:text-15"
@@ -263,12 +303,13 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             <div
               v-if="r.due || shownProps.length"
               class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-13 text-toned"
+              :class="{ 'pointer-events-none': selecting }"
             >
               <DueButton
                 v-if="r.due"
                 :rec="r"
                 variant="line"
-                :readonly="readonly"
+                :readonly="readonly || selecting"
               />
               <InlinePropChip
                 v-for="p in shownProps"
@@ -276,12 +317,12 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                 :page="page"
                 :rec="r"
                 :prop="p"
-                :readonly="readonly"
+                :readonly="readonly || selecting"
               />
             </div>
           </div>
           <span
-            v-if="!readonly"
+            v-if="!readonly && !selecting"
             class="order-1 pt-1 lg:pt-1 lg:pr-1 lg:opacity-0 lg:transition-opacity lg:group-hover/card:opacity-100 lg:group-focus-within/card:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
           >
             <ActionMenu
@@ -292,7 +333,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           </span>
           <!-- The next column by name, on its own row: a phone always shows it, desktop on hover or focus -->
           <div
-            v-if="!readonly && nextOf(c.id)"
+            v-if="!readonly && !selecting && nextOf(c.id)"
             class="order-2 basis-full pb-1 pl-10 lg:hidden lg:pr-2 lg:pb-2 lg:pl-9 lg:group-hover/card:flex lg:group-focus-within/card:flex"
           >
             <button
@@ -314,7 +355,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           Нет записей
         </p>
         <AddRow
-          v-if="!readonly && canAdd && isDesktop && prop"
+          v-if="!readonly && !selecting && canAdd && isDesktop && prop"
           label="Новая запись"
           class="pt-0.5"
           @add="text => emit('add', text, c.id === 'none' ? undefined : { [prop!.id]: c.id })"

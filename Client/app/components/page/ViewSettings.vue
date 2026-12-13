@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Unified Notion-style «Настроить вид» panel: layout, organization (groups/sort/filter/source),
 // properties (visibility + direct edit + drag reorder + creation), stock tracking, and views in one calm place.
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { GroupBy, Id, Layout, Page, ViewDef, ViewSource } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
@@ -13,6 +13,7 @@ import { LAYOUT_NAMES, nameForLayout } from '~/domain/templates'
 import { propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
 import { collects, filterWords, SOURCES } from '~/domain/collect'
 import { textW } from '~/domain/fit'
+import { fold } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import { restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
 import SegmentedControl from '../common/SegmentedControl.vue'
@@ -162,9 +163,25 @@ const shownRows = computed(() => propList(props.page).map(p => ({
   builtin: p.builtin
 })))
 
+const propQuery = ref('')
+watch(() => props.page.id, () => {
+  propQuery.value = ''
+})
+const showPropSearch = computed(() => shownRows.value.length >= 6)
+const isPropFiltered = computed(() => showPropSearch.value && Boolean(propQuery.value.trim()))
+const filteredShownRows = computed(() => {
+  if (!showPropSearch.value) return shownRows.value
+  const q = fold(propQuery.value.trim())
+  if (!q) return shownRows.value
+  return shownRows.value.filter(r => fold(r.name).includes(q) || fold(r.type).includes(q))
+})
+
 const propDrag = useDragSort({
   onDrop: (id, _group, index) => data.moveProp(props.page.id, id, index),
-  disabled: () => props.page.kind !== 'page'
+  disabled: () => props.page.kind !== 'page' || isPropFiltered.value
+})
+watch(isPropFiltered, (on) => {
+  if (on) propDrag.cancel()
 })
 
 const isTable = computed(() => props.view.layout === 'table')
@@ -368,13 +385,47 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         {{ isTable ? 'Колонки' : 'В строке' }}
       </span>
     </div>
+    <div
+      v-if="showPropSearch"
+      data-vaul-no-drag
+      class="pb-1.5"
+    >
+      <div class="flex h-9 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent">
+        <UIcon
+          name="i-lucide-search"
+          class="size-3.75 shrink-0 text-dimmed"
+        />
+        <input
+          v-model="propQuery"
+          type="text"
+          autocomplete="off"
+          placeholder="Найти свойство…"
+          aria-label="Найти свойство"
+          class="h-full min-w-0 flex-1 bg-transparent text-15 text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
+          @keydown.esc="(e) => { if (propQuery) { e.stopPropagation(); propQuery = '' } }"
+        >
+        <button
+          v-if="propQuery"
+          type="button"
+          class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-dimmed hover:text-highlighted"
+          aria-label="Очистить поиск свойств"
+          @click="propQuery = ''"
+        >
+          <UIcon
+            name="i-lucide-x"
+            class="size-3.5"
+          />
+        </button>
+      </div>
+    </div>
     <ul
+      v-if="filteredShownRows.length"
       v-bind="propDrag.group('view-props')"
       class="divide-y divide-default"
       aria-label="Свойства страницы"
     >
       <li
-        v-for="r in shownRows"
+        v-for="r in filteredShownRows"
         :key="r.key"
         v-bind="propDrag.item(r.key)"
         class="flex min-h-11.5 items-center gap-2 rounded-item lg:min-h-10.5"
@@ -418,7 +469,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
           :aria-label="r.name"
           @update:model-value="v => toggleShown(r.key, v)"
         />
-        <template v-if="page.kind === 'page'">
+        <template v-if="page.kind === 'page' && !isPropFiltered">
           <button
             type="button"
             class="sr-only"
@@ -438,6 +489,19 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         </template>
       </li>
     </ul>
+    <div
+      v-else
+      class="flex items-center justify-between gap-2 py-2.5 text-sm text-toned"
+    >
+      <span>Свойств не найдено</span>
+      <button
+        type="button"
+        class="hit-44 relative cursor-pointer text-accent-ink hover:underline"
+        @click="propQuery = ''"
+      >
+        Сбросить
+      </button>
+    </div>
 
     <button
       v-if="page.kind === 'page'"

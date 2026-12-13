@@ -82,7 +82,7 @@ export function useDragSort(opts: DragSortOptions) {
       'style': { touchAction: 'pan-y' },
       'onPointerdown': (e: PointerEvent) => start(e, id, false),
       'onKeydown': (e: KeyboardEvent) => {
-        if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
+        if (opts.disabled?.() || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return
         e.preventDefault()
         move(id, e.key === 'ArrowUp' ? -1 : 1)
       },
@@ -419,6 +419,7 @@ export function useDragSort(opts: DragSortOptions) {
 
   /** «Выше» / «Ниже» and Alt+↑/↓: one place up or down; past the end of a group, into the next one */
   function move(id: DragId, by: -1 | 1) {
+    if (opts.disabled?.()) return
     const list = measure()
     const at = locate(id, list)
     if (!at) return

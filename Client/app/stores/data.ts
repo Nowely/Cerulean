@@ -1381,7 +1381,32 @@ export const useDataStore = defineStore('data', () => {
   }
 
   function restoreRecords(ids: Id[]) {
-    for (const id of ids) {
+    const picked = new Set(ids)
+    const depthOf = (id: Id) => {
+      let depth = 0
+      const seen = new Set<Id>([id])
+      let p = records.value[id]?.parentId ?? null
+      while (p && !seen.has(p)) {
+        seen.add(p)
+        depth++
+        p = records.value[p]?.parentId ?? null
+      }
+      return depth
+    }
+    const roots = [...picked].filter((id) => {
+      const rec = records.value[id]
+      if (!rec?.deletedAt) return false
+      const seen = new Set<Id>([id])
+      let p = rec.parentId
+      while (p && !seen.has(p)) {
+        seen.add(p)
+        if (picked.has(p) && records.value[p]?.deletedAt === rec.deletedAt) return false
+        p = records.value[p]?.parentId ?? null
+      }
+      return true
+    }).sort((a, b) => depthOf(a) - depthOf(b))
+
+    for (const id of roots) {
       const rec = records.value[id]
       if (!rec) continue
       const at = rec.deletedAt

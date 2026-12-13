@@ -29,8 +29,10 @@ const props = defineProps<{
   /** On Главная: no view settings; the row's «⋯» on desktop, a long press on the phone (`bare`, opened through v-model) */
   home?: boolean
   bare?: boolean
+  /** Offers «Выбрать записи» on open pages with selectable rows */
+  canSelect?: boolean
 }>()
-const emit = defineEmits<{ settings: [] }>()
+const emit = defineEmits<{ settings: [], select: [] }>()
 const open = defineModel<boolean>('open', { default: false })
 const data = useDataStore()
 const ui = useUiStore()
@@ -131,6 +133,7 @@ const items = computed<MenuItem[][]>(() => {
   const org: MenuItem[] = []
   if (own) org.push({ label: 'Переместить в секцию', icon: 'i-lucide-folder-input', value: section.value?.name ?? 'Мои страницы', onSelect: () => moving.value = true })
   if (props.page.kind !== 'today' && !props.home) org.push({ label: 'Настроить вид', icon: 'i-lucide-sliders-horizontal', onSelect: () => emit('settings') })
+  if (!props.home && props.canSelect) org.push({ label: 'Выбрать записи', icon: 'i-lucide-check-square', onSelect: () => emit('select') })
   if (own && props.home) org.push({ label: 'Свойства', icon: 'i-lucide-list', value: String(propList(props.page).length), onSelect: () => propSheets.list(props.page.id) })
   if (own && !props.home && props.page.templates?.length) org.push({ label: 'Шаблоны', icon: 'cer:stamp', value: String(props.page.templates.length), onSelect: openTemplates })
   org.push({ label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: copy })

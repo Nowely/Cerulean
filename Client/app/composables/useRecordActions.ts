@@ -14,38 +14,65 @@ export function useRecordActions() {
   const notify = useNotify()
 
   function remove(ids: Id[]) {
-    data.removeRecords(ids)
-    notify(ids.length === 1 ? 'Запись в корзине' : `${count(ids.length, RECORD_FORMS)} в корзине`, { label: 'Отменить', run: () => data.restoreRecords(ids) })
+    const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
+    if (!list.length) return
+    data.removeRecords(list)
+    notify(list.length === 1 ? 'Запись в корзине' : `${count(list.length, RECORD_FORMS)} в корзине`, { label: 'Отменить', run: () => data.restoreRecords(list) })
   }
 
   /** «Переместить»: pick a page; a record waiting in Входящие also settles its Уточнение in Журнал */
-  function move(ids: Id[]) {
-    const first = data.records[ids[0]!]
+  function move(ids: Id[], opts?: { onMoved?: () => void }) {
+    const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
+    const first = list.length ? data.records[list[0]!] : undefined
     if (!first) return
+    const allSamePage = list.every(id => data.records[id]?.pageId === first.pageId)
+    // Skip descendants already covered by a selected ancestor so clarify loop never detaches subitems
+    const picked = new Set(list)
+    const roots = list.filter((id) => {
+      let p = data.records[id]?.parentId ?? null
+      const seen = new Set<Id>([id])
+      while (p && !seen.has(p)) {
+        seen.add(p)
+        if (picked.has(p)) return false
+        p = data.records[p]?.parentId ?? null
+      }
+      return true
+    })
     ui.pick({
       title: 'Переместить',
-      subtitle: ids.length === 1 ? first.text : count(ids.length, RECORD_FORMS),
-      current: first.pageId,
+      subtitle: list.length === 1 ? first.text : count(list.length, RECORD_FORMS),
+      current: allSamePage ? first.pageId : undefined,
       run: (choice) => {
-        const plan = journal.planMove(ids, choice, true)
+        const plan = journal.planMove(roots, choice, true)
         if (!plan.ok) {
           journal.moveRefused(plan.reason)
           return
         }
-        const { result: target, undo } = journal.undoable(journal.clarificationIds(ids, true), () => {
+        const { result, undo } = journal.undoable(journal.clarificationIds(roots, true), () => {
           const target = journal.commitTarget(plan.target)
-          for (const id of ids) {
-            if (data.records[id]?.tags.includes('clarify')) journal.chooseForRecord(id, { pageId: target.id })
+          let movedCount = 0
+          for (const id of roots) {
+            if (data.records[id]?.tags.includes('clarify') && data.records[id]?.pageId !== target.id) {
+              journal.chooseForRecord(id, { pageId: target.id })
+              movedCount++
+            }
           }
-          const moved = data.moveRecords(ids.filter(id => data.records[id]?.pageId !== target.id), target.id)
-          if (!moved.ok) {
-            journal.moveRefused(moved.reason)
-            return
+          const toMove = roots.filter(id => data.records[id]?.pageId !== target.id)
+          if (toMove.length) {
+            const moved = data.moveRecords(toMove, target.id)
+            if (!moved.ok) {
+              journal.moveRefused(moved.reason)
+              return null
+            }
+            movedCount += toMove.length
           }
-          return target
+          return movedCount ? { target, movedCount } : null
         })
-        // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)
-        if (target) notify(`${ids.length === 1 ? first.text : count(ids.length, RECORD_FORMS)} → ${target.title || 'Без названия'}`, { label: 'Отменить', run: undo })
+        if (result) {
+          opts?.onMoved?.()
+          // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)
+          notify(`${list.length === 1 ? first.text : count(list.length, RECORD_FORMS)} → ${result.target.title || 'Без названия'}`, { label: 'Отменить', run: undo })
+        }
       }
     })
   }

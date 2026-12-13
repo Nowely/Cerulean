@@ -7,7 +7,7 @@ import { useDataStore } from '~/stores/data'
 import { collects, doneChoice, DUE_CHIPS } from '~/domain/collect'
 import { isNorm, optionColor, readNumber, TYPE_ICONS } from '~/domain/props'
 import { filterRecords } from '~/domain/views'
-import { plural } from '~/domain/text'
+import { fold, plural } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
 
 export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'due' | 'done' | 'asking' }
@@ -83,6 +83,31 @@ const selectProps = computed(() => props.page.props.filter(p => p.type === 'sele
 const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
 const otherProps = computed(() => props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
 const orphanFields = computed(() => Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
+
+const propQuery = ref('')
+watch(() => [props.page.id, props.view.id], () => {
+  propQuery.value = ''
+})
+const hasAsking = computed(() => props.page.kind === 'inbox' || collects(props.view) || Boolean(props.view.asking))
+const showPropSearch = computed(() =>
+  Number(hasDone.value) + selectProps.value.length + otherProps.value.length + orphanFields.value.length + 1 + Number(hasAsking.value) >= 6
+)
+const foldedQuery = computed(() => showPropSearch.value ? fold(propQuery.value.trim()) : '')
+const matchLabel = (label: string) => !foldedQuery.value || fold(label).includes(foldedQuery.value)
+const showDoneRow = computed(() => hasDone.value && matchLabel(shop.value ? 'Куплено' : 'Сделано'))
+const filteredSelectProps = computed(() => foldedQuery.value ? selectProps.value.filter(p => fold(p.name).includes(foldedQuery.value)) : selectProps.value)
+const filteredOtherProps = computed(() => foldedQuery.value ? otherProps.value.filter(p => fold(p.name).includes(foldedQuery.value)) : otherProps.value)
+const filteredOrphanFields = computed(() => foldedQuery.value ? orphanFields.value.filter(([id]) => fold(`Удалённое свойство ${id}`).includes(foldedQuery.value)) : orphanFields.value)
+const showDueRow = computed(() => matchLabel('Срок'))
+const showAskingRow = computed(() => hasAsking.value && matchLabel('Ждут уточнения'))
+const hasFilteredRows = computed(() =>
+  showDoneRow.value
+  || filteredSelectProps.value.length > 0
+  || filteredOtherProps.value.length > 0
+  || filteredOrphanFields.value.length > 0
+  || showDueRow.value
+  || showAskingRow.value
+)
 
 const propRuleOf = (id: Id): FilterRule | undefined =>
   props.view.filter.find(r => r.field === id && !(r.op === 'empty' && stockAmountIds.value.has(id)))
@@ -249,8 +274,41 @@ function resetFilters() {
       >
         Фильтр
       </p>
+      <div
+        v-if="showPropSearch"
+        data-vaul-no-drag
+        class="px-1.5 pb-1.5"
+      >
+        <div class="flex h-9 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent">
+          <UIcon
+            name="i-lucide-search"
+            class="size-3.75 shrink-0 text-dimmed"
+          />
+          <input
+            v-model="propQuery"
+            type="text"
+            autocomplete="off"
+            placeholder="Найти поле…"
+            aria-label="Найти поле фильтра"
+            class="h-full min-w-0 flex-1 bg-transparent text-15 text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
+            @keydown.esc="(e) => { if (propQuery) { e.stopPropagation(); propQuery = '' } }"
+          >
+          <button
+            v-if="propQuery"
+            type="button"
+            class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-dimmed hover:text-highlighted"
+            aria-label="Очистить поиск полей"
+            @click="propQuery = ''"
+          >
+            <UIcon
+              name="i-lucide-x"
+              class="size-3.5"
+            />
+          </button>
+        </div>
+      </div>
       <button
-        v-if="hasDone"
+        v-if="showDoneRow"
         type="button"
         class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'done' })"
@@ -267,7 +325,7 @@ function resetFilters() {
         />
       </button>
       <button
-        v-for="p in selectProps"
+        v-for="p in filteredSelectProps"
         :key="p.id"
         type="button"
         class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
@@ -285,7 +343,7 @@ function resetFilters() {
         />
       </button>
       <button
-        v-for="p in otherProps"
+        v-for="p in filteredOtherProps"
         :key="p.id"
         type="button"
         class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
@@ -303,7 +361,7 @@ function resetFilters() {
         />
       </button>
       <button
-        v-for="[id] in orphanFields"
+        v-for="[id] in filteredOrphanFields"
         :key="id"
         type="button"
         class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
@@ -320,6 +378,7 @@ function resetFilters() {
         />
       </button>
       <button
+        v-if="showDueRow"
         type="button"
         class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="emit('open', { kind: 'due' })"
@@ -336,7 +395,7 @@ function resetFilters() {
         />
       </button>
       <button
-        v-if="page.kind === 'inbox' || collects(view) || view.asking"
+        v-if="showAskingRow"
         type="button"
         role="checkbox"
         :aria-checked="!!view.asking"
@@ -354,6 +413,19 @@ function resetFilters() {
           class="size-4 shrink-0 text-accent-ink"
         />
       </button>
+      <div
+        v-if="!hasFilteredRows"
+        class="flex items-center justify-between gap-2 px-2.5 py-2.5 text-sm text-toned"
+      >
+        <span>Полей не найдено</span>
+        <button
+          type="button"
+          class="hit-44 relative cursor-pointer text-accent-ink hover:underline"
+          @click="propQuery = ''"
+        >
+          Сбросить
+        </button>
+      </div>
     </template>
 
     <template v-else-if="field.kind === 'select'">
