@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Page, Rec } from '~/domain/types'
 import { firstRun } from '~/domain/seed'
-import { fieldDate, readLine, readModel, type LineContext } from '~/domain/auto'
+import { readLine, readModel, type LineContext } from '~/domain/auto'
 import { readDue, splitParts } from '~/domain/parse'
 import { learnWord } from '~/domain/rules'
 import { cardLine } from '~/domain/summary'
@@ -83,12 +83,12 @@ describe('the field\'s rules with a model, before it answers (main flow, items 4
   it('tints a date where it was typed, files it to Задачи, and keeps the words once the chip is tapped (item 7)', () => {
     const { ctx } = day()
     const title = 'Позвонить маме завтра в 10'
-    const date = fieldDate(title, NOW)!
+    const date = readLine(title, '', ctx({ sort: true })).date!
     expect(date.words).toBe('завтра в 10')
     expect(date.spans.map(([a, b]) => title.slice(a, b + 1))).toEqual(['завтра в 10'])
     expect(date.due).toEqual({ date: TOMORROW, time: '10:00' })
     expect(read(title, ctx({ sort: true }))).toEqual([['Позвонить маме', 'Задачи', 'auto', { date: TOMORROW, time: '10:00' }]])
-    expect(fieldDate(title, NOW, 'завтра в 10')).toBeNull()
+    expect(readLine(title, '', ctx({ noDate: 'завтра в 10', sort: true })).date).toBeNull()
     expect(read(title, ctx({ noDate: 'завтра в 10', sort: true }))).toEqual([['Позвонить маме завтра в 10', 'Задачи', 'auto', null]])
   })
 
@@ -198,19 +198,19 @@ describe('Главная\'s cards (main flow, item 17)', () => {
     const { todo, shop, today, records } = week()
     const of = (p: Page) => records.filter(r => r.pageId === p.id)
     expect(cardLine(todo, of(todo), NOW, records)).toMatchObject({
-      line: '19:00 забрать посылку, оплатить интернет, завтра 10:00 позвонить маме, записаться к стоматологу',
+      line: '19:00 Забрать посылку, Оплатить интернет, завтра 10:00 Позвонить маме, Записаться к стоматологу',
       open: 4,
       isNew: true
     })
-    expect(cardLine(today, [], NOW, records)).toMatchObject({ line: '19:00 забрать посылку, оплатить интернет', open: 2, late: 0 })
-    expect(cardLine(shop, of(shop), NOW, records)).toMatchObject({ line: 'порошок для стирки, кофе, сыр, яйца, хлеб, молоко', open: 6 })
+    expect(cardLine(today, [], NOW, records)).toMatchObject({ line: '19:00 Забрать посылку, Оплатить интернет', open: 2, late: 0 })
+    expect(cardLine(shop, of(shop), NOW, records)).toMatchObject({ line: 'Порошок для стирки, Кофе, Сыр, Яйца, Хлеб, Молоко', open: 6 })
   })
 
   it('keeps the typed order inside one send (acceptance 1)', () => {
     const { shop } = week()
     // As the field files a send: one time for all, the first typed on top of the page
     const sent = ['Молоко', 'Хлеб', 'Яйца'].map((text, i) => newRecord({ pageId: shop.id, text, addedAt: NOW + 1000, order: i - 3, via: 'chat' }))
-    expect(cardLine(shop, [...sent].reverse(), NOW, sent).line).toBe('молоко, хлеб, яйца')
+    expect(cardLine(shop, [...sent].reverse(), NOW, sent).line).toBe('Молоко, Хлеб, Яйца')
   })
 
   it('drops a ticked record, and the dot goes once the page is opened', () => {
@@ -218,7 +218,7 @@ describe('Главная\'s cards (main flow, item 17)', () => {
     const own = records.filter(r => r.pageId === shop.id).map(r => r.text === 'Молоко' ? { ...r, done: true } : r)
     const card = cardLine(shop, own, NOW, records)
     expect(card.open).toBe(5)
-    expect(card.line).not.toContain('молоко')
+    expect(card.line).not.toContain('Молоко')
     expect(cardLine({ ...shop, seenAt: NOW + 120_000 }, own, NOW, records).isNew).toBe(false)
   })
 

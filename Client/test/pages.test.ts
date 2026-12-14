@@ -1,30 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { closeUp, subText } from '~/domain/body'
-import { findGlyphs, glyphFor } from '~/domain/look'
+import { findGlyphs } from '~/domain/look'
 import { GLYPH_WORDS } from '~/domain/types'
-import type { Glyph } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 
-const page = (id: string, glyph: Glyph | null, deletedAt: number | null = null) => ({ id, glyph, deletedAt })
-
 describe('the calendar-week glyph (v24 fixes, 13)', () => {
-  it('a starter that would wear the calendar wears the week: Сегодня wears the calendar', () => {
-    const pages = [page('today', 'cal'), page('home', 'home')]
-    expect(glyphFor('cal', pages)).toBe('calweek')
-    // Сегодня wears the first even when it is not among the pages given
-    expect(glyphFor('cal', [])).toBe('calweek')
-    // The page itself does not count, nor does one in Корзина
-    expect(glyphFor('cal', [...pages, page('week', 'calweek')], 'week')).toBe('calweek')
-    expect(glyphFor('cal', [...pages, page('old', 'calweek', 1)])).toBe('calweek')
-    // With both taken there is no third: the family's first again
-    expect(glyphFor('cal', [...pages, page('week', 'calweek')])).toBe('cal')
-  })
-
-  it('other glyphs have no family', () => {
-    for (const g of ['basket', 'check', 'target', 'bulb'] as Glyph[]) expect(glyphFor(g, [page('x', g)])).toBe(g)
-  })
-
   it('«Значок и цвет» lists «Календарь» and «Неделя» together', () => {
     const at = GLYPH_WORDS.findIndex(([g]) => g === 'cal')
     expect(GLYPH_WORDS[at + 1]![0]).toBe('calweek')

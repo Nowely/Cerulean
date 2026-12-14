@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { newPage, newRecord, DEFAULT_SETTINGS } from '../app/domain/factory'
 import { applyTemplate, listView } from '../app/domain/templates'
-import { editStock, enableStock, matchesStock, purchaseStock, stepStock, stockLow, stockUnit, uniqueStockName, validStockNumber } from '../app/domain/stock'
+import { disableStock, editStock, enableStock, matchesStock, purchaseStock, stepStock, stockLow, stockUnit, uniqueStockName, validStockNumber } from '../app/domain/stock'
 import { filterRecords } from '../app/domain/views'
 import { mergeSnapshot, parseSnapshot, StockImportConflict, toJSON, toMarkdown, type Merge, type Snapshot } from '../app/domain/export'
 import { emptySide, fileOf, mergeSides, parseFile } from '../app/domain/bucket'
@@ -33,8 +33,8 @@ function conflict(run: () => unknown, reason: StockImportConflict['reason']) {
 }
 
 describe('stock domain', () => {
-  it('uses the threshold and does not confuse an empty value with zero', () => {
-    for (const [amount, norm, low] of [[1, 1, false], [0, 1, true], [1, 5, true], [0.5, 2, true], [0.5, 0.5, false], [null, 1, false], [-3, 1, true], [1000, 2000, false]] as const) {
+  it('uses intuitive amount < norm threshold and does not confuse an empty value with zero', () => {
+    for (const [amount, norm, low] of [[1, 1, false], [0, 1, true], [1, 5, true], [0.5, 2, true], [0.5, 0.5, false], [null, 1, false], [-3, 1, true], [1000, 2000, true], [0, 0, false]] as const) {
       expect(stockLow(rec(amount, norm), config)).toBe(low)
     }
     expect(stockLow(rec(NaN, 2), config)).toBe(false)
@@ -57,7 +57,7 @@ describe('stock domain', () => {
   })
 
   it('reopens on entering low and refills on purchase', () => {
-    const full = rec(2, 5, { done: true, stockUnits: { left: 'уп' } })
+    const full = rec(5, 5, { done: true, stockUnits: { left: 'уп' } })
     const low = stepStock(full, config, -1)!
     expect(low.done).toBe(false)
     expect(matchesStock(low, { mode: 'buy', amountProp: 'left', normProp: 'norm' })).toBe(true)
@@ -66,7 +66,7 @@ describe('stock domain', () => {
     expect(purchaseStock(rec(0, -1), config, 42)).toBeNull()
   })
 
-  it('enables explicitly with unique names and keeps existing views and filters untouched', () => {
+  it('enables explicitly with unique names and disables reversibly without losing properties', () => {
     const old = newPage({ props: [{ id: 'old', name: 'ОСТАЛОСЬ', type: 'number' }, { id: 'old-norm', name: 'Норма', type: 'text' }],
       views: [listView('Купить', { id: 'old-buy', filter: [{ field: 'old', op: 'empty' }] }), listView('Запасы', { id: 'old-stock' })] }, 1)
     const before = structuredClone(old)
@@ -74,9 +74,15 @@ describe('stock domain', () => {
     expect(old).toEqual(before)
     expect(enabled.views.slice(0, 2)).toEqual(old.views)
     expect(enabled.props.slice(2).map(p => p.name)).toEqual(['Осталось 2', 'Норма 2'])
-    expect(enabled.views.slice(2).map(v => v.name)).toEqual(['Купить с запасами', 'Запасы 2'])
+    expect(enabled.views.slice(2).map(v => v.name)).toEqual(['Купить 2', 'Запасы 2'])
     expect(uniqueStockName('Запасы', ['запасы', 'Запасы 2'])).toBe('Запасы 3')
     expect(() => enableStock(old, { ...ids, amount: 'old' })).toThrow()
+    // Disabling stock unlocks the properties into regular number fields and detaches stock views cleanly
+    const disabled = disableStock(enabled)
+    expect(disabled.stocks).toEqual([])
+    expect(disabled.props.find(p => p.id === ids.amount)?.normProp).toBeUndefined()
+    expect(disabled.views.every(v => !v.stock)).toBe(true)
+    expect(disabled.views.some(v => v.id === ids.stock)).toBe(false)
   })
 
   it('filters buy and stock without overriding additional user filters', () => {
@@ -89,14 +95,26 @@ describe('stock domain', () => {
     expect(filterRecords(rows, { ...buy, filter: [...buy.filter, { field: 'left', op: 'empty' }] }).map(r => r.id)).toEqual(['ordinary'])
   })
 
-  it('creates new shopping templates with explicit stock IDs', () => {
+  it('starts new shopping templates cleanly without stocks until explicitly enabled, then adopts Купить and round-trips cleanly', () => {
     const base = newPage({}, 1)
     const p = { ...base, ...applyTemplate(base, 'shop') }
-    expect(p.stocks).toHaveLength(1)
-    const s = p.stocks![0]!
-    expect(p.props.find(x => x.id === s.amountProp)?.normProp).toBe(s.normProp)
-    expect(p.views.find(x => x.id === s.buyViewId)?.stock?.mode).toBe('buy')
-    expect(p.views.find(x => x.id === s.stockViewId)?.filter).toEqual([{ field: s.amountProp, op: 'notEmpty' }])
+    expect(p.stocks).toEqual([])
+    const buyBefore = p.views[0]!
+    const enabled = enableStock(p, ids)
+    expect(enabled.stocks).toHaveLength(1)
+    const s = enabled.stocks![0]!
+    expect(s.buyViewId).toBe(buyBefore.id)
+    expect(enabled.views.map(v => v.name)).toEqual(['Купить', 'Куплено', 'Запасы'])
+    expect(enabled.props.find(x => x.id === s.amountProp)?.normProp).toBe(s.normProp)
+    expect(enabled.views.find(x => x.id === s.buyViewId)?.stock?.mode).toBe('buy')
+    expect(enabled.views.find(x => x.id === s.stockViewId)?.filter).toEqual([{ field: s.amountProp, op: 'notEmpty' }])
+
+    // Disabling stock strips amountProp from shown and keeps the primary working view intact
+    const disabled = disableStock(enabled)
+    expect(disabled.stocks).toEqual([])
+    expect(disabled.views.map(v => v.name)).toEqual(['Купить', 'Куплено'])
+    expect(disabled.views[0]!.shown).not.toContain(s.amountProp)
+    expect(disabled.views[0]!.filter).toEqual([{ field: 'done', op: 'is', value: false }])
   })
 
   it('round trips JSON and merges separate stock configurations by ID, not by name', () => {

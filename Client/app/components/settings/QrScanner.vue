@@ -57,21 +57,31 @@ onMounted(async () => {
     await video.play()
     status.value = 'scanning'
     const detector = new Ctor({ formats: ['qr_code'] })
+    let missTicks = 0
     const tick = async () => {
       if (stopped || !videoEl.value) return
       try {
         if (videoEl.value.readyState >= 2) {
           const hits = await detector.detect(videoEl.value)
+          let sawWrong = false
           for (const h of hits) {
             const raw = h.rawValue?.trim()
             if (!raw) continue
             if (parseSyncInput(raw)) {
+              wrongCode.value = false
               navigator.vibrate?.(15)
               stopCamera()
               emit('detected', raw)
               return
             }
+            sawWrong = true
+          }
+          if (sawWrong) {
             wrongCode.value = true
+            missTicks = 0
+          } else if (wrongCode.value && ++missTicks >= 6) {
+            wrongCode.value = false
+            missTicks = 0
           }
         }
       } catch {

@@ -19,7 +19,11 @@ function select(item: MenuItem) {
   item.onSelect()
 }
 function key(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    emit('close')
+  }
 }
 onMounted(() => document.addEventListener('keydown', key))
 onBeforeUnmount(() => document.removeEventListener('keydown', key))
@@ -36,7 +40,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key))
         type="button"
         aria-label="Закрыть меню записи"
         tabindex="-1"
-        class="absolute inset-0 cursor-default bg-canvas/55 backdrop-blur-[6px]"
+        class="absolute inset-0 cursor-default bg-[var(--home-hold-veil)] backdrop-blur-[6px]"
         data-record-hold-veil
         :class="{ 'opacity-0': offset }"
         @click="emit('close')"
@@ -45,7 +49,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key))
         role="button"
         tabindex="0"
         :aria-label="`Открыть «${title}»`"
-        class="record-held absolute select-none rounded-chip bg-elev shadow-float ring ring-line [-webkit-touch-callout:none]"
+        class="raised record-held absolute select-none rounded-chip bg-elev shadow-float ring ring-line [-webkit-touch-callout:none]"
         :style="rowStyle"
         data-record-held-row
         @click="emit('open')"
@@ -63,7 +67,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key))
         v-if="!offset"
         role="menu"
         :aria-label="`Действия: ${title}`"
-        class="absolute w-70 overflow-y-auto rounded-[14px] border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+        class="absolute w-70 overflow-y-auto rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
         :style="menuStyle"
         data-record-hold-menu
       >

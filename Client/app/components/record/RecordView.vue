@@ -15,9 +15,7 @@ import { useNotify } from '~/composables/useNotify'
 import { usePeek } from '~/composables/usePeek'
 import { useScreen } from '~/composables/useScreen'
 import { usePropSheets } from '~/composables/usePropSheets'
-import { useRecordActions } from '~/composables/useRecordActions'
 import { useToggleDone } from '~/composables/useToggleDone'
-import { useFreshTail } from '~/composables/useTemplates'
 import { nb, plural, RECORD_FORMS } from '~/domain/text'
 import { hasValue, isNorm, isStockProperty, isSystemPropType, pageHasSubitems, propDisplayOf, propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp } from '~/domain/props'
 import RecordMark from '../common/RecordMark.vue'
@@ -34,25 +32,31 @@ import { bodyOf } from '~/domain/body'
 
 const props = withDefaults(defineProps<{
   rec: Rec
-  container?: 'full' | 'preview' | 'glance'
-  /** The phone's sheet and the desktop panel: the body can be changed there too */
-  edit?: boolean
-  /** The screen shows «Связано» in a column of its own on wide screens */
-  aside?: boolean
-}>(), { container: 'full', edit: false, aside: false })
+  container?: 'full' | 'glance'
+}>(), { container: 'full' })
 const data = useDataStore()
 const notify = useNotify()
 const router = useRouter()
 const peek = usePeek()
-const actions = useRecordActions()
 const toggleRec = useToggleDone()
 const { isDesktop } = useScreen()
 
 const full = computed(() => props.container === 'full')
 const glance = computed(() => props.container === 'glance')
-const editable = computed(() => full.value || props.edit)
 const page = computed(() => data.pages[props.rec.pageId])
 const parent = computed(() => props.rec.parentId ? data.records[props.rec.parentId] : undefined)
+const depth = computed(() => {
+  let d = 0
+  const seen = new Set<Id>([props.rec.id])
+  let p = props.rec.parentId
+  while (p && !seen.has(p)) {
+    seen.add(p)
+    d++
+    p = data.records[p]?.parentId ?? null
+  }
+  return d
+})
+const canAddSub = computed(() => full.value && depth.value < 2)
 const subs = computed(() => data.subitemsOf(props.rec.id))
 const subsOpen = ref(true)
 const addingSub = ref(false)
@@ -74,8 +78,6 @@ watch([() => ui.focusTitle, titleField], async ([id, field]) => {
   await nextTick()
   field.focus()
 }, { immediate: true })
-const bodyBox = useTemplateRef<HTMLElement>('bodyBox')
-const tail = useFreshTail(() => full.value ? props.rec.id : undefined, bodyBox)
 
 const PROP_FORMS: [string, string, string] = ['свойство', 'свойства', 'свойств']
 const DISPLAY_OPTIONS: { mode: PropDisplay, label: string }[] = [
@@ -109,9 +111,9 @@ const visibleRows = computed(() => cardProps.value.filter(isRowVisible))
 const hiddenRows = computed(() => cardProps.value.filter(p => !isRowVisible(p)))
 const renderedRows = computed(() => (!glance.value && showHidden.value) ? [...visibleRows.value, ...hiddenRows.value] : visibleRows.value)
 
-// Opt-in Notion-style Sub-items property (Вариант В)
+// Opt-in Notion-style Sub-items property (Вариант В); lists support at most 3 levels (depth 0, 1, 2)
 const subitemsEnabled = computed(() => pageHasSubitems(page.value, data.liveRecords))
-const hasSubitemsProp = computed(() => subitemsEnabled.value || subs.value.length > 0)
+const hasSubitemsProp = computed(() => (depth.value < 2 && subitemsEnabled.value) || subs.value.length > 0)
 const subitemsDisplay = computed(() => subitemsDisplayOf(page.value))
 const subitemsRowVisible = computed(() => {
   if (!hasSubitemsProp.value) return false
@@ -180,7 +182,7 @@ function valueClosed(key: Id) {
 }
 
 async function startAddSub() {
-  if (!full.value) return
+  if (!canAddSub.value) return
   subsOpen.value = true
   addingSub.value = true
   await nextTick()
@@ -189,6 +191,7 @@ async function startAddSub() {
 
 /** «+ Подпункт»: the subitem goes to the end of the list and expands the group if it was folded */
 function addSub(text: string) {
+  if (!canAddSub.value) return
   subsOpen.value = true
   data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text })
 }
@@ -246,14 +249,8 @@ function openPlace() {
         >
           {{ nb(rec.text) }}
         </h1>
-        <span
-          v-if="full && $slots.menu"
-          class="hidden shrink-0 lg:block"
-        >
-          <slot name="menu" />
-        </span>
       </div>
-      <!-- PreviewPane already shows parent breadcrumb in its own header; glance keeps it here -->
+      <!-- Glance (search preview) renders parent breadcrumb directly under the title -->
       <button
         v-if="glance"
         type="button"
@@ -263,7 +260,6 @@ function openPlace() {
         <PageTile
           v-if="!parent"
           :glyph="page?.glyph"
-          :color="page?.color"
           :size="16"
         />
         <span class="text-default">{{ parent?.text ?? page?.title }}</span>
@@ -276,12 +272,12 @@ function openPlace() {
 
     <!-- Structured Notion 2-column properties table flush on the document left axis -->
     <div
-      class="mt-2.5 px-4 text-record lg:mt-3.5 lg:px-0 lg:text-15"
+      class="mt-2.5 px-4 text-record lg:mt-3.5 lg:px-0"
       :class="!full ? 'lg:px-4' : ''"
       data-record-values
     >
       <div
-        v-if="parent || renderedRows.length || showSubitemsRow || rec.tags.includes('clarify')"
+        v-if="parent || renderedRows.length || showSubitemsRow"
         class="flex flex-col gap-0"
       >
         <!-- Parent record property row (only on subitems) -->
@@ -290,7 +286,7 @@ function openPlace() {
           class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
           data-parent-prop
         >
-          <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13">
+          <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2">
             <UIcon
               name="i-lucide-corner-left-up"
               class="size-3.5 shrink-0 text-dimmed"
@@ -325,7 +321,7 @@ function openPlace() {
             <template #trigger>
               <button
                 type="button"
-                class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2 lg:text-13"
+                class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
                 :aria-label="`Свойство «${p.name}»`"
                 :aria-expanded="labelMenuKey === p.key"
                 data-prop-label
@@ -386,7 +382,7 @@ function openPlace() {
           </AdaptiveOverlay>
           <span
             v-else
-            class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13"
+            class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2"
           >
             <UIcon
               :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
@@ -425,7 +421,7 @@ function openPlace() {
               <template #trigger>
                 <button
                   type="button"
-                  class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2 lg:text-13"
+                  class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
                   aria-label="Свойство «Подпункты»"
                   :aria-expanded="labelMenuKey === SUBITEMS_KEY"
                   data-subitems-label
@@ -474,7 +470,7 @@ function openPlace() {
             </AdaptiveOverlay>
             <span
               v-else
-              class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13"
+              class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2"
             >
               <UIcon
                 name="i-lucide-list-tree"
@@ -499,7 +495,7 @@ function openPlace() {
                 />
               </button>
               <button
-                v-if="full && subs.length"
+                v-if="canAddSub && subs.length"
                 type="button"
                 class="hit-44 relative flex size-7 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
                 aria-label="Добавить подпункт"
@@ -512,7 +508,7 @@ function openPlace() {
                 />
               </button>
               <button
-                v-else-if="full"
+                v-else-if="canAddSub"
                 type="button"
                 class="-ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:text-sm"
                 data-subitems-add
@@ -525,7 +521,7 @@ function openPlace() {
                 <span>Добавить</span>
               </button>
               <span
-                v-else
+                v-else-if="!subs.length"
                 class="text-meta text-dimmed"
               >Пусто</span>
             </div>
@@ -547,14 +543,13 @@ function openPlace() {
                   :page="page"
                   :view="undefined"
                   :readonly="!full"
-                  wrap
                   reveal
                   @open="openSub(s)"
                 />
               </li>
             </ul>
             <AddRow
-              v-if="full && (subs.length || addingSub)"
+              v-if="canAddSub && (subs.length || addingSub)"
               ref="subAdder"
               label="Подпункт"
               class="pt-0.5"
@@ -563,41 +558,13 @@ function openPlace() {
             />
           </div>
         </div>
-
-        <div
-          v-if="rec.tags.includes('clarify')"
-          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
-        >
-          <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13">
-            <UIcon
-              name="i-lucide-folder-input"
-              class="size-3.5 shrink-0 text-dimmed"
-            />
-            <span class="truncate">Страница</span>
-          </span>
-          <div class="flex min-w-0 flex-1 items-center">
-            <button
-              v-if="!glance"
-              type="button"
-              class="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-opt bg-accent-soft px-2 text-13 font-medium text-accent-ink transition-colors hover:bg-accent/15 active:bg-pressed"
-              aria-label="Уточнить страницу записи"
-              @click="actions.move([rec.id])"
-            >
-              <span>уточнить</span>
-            </button>
-            <span
-              v-else
-              class="inline-flex h-6.5 items-center rounded-opt bg-card px-2 text-13 text-toned"
-            >уточнить</span>
-          </div>
-        </div>
       </div>
 
       <!-- Inline Notion footer: expand hidden/empty properties + direct 1-tap new property catalog -->
       <div
         v-if="!glance && (hiddenCount || page?.kind === 'page')"
         class="flex flex-wrap items-center gap-x-1 gap-y-0.5"
-        :class="parent || renderedRows.length || showSubitemsRow || rec.tags.includes('clarify') ? 'mt-0.5' : ''"
+        :class="parent || renderedRows.length || showSubitemsRow ? 'mt-0.5' : ''"
       >
         <button
           v-if="hiddenCount"
@@ -634,18 +601,9 @@ function openPlace() {
 
     <!-- Document canvas: separated cleanly from properties by a subtle hairline -->
     <div
-      ref="bodyBox"
       class="relative isolate mt-2 border-t border-line pt-2.5 pb-1 lg:mt-3.5 lg:pt-3.5"
-      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': editable }]"
+      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': full }]"
     >
-      <!-- The paragraph just sent «В заметку» (v24, И3) -->
-      <span
-        v-if="tail"
-        :key="tail.key"
-        class="fresh-tint pointer-events-none absolute -inset-x-1.5 -z-1 rounded-item"
-        :style="tail.style"
-        aria-hidden="true"
-      />
       <BodyField
         :key="rec.id"
         :owner="{ kind: 'record', id: rec.id }"
@@ -653,20 +611,17 @@ function openPlace() {
         placeholder="Нажмите, чтобы написать заметку…"
         label="Заметка"
         :context="rec.text"
-        :editable="editable"
+        :editable="full"
       />
     </div>
 
-    <!-- Связано: both ways; in preview mode «Связать» lives right in this section -->
+    <!-- Связано: bidirectional links with quiet inline + Связать right on full record header -->
     <section
-      v-if="links.length || (!full && !glance)"
+      v-if="links.length"
       class="mt-2"
-      :class="aside ? 'xl:hidden' : ''"
-      :aria-labelledby="links.length ? linksTitle : undefined"
-      :aria-label="links.length ? undefined : 'Связано'"
+      :aria-labelledby="linksTitle"
     >
       <div
-        v-if="links.length"
         class="flex items-center justify-between px-4 pt-3 lg:px-0 lg:pb-1"
         :class="!full ? 'lg:px-4' : ''"
       >
@@ -677,43 +632,26 @@ function openPlace() {
           Связано
         </h2>
         <LinkPicker
-          v-if="!full && !glance"
+          v-if="full"
           :rec="rec"
         >
           <button
             type="button"
             class="hit-44 relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+            data-inline-link
           >
             <UIcon
-              name="i-lucide-link"
+              name="i-lucide-plus"
               class="size-3.5"
             />Связать
           </button>
         </LinkPicker>
       </div>
       <RecordLinks
-        v-if="links.length"
         :rec="rec"
-        :readonly="!full"
         class="px-2 lg:px-0"
         :class="!full ? 'lg:px-2' : '-ml-1 lg:-ml-2.5'"
       />
-      <div
-        v-else-if="!full && !glance"
-        class="px-4 pt-2"
-      >
-        <LinkPicker :rec="rec">
-          <button
-            type="button"
-            class="-mx-1.5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          >
-            <UIcon
-              name="i-lucide-link"
-              class="size-4"
-            />Связать
-          </button>
-        </LinkPicker>
-      </div>
     </section>
   </div>
 </template>

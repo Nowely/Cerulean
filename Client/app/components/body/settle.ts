@@ -63,22 +63,24 @@ const ROWS = 'li, h1, h2, dt, dd, p, button, textarea, input, [role="status"], [
 
 export function settleEdges(scroller: HTMLElement, caret: { top: number, bottom: number } | null) {
   const box = scroller.getBoundingClientRect()
+  const topInset = Number.parseFloat(getComputedStyle(scroller).getPropertyValue('--sticky-top')) || 0
+  const topEdge = box.top + topInset
   const units: Unit[] = []
   scroller.querySelectorAll('.body-text').forEach(el => lines(el, units))
   scroller.querySelectorAll(ROWS).forEach((el) => {
     if (el.closest('.body-text')) return
     const r = el.getBoundingClientRect()
-    if (r.height > 0 && r.height <= 120 && r.bottom > box.top - box.height && r.top < box.bottom + box.height) units.push({ top: r.top, bottom: r.bottom })
+    if (r.height > 0 && r.height <= 120 && r.bottom > topEdge - box.height && r.top < box.bottom + box.height) units.push({ top: r.top, bottom: r.bottom })
   })
   const cut = (d: number, edge: number) => units.filter(u => u.top - d < edge - 0.5 && u.bottom - d > edge + 0.5).length
   // A cut under the header weighs most: the dock can cover its own edge, the header cannot
-  const cost = (d: number) => 100 * cut(d, box.top) + cut(d, box.bottom)
+  const cost = (d: number) => 100 * cut(d, topEdge) + cut(d, box.bottom)
   // How far it may go: within the scroll, and the caret's line never leaves the view
   let lo = -scroller.scrollTop
   let hi = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
   if (caret) {
     lo = Math.max(lo, Math.ceil(caret.bottom - box.bottom))
-    hi = Math.min(hi, Math.floor(caret.top - box.top))
+    hi = Math.min(hi, Math.floor(caret.top - topEdge))
   }
   let best = 0
   let least = cost(0)

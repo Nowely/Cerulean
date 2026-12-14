@@ -7,7 +7,7 @@ import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { formatDue, formatDueBrief, isOverdue } from '~/domain/dates'
-import { nb, splitMatch } from '~/domain/text'
+import { nb } from '~/domain/text'
 import { bodyOf, isEmptyDoc } from '~/domain/body'
 import RecordMark from '../common/RecordMark.vue'
 import CheckBox from '../common/CheckBox.vue'
@@ -16,13 +16,8 @@ import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
-  /** «Задачи» on line 2; off where the place is already said (a receipt) */
-  place?: boolean
   /** Only the time for a date of today (inside «Сегодня», whose «Просрочено» caption is its one warn signal) */
   brief?: boolean
-  /** Highlight a search match */
-  query?: string
-  density?: 'card' | 'list'
   selected?: boolean
   /** Multi-select mode active on a collecting list */
   selecting?: boolean
@@ -40,7 +35,7 @@ const props = withDefaults(defineProps<{
   menu?: MenuItem[][]
   /** Why it is in «Связано» (v23), after the place in place of the date: «в тексте», ««Сначала дочитать …»» */
   reason?: string
-}>(), { place: true, brief: false, query: '', density: 'card', selected: false, selecting: false, end: '', endLate: false, aside: false, note: undefined, dueEdit: false, menu: undefined, reason: '' })
+}>(), { brief: false, selected: false, selecting: false, end: '', endLate: false, aside: false, note: undefined, dueEdit: false, menu: undefined, reason: '' })
 
 const emit = defineEmits<{ 'open': [], 'toggle-select': [shiftKey: boolean] }>()
 const data = useDataStore()
@@ -55,9 +50,7 @@ const when = computed(() => {
   const d = props.brief ? formatDueBrief(props.rec.due, now.value) : formatDue(props.rec.due, now.value)
   return late.value ? `было ${d}` : d
 })
-const parts = computed(() => splitMatch(props.rec.text, props.query))
-const tag = computed(() => props.rec.tags.includes('offline') ? 'ждёт сети' : props.rec.tags.includes('clarify') ? 'уточнить' : '')
-const hasLine2 = computed(() => (props.place && where.value) || when.value || tag.value || props.reason)
+const hasLine2 = computed(() => Boolean(where.value || when.value || props.reason))
 const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf(props.rec)))
 const hasMenu = computed(() => !props.selecting && Boolean(props.menu?.length))
 
@@ -69,9 +62,9 @@ function onRowClick(e: MouseEvent) {
 
 <template>
   <div
-    class="group/line flex items-start rounded-chip"
+    class="group/line flex min-h-10.5 items-start rounded-chip transition-colors lg:hover:bg-hover"
     :class="[
-      density === 'card' ? 'min-h-10.5 pr-2.5 pl-0.5' : hasMenu ? 'min-h-10.5 pr-1' : 'min-h-10.5 pr-2.5',
+      hasMenu ? 'pr-1' : 'pr-2.5',
       selecting && selected ? 'bg-sel' : ''
     ]"
   >
@@ -87,39 +80,33 @@ function onRowClick(e: MouseEvent) {
       v-else
       :rec="rec"
       :page="page"
-      :size="density === 'card' ? 'sm' : 'md'"
-      :area="density === 'card' ? 'tight' : 'row'"
-      :class="density === 'list' ? 'mt-0.25 lg:mt-0.5 lg:size-9' : 'mt-0.5'"
+      size="md"
+      area="row"
+      class="mt-0.25 lg:mt-0.5 lg:size-9"
       @toggle="toggleRec(rec)"
     />
     <button
       type="button"
-      class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-1.5 pr-1.5 text-left transition-colors lg:hover:bg-hover"
-      :class="[density === 'card' ? 'text-record leading-[1.35]' : 'pl-0.5 text-record leading-[1.35]', !selecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
+      class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-1.5 pr-1.5 pl-0.5 text-left text-record leading-[1.35]"
+      :class="[!selecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
       @click="onRowClick"
     >
       <span
         class="line-clamp-2 max-w-full break-words text-highlighted"
         :class="{ 'text-dimmed line-through': rec.done }"
       >
-        <template v-if="parts.mid">{{ parts.pre }}<mark class="rounded-xs bg-text-sel font-semibold text-highlighted dark:bg-accent/30">{{ parts.mid }}</mark>{{ parts.post }}</template>
-        <template v-else>{{ nb(rec.text) }}</template>
+        {{ nb(rec.text) }}
       </span>
       <span
         v-if="hasLine2"
         class="max-w-full truncate text-caption font-normal"
         :class="[late && !brief && !reason && !end && !aside ? 'text-warn' : 'text-toned', { 'lg:text-13': aside }]"
       >
-        <template v-if="reason">{{ place && where ? `${where} · ${reason}` : reason }}</template>
+        <template v-if="reason">{{ where ? `${where} · ${reason}` : reason }}</template>
         <template v-else>
-          <template v-if="place && where">{{ where }}</template>
-          <template v-if="place && where && (when || tag)"> · </template>
+          <template v-if="where">{{ where }}</template>
+          <template v-if="where && when"> · </template>
           <template v-if="when">{{ when }}</template>
-          <template v-if="when && tag"> · </template>
-          <span
-            v-if="tag"
-            :class="tag === 'уточнить' ? 'text-accent-ink' : ''"
-          >{{ tag }}</span>
         </template>
       </span>
     </button>

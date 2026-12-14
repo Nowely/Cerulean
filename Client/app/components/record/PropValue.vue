@@ -45,7 +45,7 @@ const href = computed(() => props.prop?.type === 'url' && typeof value.value ===
 const pill = computed(() => optionOf(props.prop, value.value))
 const norm = computed(() => props.prop?.normProp ? props.rec.values[props.prop.normProp] : null)
 const hasNorm = computed(() => props.prop?.type === 'number' && hasValue(value.value) && typeof norm.value === 'number' && typeof value.value === 'number')
-const low = computed(() => hasNorm.value && Number(value.value) <= 1 && Number(value.value) < Number(norm.value))
+const low = computed(() => hasNorm.value && Number(norm.value) > 0 && Number(value.value) < Number(norm.value))
 const display = computed(() => hasNorm.value
   ? `${String(value.value).replace('.', ',')} из ${String(norm.value).replace('.', ',')}${stock.value && page.value ? ` ${stockUnit(props.rec, page.value, stock.value.amountProp)}` : props.prop?.unit ? ` ${props.prop.unit}` : ''}`
   : text.value)

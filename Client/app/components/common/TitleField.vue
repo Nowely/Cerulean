@@ -16,7 +16,7 @@ const props = defineProps<{
   /** The keyboard's Enter key: «next» where Enter goes on to the page's text or first record */
   enterKey?: 'done' | 'next'
 }>()
-const emit = defineEmits<{ save: [value: string], focus: [boolean], draft: [value: string], enter: [] }>()
+const emit = defineEmits<{ save: [value: string], draft: [value: string], enter: [] }>()
 
 const unglue = (s: string) => s.replace(/\u00a0/g, ' ')
 const draft = ref(nb(props.value))
@@ -36,7 +36,6 @@ function onFocus() {
     draft.value = unglue(draft.value)
     void nextTick(() => el.setSelectionRange(from, to))
   }
-  emit('focus', true)
 }
 function onBlur() {
   if (editing) {
@@ -48,7 +47,6 @@ function onBlur() {
     }
   }
   editing = false
-  emit('focus', false)
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.isComposing) {

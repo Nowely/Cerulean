@@ -77,7 +77,7 @@ watch(doc, () => void nextTick(measure))
     v-if="shown"
     ref="box"
     class="page-note mx-4 lg:mx-0"
-    :class="[fill ? 'mt-3 min-h-90 cursor-text lg:mt-3.5' : empty && !focused ? 'mt-5' : 'mt-3 lg:mt-3.5', { 'body-folded': folded, 'body-target': editable }]"
+    :class="[fill ? 'mt-2 min-h-10 cursor-text lg:mt-2.5' : empty && !focused ? 'mt-5' : 'mt-3 lg:mt-3.5', { 'body-folded': folded, 'body-target': editable }]"
     :data-fill="fill || undefined"
     @click="focusEnd"
   >

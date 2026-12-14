@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Explicit Note Distillation sheet: previews actionable candidates extracted offline from a record or page note
 // (with optional 1-tap BYOK AI refinement for free-form prose) and creates checked subitems/records with 8s undo.
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import type { BodyDoc, Due, Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -62,6 +62,8 @@ watch(open, (v) => {
   }
 }, { immediate: true })
 
+onBeforeUnmount(() => controller?.abort())
+
 async function refineWithAi() {
   if (!canAi.value || loading.value) return
   const raw = docText(props.doc, data.nameOf).trim()
@@ -89,6 +91,7 @@ async function refineWithAi() {
       notify('ИИ не нашёл отдельных задач в заметке', undefined, 3000)
     }
   } catch {
+    if (mine.signal.aborted) return
     notify('Не удалось уточнить с ИИ, оставили разбор по строкам', undefined, 3000)
   } finally {
     if (controller === mine) {

@@ -4,11 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
+import { readLine } from '~/domain/auto'
 import { demo } from '~/domain/seed'
 import type { Rec, ViewDef } from '~/domain/types'
 import { collectLead, collected, collects, filterWords, firstCollects, firstDay, onlyCollects, rowEnd, togglePicked } from '~/domain/collect'
-import { fitNames, textW } from '~/domain/fit'
-import { dueThisWeek, dueToday, pageBadge, pageSubline, pageSummary } from '~/domain/summary'
+import { dueThisWeek, dueToday, pageSubline } from '~/domain/summary'
 import { filterRecords } from '~/domain/views'
 import { applyTemplate, STARTERS, TEMPLATES } from '~/domain/templates'
 import { choosable } from '~/domain/picker'
@@ -76,22 +76,20 @@ describe('На неделе (v24 items 9, 11, 18, 19)', () => {
     expect(texts.length).toBeGreaterThan(7)
   })
 
-  it('«Ждут уточнения» on every page leaves the two of Входящие', () => {
-    const texts = collected({ ...view, dues: [], asking: true }, w.records, NOW).map(r => r.text).sort()
-    expect(texts).toEqual(['Подарок маме на др', 'Посмотреть тот сериал'])
+  it('ignores legacy asking flag and honors view.sort', () => {
+    const withLegacyAsking = collected({ ...view, dues: [], asking: true }, w.records, NOW).map(r => r.text)
+    const plain = collected({ ...view, dues: [] }, w.records, NOW).map(r => r.text)
+    expect(withLegacyAsking).toEqual(plain)
+    const byName = collected({ ...view, sort: 'name' }, w.records, NOW).map(r => r.text)
+    expect(byName).toEqual([...byName].sort((a, b) => a.localeCompare(b, 'ru')))
   })
 
-  it('sums itself up from what it collects, with no overdue signal of its own', () => {
-    expect(pageSubline(week, [], NOW, w.records)).toBe('7 дел со всех страниц · 1 просрочено')
-    const s = pageSummary(week, [], NOW, w.records)
-    expect(s.lead).toBe('7 дел')
-    expect(s.list?.[0]).toBe('оплатить интернет')
-    expect(s.total).toBe(7)
-    expect(pageBadge(week, [], NOW, w.records)).toBeNull()
+  it('sums itself up from what it collects', () => {
+    expect(pageSubline(week, [], NOW, w.records)).toBe('7 записей со всех страниц · 1 просрочено')
   })
 
-  it('gives a record that names no day the filter\'s first day', () => {
-    expect(firstDay(view, NOW)).toBe('2026-10-20')
+  it('gives a default day only under «Сегодня», never silently stamping tomorrow under «На неделе»', () => {
+    expect(firstDay(view, NOW)).toBeNull()
     expect(firstDay({ ...view, dues: ['today'] }, NOW)).toBe('2026-10-19')
     expect(firstDay({ ...view, dues: ['late'] }, NOW)).toBeNull()
   })
@@ -110,7 +108,7 @@ describe('«Фильтр» (v24 items 8, 20, 27)', () => {
     const view = week.views[0]!
     expect(filterWords(week, view)).toBe('Просрочено · На неделе · не сделано')
     expect(filterWords(week, { ...view, dues: ['week', 'today', 'late'] })).toBe('Просрочено · Сегодня · На неделе · не сделано')
-    expect(filterWords(week, { ...view, dues: ['late'], asking: true })).toBe('Просрочено · не сделано · ждут уточнения')
+    expect(filterWords(week, { ...view, dues: ['late'], asking: true })).toBe('Просрочено · не сделано')
     const tasks = w.page('Задачи')
     expect(filterWords(tasks, tasks.views[0]!)).toBe('Не сделано')
     const shop = w.page('Покупки')
@@ -132,34 +130,7 @@ describe('«Фильтр» (v24 items 8, 20, 27)', () => {
     expect(two.pages).toEqual([tasks.id, home.id])
     expect(togglePicked(two, tasks.id)).toEqual([home.id])
     const rows = collected(two, w.records, NOW)
-    expect(collectLead(w.page('На неделе'), two, rows.length)).toBe('5 дел с 2 страниц')
-  })
-})
-
-describe('summaries never cut a name (v24 item 17)', () => {
-  const w = world()
-  const fit = (title: string, width: number, k?: number) => {
-    const p = w.page(title)
-    const s = pageSummary(p, w.records.filter(r => r.pageId === p.id && !r.parentId), NOW, w.records)
-    return fitNames(s.lead, (s.list ?? []).slice(0, k), s.total ?? 0, line => textW(line, 14) <= width)
-  }
-
-  it('drops whole names at 330 on the phone', () => {
-    expect(fit('Сегодня', 330)).toBe('3 дела · оплатить интернет +2')
-    expect(fit('Задачи', 330)).toBe('3 дела · оплатить интернет +2')
-    expect(fit('На неделе', 330)).toBe('7 дел · оплатить интернет +6')
-    expect(fit('Покупки', 330)).toBe('8 купить · хлеб, молоко, сыр +5')
-    expect(fit('Дела по дому', 330)).toBe('2 дела · поменять фильтр воды, вызвать мастера')
-  })
-
-  it('names three at most at 634 on desktop', () => {
-    expect(fit('Сегодня', 634)).toBe('3 дела · оплатить интернет, позвонить стоматологу, пробежка 6 км')
-    expect(fit('На неделе', 634)).toBe('7 дел · оплатить интернет, позвонить стоматологу, пробежка 6 км +4')
-    expect(fit('Задачи', 634)).toBe('3 дела · оплатить интернет, позвонить стоматологу, вернуть книгу в библиотеку')
-  })
-
-  it('with no room for one name, the count alone', () => {
-    expect(fitNames('9 дел', ['очень длинное название записи'], 9, line => textW(line, 14) <= 60)).toBe('9 дел')
+    expect(collectLead(w.page('На неделе'), two, rows.length)).toBe('5 записей с 2 страниц')
   })
 })
 
@@ -173,9 +144,21 @@ describe('the composer of a collecting page (v24 item 10)', () => {
   }
   const find = (data: ReturnType<typeof useDataStore>, text: string) => Object.values(data.records).find(r => r.text === text && !r.deletedAt)
 
+  function file(data: ReturnType<typeof useDataStore>, journal: ReturnType<typeof useJournalStore>, text: string, day?: string) {
+    const drafts = readLine(text, '', {
+      pages: journal.targets(),
+      inboxId: data.inbox.id,
+      learned: data.learned,
+      recent: data.recent,
+      now: NOW,
+      sort: true
+    }).drafts.map(d => (day && !d.due ? { ...d, due: { date: day } } : d))
+    return journal.write(text, drafts, { here: () => false })
+  }
+
   it('gives a record that names no day the filter\'s first day, wherever Авто files it', async () => {
     const { data, journal } = await fresh()
-    await journal.send('повесить полку', 'auto', { day: '2026-10-20' })
+    file(data, journal, 'повесить полку', '2026-10-20')
     const rec = find(data, 'Повесить полку')
     expect(data.pages[rec!.pageId]!.title).toBe('Дела по дому')
     expect(rec!.due?.date).toBe('2026-10-20')
@@ -183,13 +166,13 @@ describe('the composer of a collecting page (v24 item 10)', () => {
 
   it('a day named in the text wins', async () => {
     const { data, journal } = await fresh()
-    await journal.send('повесить полку завтра', 'auto', { day: '2000-01-01' })
+    file(data, journal, 'повесить полку завтра', '2000-01-01')
     expect(find(data, 'Повесить полку')!.due?.date).not.toBe('2000-01-01')
   })
 
   it('never files into a page that only collects', async () => {
     const { data, journal } = await fresh()
-    await journal.send('на неделе: позвонить маме', 'auto')
+    file(data, journal, 'на неделе: позвонить маме')
     const rec = Object.values(data.records).find(r => /позвонить маме/i.test(r.text))
     expect(data.pages[rec!.pageId]!.title).not.toBe('На неделе')
   })

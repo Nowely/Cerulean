@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// Section header «⋯» menu: rename, inline move up/down (retiring the separate SectionOrder modal), add new section, delete.
 import { computed, ref } from 'vue'
 import { UPopover } from '#components'
 import { useBackLayer } from '~/composables/useBackLayer'
@@ -8,7 +9,6 @@ import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { clip, count, PAGE_FORMS } from '~/domain/text'
-import SectionOrder from './SectionOrder.vue'
 
 const props = defineProps<{ section?: Section, name: string }>()
 const emit = defineEmits<{ rename: [] }>()
@@ -20,7 +20,10 @@ const open = ref(false)
 useBackLayer(() => open.value, () => {
   open.value = false
 })
-const ordering = ref(false)
+
+const index = computed(() => props.section ? data.sectionList.findIndex(s => s.id === props.section!.id) : -1)
+const canMoveUp = computed(() => index.value > 0)
+const canMoveDown = computed(() => index.value >= 0 && index.value < data.sectionList.length - 1)
 
 const items = computed(() => {
   const section = props.section
@@ -28,7 +31,8 @@ const items = computed(() => {
     ...(section
       ? [
           { label: 'Переименовать', icon: 'i-lucide-pencil', run: () => emit('rename') },
-          ...(data.sectionList.length >= 2 ? [{ label: 'Изменить порядок', icon: 'i-lucide-arrow-down-up', run: () => ordering.value = true }] : [])
+          ...(canMoveUp.value ? [{ label: 'Поднять выше', icon: 'i-lucide-arrow-up', run: () => data.moveSection(section.id, -1) }] : []),
+          ...(canMoveDown.value ? [{ label: 'Опустить ниже', icon: 'i-lucide-arrow-down', run: () => data.moveSection(section.id, 1) }] : [])
         ]
       : []),
     { label: 'Новая секция', icon: 'i-lucide-list-plus', run: () => ui.renameSection = data.createSection('Новая секция', section?.id ?? null).id }
@@ -61,7 +65,7 @@ function closed(event: Event) {
   <UPopover
     v-model:open="open"
     :content="{ side: 'bottom', align: 'end', alignOffset: 36, sideOffset: 2, collisionPadding: 8, onCloseAutoFocus: closed }"
-    :ui="{ content: 'w-62 rounded-card border border-line bg-elev shadow-float dark:border-line2' }"
+    :ui="{ content: 'w-60 rounded-card border border-line bg-elev shadow-float dark:border-line2' }"
   >
     <button
       type="button"
@@ -86,7 +90,7 @@ function closed(event: Event) {
         >
           <UIcon
             :name="item.icon"
-            class="size-4.25 shrink-0 text-toned"
+            class="size-4 shrink-0 text-toned"
           />
           {{ item.label }}
         </button>
@@ -102,7 +106,7 @@ function closed(event: Event) {
           >
             <UIcon
               name="i-lucide-trash-2"
-              class="mt-0.5 size-4.25 shrink-0"
+              class="mt-0.5 size-4 shrink-0"
             />
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="text-sm leading-snug">Удалить секцию</span>
@@ -113,9 +117,4 @@ function closed(event: Event) {
       </div>
     </template>
   </UPopover>
-  <SectionOrder
-    v-if="section"
-    v-model:open="ordering"
-    :current="section.id"
-  />
 </template>

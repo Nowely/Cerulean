@@ -48,14 +48,8 @@
   --text-15--line-height: 1.4;
   --text-base: 16px;
   --text-base--line-height: 1.4;
-  --text-17: 17px;
-  --text-17--line-height: 1.35;
   --text-xl: 20px;
   --text-xl--line-height: 1.3;
-  --text-28: 28px;
-  --text-28--line-height: 1.2;
-  --text-30: 30px;
-  --text-30--line-height: 1.2;
 
   /* Roles from «Шрифт» in the doc: mobile value here, desktop value in the lg block */
   --text-title: 18px;
@@ -100,30 +94,16 @@
   --radius-tile-lg: 10px;
   --radius-opt: 6px;
   --radius-sheet: 20px;
-  --radius-composer: 20px;
-  --radius-tray: 24px;
   --radius-pill: 22px;
-  --radius-pill-grown: 20px;
 
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
-  --animate-drain: drain 15s linear forwards;
   --animate-rise: rise 0.2s var(--ease-out-soft);
-  --animate-wave: wave 1.1s ease-in-out infinite;
   /* A ticked row leaves its list after 1.5 s, the last 0.2 s a fade (Josh 28 Oct, 12) */
   --animate-leave: leave 1.5s linear forwards;
-
-  @keyframes drain {
-    from { transform: scaleX(1); }
-    to { transform: scaleX(0); }
-  }
 
   @keyframes leave {
     0%, 86% { opacity: 1; }
     100% { opacity: 0; }
-  }
-
-  @keyframes wave {
-    50% { transform: scaleY(0.6); }
   }
 
   @keyframes rise {
@@ -195,13 +175,11 @@
   }
 }
 
-/* Token utilities: bg-canvas, bg-sel, text-accent-ink, bg-page-green-bg, shadow-float… */
+/* Token utilities: bg-canvas, bg-sel, text-accent-ink, shadow-float… */
 @theme inline {
   --color-canvas: var(--bg);
   --color-card: var(--surface);
-  --color-tray: var(--tray);
   --color-elev: var(--elev);
-  --color-panel: var(--panel);
   --color-chip: var(--chip);
   --color-chip-pressed: var(--chip-pressed);
   --color-chip-elev: var(--chip-elev);
@@ -214,8 +192,6 @@
   --color-hover: var(--hover);
   --color-pressed: var(--pressed);
   --color-sel: var(--sel);
-  --color-fresh: var(--fresh);
-  --color-active-ctx: var(--active-ctx);
   --color-line: var(--line);
   --color-line2: var(--line2);
   --color-ring: var(--ring);
@@ -239,26 +215,8 @@
   --color-side: var(--side);
   --color-side-hover: var(--side-hover);
   --color-side-sel: var(--side-sel);
-  --color-rail: var(--rail);
   --color-qr-fg: var(--qr-fg);
   --color-qr-bg: var(--qr-bg);
-
-  --color-page-green: var(--c-green);
-  --color-page-blue: var(--c-blue);
-  --color-page-brown: var(--c-brown);
-  --color-page-yellow: var(--c-yellow);
-  --color-page-pink: var(--c-pink);
-  --color-page-purple: var(--c-purple);
-  --color-page-gray: var(--c-gray);
-  --color-page-teal: var(--c-teal);
-  --color-page-green-bg: var(--b-green);
-  --color-page-blue-bg: var(--b-blue);
-  --color-page-brown-bg: var(--b-brown);
-  --color-page-yellow-bg: var(--b-yellow);
-  --color-page-pink-bg: var(--b-pink);
-  --color-page-purple-bg: var(--b-purple);
-  --color-page-gray-bg: var(--b-gray);
-  --color-page-teal-bg: var(--b-teal);
 
   --shadow-card: var(--card-shadow);
   --shadow-float: var(--float);
@@ -300,6 +258,7 @@
 @utility raised {
   --btn: var(--chip-elev);
   --btn-pressed: var(--chip-elev-pressed);
+  --row-bg: var(--elev);
 }
 
 /* A page's body on a phone (Входящие chips, the board's column chips, an empty page): chips sit sunk into it */

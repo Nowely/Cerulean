@@ -16,6 +16,7 @@ import { useRecordActions } from '~/composables/useRecordActions'
 import { useTemplates } from '~/composables/useTemplates'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { useBoardDrag } from '~/composables/useBoardDrag'
+import { useFreezeHeader } from '~/composables/useScreenHeader'
 import { filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
 import { DUE_COLUMNS, dueBucketOf, dueForBoardColumn, type DueBucket } from '~/domain/boardDrag'
 import { nb } from '~/domain/text'
@@ -224,6 +225,7 @@ const drag = useBoardDrag({
 watch(dragDisabled, (off) => {
   if (off) drag.cancel()
 })
+useFreezeHeader('board-drag', () => Boolean(drag.active.value))
 
 const draggedRec = computed(() => drag.active.value ? data.records[drag.active.value.id] ?? null : null)
 const ghostStyle = computed(() => {
@@ -340,7 +342,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     .map(c => ({ label: `В «${c.name}»`, icon: 'i-lucide-arrow-right', pill: c.color ? { name: c.name, color: c.color } : undefined, onSelect: () => moveTo(rec, c.id) }))
   return [
     [
-      { label: 'Открыть', icon: 'i-lucide-panel-right-open', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) },
+      { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) },
       ...(props.readonly ? [] : [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('start-select', rec.id) }])
     ],
     ...(moves.length ? [moves] : []),
@@ -364,7 +366,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
   >
     Для доски нужно свойство «Выбор»: его варианты станут колонками, например «Надо», «В процессе», «Сделано».
     <UButton
-      class="mt-3 block"
+      class="mt-3 flex"
       aria-haspopup="dialog"
       @click="addProp"
     >
@@ -378,7 +380,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     У свойства «{{ prop?.name }}» пока нет вариантов — добавьте хотя бы один, чтобы появились колонки доски.
     <UButton
       v-if="!readonly && prop"
-      class="mt-3 block"
+      class="mt-3 flex"
       aria-haspopup="dialog"
       @click="propSheets.edit(page.id, prop.id, { from: 'view' })"
     >
@@ -394,7 +396,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     <div
       v-if="!isDesktop"
       class="flex flex-wrap gap-1.5 px-4 pt-2.5 pb-1.5 transition-colors"
-      :class="drag.active.value?.mode === 'mobile' ? 'sticky top-0 z-20 border-b border-line bg-canvas/95 backdrop-blur-xs' : ''"
+      :class="drag.active.value?.mode === 'mobile' ? 'sticky top-(--sticky-top,0px) z-20 border-b border-line bg-canvas/95 backdrop-blur-xs' : ''"
       role="tablist"
       aria-label="Колонки"
     >
@@ -429,7 +431,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
 
     <div
       ref="scrollerEl"
-      class="flex flex-col gap-2 px-4 pt-2 lg:flex-row lg:items-start lg:gap-3 lg:overflow-x-auto lg:px-0 lg:pt-3.5 lg:pb-2"
+      class="flex flex-col gap-2 px-4 pt-2 lg:flex-row lg:items-start lg:gap-3 lg:overflow-x-auto lg:overflow-y-hidden lg:overscroll-x-contain lg:px-0 lg:pt-3.5 lg:pb-2"
     >
       <section
         v-for="c in shown"
@@ -470,7 +472,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           </div>
           <article
             :data-board-card="r.id"
-            class="group/card flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-[opacity,border-color,background-color] lg:raised lg:min-h-0 lg:p-0"
+            class="raised group/card flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-[opacity,border-color,background-color] lg:min-h-0 lg:p-0"
             :class="[
               selecting && selectedIds?.has(r.id) ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev dark:border-line2',
               drag.active.value?.id === r.id ? 'opacity-35' : '',
@@ -517,13 +519,13 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                 >{{ nb(r.text) }}</span>
                 <span
                   v-if="subsOf(r)"
-                  class="text-meta text-toned lg:text-13"
+                  class="text-meta text-toned"
                 >{{ subsOf(r) }}</span>
               </button>
               <div
                 v-if="r.due || shownProps.length"
                 data-board-no-drag
-                class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-meta text-toned lg:pt-1 lg:text-13"
+                class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-meta text-toned lg:pt-1"
                 :class="{ 'pointer-events-none': selecting }"
               >
                 <DueButton
@@ -594,7 +596,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
 
         <p
           v-if="!c.records.length && !dropLineAtEnd(c)"
-          class="px-2 pt-2.5 pb-3 text-meta text-toned lg:text-13"
+          class="px-2 pt-2.5 pb-3 text-meta text-toned"
         >
           Нет записей
         </p>

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
+import { readLine } from '~/domain/auto'
 import { pickerGroups } from '~/domain/picker'
 
 let n = 0
@@ -102,19 +103,18 @@ describe('deleting a section (v22, G12)', () => {
 })
 
 describe('«Записать «…»» from an empty search (v22, N19)', () => {
-  it('writes the words down even when they read as a search', async () => {
+  it('writes search-like words down directly as records', async () => {
     const { data, journal } = await fresh()
-    const asked = await journal.send('где гараж', 'auto')
-    expect(asked.kind).toBe('found')
-    const written = await journal.send('где гараж', 'auto', { record: true })
-    expect(written.kind).not.toBe('found')
-    expect(written.recordIds?.map(id => data.records[id]!.text)).toEqual(['Где гараж'])
+    const drafts = readLine('где гараж', '', { pages: journal.targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: Date.now() }).drafts
+    const filed = journal.write('где гараж', drafts, { here: () => false })
+    expect(filed.ids.map(id => data.records[id]!.text)).toEqual(['Где гараж'])
   })
 
-  it('files a plain word like any send, with its receipt', async () => {
+  it('files a plain word into Входящие when no model sorts it', async () => {
     const { data, journal } = await fresh()
-    const e = await journal.send('гараж', 'auto', { record: true })
-    expect(['routed', 'ask']).toContain(e.kind)
-    expect(data.records[e.recordIds![0]!]!.text).toBe('Гараж')
+    const drafts = readLine('гараж', '', { pages: journal.targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: Date.now() }).drafts
+    const filed = journal.write('гараж', drafts, { here: () => false })
+    expect(data.records[filed.ids[0]!]!.text).toBe('Гараж')
+    expect(data.records[filed.ids[0]!]!.pageId).toBe(data.inbox.id)
   })
 })

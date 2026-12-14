@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // Single collapsible top bar for pushed content screens (/p/[id], /r/[id], /t/[id]).
-// Unifies phone safe-area height (`box-content h-11 pt-[env(safe-area-inset-top)]`), BackLink chrome,
-// collapsed title reveal, desktop `h-15` bar with optional `data-record-back`, and right `[data-page-dots]` actions.
+// Safe-area inset is handled by AppScreen's opaque cap; this bar stays a crisp 40px on phone and 48px on desktop,
+// with neutral back navigation, non-overlapping flex breadcrumbs when collapsed, and tap-to-top on the collapsed title.
 // Uses `isDesktop` so only one action menu instance mounts per screen.
 import { useScreen } from '~/composables/useScreen'
+import { useScreenHeader } from '~/composables/useScreenHeader'
 import BackLink from './BackLink.vue'
 
 withDefaults(defineProps<{
@@ -22,49 +23,75 @@ withDefaults(defineProps<{
 })
 
 const { isDesktop } = useScreen()
+const header = useScreenHeader()
 </script>
 
 <template>
   <header
     v-if="!isDesktop"
-    class="relative box-content flex h-11 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 transition-colors"
+    class="relative flex h-10 shrink-0 items-center bg-canvas px-1.5 transition-colors"
     :class="collapsed ? 'border-b border-line' : ''"
   >
     <BackLink
       v-slot="{ label }"
       :to="backTo"
       :label="backLabel"
-      class="flex h-10 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-sm font-medium text-accent-ink transition-colors active:bg-pressed"
-      :class="collapsed ? 'max-w-[118px]' : capBack ? 'max-w-60' : ''"
+      class="hit-44 relative flex h-8.5 shrink-0 items-center rounded-item text-toned transition-colors hover:text-highlighted active:bg-pressed"
+      :class="collapsed
+        ? 'w-8 justify-center'
+        : ['min-w-0 pr-2 text-sm font-normal', capBack ? 'max-w-56' : '']"
     >
-      <UIcon
-        name="i-lucide-chevron-left"
-        class="size-4.5 shrink-0"
-      /><span class="truncate">{{ label }}</span>
+      <span class="flex size-8 shrink-0 items-center justify-center">
+        <UIcon
+          name="i-lucide-chevron-left"
+          class="size-4.5"
+        />
+      </span>
+      <span
+        v-if="!collapsed"
+        class="truncate"
+      >{{ label }}</span>
     </BackLink>
-    <span class="flex-1" />
+    <Transition
+      enter-active-class="transition-opacity duration-150"
+      enter-from-class="opacity-0"
+    >
+      <button
+        v-if="collapsed && collapsedTitle"
+        type="button"
+        class="min-w-0 flex-1 cursor-pointer truncate rounded-item py-1 pr-2 text-left text-sm font-medium text-highlighted transition-colors active:bg-pressed"
+        aria-label="Наверх"
+        data-collapsed-title
+        @click="header?.scrollTop()"
+      >
+        {{ collapsedTitle }}
+      </button>
+    </Transition>
     <span
-      class="pointer-events-none absolute left-1/2 max-w-44 -translate-x-1/2 truncate text-sm font-semibold text-highlighted transition-[opacity,transform] duration-150"
-      :class="collapsed ? 'opacity-100' : 'translate-y-0.5 opacity-0'"
-      aria-hidden="true"
-    >{{ collapsedTitle }}</span>
-    <slot name="actions" />
+      v-if="!(collapsed && collapsedTitle)"
+      class="flex-1"
+    />
+    <span
+      class="flex shrink-0 items-center gap-0.5"
+      data-page-dots
+    >
+      <slot name="actions" />
+    </span>
   </header>
   <header
     v-else
-    class="relative h-15 shrink-0 transition-colors"
-    :class="[collapsed ? 'border-b border-line' : '', desktopBack ? 'px-8' : '']"
+    class="relative flex h-12 shrink-0 items-center transition-colors"
+    :class="collapsed ? 'border-b border-line' : ''"
     :data-slim="collapsed || undefined"
   >
-    <div
-      v-if="desktopBack"
-      class="mx-auto flex h-full w-full max-w-188 items-center"
-    >
+    <div class="mx-auto flex h-full w-full max-w-204 min-w-0 items-center gap-1.5 pr-14 pl-8">
       <BackLink
+        v-if="desktopBack"
         v-slot="{ label }"
         :to="backTo"
         :label="backLabel"
-        class="flex h-9 min-w-0 max-w-60 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+        class="flex h-8 min-w-0 shrink-0 items-center gap-0.5 rounded-item pr-2 pl-1 text-sm font-normal text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        :class="collapsed ? 'max-w-44' : 'max-w-60'"
         data-record-back
       >
         <UIcon
@@ -72,12 +99,27 @@ const { isDesktop } = useScreen()
           class="size-4.5 shrink-0"
         /><span class="truncate">{{ label }}</span>
       </BackLink>
+      <span
+        v-if="desktopBack && collapsed && collapsedTitle"
+        class="shrink-0 text-sm text-dimmed"
+        aria-hidden="true"
+      >/</span>
+      <Transition
+        enter-active-class="transition-opacity duration-150"
+        enter-from-class="opacity-0"
+      >
+        <button
+          v-if="collapsed && collapsedTitle"
+          type="button"
+          class="min-w-0 cursor-pointer truncate rounded-item px-1 py-0.5 text-left text-sm font-medium text-highlighted transition-colors hover:bg-hover"
+          aria-label="Наверх"
+          data-collapsed-title
+          @click="header?.scrollTop()"
+        >
+          {{ collapsedTitle }}
+        </button>
+      </Transition>
     </div>
-    <span
-      class="pointer-events-none absolute top-1/2 left-1/2 flex max-w-90 -translate-x-1/2 -translate-y-1/2 items-center text-sm font-semibold text-highlighted transition-[opacity,transform] duration-150"
-      :class="collapsed ? 'opacity-100' : 'translate-y-[-40%] opacity-0'"
-      aria-hidden="true"
-    ><span class="truncate">{{ collapsedTitle }}</span></span>
     <span
       class="absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-0.5"
       data-page-dots

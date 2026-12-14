@@ -74,7 +74,7 @@ export function matchesChips(rec: Rec, view: ViewDef, now: number): boolean {
   const dues = view.dues ?? []
   if (dues.length && !dues.some(c => matchesDue(rec, c, now))) return false
   if (Object.entries(view.selectFilters ?? {}).some(([field, options]) => options.length > 0 && !options.some(id => rec.values[field] === id))) return false
-  return !view.asking || rec.tags.includes('clarify')
+  return true
 }
 
 /**
@@ -272,11 +272,6 @@ export function applyView(page: Page, records: Rec[], view: ViewDef, now: number
 /** «Очистить купленное»: the ticked records a view shows (v22, N9) */
 export function doneIn(records: Rec[], view: ViewDef, page?: Page): Rec[] {
   return filterRecords(records, view, undefined, Date.now(), page).filter(r => r.done)
-}
-
-/** A send on a calendar's selected day: a record without its own date lands on that day (v22, G6) */
-export function onDay<T extends { due: Due | null }>(drafts: T[], day: string | null | undefined): T[] {
-  return day ? drafts.map(d => d.due ? d : { ...d, due: { date: day } }) : drafts
 }
 
 /**

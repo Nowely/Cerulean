@@ -39,48 +39,14 @@ const context = (data: ReturnType<typeof useDataStore>): LineContext => ({ pages
 beforeEach(() => vi.mocked(askModel).mockReset())
 
 describe('mf3-ai-journal', () => {
-  it('keeps the legacy no-key split and creates new records for repeats', async () => {
-    const { journal, shop } = await fresh(false)
-    const first = await journal.send('молоко, молоко', shop.id)
-    const second = await journal.send('молоко', shop.id)
-    expect(first.recordIds).toHaveLength(2)
-    expect(new Set([...first.recordIds!, ...second.recordIds!]).size).toBe(3)
+  it('writes each sent item as a new record without merging repeats or calling the model without a key', async () => {
+    const { data, journal, shop } = await fresh(false)
+    const first = journal.write('молоко, молоко', [line(shop.id, 'Молоко'), line(shop.id, 'Молоко')], { here: () => true })
+    const second = journal.write('молоко', [line(shop.id, 'Молоко')], { here: () => true })
+    expect(first.ids).toHaveLength(2)
+    expect(new Set([...first.ids, ...second.ids]).size).toBe(3)
+    expect(data.recordsOf(shop.id).filter(r => r.text === 'Молоко')).toHaveLength(3)
     expect(askModel).not.toHaveBeenCalled()
-  })
-
-  it('respects independent switches and the chosen destination', async () => {
-    const { data, journal, shop, todo } = await fresh()
-    const prop = shop.props.find(p => p.type === 'select')!
-    data.setSettings({ aiRoute: false, aiSplit: true, aiDepartment: false })
-    vi.mocked(askModel).mockResolvedValueOnce(response([{ text: 'Молоко', pageId: shop.id }, { text: 'Позвонить', pageId: todo.id }]))
-    const entry = await journal.send('молоко, позвонить', 'auto')
-    expect(entry.recordIds).toHaveLength(2)
-    expect(entry.recordIds!.every(id => data.records[id]!.pageId === data.inbox.id)).toBe(true)
-    const chosen = await journal.send('молоко, хлеб', shop.id)
-    expect(chosen.recordIds).toHaveLength(2)
-    expect(chosen.recordIds!.every(id => data.records[id]!.pageId === shop.id && !data.records[id]!.values[prop.id])).toBe(true)
-    const inbox = await journal.send('молоко, хлеб', data.inbox.id)
-    expect(inbox.recordIds).toHaveLength(2)
-    expect(inbox.recordIds!.every(id => data.records[id]!.pageId === data.inbox.id)).toBe(true)
-    data.setSettings({ aiRoute: true, aiSplit: false, aiDepartment: true })
-    vi.mocked(askModel).mockResolvedValueOnce(response([{ text: 'Молоко', pageId: shop.id }, { text: 'Позвонить', pageId: todo.id }]))
-    const one = await journal.send('молоко и позвонить маме', 'auto')
-    expect(one.recordIds).toHaveLength(1)
-    expect(data.records[one.recordIds![0]!]!.text.toLowerCase()).toContain('позвонить маме')
-    expect(journal.previewFor('молоко, хлеб')).toMatchObject({ kind: 'page', count: 1 })
-  })
-
-  it('uses switches as they stand when a journal response arrives', async () => {
-    const { data, journal, shop, todo } = await fresh()
-    const resolve = deferred()
-    const sending = journal.send('молоко и позвонить', 'auto')
-    data.setSettings({ aiRoute: false, aiSplit: false, aiDepartment: false })
-    resolve(response([{ text: 'Молоко', pageId: shop.id }, { text: 'Позвонить', pageId: todo.id }]))
-    const entry = await sending
-    expect(entry.recordIds).toHaveLength(1)
-    const record = data.records[entry.recordIds![0]!]!
-    expect(record.pageId).toBe(data.inbox.id)
-    expect(record.text.toLowerCase()).toContain('позвонить')
   })
 
   it('late response uses current switches without moving the already filed record', async () => {

@@ -3,14 +3,12 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { useColorMode, useRoute, useRouter } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
-import { useJournalStore } from '~/stores/journal'
 import { captureSyncHash } from '~/composables/usePendingSyncShare'
 import AppShell from '~/components/shell/AppShell.vue'
 // The same skeleton index.html shows before the app starts: no blank screen while the data is read (v22, G18)
 import skeleton from '~/spa-loading-template.html?raw'
 
 const data = useDataStore()
-const journal = useJournalStore()
 const cloud = useCloudStore()
 const route = useRoute()
 const router = useRouter()
@@ -37,8 +35,6 @@ onMounted(async () => {
       colorMode.preference = v
     }
   })
-  void journal.resume()
-  window.addEventListener('online', () => void journal.resume())
   if (incomingSync) {
     incomingSync = null
     openCapturedSync()

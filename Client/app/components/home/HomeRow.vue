@@ -16,7 +16,6 @@ import { useSide } from '~/composables/useSide'
 import { useOpenCard } from '~/composables/useRightPage'
 import { cardLine, type CardLine } from '~/domain/summary'
 import { firstCollects, onlyCollects } from '~/domain/collect'
-import { lowerFirst } from '~/domain/text'
 import DotsButton from '../common/DotsButton.vue'
 import PageMenu from '../page/PageMenu.vue'
 import SectionSheet from '../page/SectionSheet.vue'
@@ -62,7 +61,7 @@ const card = computed<CardLine>(() => {
   // A starred record: its open subitems, as a page's records
   const open = data.subitemsOf(props.rec!.id).filter(r => !r.done)
   return {
-    line: props.compact ? '' : open.slice(0, 10).map(r => lowerFirst(r.text)).join(', '),
+    line: props.compact ? '' : open.slice(0, 10).map(r => r.text).join(', '),
     open: open.length || null,
     isNew: false,
     late: 0
@@ -91,6 +90,9 @@ watch(() => props.page ? ui.freshPages[props.page.id] : undefined, (at) => {
 onBeforeUnmount(clear)
 /** In the left column the glyph fades over the second after its fresh state (4 s + 1 s). */
 const fading = computed(() => lit.value && !freshGlyph.value)
+
+/** Only pages with an actual preview line need two-line card height; empty/single-line pages keep tight 38px rhythm */
+const twoLine = computed(() => !props.system && !props.compact && Boolean(card.value.line))
 
 const menuOpen = ref(false)
 const holdOpen = ref(false)
@@ -176,6 +178,11 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
   timer = undefined
   start = null
+  if (offset.value) {
+    emit('dragCancel')
+    offset.value = null
+    holdOpen.value = false
+  }
 })
 </script>
 
@@ -185,12 +192,11 @@ onBeforeUnmount(() => {
     role="listitem"
     class="group/row relative flex items-center rounded-card transition-colors motion-safe:transition-[transform,background-color] motion-safe:duration-180"
     :class="[
-      compact || system ? '' : 'not-first:mt-0.5',
       !side
-        ? 'hover:bg-hover has-focus-visible:bg-hover'
+        ? menuOpen ? 'bg-hover' : 'hover:bg-hover has-focus-visible:bg-hover'
         : selected
           ? 'bg-side-sel'
-          : 'hover:bg-side-hover has-focus-visible:bg-side-hover',
+          : menuOpen ? 'bg-side-hover' : 'hover:bg-side-hover has-focus-visible:bg-side-hover',
       { 'fresh-tint': lit && !side, 'opacity-0': dragging }
     ]"
     :data-fresh="lit || undefined"
@@ -202,7 +208,7 @@ onBeforeUnmount(() => {
     <a
       :href="to"
       class="flex min-w-0 flex-1 select-none items-center gap-2.5 rounded-card px-2.5 text-left [-webkit-touch-callout:none] active:bg-pressed"
-      :class="system || compact ? 'min-h-10.5 py-1.5' : 'min-h-12.5 py-1.5'"
+      :class="compact ? 'min-h-9 py-1' : twoLine ? 'min-h-12 py-1.5' : 'min-h-9.5 py-1.5'"
       @click="click"
       @pointerdown="down"
       @pointermove="move"
@@ -217,7 +223,6 @@ onBeforeUnmount(() => {
         :card="card"
         :compact="compact"
         :system="system"
-        :active-ctx="activeCtx"
         :late="late"
         :side="side"
         :fresh-glyph="freshGlyph"
@@ -229,7 +234,7 @@ onBeforeUnmount(() => {
       v-if="page && isDesktop && (page.kind !== 'today' || canTarget)"
       class="absolute top-1/2 right-1 z-1 flex -translate-y-1/2 items-center gap-0.5 rounded-chip pl-1.5 transition-opacity duration-120"
       :class="[
-        !side ? 'bg-hover' : selected ? 'bg-side-sel' : 'bg-side-hover',
+        selected ? 'bg-side-sel' : 'bg-side-hover',
         menuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-focus-visible/row:pointer-events-auto group-has-focus-visible/row:opacity-100'
       ]"
     >
@@ -238,11 +243,10 @@ onBeforeUnmount(() => {
         v-model:open="menuOpen"
         :page="page"
         home
-        :bare="false"
       >
         <DotsButton
           label="Действия со страницей"
-          :class="!side ? 'hover:bg-pressed' : 'hover:bg-pressed'"
+          class="hover:bg-pressed"
         />
       </PageMenu>
       <UTooltip
@@ -274,7 +278,8 @@ onBeforeUnmount(() => {
       :page="page"
       :rect="holdRect"
       :to="to"
-      :compact="compact || system"
+      :compact="compact"
+      :two-line="twoLine"
       :can-target="canTarget"
       :offset="offset"
       @close="holdOpen = false"
@@ -288,7 +293,6 @@ onBeforeUnmount(() => {
         :card="card"
         :compact="compact"
         :system="system"
-        :active-ctx="activeCtx"
         :late="late"
         :side="side"
         :fresh-glyph="freshGlyph"

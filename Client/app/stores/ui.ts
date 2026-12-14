@@ -13,28 +13,10 @@ export interface Picker {
   title: string
   /** The record text under the title */
   subtitle?: string
-  /** The page the records are on now: marked «сейчас здесь» once, in its section; a tap on it only closes */
+  /** The page the records are on now: marked with a check once in its section; tapping it closes the picker */
   current?: Id
-  /** «Похоже на»: Авто's guesses, on top */
-  guesses?: Id[]
-  /** Name for «Новая страница «…»», or empty for «Новая страница…» */
-  newName?: string | null
-  /** The composer chip: the top row «Авто» (with what it would pick) and, on a page, «Эта страница» */
-  auto?: { picks?: string, chosen: boolean, run: () => void }
-  thisPage?: Id
-  /** The page the composer is aimed at now: a check on its row */
-  chosen?: Id
-  /** A page's composer chip (v24): the page's record templates under «Шаблоны»; a pick holds for one record */
-  templates?: { list: { id: Id, name: string, brings: string }[], chosen?: Id, run: (id: Id) => void }
   /** Desktop: the button it opens at, as a popover (without one, a dialog). By default the one that was just pressed */
   anchor?: HTMLElement | null
-  /**
-   * «Откуда записи» (v24): several pages at once. A tap adds or removes a page and the picker stays; the picked ones
-   * are on top, checked. No guesses, no «Новая страница»; `skip` is left out (a page not offered to itself)
-   */
-  multi?: { picked: () => Id[], toggle: (id: Id) => void, skip?: Id[] }
-  /** Runs once the picker is closed, whatever closed it (the sheet that opened it comes back) */
-  onClose?: () => void
   run: (choice: PageChoice) => void
 }
 
@@ -45,8 +27,6 @@ export interface Notice {
   action?: { label: string, run: () => void }
   /** How long it stays while nothing holds it: 8 s with «Отменить» (deletions and moves), else 5 s */
   duration: number
-  /** Said about the docked card itself («ИИ снова не ответил»): the card stays under it */
-  keepCard?: boolean
 }
 
 /** Where the last press landed, so a picker opens at the button that asked for it */
@@ -89,19 +69,10 @@ export const useUiStore = defineStore('ui', () => {
   const firstView = ref<Id | null>(null)
   /** A section whose name becomes a field («Новая секция», «Переименовать»), wherever its caption is on screen */
   const renameSection = ref<Id | null>(null)
-  /** Text Поиск opens with («Найти» on the toast after a question was written on a page) */
-  const findQuery = ref('')
-  /** «Записать «гараж»» in Поиск: Главная's composer sends it as typed and docks the receipt there (v22, N19) */
+  /** «Записать «гараж»» in Поиск: Главная's composer sends it as typed */
   const outbox = ref<string | null>(null)
-  /** «Отменить» on a receipt: its text goes back to the composer on screen, aimed for that one send, its «@» names as chips */
-  const refill = ref<{ text: string, aim: Id | 'auto', links?: Id[] } | null>(null)
-  /** The notice on screen; a new one replaces it, and a docked card goes when one shows (useNotify) */
+  /** The notice on screen; a new one replaces it (useNotify) */
   const notice = shallowRef<Notice | null>(null)
-  /**
-   * What each composer's dock holds (Главная, a page, Сегодня), by screen: a receipt stays when its screen is left
-   * and comes back with it, until it is replaced or dismissed (B9)
-   */
-  const docks = ref<Record<string, { ids: Id[], shown: boolean }>>({})
   /**
    * Главная's cards that just got a record from the field (main flow, item 9): the moment, so the card's fresh tint
    * (4 s, then a 1 s fade) starts again on every send
@@ -121,11 +92,8 @@ export const useUiStore = defineStore('ui', () => {
     focusNote,
     firstView,
     renameSection,
-    findQuery,
     outbox,
-    refill,
     notice,
-    docks,
     freshPages,
     homePlace,
     pick: (p: Picker) => {

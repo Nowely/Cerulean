@@ -55,7 +55,7 @@ const key = computed(() => data.settings.apiKey)
 const service = computed(() => PROVIDERS[data.settings.provider].name)
 const keyStatus = computed(() => {
   if (!key.value) return { text: 'Без ключа работают только простые правила', tone: undefined, dot: undefined }
-  if (data.settings.keyState === 'bad') return { text: 'Не работает: проверь ключ и модель', tone: 'warn' as const, dot: 'warn' as const }
+  if (data.settings.keyState === 'bad') return { text: 'Не работает: проверьте ключ и модель', tone: 'warn' as const, dot: 'warn' as const }
   // v23 (M11, F16): «OpenAI · подключено»; the key and the model live in the connection's own screen
   if (data.settings.keyState === 'ok') return { text: `${service.value} · подключено`, tone: undefined, dot: 'ok' as const }
   return { text: 'Ещё не проверено · не попадает в экспорт', tone: undefined, dot: 'faint' as const }
@@ -83,7 +83,7 @@ onMounted(async () => {
         notify('Вход через OpenRouter выполнен', undefined, 3000)
       }
     } catch {
-      notify('Не получилось войти через OpenRouter. Попробуй ещё раз', undefined, 5000)
+      notify('Не получилось войти через OpenRouter. Попробуйте ещё раз', undefined, 5000)
     }
   }
   // A connection saved offline is checked as soon as Настройки is opened with a network
@@ -93,10 +93,6 @@ onMounted(async () => {
 const model = computed({
   get: () => data.settings.model,
   set: (v: ModelChoice) => data.setSettings({ model: v })
-})
-const rulesFirst = computed({
-  get: () => data.settings.rulesFirst,
-  set: (v: boolean) => data.setSettings({ rulesFirst: v })
 })
 type AiFeature = 'aiRoute' | 'aiSplit' | 'aiDepartment' | 'aiIcon'
 const aiFeatures: { id: AiFeature, label: string, icon: string, needsKey: boolean, hint: string }[] = [
@@ -108,7 +104,6 @@ const aiFeatures: { id: AiFeature, label: string, icon: string, needsKey: boolea
 const aiOptionsOpen = ref(false)
 const enabledAiCount = computed(() =>
   aiFeatures.filter(f => (!f.needsKey || !!key.value) && data.settings[f.id] !== false).length
-  + (key.value && rulesFirst.value ? 1 : 0)
 )
 // A page that only collects files nothing by words, so it has no «Что сюда класть» (v24 fixes, 16)
 const userPages = computed(() => data.livePages.filter(p => p.kind === 'page' && !onlyCollects(p)))
@@ -132,7 +127,7 @@ const compactRows = computed({
 // The browser may clear site data when the disk runs short, unless asked to keep it (null: it cannot say)
 async function persist() {
   if (data.persisted) return
-  if (!await data.persist()) notify('Браузер не разрешил. Сохраняй копию время от времени', undefined, 4000)
+  if (!await data.persist()) notify('Браузер не разрешил. Сохраняйте копию время от времени', undefined, 4000)
 }
 
 const now = useNow()
@@ -260,7 +255,7 @@ function runCacheReset() {
     </template>
 
     <!-- Calm Notion-style borderless settings sections aligned to one left axis -->
-    <div class="mx-auto w-full pb-8 lg:max-w-196 lg:px-8 lg:pb-16 lg:raised">
+    <div class="mx-auto w-full pb-8 lg:max-w-196 lg:px-8 lg:pt-6 lg:pb-16 lg:raised">
       <h1 class="px-4 pt-2 text-title text-highlighted lg:hidden">
         Настройки
       </h1>
@@ -477,68 +472,71 @@ function runCacheReset() {
               class="lg:w-57"
             />
           </SettingRow>
-          <SettingRow
-            label="Что класть на страницы"
-            icon="i-lucide-lightbulb"
-            hint="Для ИИ-раскладки и разбора Входящих"
-            :value="`${described} из ${userPages.length}`"
-            opens
-            @open="router.push('/settings/descriptions')"
-          >
-            <UButton
-              variant="ghost"
-              trailing-icon="i-lucide-chevron-right"
-              :aria-expanded="descOpen"
-              aria-controls="desc-table"
-              :ui="{ trailingIcon: `size-4 text-dimmed transition-transform ${descOpen ? 'rotate-90' : ''}` }"
-              class="text-sm"
-              @click="descOpen = !descOpen"
+          <div class="border-t border-line">
+            <button
+              type="button"
+              class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:-mx-2 lg:w-[calc(100%+16px)] lg:rounded-item lg:px-2 lg:py-2.5"
+              :aria-expanded="aiOptionsOpen"
+              aria-controls="ai-options-panel"
+              @click="aiOptionsOpen = !aiOptionsOpen"
             >
-              {{ described }} из {{ userPages.length }}
-            </UButton>
-            <template
-              v-if="descOpen"
-              #after
-            >
-              <div
-                id="desc-table"
-                class="w-full"
-              >
-                <DescriptionList variant="table" />
-              </div>
-            </template>
-          </SettingRow>
-          <button
-            type="button"
-            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 border-t border-line px-4 py-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:-mx-2 lg:w-[calc(100%+16px)] lg:rounded-item lg:px-2 lg:py-2.5"
-            :aria-expanded="aiOptionsOpen"
-            aria-controls="ai-options-panel"
-            @click="aiOptionsOpen = !aiOptionsOpen"
-          >
-            <UIcon
-              name="i-lucide-sliders-horizontal"
-              class="size-4 shrink-0 text-toned lg:hidden"
-            />
-            <span class="min-w-0 flex-1">
-              <span class="block text-sm font-medium text-highlighted">Возможности ИИ</span>
-              <span class="mt-0.5 block text-xs leading-snug text-toned lg:text-13">
-                {{ key ? 'Раскладка, разделение строк, отделы и правила' : 'Откроются после добавления ключа модели' }}
+              <UIcon
+                name="i-lucide-sliders-horizontal"
+                class="size-4 shrink-0 text-toned lg:hidden"
+              />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium text-highlighted">Возможности ИИ</span>
+                <span class="mt-0.5 block text-xs leading-snug text-toned lg:text-13">
+                  {{ key ? 'Раскладка, разделение строк, отделы и подсказки страниц' : 'Откроются после добавления ключа модели' }}
+                </span>
               </span>
-            </span>
-            <span class="shrink-0 text-13 text-toned tabular-nums">
-              {{ key ? `${enabledAiCount} из ${aiFeatures.length + 1}` : 'Нужен ключ' }}
-            </span>
-            <UIcon
-              name="i-lucide-chevron-down"
-              class="size-4 shrink-0 text-dimmed transition-transform duration-150"
-              :class="{ 'rotate-180': aiOptionsOpen }"
-            />
-          </button>
+              <span class="shrink-0 text-13 text-toned tabular-nums">
+                {{ key ? `${enabledAiCount} из ${aiFeatures.length}` : 'Нужен ключ' }}
+              </span>
+              <UIcon
+                name="i-lucide-chevron-down"
+                class="size-4 shrink-0 text-dimmed transition-transform duration-150"
+                :class="{ 'rotate-180': aiOptionsOpen }"
+              />
+            </button>
+          </div>
           <div
             v-if="aiOptionsOpen"
             id="ai-options-panel"
             class="border-t border-line bg-card/40 lg:bg-transparent"
           >
+            <SettingRow
+              v-if="key"
+              label="Что класть на страницы"
+              icon="i-lucide-lightbulb"
+              hint="Подсказки для ИИ-раскладки и разбора Входящих"
+              :value="`${described} из ${userPages.length}`"
+              opens
+              @open="router.push('/settings/descriptions')"
+            >
+              <UButton
+                variant="ghost"
+                trailing-icon="i-lucide-chevron-right"
+                :aria-expanded="descOpen"
+                aria-controls="desc-table"
+                :ui="{ trailingIcon: `size-4 text-dimmed transition-transform ${descOpen ? 'rotate-90' : ''}` }"
+                class="text-sm"
+                @click="descOpen = !descOpen"
+              >
+                {{ described }} из {{ userPages.length }}
+              </UButton>
+              <template
+                v-if="descOpen"
+                #after
+              >
+                <div
+                  id="desc-table"
+                  class="w-full"
+                >
+                  <DescriptionList variant="table" />
+                </div>
+              </template>
+            </SettingRow>
             <div
               v-for="feature in aiFeatures"
               :key="feature.id"
@@ -564,18 +562,6 @@ function runCacheReset() {
                 @update:model-value="v => data.setSettings({ [feature.id]: v })"
               />
             </div>
-            <SettingRow
-              label="Сначала простые правила"
-              icon="i-lucide-text"
-              :hint="key ? 'Понятное разбирается на устройстве, в модель уходит только остальное' : 'Нужен ключ модели'"
-              :dimmed="!key"
-            >
-              <USwitch
-                v-model="rulesFirst"
-                :disabled="!key"
-                aria-label="Сначала простые правила"
-              />
-            </SettingRow>
           </div>
         </div>
       </section>

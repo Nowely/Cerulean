@@ -10,10 +10,10 @@ import { filterRecords } from '~/domain/views'
 import { fold, plural } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
 
-export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'sort' | 'due' | 'done' | 'asking' }
+export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'sort' | 'due' | 'done' }
 
 const props = defineProps<{ page: Page, view: ViewDef, field: FilterField | null }>()
-const emit = defineEmits<{ open: [field: FilterField], close: [] }>()
+const emit = defineEmits<{ open: [field: FilterField] }>()
 const data = useDataStore()
 
 function patch(p: Partial<ViewDef>) {
@@ -22,9 +22,10 @@ function patch(p: Partial<ViewDef>) {
 
 // ---------- Universal sorting (built-ins + any property + direction) ----------
 
-const sortableProps = computed(() => props.page.props.filter(p => !isNorm(props.page, p)))
+const collecting = computed(() => collects(props.view))
+const sortableProps = computed(() => collecting.value ? [] : props.page.props.filter(p => !isNorm(props.page, p)))
 const sortItems = computed(() => [
-  { label: 'Вручную', value: 'manual' },
+  ...(collecting.value ? [] : [{ label: 'Вручную', value: 'manual' }]),
   { label: 'По сроку', value: 'due' },
   { label: 'По названию', value: 'name' },
   { label: 'Сначала новые', value: 'created' },
@@ -33,7 +34,10 @@ const sortItems = computed(() => [
 ])
 
 const sortKey = computed({
-  get: () => props.view.sortProp ? `prop:${props.view.sortProp}` : props.view.sort,
+  get: () => {
+    if (collecting.value) return props.view.sort === 'manual' ? 'due' : props.view.sort
+    return props.view.sortProp ? `prop:${props.view.sortProp}` : props.view.sort
+  },
   set: (v: string) => {
     if (v.startsWith('prop:')) {
       const propId = v.slice(5)
@@ -46,14 +50,14 @@ const sortKey = computed({
   }
 })
 
-const isSorted = computed(() => !!props.view.sortProp || props.view.sort !== 'manual')
+const isSorted = computed(() => collecting.value ? true : (!!props.view.sortProp || props.view.sort !== 'manual'))
 const effectiveDir = computed<'asc' | 'desc'>(() => {
   if (props.view.sortDir) return props.view.sortDir
   if (props.view.sort === 'created' || props.view.sort === 'updated') return 'desc'
   return 'asc'
 })
 const sortLabel = computed(() => {
-  const base = sortItems.value.find(i => i.value === sortKey.value)?.label ?? 'Вручную'
+  const base = sortItems.value.find(i => i.value === sortKey.value)?.label ?? (collecting.value ? 'По сроку' : 'Вручную')
   if (!isSorted.value) return base
   return `${base} ${effectiveDir.value === 'desc' ? '↓' : '↑'}`
 })
@@ -70,7 +74,7 @@ function toggleDue(key: DueChip) {
 }
 
 const shop = computed(() => props.page.template === 'shop')
-const hasDone = computed(() => props.page.hasDone || collects(props.view))
+const hasDone = computed(() => props.page.hasDone || collecting.value)
 const dones = computed(() => [
   { value: 'open' as const, label: shop.value ? 'Не куплено' : 'Не сделано' },
   { value: 'done' as const, label: shop.value ? 'Куплено' : 'Сделано' },
@@ -84,18 +88,17 @@ function setDone(v: 'open' | 'done' | 'all') {
 }
 
 const selections = computed(() => props.view.selectFilters ?? {})
-const selectProps = computed(() => props.page.props.filter(p => p.type === 'select'))
+const selectProps = computed(() => collecting.value ? [] : props.page.props.filter(p => p.type === 'select'))
 const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
-const otherProps = computed(() => props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
-const orphanFields = computed(() => Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
+const otherProps = computed(() => collecting.value ? [] : props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
+const orphanFields = computed(() => collecting.value ? [] : Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
 
 const propQuery = ref('')
 watch(() => [props.page.id, props.view.id], () => {
   propQuery.value = ''
 })
-const hasAsking = computed(() => props.page.kind === 'inbox' || collects(props.view) || Boolean(props.view.asking))
 const showPropSearch = computed(() =>
-  Number(hasDone.value) + selectProps.value.length + otherProps.value.length + orphanFields.value.length + 1 + Number(hasAsking.value) >= 6
+  Number(hasDone.value) + selectProps.value.length + otherProps.value.length + orphanFields.value.length + 1 >= 6
 )
 const foldedQuery = computed(() => showPropSearch.value ? fold(propQuery.value.trim()) : '')
 const matchLabel = (label: string) => !foldedQuery.value || fold(label).includes(foldedQuery.value)
@@ -104,14 +107,12 @@ const filteredSelectProps = computed(() => foldedQuery.value ? selectProps.value
 const filteredOtherProps = computed(() => foldedQuery.value ? otherProps.value.filter(p => fold(p.name).includes(foldedQuery.value)) : otherProps.value)
 const filteredOrphanFields = computed(() => foldedQuery.value ? orphanFields.value.filter(([id]) => fold(`Удалённое свойство ${id}`).includes(foldedQuery.value)) : orphanFields.value)
 const showDueRow = computed(() => matchLabel('Срок'))
-const showAskingRow = computed(() => hasAsking.value && matchLabel('Ждут уточнения'))
 const hasFilteredRows = computed(() =>
   showDoneRow.value
   || filteredSelectProps.value.length > 0
   || filteredOtherProps.value.length > 0
   || filteredOrphanFields.value.length > 0
   || showDueRow.value
-  || showAskingRow.value
 )
 
 const propRuleOf = (id: Id): FilterRule | undefined =>
@@ -144,7 +145,6 @@ const filterCount = computed(() =>
   Object.values(selections.value).filter(values => values.length).length
   + activePropRulesCount.value
   + Number(dues.value.length > 0)
-  + Number(!!props.view.asking)
   + Number(nonDefaultDone.value)
 )
 
@@ -215,7 +215,7 @@ const choiceCounts = computed(() => {
 function resetFilters() {
   const stockRules = props.view.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
   const defaultDoneRule: FilterRule[] = defaultDone.value === 'open' ? [{ field: 'done', op: 'is', value: false }] : []
-  patch({ selectFilters: {}, dues: [], asking: false, filter: [...defaultDoneRule, ...stockRules] })
+  patch({ selectFilters: {}, dues: [], filter: [...defaultDoneRule, ...stockRules] })
 }
 </script>
 
@@ -236,24 +236,7 @@ function resetFilters() {
         </button>
       </div>
       <template v-if="view.layout !== 'calendar'">
-        <div
-          v-if="collects(view)"
-          class="flex min-h-10 items-center gap-2.5 px-2.5 text-toned"
-          role="group"
-          aria-label="Сортировка: По сроку"
-          aria-disabled="true"
-        >
-          <UIcon
-            name="i-lucide-arrow-up-down"
-            class="size-4 shrink-0 text-dimmed"
-          />
-          <span class="flex-1 text-highlighted">Сортировка</span>
-          <span class="text-13 text-toned">По сроку</span>
-        </div>
-        <div
-          v-else
-          class="flex items-center gap-1"
-        >
+        <div class="flex items-center gap-1">
           <button
             type="button"
             class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
@@ -434,26 +417,6 @@ function resetFilters() {
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
-        />
-      </button>
-      <button
-        v-if="showAskingRow"
-        type="button"
-        role="checkbox"
-        :aria-checked="!!view.asking"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        @click="patch({ asking: !view.asking })"
-      >
-        <UIcon
-          name="i-lucide-help-circle"
-          class="size-4 shrink-0"
-          :class="view.asking ? 'text-accent-ink' : 'text-dimmed'"
-        />
-        <span class="flex-1">Ждут уточнения</span>
-        <UIcon
-          v-if="view.asking"
-          name="i-lucide-check"
-          class="size-4 shrink-0 text-accent-ink"
         />
       </button>
       <div

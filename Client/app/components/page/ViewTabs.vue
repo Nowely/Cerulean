@@ -2,11 +2,11 @@
 // Clean Notion-style view tabs shown only when a page has 2+ active views.
 // A tap on the active tab opens its settings; right-click or long-press opens its quick menu.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import type { Id, Page, ViewDef } from '~/domain/types'
+import type { Id, ViewDef } from '~/domain/types'
 import { LAYOUT_NAMES } from '~/domain/templates'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 
-const props = defineProps<{ page: Page, views: ViewDef[], current: ViewDef, readonly?: boolean }>()
+const props = defineProps<{ views: ViewDef[], current: ViewDef, readonly?: boolean }>()
 const emit = defineEmits<{ select: [id: Id | null], settings: [], add: [anchor?: HTMLElement], remove: [view: ViewDef] }>()
 
 const menuOpen = ref(false)
@@ -102,7 +102,7 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
   <div class="flex min-w-0 flex-1 items-center">
     <div
       ref="strip"
-      class="no-scrollbar flex min-w-0 flex-1 gap-4.5 overflow-x-auto lg:gap-5"
+      class="no-scrollbar flex min-w-0 flex-1 gap-4.5 overflow-x-auto overflow-y-hidden overscroll-x-contain lg:gap-5"
       :class="{ 'fade-end': more }"
       role="tablist"
       aria-label="Виды"
@@ -124,7 +124,6 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
             label="Меню вида"
             bare
             labelled
-            divided
             align="start"
           >
             <button

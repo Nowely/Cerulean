@@ -11,7 +11,7 @@ const props = withDefaults(defineProps<{
   glyph: Glyph | null | undefined
   /** The page's chosen colour (`pageColor`), null for «Без цвета» */
   color?: PageColor | null
-  size?: 14 | 16 | 18 | 20 | 22 | 24 | 36 | 'page'
+  size?: 16 | 18 | 20 | 22 | 36
   tile?: boolean
   tint?: boolean
   /** A computer's «new» on Главная's card (computer delta, item 13): the glyph in the accent */
@@ -19,9 +19,9 @@ const props = withDefaults(defineProps<{
 }>(), { color: null, size: 18, tile: false, tint: false, accent: false })
 
 const icon = computed(() => GLYPHS[props.glyph ?? 'doc'] ?? GLYPHS.doc)
-const bare = computed(() => ({ 14: 'size-3.5', 16: 'size-4', 18: 'size-4.5', 20: 'size-5', 22: 'size-5.5', 24: 'size-6', 36: 'size-9', page: 'size-7.5 lg:size-7' }[props.size]))
-const box = computed(() => ({ 14: 'size-3.5 rounded-tile-sm', 16: 'size-4 rounded-tile-sm', 18: 'size-4.5 rounded-tile-sm', 20: 'size-5 rounded-tile-sm', 22: 'size-5.5 rounded-tile-sm', 24: 'size-6 rounded-tile', 36: 'size-9 rounded-tile-lg', page: 'size-7.5 rounded-tile-md lg:size-7' }[props.size]))
-const glyphSize = computed(() => ({ 14: 'size-2.5', 16: 'size-3', 18: 'size-3', 20: 'size-3', 22: 'size-3.5', 24: 'size-3.5', 36: 'size-5', page: 'size-4.5' }[props.size]))
+const bare = computed(() => ({ 16: 'size-4', 18: 'size-4.5', 20: 'size-5', 22: 'size-5.5', 36: 'size-9' }[props.size]))
+const box = computed(() => ({ 16: 'size-4 rounded-tile-sm', 18: 'size-4.5 rounded-tile-sm', 20: 'size-5 rounded-tile-sm', 22: 'size-5.5 rounded-tile-sm', 36: 'size-9 rounded-tile-lg' }[props.size]))
+const glyphSize = computed(() => ({ 16: 'size-3', 18: 'size-3', 20: 'size-3', 22: 'size-3.5', 36: 'size-5' }[props.size]))
 const ink = computed(() => props.color ? `var(--c-${props.color})` : undefined)
 </script>
 

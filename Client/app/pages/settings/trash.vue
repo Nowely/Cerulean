@@ -124,8 +124,8 @@ function empty() {
           v-if="items.length"
           color="error"
           variant="ghost"
-          size="lg"
-          class="px-3 font-normal"
+          size="sm"
+          class="hit-44 relative px-2.5 font-normal"
           @click="empty"
         >
           Очистить
@@ -175,7 +175,7 @@ function empty() {
         <li
           v-for="i in items"
           :key="keyOf(i)"
-          class="group flex min-h-15 items-center gap-2 rounded-chip pr-1 pl-2 lg:min-h-12 lg:hover:bg-muted"
+          class="group flex min-h-12 items-center gap-2 rounded-chip pr-1 pl-2 lg:hover:bg-muted"
         >
           <span
             class="flex size-6 shrink-0 items-center justify-center"
@@ -184,14 +184,13 @@ function empty() {
             <PageTile
               v-if="i.kind === 'page'"
               :glyph="i.page.glyph"
-              :color="i.page.color"
             />
             <span
               v-else
               class="size-1.5 rounded-full bg-ring"
             />
           </span>
-          <span class="min-w-0 flex-1 py-2">
+          <span class="min-w-0 flex-1 py-1.5">
             <span class="block truncate text-record text-highlighted"><span
               v-if="i.kind === 'page'"
               class="sr-only"
@@ -202,7 +201,8 @@ function empty() {
             <UButton
               color="primary"
               variant="ghost"
-              class="px-1.5 text-15 font-normal"
+              size="sm"
+              class="px-1.5 text-sm font-normal"
               @click="restore(i)"
             >
               Вернуть

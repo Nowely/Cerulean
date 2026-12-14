@@ -97,6 +97,7 @@ export default defineComponent({
                 size: 'sm',
                 hit: 'none',
                 static: !props.editable,
+                class: props.editable ? 'hit-44 relative' : undefined,
                 label: checked ? 'Снять отметку' : 'Отметить пункт',
                 onToggle: () => emit('toggleTask', path)
               })

@@ -6,18 +6,16 @@
  * components only use those names.
  */
 :root {
-  /* Canvas and surfaces: bg the crisp white canvas; surface recessed cards; tray the soft outer shell of the
-     layered composer; elev raised surfaces (composer card, sheets, menus, fields); side the desktop left column */
+  color-scheme: light;
+  /* Canvas and surfaces: bg the crisp white canvas; surface recessed cards; elev raised surfaces
+     (composer card, sheets, menus, fields); side the desktop left column */
   --bg: #FFFFFF;
   --surface: #F4F5F7;
-  --tray: #F3F4F6;
   --elev: #FFFFFF;
-  --panel: #FFFFFF;
   --side: #F8F9FA;
   --home-hold-veil: color-mix(in srgb, var(--bg) 60%, transparent);
   --side-hover: #EEF0F3;
   --side-sel: #E6ECF2;
-  --rail: #ECEEF1;
   --trk: #ECEEF1;
   --sunk-btn: #ECEEF1;
   --seg-on: #FFFFFF;
@@ -28,8 +26,6 @@
   --pressed: #E6E9EE;
   --sel: #EBF0F5;
   --fresh: #E6F0F7;
-  --active-ctx: #EDF4FA;
-  --bubble: #F3F4F6;
 
   /* Chips: buttons inside cards and on bg (chip), the same on raised surfaces (chip-elev), their pressed and open state */
   --chip: #FFFFFF;
@@ -103,27 +99,23 @@
 }
 
 .dark {
+  color-scheme: dark;
   --bg: #131B22;
   --surface: #18222B;
-  --tray: #17212A;
   --elev: #1C2731;
-  --panel: #1C2731;
   --side: #0D141A;
   --home-hold-veil: color-mix(in srgb, var(--bg) 60%, transparent);
   --side-hover: #162028;
   --side-sel: #1E2C38;
-  --rail: #0D141A;
   --trk: #10181F;
   --sunk-btn: #1D2933;
   --seg-on: #263440;
   --seg-shadow: none;
 
-  --hover: #1B2630;
-  --pressed: #23303C;
+  --hover: #24323E;
+  --pressed: #2C3C4A;
   --sel: #253543;
   --fresh: #163146;
-  --active-ctx: #152C3F;
-  --bubble: #18222B;
 
   --chip: #202C36;
   --chip-pressed: #2D3C48;

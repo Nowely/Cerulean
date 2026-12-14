@@ -19,7 +19,6 @@ import { applyUpdate, bannerHidden, keepDraft, takeDraft, updateStale, useUpdate
 import { useNow } from '~/composables/useNow'
 import { useSpeech } from '~/composables/useSpeech'
 import { useScreen } from '~/composables/useScreen'
-import { useTemplates } from '~/composables/useTemplates'
 import { useCreatePage } from '~/composables/useCreatePage'
 import { usePlaces } from '~/composables/usePlaces'
 import { useBackLayer } from '~/composables/useBackLayer'
@@ -53,8 +52,6 @@ const props = withDefaults(defineProps<{
   pageId?: Id
 }>(), { pageId: undefined })
 
-const emit = defineEmits<{ open: [boolean] }>()
-
 const route = useRoute()
 const data = useDataStore()
 const journal = useJournalStore()
@@ -62,7 +59,6 @@ const ui = useUiStore()
 const notify = useNotify()
 const now = useNow()
 const online = useOnline()
-const templates = useTemplates()
 const recordFrom = useRecordFrom()
 const { list: listPage } = useCreatePage()
 const { isDesktop } = useScreen()
@@ -159,7 +155,6 @@ useBackLayer(() => !isDesktop.value && addMenu.value, () => {
 // Only mobile pushes a history layer for field focus; desktop uses Escape directly without mutating browser history
 useBackLayer(() => !isDesktop.value && open.value, close, 0)
 
-watch(open, v => emit('open', v))
 watch(title, (t) => {
   if (t.trim()) return
   if (skippedProps.value.size) skippedProps.value = new Set()
@@ -179,7 +174,7 @@ const collectView = computed(() => {
   const c = collecting.value
   if (!c) return null
   const activeId = props.mode === 'page'
-    ? props.pageId
+    ? (!picked.value ? props.pageId : undefined)
     : (isDesktop.value && props.mode === 'home' && !manualPin.value ? rightPage.value?.id : undefined)
   if (!activeId || c.pageId !== activeId) return null
   const v = data.pages[c.pageId]?.views.find(x => x.id === c.viewId)
@@ -188,11 +183,12 @@ const collectView = computed(() => {
 /** The page's calendar has a day selected: a record with no date of its own gets it (v22, G6) */
 const calendar = useCalendarDay()
 const day = computed(() => {
-  if (collectView.value) return firstDay(collectView.value, now.value)
   const c = calendar.value
-  if (!c) return null
-  if (props.mode === 'page' && c.pageId === props.pageId && !picked.value) return c.date
-  if (isDesktop.value && props.mode === 'home' && c.pageId === rightPage.value?.id && pickedLive.value === c.pageId) return c.date
+  if (c) {
+    if (props.mode === 'page' && c.pageId === props.pageId && !picked.value) return c.date
+    if (isDesktop.value && props.mode === 'home' && c.pageId === rightPage.value?.id && (pickedLive.value === c.pageId || collectView.value)) return c.date
+  }
+  if (collectView.value) return firstDay(collectView.value, now.value)
   return null
 })
 /** The place the screen gives: the page itself, Задачи on Сегодня, single collected page, or none on Главная */
@@ -214,23 +210,8 @@ const place = computed<LineContext['place']>(() => pickedLive.value ? { pageId: 
 /** The places on offer: Входящие, then the pages as Главная lists them */
 const places = usePlaces()
 
-/**
- * A page's template aimed by «+» on its «Шаблоны» row (v24): the next record is made by it. A computer's pages have no
- * field, so Главная's takes the aim, with that page picked as its place
- */
+/** Selected record template from the composer's «+» menu */
 const byTemplate = ref<Id | null>(null)
-watch(templates.aim, (a) => {
-  if (!a) return
-  if (props.mode === 'page' ? a.pageId !== props.pageId : props.mode !== 'home' || !isDesktop.value) return
-  templates.aim.value = null
-  if (props.mode === 'home') {
-    desktopToday.value = false
-    picked.value = a.pageId
-    manualPin.value = true
-  }
-  byTemplate.value = a.id
-  openField()
-}, { immediate: true })
 
 const modelOn = computed(() => journal.hasModel() && online.value)
 const effectiveToday = computed(() => props.mode === 'today' || desktopToday.value)
@@ -365,14 +346,15 @@ const template = computed(() => {
   return byTemplate.value ? of?.templates?.find(t => t.id === byTemplate.value) ?? null : null
 })
 const targetTemplates = computed(() => chipPageObj.value?.templates ?? [])
+const chipToday = computed(() => (desktopToday.value || props.mode === 'today') && !pickedLive.value)
 const chipName = computed(() => {
   if (template.value) return template.value.name
-  if (desktopToday.value || props.mode === 'today') return 'Сегодня'
+  if (chipToday.value) return 'Сегодня'
   if (chipSparkles.value) return 'Авто'
   return chipPageObj.value?.title || 'Без названия'
 })
-const chipGlyph = computed(() => (desktopToday.value || props.mode === 'today') ? 'cal' : chipPageObj.value?.glyph ?? null)
-const chipColor = computed(() => (desktopToday.value || props.mode === 'today') ? null : pageColor(chipPageObj.value))
+const chipGlyph = computed(() => chipToday.value ? 'cal' : chipPageObj.value?.glyph ?? null)
+const chipColor = computed(() => chipToday.value ? null : pageColor(chipPageObj.value))
 
 /** The date in the title line (reused from rules.value), explicit manual due, or the model's own; null once cleared */
 const date = computed(() => rules.value.date)
@@ -508,7 +490,6 @@ onBeforeUnmount(() => {
 
 defineExpose({
   close,
-  open: () => openField(),
   focus: () => openField(),
   target,
   isOpen: open,
@@ -542,7 +523,7 @@ function pick(id: Id) {
     const d = list.value?.drafts[at]
     if (d) rows.value = { ...rows.value, [d.text]: id }
   } else {
-    desktopToday.value = false
+    if (rightPage.value?.kind !== 'today') desktopToday.value = false
     byTemplate.value = null
     picked.value = home.value?.pageId === id ? null : id
     manualPin.value = props.mode === 'home' && id !== rightPage.value?.id
@@ -808,7 +789,8 @@ function send(stay = true) {
   if (modelOn.value) for (const d of drafts) if (d.by === 'user') data.teach(d.text, d.pageId)
   last = { text: title.value, links: links.value, ids: filed.ids, entryId: filed.entryId }
   landed(filed, drafts, typed)
-  if (modelOn.value && !ready && !(readDue(t, Date.now()).due && !date.value)) {
+  const hasBoardStage = !!(boardStage && drafts.some(d => d.pageId === boardStage.pageId) && ((boardStage.propId && boardStage.optionId) || boardStage.dueDate))
+  if (modelOn.value && !ready && !tpl && !manualDue.value && !cap.chips.length && !hasBoardStage && !(readDue(t, Date.now()).due && !date.value)) {
     const keepTitle = (d: LineDraft): LineDraft => typedNote ? { ...d, text: typedTitle(t), note: typedNote } : d
     void journal.lateRead(filed, t, typedNote, lineCtx, { here, keepTitle }, (again) => {
       const read = again.ids.map(id => data.records[id]).filter(r => !!r).map(r => ({ pageId: r!.pageId, due: r!.due } as LineDraft))
@@ -1116,7 +1098,6 @@ function titleKey(e: KeyboardEvent) {
             v-model:links="links"
             label="Запись"
             :placeholder="placeholder"
-            mentions
             :class="expanded ? '' : 'min-w-0 flex-1'"
             field-class="px-0.5 py-0.5"
             text-class="text-input leading-5.5"
@@ -1135,8 +1116,7 @@ function titleKey(e: KeyboardEvent) {
               ref="noteEl"
               v-model="note"
               rows="1"
-              class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-input leading-5 text-toned outline-none placeholder:text-dimmed"
-              style="caret-color: var(--accent)"
+              class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-input leading-5 text-toned caret-accent outline-none placeholder:text-dimmed"
               placeholder="Подробности или заметка…"
               aria-label="Заметка"
               autocomplete="off"

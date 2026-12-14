@@ -129,58 +129,22 @@ export function rank(text: string, pages: Page[], learned: Learned = {}): Ranked
 export interface RuleResult {
   /** Set when one page clearly wins */
   pageId: Id | null
-  /** Up to three pages to offer when it is unclear */
-  guesses: Id[]
-  /** A name for «Новая страница «…»» when the line is about something no page covers */
-  newName: string | null
 }
 
-const NEW_NAMES: [Topic, string][] = [
-  ['gift', 'Подарки'],
-  ['film', 'Фильмы'],
-  ['book', 'Книги'],
-  ['health', 'Здоровье'],
-  ['travel', 'Поездки'],
-  ['idea', 'Идеи'],
-  ['goal', 'Цели'],
-  ['home', 'Дом'],
-  ['shop', 'Покупки'],
-  ['note', 'Идеи']
-]
-
 /**
- * Decides on the device. Confident only when one page scores at least 3 and beats the next one;
- * `recent` fills the guesses when nothing matches (the pages written to lately).
+ * Decides on the device. Confident only when one page scores at least 3 and beats the next one.
  */
-export function classify(text: string, pages: Page[], learned: Learned = {}, recent: Id[] = []): RuleResult {
+export function classify(text: string, pages: Page[], learned: Learned = {}, _recent: Id[] = []): RuleResult {
   const ranked = rank(text, pages, learned)
   const best = ranked[0]
   const confident = !!best && best.score >= 3 && (ranked[1]?.score ?? 0) < best.score
-  const topic = textTopics(text)[0]
-  // Recent pages do not fill in for a line a starter fits: «позвонить маме» offers «Задачи», never Покупки
-  const filler = !ranked.length && templateFor(text, pages) ? [] : recent.filter(id => pages.some(p => p.id === id && p.kind === 'page'))
-  const guesses = [...ranked.map(r => r.pageId), ...filler]
-    .filter((id, i, a) => a.indexOf(id) === i)
-    .slice(0, 3)
-  const named = NEW_NAMES.find(([t]) => t === topic)?.[1] ?? null
-  const taken = named && pages.some(p => fold(p.title) === fold(named))
-  return { pageId: confident ? best.pageId : null, guesses, newName: confident || taken ? null : named }
+  return { pageId: confident ? best.pageId : null }
 }
 
 /** The page that already has this name, in any case */
 export function pageNamed(name: string | null | undefined, pages: Page[]): Page | undefined {
   const n = fold(name?.trim() ?? '')
   return n ? pages.find(p => p.kind === 'page' && !p.deletedAt && fold(p.title.trim()) === n) : undefined
-}
-
-/**
- * What an Уточнение offers besides «Ещё…»: the guesses, and «Новая страница «X»» only while no page is called X.
- * When X exists, that page is offered after the guesses instead (v22, N23).
- */
-export function placeOptions(guesses: Id[], newName: string | null | undefined, pages: Page[]): { pageIds: Id[], newName: string | null } {
-  const named = pageNamed(newName, pages)
-  if (!named) return { pageIds: guesses, newName: newName?.trim() || null }
-  return { pageIds: guesses.includes(named.id) ? guesses : [...guesses, named.id], newName: null }
 }
 
 /** Which starter a kind of line belongs to: calls, payments and visits are Задачи, thoughts are Идеи */

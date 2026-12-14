@@ -11,7 +11,7 @@ import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useScreen } from '~/composables/useScreen'
 import { useFind } from '~/composables/useFind'
-import { encodeTarget, pathOf, type Target } from '~/composables/usePeek'
+import { pathOf, type Target } from '~/composables/usePeek'
 import { FIND_STATUSES, findEmptyMessage, findHitKey } from '~/composables/useFindRows'
 import { useNow } from '~/composables/useNow'
 import { search, type Hit, type SearchStatus } from '~/domain/search'
@@ -68,12 +68,11 @@ watch(open, async (v) => {
   const kept = route.query.find
   const inSection = route.query.in
   restored.value = typeof kept === 'string' && !!kept
-  const nextQ = typeof kept === 'string' && kept ? kept : ui.findQuery
+  const nextQ = typeof kept === 'string' ? kept : ''
   q.value = nextQ
   debouncedQ.value = nextQ
   sectionId.value = typeof inSection === 'string' && data.sections[inSection] ? inSection : null
   status.value = 'all'
-  ui.findQuery = ''
   active.value = 0
   activeKey.value = null
   await nextTick()
@@ -156,27 +155,22 @@ const emptyCopy = computed(() => findEmptyMessage({
 const targetOf = (h: Hit): Target => h.kind === 'page' ? { kind: 'page', id: h.page.id } : { kind: 'record', id: h.rec.id }
 
 /**
- * Opens a result and keeps Поиск one step back with its query and section: a page or record pushes its screen
- * (which says «‹ Поиск»); on a phone a preview opens over Поиск and closes onto it; on desktop the panel takes
- * the dialog's place, and closing the panel brings the dialog back
+ * Opens a result directly and keeps Поиск one step back with its query and section so «‹» returns cleanly.
  */
-async function go(h: Hit, how: 'peek' | 'full') {
+async function go(h: Hit) {
   const t = targetOf(h)
   const { find: _f, in: _i, peek: _p, ...rest } = route.query
   const kept = { ...rest, find: q.value.trim() || null, ...(sectionId.value ? { in: sectionId.value } : {}) }
   await router.replace({ query: kept })
-  if (how === 'full') await router.push(pathOf(t))
-  else await router.push({ query: { ...(isDesktop.value ? rest : kept), peek: encodeTarget(t) } })
+  await router.push(pathOf(t))
 }
 
-/** A page opens full (Поиск closes), a record opens the preview on a phone */
 function pick(h: Hit) {
-  void go(h, isDesktop.value || h.kind === 'page' ? 'full' : 'peek')
+  void go(h)
 }
 
-/** Esc on the phone screen closes Поиск, unless a record's sheet is over it: then the sheet closes alone */
 function closeScreen() {
-  if (!route.query.peek) open.value = false
+  open.value = false
 }
 
 /** «Записать «гараж»»: closes Поиск and sends through Главная's composer without hijacking an open desktop page */
@@ -207,7 +201,7 @@ function onKey(e: KeyboardEvent) {
     selectIdx(Math.max(0, active.value - 1))
   } else if (e.key === 'Enter' && current.value && e.target === input.value) {
     e.preventDefault()
-    void go(current.value, 'full')
+    void go(current.value)
   }
 }
 </script>
@@ -386,7 +380,7 @@ function onKey(e: KeyboardEvent) {
                 <UButton
                   size="sm"
                   icon="i-lucide-square-arrow-out-up-right"
-                  @click="go(current, 'full')"
+                  @click="go(current)"
                 >
                   Открыть
                 </UButton>

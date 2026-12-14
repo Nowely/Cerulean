@@ -197,7 +197,7 @@ function save() {
       </div>
 
       <p class="text-xs leading-relaxed text-toned">
-        Когда остаток упадёт до 1 или ниже (при норме больше 1), запись автоматически появится в «{{ buyViewName }}».
+        Когда остаток станет меньше нормы, запись автоматически появится в «{{ buyViewName }}».
       </p>
 
       <div class="flex flex-col gap-1.5">

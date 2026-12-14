@@ -18,13 +18,10 @@ export function captureSyncHash(): string | null {
 }
 
 export function usePendingSyncShare() {
-  function peek() {
-    return pendingToken.value
-  }
   function consume(): string | null {
     const t = pendingToken.value
     pendingToken.value = null
     return t
   }
-  return { pendingToken, peek, consume }
+  return { pendingToken, consume }
 }

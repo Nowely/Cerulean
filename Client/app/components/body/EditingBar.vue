@@ -117,7 +117,7 @@ function more(h: Hit) {
       >
         <button
           type="button"
-          class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-15 font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
+          class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-sm font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
           aria-haspopup="dialog"
         >
           Ещё…
@@ -161,7 +161,7 @@ function more(h: Hit) {
         </button>
       </BarTip>
 
-      <div class="flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex-initial lg:overflow-visible">
+      <div class="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain lg:flex-initial lg:overflow-visible">
         <!-- The caret: the kind of its line is pressed, a second tap makes it a paragraph again -->
         <template v-if="face === 'caret'">
           <BarTip
@@ -263,40 +263,36 @@ function more(h: Hit) {
           </button>
         </BarTip>
 
-        <!-- The product's empty checkbox ring: «Сделать подпунктом» on a record, «Сделать записью» on a page note (v24) -->
+        <!-- Selection-to-subitem / selection-to-record cut button with clear icon & short label -->
         <BarTip
           v-if="face === 'select' && s?.canSub"
           :label="s.subLabel"
         >
           <button
             type="button"
-            class="ebt"
+            class="inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1 rounded-item px-2 text-13 font-medium whitespace-nowrap text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
             :aria-label="s.subLabel"
             @click="act?.toSub()"
           >
-            <span
-              class="size-5 rounded-full border-[1.5px] border-ring lg:size-4.5"
-              aria-hidden="true"
+            <UIcon
+              name="i-lucide-corner-down-right"
+              class="size-4 shrink-0"
             />
+            <span>{{ s.subLabel === 'Сделать подпунктом' ? 'Подпункт' : 'Запись' }}</span>
           </button>
         </BarTip>
       </div>
     </template>
 
     <!-- No «Готово» on a computer: Esc ends the editing, Enter applies the address (computer delta, item 17) -->
-    <template v-if="face !== 'mention' && !isDesktop">
-      <BarTip
-        label="Esc"
-      >
-        <button
-          type="button"
-          class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-15 font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
-          @click="face === 'link' ? applyLink() : act?.done()"
-        >
-          Готово
-        </button>
-      </BarTip>
-    </template>
+    <button
+      v-if="face !== 'mention' && !isDesktop"
+      type="button"
+      class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-sm font-medium text-accent-ink active:bg-pressed"
+      @click="face === 'link' ? applyLink() : act?.done()"
+    >
+      Готово
+    </button>
   </div>
 </template>
 

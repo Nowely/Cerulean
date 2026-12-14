@@ -18,6 +18,7 @@ const target = computed(() => back.value ? { to: back.value, label: 'Поиск'
   >
     <a
       :href="href ?? undefined"
+      :aria-label="target.label"
       v-bind="$attrs"
       @click="(e: MouseEvent) => back ? goBack(e) : navigate(e)"
     >

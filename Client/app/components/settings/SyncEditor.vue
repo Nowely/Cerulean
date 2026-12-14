@@ -9,6 +9,7 @@ import { useCloudStore, type ConnectFail } from '~/stores/cloud'
 import { useNotify } from '~/composables/useNotify'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
+import { useBackLayer } from '~/composables/useBackLayer'
 import { usePendingSyncShare } from '~/composables/usePendingSyncShare'
 import { YANDEX, type S3Config } from '~/domain/s3'
 import {
@@ -412,6 +413,10 @@ const overlayBack = computed<(() => void) | undefined>(() => {
   return undefined
 })
 
+useBackLayer(() => !isDesktop.value && open.value && Boolean(overlayBack.value), () => {
+  overlayBack.value?.()
+}, 2)
+
 onBeforeUnmount(() => clearTimeout(shareDebounce))
 
 defineExpose({ open: () => open.value = true })
@@ -484,6 +489,7 @@ defineExpose({ open: () => open.value = true })
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
+          autofocus
           size="md"
           class="min-w-0 flex-1"
           :ui="{ base: 'font-mono text-13 md:text-input' }"
@@ -587,7 +593,7 @@ defineExpose({ open: () => open.value = true })
       <button
         v-if="!other"
         type="button"
-        class="-mx-1 flex h-10 cursor-pointer items-center self-start rounded-item px-1 text-sm text-accent-ink hover:bg-muted"
+        class="-mx-1 flex h-9 cursor-pointer items-center self-start rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-muted hover:text-highlighted active:bg-pressed"
         :aria-expanded="false"
         @click="other = true"
       >
@@ -757,7 +763,8 @@ defineExpose({ open: () => open.value = true })
     >
       <div class="flex flex-col items-center gap-2">
         <div
-          class="flex size-52 items-center justify-center rounded-card border border-line bg-qr-bg p-2.5 shadow-card dark:border-line2"
+          class="flex size-52 items-center justify-center rounded-card border border-line p-2.5 shadow-card dark:border-line2"
+          :class="shareQr && !shareBusy ? 'bg-qr-bg' : 'bg-card'"
           data-sync-qr
         >
           <svg

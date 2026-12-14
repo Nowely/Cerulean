@@ -21,7 +21,6 @@ import SideColumn from './SideColumn.vue'
 
 // Only the screen itself is in the first download; the overlays come with the menus and sheets (useLater), after the
 // first paint.
-const PreviewPane = defineAsyncComponent(() => import('../overlay/PreviewPane.vue'))
 const FindOverlay = defineAsyncComponent(() => import('../overlay/FindOverlay.vue'))
 const PagePicker = defineAsyncComponent(() => import('../overlay/PagePicker.vue'))
 const ConfirmDialog = defineAsyncComponent(() => import('../overlay/ConfirmDialog.vue'))
@@ -43,7 +42,7 @@ useOpenedTracking()
 
 const later = useLater()
 onMounted(later.loadWhenIdle)
-watch(() => !!(find.isOpen.value || peek.target.value || ui.picker || ui.confirming), (asked) => {
+watch(() => !!(find.isOpen.value || ui.picker || ui.confirming), (asked) => {
   if (asked) void later.load()
 }, { immediate: true })
 
@@ -58,7 +57,7 @@ const homeField = useHomeField()
 function escape(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !isDesktop.value) return
   if ((e.target as Element | null)?.closest?.('input, textarea, [contenteditable="true"]')) return
-  const layers = [...document.querySelectorAll('[data-dismissable-layer], [data-places], [data-home-menu], [data-composer-add-menu]')]
+  const layers = [...document.querySelectorAll('[data-dismissable-layer], [data-places], [data-home-menu], [data-composer-add-menu], [data-home-hold], [data-record-hold]')]
   if (layers.some(el => !el.querySelector('[role="tooltip"]'))) return
   const bulkCancel = document.querySelector<HTMLElement>('[data-bulk-cancel]')
   if (bulkCancel) return bulkCancel.click()
@@ -75,59 +74,26 @@ watch(() => colorMode.value, () => nextTick(() => {
 }), { immediate: true, flush: 'post' })
 useHead({ meta: [{ name: 'theme-color', content: themeColor }] })
 
-// On a phone a swipe to the right goes back from Журнал to Главная (Журнал is a screen pushed from Главная)
-let x0 = 0
-let y0 = 0
-function touchStart(e: TouchEvent) {
-  x0 = e.touches[0]!.clientX
-  y0 = e.touches[0]!.clientY
-}
-function touchEnd(e: TouchEvent) {
-  if (isDesktop.value || route.path !== '/journal') return
-  const t = e.changedTouches[0]!
-  const dx = t.clientX - x0
-  const dy = t.clientY - y0
-  if (Math.abs(dx) < 80 || Math.abs(dy) > Math.abs(dx) * 0.6) return
-  if ((e.target as HTMLElement).closest('input, textarea, [data-no-swipe], .no-scrollbar')) return
-  if (dx > 0) void router.push('/')
-}
-
-// A preview of something that never existed (an old or mistyped link) closes and says so;
-// something deleted stays open with «Этого больше нет»
+// Legacy ?peek= links redirect directly to the target page or record on both phone and desktop
 watch(() => peek.target.value, (t) => {
-  if (!t || (t.kind === 'page' ? data.pages[t.id] : data.records[t.id])) return
-  peek.close()
-  notify(t.kind === 'page' ? 'Такой страницы нет' : 'Такой записи нет', undefined, 3000)
-}, { immediate: true })
-
-// Leaving a screen closes its preview on a phone
-watch(() => route.path, () => {
-  if (route.query.peek && !isDesktop.value) peek.close()
-})
-
-// A computer opens a preview's page or record on the right instead (computer delta, item 16)
-watch([isDesktop, () => peek.target.value], ([desk, t]) => {
-  if (desk && t && (t.kind === 'page' ? data.pages[t.id] : data.records[t.id])) void router.replace(pathOf(t))
+  if (!t) return
+  if (t.kind === 'page' ? data.pages[t.id] : data.records[t.id]) {
+    void router.replace(pathOf(t))
+  } else {
+    peek.close()
+    notify(t.kind === 'page' ? 'Такой страницы нет' : 'Такой записи нет', undefined, 3000)
+  }
 }, { immediate: true })
 </script>
 
 <template>
-  <div
-    class="flex h-(--vvh,100dvh) w-full overflow-hidden bg-canvas"
-    @touchstart.passive="touchStart"
-    @touchend.passive="touchEnd"
-  >
+  <div class="flex h-(--vvh,100dvh) w-full overflow-hidden bg-canvas">
     <SideColumn v-if="isDesktop" />
     <main class="flex min-w-0 flex-1 flex-col">
       <slot />
     </main>
   </div>
   <template v-if="later.ready.value">
-    <PreviewPane
-      v-if="!isDesktop"
-      :target="peek.target.value"
-      variant="sheet"
-    />
     <FindOverlay />
     <PagePicker />
     <ConfirmDialog />

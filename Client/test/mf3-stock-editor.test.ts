@@ -43,9 +43,9 @@ describe('stock editor draft and patch', () => {
   })
 
   it('merges edited fields into the latest record and applies domain low-stock behavior', () => {
-    const original = { ...record({ amount: 3, norm: 5, other: 1 }), done: true, stockUnits: { amount: 'л', other: 'кг' } }
+    const original = { ...record({ amount: 5, norm: 5, other: 1 }), done: true, stockUnits: { amount: 'л', other: 'кг' } }
     const initial = stockDraft(original, stock)
-    const current = { ...original, values: { amount: 7, norm: 8, other: 99 }, stockUnits: { amount: 'уп', other: 'м' }, text: 'Новое имя' }
+    const current = { ...original, values: { amount: 8, norm: 8, other: 99 }, stockUnits: { amount: 'уп', other: 'м' }, text: 'Новое имя' }
     expect(stockEditorPatch(current, stock, initial, { ...initial, amount: '0,5' })).toEqual({
       values: { amount: 0.5, norm: 8, other: 99 }, done: false
     })

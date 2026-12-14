@@ -32,20 +32,20 @@ export default defineNuxtPlugin(() => {
   function waiting() {
     updateWaiting.value = true
     updateResult.value = 'available'
-    if (!shownSince) shownSince = Date.now()
+    if (!shownSince && !hidden()) shownSince = Date.now()
   }
-  function tallyShown() {
-    if (!updateWaiting.value || hidden()) return
+  function tallyShown(force = false) {
+    if (!updateWaiting.value || !shownSince || (!force && hidden())) return
     const now = Date.now()
     shownFor += now - shownSince
-    shownSince = now
+    shownSince = force ? 0 : now
     updateStale.value = shownFor >= STALE_MS
   }
   document.addEventListener('visibilitychange', () => {
-    if (hidden()) tallyShown()
+    if (hidden()) tallyShown(true)
     else shownSince = Date.now()
   })
-  setInterval(tallyShown, 60_000)
+  setInterval(() => tallyShown(false), 60_000)
 
   // `pnpm dev` has no service worker: the checks make an update «ready» by hand, and «Обновить» just reloads
   if (import.meta.dev) {

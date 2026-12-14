@@ -85,9 +85,9 @@ function openNow() {
     }"
   >
     <template #content>
-      <div class="w-98 px-3 pt-3 pb-3.5">
+      <div class="max-h-[min(36rem,var(--reka-popover-content-available-height))] w-98 overflow-y-auto px-3 pt-3 pb-3.5">
         <div class="px-1 pb-2.5">
-          <h2 class="truncate text-15 font-semibold text-highlighted">
+          <h2 class="truncate text-sm font-semibold text-highlighted">
             Значок и цвет
           </h2>
           <p class="truncate text-sm text-toned">
@@ -119,6 +119,16 @@ function openNow() {
             />
           </template>
         </UInput>
+        <p class="px-1 pt-3 pb-0.5 text-cap text-toned">
+          Цвет
+        </p>
+        <ColorSwatches
+          :model-value="color"
+          :choices="PAGE_CHOICES"
+          tooltips
+          class="gap-1.5 pt-1"
+          @update:model-value="c => emit('change', { color: c })"
+        />
         <div
           v-if="recommendations.length"
           class="pt-3"
@@ -127,7 +137,7 @@ function openNow() {
             Подходят
           </p>
           <div
-            class="grid grid-cols-6 gap-1"
+            class="grid grid-cols-6 gap-1 pt-1"
             role="group"
             aria-label="Рекомендуемые значки"
           >
@@ -135,7 +145,9 @@ function openNow() {
               v-for="x in recommendations"
               :key="x.glyph"
               type="button"
-              class="flex size-12 cursor-pointer items-center justify-center rounded-chip text-toned hover:bg-hover"
+              class="flex size-12 cursor-pointer items-center justify-center rounded-chip"
+              :class="x.glyph === current ? '' : 'text-toned hover:bg-hover hover:text-highlighted'"
+              :style="x.glyph === current ? { background: `var(--b-${color ?? 'gray'})`, color: tint, boxShadow: `inset 0 0 0 1.5px ${tint}` } : undefined"
               :aria-label="x.name"
               :aria-pressed="x.glyph === current"
               @click="emit('change', { glyph: x.glyph })"
@@ -147,8 +159,11 @@ function openNow() {
             </button>
           </div>
         </div>
+        <p class="px-1 pt-3 text-cap text-toned">
+          Значок
+        </p>
         <div
-          class="grid grid-cols-6 gap-1 pt-2"
+          class="grid grid-cols-6 gap-1 pt-1"
           role="group"
           aria-label="Значок"
         >
@@ -177,18 +192,8 @@ function openNow() {
           v-if="!icons.length"
           class="px-1 pt-3.5 pb-0.5 text-sm text-toned"
         >
-          Такого значка нет. Попробуй другое слово.
+          Такого значка нет. Попробуйте другое слово.
         </p>
-        <p class="px-1 pt-3.5 pb-0.5 text-cap text-toned">
-          Цвет
-        </p>
-        <ColorSwatches
-          :model-value="color"
-          :choices="PAGE_CHOICES"
-          tooltips
-          class="gap-1.5 pt-1"
-          @update:model-value="c => emit('change', { color: c })"
-        />
       </div>
     </template>
   </LazyUPopover>
@@ -257,7 +262,7 @@ function openNow() {
               Подходят
             </p>
             <div
-              class="grid grid-cols-6 gap-x-1.5"
+              class="grid grid-cols-6 gap-x-1.5 pt-1"
               role="group"
               aria-label="Рекомендуемые значки"
             >
@@ -265,7 +270,9 @@ function openNow() {
                 v-for="x in recommendations"
                 :key="x.glyph"
                 type="button"
-                class="flex h-11 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
+                class="flex h-11 cursor-pointer items-center justify-center rounded-card"
+                :class="x.glyph === current ? '' : 'text-toned active:bg-pressed'"
+                :style="x.glyph === current ? { background: `var(--b-${color ?? 'gray'})`, color: tint, boxShadow: `inset 0 0 0 1.5px ${tint}` } : undefined"
                 :aria-label="x.name"
                 :aria-pressed="x.glyph === current"
                 @click="emit('change', { glyph: x.glyph })"
@@ -306,7 +313,7 @@ function openNow() {
             v-if="!icons.length"
             class="px-5 pt-3 text-sm text-toned"
           >
-            Такого значка нет. Попробуй другое слово.
+            Такого значка нет. Попробуйте другое слово.
           </p>
         </div>
       </div>

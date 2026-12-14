@@ -1,21 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import type { PropDef } from '~/domain/types'
+import { readLine } from '~/domain/auto'
 import { applyView } from '~/domain/views'
 import { bodyOf, docText } from '~/domain/body'
-
-vi.mock('~/domain/model', async (orig) => {
-  const real = await orig<typeof import('~/domain/model')>()
-  return {
-    ...real,
-    askModel: vi.fn(async (_c: unknown, text: string, pages: { id: string, title: string }[]) => ({
-      kind: 'record',
-      items: [{ text: text.replace(/ для пульта/, ''), note: '', pageId: pages.find(p => p.title === 'Покупки')!.id, date: null, time: null, qty: '4 шт', option: 'Прочее' }]
-    }))
-  }
-})
+import { newPage } from '~/domain/factory'
 
 let n = 0
 async function fresh(opts: { demo?: boolean } = {}) {
@@ -33,10 +24,6 @@ async function reload(dbName: string) {
   await data.init({ dbName })
   return data
 }
-
-const online = (value: boolean) => Object.defineProperty(globalThis.navigator, 'onLine', { value, configurable: true })
-
-beforeEach(() => online(true))
 
 describe('data store', () => {
   it('starts with Входящие, Сегодня, rich 3-view «Быстрый старт» and empty Покупки, Задачи and Идеи on the first run', async () => {
@@ -79,7 +66,10 @@ describe('data store', () => {
     // Сегодня sits at the top with Входящие: Избранное is only the person's own stars
     expect(data.favorites).toEqual([])
     expect(shop.props.find(p => p.type === 'select')?.options?.map(o => o.name)).toContain('Молочное')
-    expect(shop.views.map(v => v.name)).toEqual(['Купить', 'Запасы', 'Куплено'])
+    expect(shop.views.map(v => v.name)).toEqual(['Купить', 'Куплено'])
+    expect(shop.stocks).toEqual([])
+    // Page backlinks resolve records mentioning this page
+    expect(data.relatedOf(shop.id).map(({ hit }) => hit.kind === 'record' ? hit.rec.id : hit.page.id)).toContain(steps[4]!.id)
   })
 
   it('populates a new page with non-seed «Быстрый старт» via applyQuickStart', async () => {
@@ -251,117 +241,68 @@ describe('bodies', () => {
   })
 })
 
-describe('Авто without a key', () => {
-  it('files a clear line by simple rules', async () => {
+describe('FlowField filing and inbox moves (stores/journal)', () => {
+  function file(data: ReturnType<typeof useDataStore>, journal: ReturnType<typeof useJournalStore>, text: string, sort = true) {
+    const drafts = readLine(text, '', {
+      pages: journal.targets(),
+      inboxId: data.inbox.id,
+      learned: data.learned,
+      recent: data.recent,
+      now: Date.now(),
+      sort
+    }).drafts
+    return journal.write(text, drafts, { here: () => false })
+  }
+
+  it('files a clear line by rules with extracted quantity and records an entry', async () => {
     const { data, journal } = await fresh({ demo: true })
-    const entry = await journal.send('кефир 1 л', 'auto')
+    const filed = file(data, journal, 'кефир 1 л')
     const products = data.livePages.find(p => p.title === 'Покупки')!
-    expect(entry.kind).toBe('routed')
-    expect(entry.pageId).toBe(products.id)
-    const rec = data.records[entry.recordIds![0]!]!
+    expect(filed.pages).toEqual([products.id])
+    const rec = data.records[filed.ids[0]!]!
     expect(rec).toMatchObject({ text: 'Кефир', via: 'chat' })
     expect(Object.values(rec.values)).toContain('1 л')
-    expect(journal.fresh.has(entry.id)).toBe(true)
+    expect(data.entries.find(e => e.id === filed.entryId)?.kind).toBe('routed')
   })
 
-  it('puts an unclear line into Входящие with «уточнить» and moves it on a choice', async () => {
+  it('files an unclear line into Входящие, moves it via chooseForRecord, and remembers learned words across reload', async () => {
     const { data, journal, dbName } = await fresh({ demo: true })
-    const entry = await journal.send('купить подарок маме на др в пятницу', 'auto')
-    expect(entry.kind).toBe('routed') // «купить» is shopping: a clear rule
-    const ask = await journal.send('подарок маме на др', 'auto')
-    expect(ask.kind).toBe('ask')
-    expect(ask.newName).toBe('Подарки')
-    const rec = data.records[ask.recordIds![0]!]!
+    const filed = file(data, journal, 'подарок маме на др')
+    const rec = data.records[filed.ids[0]!]!
     expect(rec.pageId).toBe(data.inbox.id)
-    expect(rec.tags).toEqual(['clarify'])
-    const page = journal.choose(ask.id, { newPage: 'Подарки' })!
+    const page = journal.chooseForRecord(rec.id, { newPage: 'Подарки' })!
     expect(page.title).toBe('Подарки')
     expect(data.records[rec.id]).toMatchObject({ pageId: page.id, tags: [] })
-    expect(ask.kind).toBe('routed')
-    // Авто learned the words
-    const next = await journal.send('подарок папе', 'auto')
-    expect(next.pageId).toBe(page.id)
+    // Subsequent similar words match the learned page
+    const next = file(data, journal, 'подарок папе')
+    expect(next.pages).toEqual([page.id])
     await data.flush()
     expect((await reload(dbName)).learned).toMatchObject({ подар: page.id })
   })
 
-  it('writes a question down with «?» and shows records like it (v22, U10)', async () => {
+  it('splits a multi-page list when sorting is on and journal.undo removes every part', async () => {
     const { data, journal } = await fresh({ demo: true })
-    const q = await journal.send('когда менять фильтр?', 'auto')
-    expect(q.kind).toBe('routed')
-    expect(data.pages[q.pageId!]!.title).toBe('Дела по дому')
-    expect(data.records[q.recordIds![0]!]!.text).toBe('Когда менять фильтр?')
-    expect(q.similar!.map(id => data.records[id]!.text)).toEqual(['Поменять фильтр воды'])
-  })
-
-  it('gives the found card only for an explicit search, and records it on «Записать»', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    const q = await journal.send('где фильтр воды', 'auto')
-    expect(q.kind).toBe('found')
-    expect(q.hits!.map(id => data.records[id]!.text)).toEqual(['Поменять фильтр воды'])
-    const r = await journal.record(q.id)
-    expect(r!.kind).toBe('routed')
-  })
-
-  it('sends each part of a list to its own page under one receipt (v22, U3)', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    const e = await journal.send('сыр, позвонить бабушке', 'auto')
-    expect(e).toMatchObject({ kind: 'routed', split: true })
-    const recs = e.recordIds!.map(id => data.records[id]!)
+    const filed = file(data, journal, 'сыр, позвонить бабушке')
+    const recs = filed.ids.map(id => data.records[id]!)
     expect(recs.map(r => [r.text, data.pages[r.pageId]!.title])).toEqual([['Сыр', 'Покупки'], ['Позвонить бабушке', 'Задачи']])
-    // One row moves on its own
-    const ideas = data.livePages.find(p => p.title === 'Идеи')!
-    journal.chooseOne(e.id, recs[1]!.id, { pageId: ideas.id })
-    expect(data.records[recs[1]!.id]!.pageId).toBe(ideas.id)
-    expect(data.records[recs[0]!.id]!.pageId).not.toBe(ideas.id)
-    // «Отменить» takes back every part
-    journal.undo(e.id)
+    journal.undo(filed.entryId)
     expect(recs.every(r => !data.records[r.id])).toBe(true)
+    expect(data.entries.find(e => e.id === filed.entryId)?.kind).toBe('undone')
   })
 
-  it('keeps a list with an unknown thing on one page', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    const e = await journal.send('молоко, вафли', 'auto')
-    expect(e.split).toBeFalsy()
-    expect(data.pages[e.pageId!]!.title).toBe('Покупки')
-    expect(e.recordIds).toHaveLength(2)
-  })
-
-  it('«Отменить» removes the records, «Не туда» moves them', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    const e = await journal.send('молоко, хлеб', 'auto')
-    const ids = e.recordIds!
-    expect(ids).toHaveLength(2)
-    journal.undo(e.id)
-    expect(ids.every(id => !data.records[id])).toBe(true)
-    expect(e.kind).toBe('undone')
-    const e2 = await journal.send('позвонить маме', 'auto')
-    const chores = data.livePages.find(p => p.title === 'Дела по дому')!
-    journal.choose(e2.id, { pageId: chores.id })
-    expect(e2).toMatchObject({ kind: 'routed', moved: true, pageId: chores.id })
-  })
-
-  it('adds today\'s date from the composer of Сегодня', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    const e = await journal.send('позвонить в банк', 'auto', { today: true })
-    expect(data.records[e.recordIds![0]!]!.due).not.toBeNull()
-  })
-})
-
-describe('day one (main flow)', () => {
-  it('files into the pages there are and never makes one (decision 1)', async () => {
+  it('keeps an unknown neighbour on the same page and keeps day-one filing from creating pages', async () => {
     const { data, journal } = await fresh()
-    const e = await journal.send('хлеб', 'auto')
-    expect(data.pages[e.pageId!]).toMatchObject({ title: 'Покупки', template: 'shop' })
-    const call = await journal.send('позвонить маме', 'auto')
-    expect(data.pages[call.pageId!]!.title).toBe('Задачи')
-    await journal.send('прочитать Канемана', 'auto')
+    const bread = file(data, journal, 'хлеб')
+    expect(data.pages[bread.pages[0]!]).toMatchObject({ title: 'Покупки', template: 'shop' })
+    const call = file(data, journal, 'позвонить маме')
+    expect(data.pages[call.pages[0]!]!.title).toBe('Задачи')
+    file(data, journal, 'прочитать Канемана')
     expect(data.livePages.filter(p => p.kind === 'page').map(p => p.title)).toEqual(['Быстрый старт', 'Покупки', 'Задачи', 'Идеи'])
-    journal.undo(e.id)
-    expect(data.recordsOf(data.pages[e.pageId!]!.id)).toEqual([])
+    journal.undo(bread.entryId)
+    expect(data.recordsOf(bread.pages[0]!)).toEqual([])
   })
 
-  it('takes a choice in Входящие back with its Чат line', async () => {
+  it('takes a choice in Входящие back with its legacy entry via undoable', async () => {
     const { data, journal } = await fresh({ demo: true })
     const gift = data.liveRecords.find(r => r.text === 'Подарок маме на др')!
     const tasks = data.livePages.find(p => p.title === 'Задачи')!
@@ -370,138 +311,16 @@ describe('day one (main flow)', () => {
     expect(data.records[gift.id]).toMatchObject({ pageId: tasks.id, tags: [] })
     expect(entry.kind).toBe('routed')
     undo()
-    expect(data.records[gift.id]).toMatchObject({ pageId: data.inbox.id, tags: ['clarify'] })
+    expect(data.records[gift.id]).toMatchObject({ pageId: data.inbox.id, tags: [] })
     expect(entry.kind).toBe('ask')
   })
 
-  it('works out the Входящие guesses again when pages change', async () => {
+  it('recomputes Входящие guesses when new pages appear', async () => {
     const { data, journal } = await fresh()
-    const e = await journal.send('прочитать Канемана', 'auto')
-    const rec = data.records[e.recordIds![0]!]!
+    const rec = data.addRecord({ pageId: data.inbox.id, text: 'Прочитать Канемана' })
     expect(journal.guessesFor(rec)).toEqual([])
     const books = data.createPage({ title: 'Книги' })
     expect(journal.guessesFor(rec)).toEqual([books.id])
-  })
-})
-
-describe('Авто with a key', () => {
-  it('waits for the network in Входящие and files the line when it is back', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    data.setSettings({ apiKey: 'sk-test', keyState: 'ok', rulesFirst: false })
-    online(false)
-    const e = await journal.send('батарейки для пульта', 'auto')
-    expect(e.kind).toBe('offline')
-    const parked = data.records[e.recordIds![0]!]!
-    expect(parked).toMatchObject({ pageId: data.inbox.id, tags: ['offline'] })
-    online(true)
-    await journal.resume()
-    expect(e.kind).toBe('routed')
-    expect(data.records[parked.id]).toBeUndefined()
-    const rec = data.records[e.recordIds![0]!]!
-    expect(rec.text).toBe('Батарейки')
-    expect(data.pages[rec.pageId]!.title).toBe('Покупки')
-  })
-
-  it('puts the line in Входящие when the model does not answer, and «Повторить» runs it again (v22, B7)', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    data.setSettings({ apiKey: 'sk-test', keyState: 'ok', rulesFirst: false })
-    const { askModel, ModelError } = await import('~/domain/model')
-    vi.mocked(askModel).mockRejectedValueOnce(new ModelError('timeout'))
-    const e = await journal.send('батарейки для пульта', 'auto')
-    expect(e).toMatchObject({ kind: 'routed', pageId: data.inbox.id, note: 'slow' })
-    const waiting = e.recordIds![0]!
-    await journal.retry(e.id)
-    expect(data.records[waiting]).toBeUndefined()
-    expect(e.note).toBeUndefined()
-    expect(data.pages[e.pageId!]!.title).toBe('Покупки')
-  })
-
-  it('says the rules filed it when the key was refused (v22, B6)', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    data.setSettings({ apiKey: 'sk-test', keyState: 'ok', rulesFirst: false })
-    const { askModel, ModelError } = await import('~/domain/model')
-    vi.mocked(askModel).mockRejectedValueOnce(new ModelError('key'))
-    const e = await journal.send('батарейки', 'auto')
-    expect(e).toMatchObject({ kind: 'routed', note: 'key' })
-    expect(data.pages[e.pageId!]!.title).toBe('Покупки')
-    expect(data.settings.keyState).toBe('bad')
-  })
-})
-
-describe('duplicates, «Запомнить», existing pages (v22)', () => {
-  it('writes a duplicate as typed and merges it, adding the quantities; «Отменить» leaves the merged record (G3)', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    const shop = data.livePages.find(p => p.title === 'Покупки')!
-    const qty = shop.props.find(p => p.name === 'Количество')!.id
-    const milk = data.liveRecords.find(r => r.text === 'Молоко')!
-    const e = await journal.send('молоко 1 л', 'auto')
-    const typed = e.recordIds![0]!
-    expect(data.records[typed]).toMatchObject({ text: 'Молоко', pageId: shop.id, values: { [qty]: '1 л' } })
-    expect(journal.duplicateFor(e.id, typed)?.id).toBe(milk.id)
-    expect(journal.merge(e.id, typed)?.id).toBe(milk.id)
-    expect(data.records[typed]).toBeUndefined()
-    expect(data.records[milk.id]!.values[qty]).toBe('3 л')
-    expect(data.recordsOf(shop.id).filter(r => r.text === 'Молоко')).toHaveLength(1)
-    expect(e.merged).toEqual({ [typed]: milk.id })
-    journal.undo(e.id)
-    expect(data.records[milk.id]).toMatchObject({ deletedAt: null, values: { [qty]: '3 л' } })
-  })
-
-  it('offers no merge for a ticked record or one of the same send', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    const both = await journal.send('кефир, кефир', 'auto')
-    expect(both.recordIds!.map(id => journal.duplicateFor(both.id, id))).toEqual([undefined, undefined])
-    const bread = data.liveRecords.find(r => r.text === 'Хлеб')!
-    data.toggleDone(bread.id)
-    const e = await journal.send('хлеб', 'auto')
-    expect(journal.duplicateFor(e.id, e.recordIds![0]!)).toBeUndefined()
-  })
-
-  it('«Запомнить» after a page chosen by hand writes an example into its description; «Отменить» takes it out (U5)', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    const tasks = data.livePages.find(p => p.title === 'Задачи')!
-    const before = tasks.description
-    const ask = await journal.send('подарок Лене на новоселье', 'auto')
-    expect(ask.kind).toBe('ask')
-    expect(ask.learn).toBeFalsy()
-    journal.choose(ask.id, { pageId: tasks.id })
-    expect(ask).toMatchObject({ kind: 'routed', pageId: tasks.id, learn: true, learned: false })
-    journal.remember(ask.id)
-    expect(ask.learned).toBe(true)
-    expect(data.pages[tasks.id]!.description).toBe(`${before}\nНапример: «подарок Лене на новоселье»`)
-    journal.remember(ask.id)
-    expect(data.pages[tasks.id]!.description.match(/Например/g)).toHaveLength(1)
-    journal.forget(ask.id)
-    expect(ask.learned).toBe(false)
-    expect(data.pages[tasks.id]!.description).toBe(before)
-    // Remembered, then moved on: the example leaves the first page with it
-    journal.remember(ask.id)
-    const ideas = data.livePages.find(p => p.title === 'Идеи')!
-    journal.choose(ask.id, { pageId: ideas.id })
-    expect(data.pages[tasks.id]!.description).toBe(before)
-    expect(ask).toMatchObject({ pageId: ideas.id, learn: true, learned: false })
-  })
-
-  it('offers nothing to remember when Авто filed it by itself or the record stays in Входящие', async () => {
-    const { journal } = await fresh({ demo: true })
-    const e = await journal.send('позвонить маме', 'auto')
-    expect(e.learn).toBeFalsy()
-    journal.remember(e.id)
-    expect(e.learned).toBeFalsy()
-    const ask = await journal.send('подарок Лене на новоселье', 'auto')
-    journal.choose(ask.id, { keep: true })
-    expect(ask.learn).toBeFalsy()
-  })
-
-  it('files what the model is unsure of to Входящие and makes no page (main flow, item 23)', async () => {
-    const { data, journal } = await fresh({ demo: true })
-    data.setSettings({ apiKey: 'sk-test', keyState: 'ok', rulesFirst: false })
-    const { askModel } = await import('~/domain/model')
-    const before = data.livePages.length
-    vi.mocked(askModel).mockResolvedValueOnce({ kind: 'record', items: [{ text: 'Что-нибудь для Лены', note: '', pageId: null, date: null, time: null, qty: null, option: null }] })
-    const e = await journal.send('что-нибудь для Лены', 'auto')
-    expect(e.pageId).toBe(data.inbox.id)
-    expect(data.livePages.length).toBe(before)
   })
 })
 
@@ -660,5 +479,61 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     done.undo()
     expect(ids.every(id => !data.records[id]!.deletedAt)).toBe(true)
     expect(data.recordsOf(page().id).filter(r => r.done).map(r => r.text).sort()).toEqual(['Кофе в зёрнах', 'Помидоры'])
+  })
+
+  it('scrubs and converts page template values when options or properties change, and restores them on undo', async () => {
+    const { data } = await fresh()
+    const p = data.createPage({ title: 'Проекты' })
+    const status = data.addProp(p.id, {
+      name: 'Статус',
+      type: 'select',
+      options: [{ id: 'opt-a', name: 'В работе', color: 'sky' }, { id: 'opt-b', name: 'Готово', color: 'green' }]
+    })!
+    const score = data.addProp(p.id, { name: 'Оценка', type: 'text' })!
+    const rec = data.addRecord({ pageId: p.id, text: 'Релиз', values: { [status.id]: 'opt-a', [score.id]: '42' } })
+    const made = data.makeTemplate(rec.id)!
+    expect(made.tpl.values).toEqual({ [status.id]: 'opt-a', [score.id]: '42' })
+
+    // Deleting an option removes it from templates too, and undo brings it back
+    const rmOpt = data.removeOption(p.id, status.id, 'opt-a')!
+    expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBeUndefined()
+    rmOpt.undo()
+    expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBe('opt-a')
+
+    // Retyping text -> number converts template values, and undo restores the string
+    const retyped = data.retypeProp(p.id, score.id, 'number')!
+    expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe(42)
+    retyped.undo()
+    expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
+
+    // Removing a property scrubs it from templates and restores on undo
+    const rmProp = data.removeProp(p.id, score.id)!
+    expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBeUndefined()
+    rmProp.undo()
+    expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
+
+    // Instantiating a template with stale/corrupted property values skips invalid entries safely
+    data.updateTemplate(made.tpl.id, { values: { [status.id]: 'ghost-opt', ghostProp: 'x', [score.id]: 'ok' } })
+    const freshRec = data.createFromRecordTemplate(p.id, made.tpl.id)!
+    expect(freshRec.values).toEqual({ [score.id]: 'ok' })
+  })
+
+  it('importSnapshot synthesizes missing inbox and today pages so malformed backups never crash the app', async () => {
+    const { data } = await fresh()
+    const custom = newPage({ id: 'p-only', title: 'Только моя' }, Date.now())
+    await data.importSnapshot({
+      app: 'cerulean',
+      version: 1,
+      exportedAt: Date.now(),
+      pages: [custom],
+      records: [],
+      sections: [],
+      entries: [],
+      settings: data.snapshot().settings,
+      learned: {}
+    })
+    expect(data.inbox).toBeDefined()
+    expect(data.livePages.some(p => p.kind === 'today')).toBe(true)
+    expect(data.pages['p-only']?.title).toBe('Только моя')
   })
 })

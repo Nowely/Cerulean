@@ -3,7 +3,7 @@
 // paint) this is the plain field it always was, and what was typed there carries over with the caret and the focus. The
 // plain field stays until the editor has the focus, so no key typed during the change is lost. The field grows with the
 // text up to five lines; the placeholder never wraps it (16px, so iOS does not zoom on focus).
-import { computed, markRaw, nextTick, onMounted, ref, shallowRef, useTemplateRef, watch, type Component } from 'vue'
+import { computed, markRaw, onMounted, ref, shallowRef, useTemplateRef, watch, type Component } from 'vue'
 import type { Id } from '~/domain/types'
 import type { MentionTarget } from '~/domain/body'
 import type { FieldMention } from '~/domain/mention'
@@ -11,19 +11,16 @@ import type { FieldMention } from '~/domain/mention'
 defineProps<{
   label: string
   placeholder: string
-  /** Whether «@» opens the row here */
-  mentions: boolean
-  ownerId?: Id
-  /** The field's own padding (a record's composer has no chip before it) */
+  /** The field's own padding */
   fieldClass: string
-  /** Size and leading of the words: 16/22 in the pill, 17/24 in the open field (main flow, item 4) */
+  /** Size and leading of the words */
   textClass?: string
   /** Runs of the words to tint, as [start, end) in the text: the date read there (main flow, item 7) */
   marks?: [number, number][]
 }>()
 const text = defineModel<string>({ required: true })
 const links = defineModel<Id[]>('links', { required: true })
-const emit = defineEmits<{ enter: [], focus: [boolean], multi: [boolean] }>()
+const emit = defineEmits<{ enter: [], focus: [boolean] }>()
 
 interface EditorApi {
   mention: FieldMention | null
@@ -42,7 +39,6 @@ const loadEditor = () => (loading ??= import('./ComposerEditor.vue').then(m => m
 const Editor = shallowRef<Component | null>(null)
 const inner = useTemplateRef<EditorApi>('inner')
 const area = useTemplateRef<HTMLTextAreaElement>('area')
-const mirror = useTemplateRef<HTMLElement>('mirror')
 /** The editor is in and has taken over from the plain field */
 const ready = ref(false)
 
@@ -67,20 +63,6 @@ function takeOver() {
   ready.value = true
 }
 watch(inner, takeOver, { flush: 'post' })
-
-// The plain field: a hidden copy in the same grid cell gives its height
-const multi = ref(false)
-watch(text, () => {
-  if (ready.value) return
-  void nextTick(() => {
-    const el = mirror.value
-    if (!el || ready.value) return
-    const css = getComputedStyle(el)
-    const line = parseFloat(css.lineHeight) || 22
-    const m = el.scrollHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) > line * 1.5
-    if (m !== multi.value) emit('multi', multi.value = m)
-  })
-})
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -111,8 +93,6 @@ defineExpose({
         v-model:links="links"
         :label="label"
         :placeholder="placeholder"
-        :mentions="mentions"
-        :owner-id="ownerId"
         :field-class="fieldClass"
         :text-class="textClass ?? 'text-input leading-5.5'"
         :marks="marks ?? []"
@@ -121,7 +101,6 @@ defineExpose({
         :aria-hidden="ready ? undefined : 'true'"
         @enter="emit('enter')"
         @focus="(v: boolean) => emit('focus', v)"
-        @multi="(v: boolean) => emit('multi', v)"
       />
       <span
         v-if="empty && ready"
@@ -132,7 +111,6 @@ defineExpose({
     </template>
     <template v-if="!ready">
       <span
-        ref="mirror"
         class="invisible col-start-1 row-start-1 max-h-32 overflow-hidden whitespace-pre-wrap break-words"
         :class="[fieldClass, textClass ?? 'text-input leading-5.5']"
         aria-hidden="true"

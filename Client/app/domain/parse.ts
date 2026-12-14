@@ -1,25 +1,7 @@
-// What simple rules can read from a line without a model: dates, quantities, lists, questions
+// What simple rules can read from a line without a model: dates, quantities, lists
 import type { Due, RepeatRule } from './types'
 import { addDays, dayKey, keyToDate } from './dates'
 import { capitalize } from './text'
-
-/**
- * Only an explicit search gives the found card: «найти…», «найди…», «где…», «поиск…», «искать…» (v22, U10).
- * Any other line, a question with «?» included, is written down like everything else.
- */
-const SEARCH_START = /^(найти|найди|где|поиск|искать|ищи)(\s|$|[?,:])/i
-
-export function isSearch(text: string): boolean {
-  return SEARCH_START.test(text.trim())
-}
-
-const QUESTION_START = /^(что|когда|сколько|как|какой|какая|какие|какое|каком|зачем|почему|кто|чем|куда|откуда|есть ли|можно ли|нужно ли|надо ли|был[аио]? ли)(\s|$)/i
-
-/** A question written down («когда менять фильтр?»): its receipt shows records like it, «Похожее в записях» */
-export function isQuestion(text: string): boolean {
-  const t = text.trim()
-  return /\?\s*$/.test(t) || QUESTION_START.test(t)
-}
 
 const WEEKDAY_STEMS: [RegExp, number][] = [
   [/^(понедельник|пн)/, 1],

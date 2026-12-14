@@ -7,7 +7,8 @@ export function hasOpenSwipe() {
   return open.value !== null
 }
 
-export function useSwipe(el: Ref<HTMLElement | null>, width: number, area: Ref<HTMLElement | null> = el) {
+export function useSwipe(el: Ref<HTMLElement | null>, width: number | Ref<number>, area: Ref<HTMLElement | null> = el) {
+  const maxW = () => typeof width === 'number' ? width : width.value
   const id = Symbol('row')
   const offset = ref(0)
   const dragging = ref(false)
@@ -32,7 +33,7 @@ export function useSwipe(el: Ref<HTMLElement | null>, width: number, area: Ref<H
     lastX = e.clientX
     lastT = performance.now()
     velocity = 0
-    base = isOpen() ? -width : 0
+    base = isOpen() ? -maxW() : 0
     axis = null
     if (open.value && open.value !== id) open.value = null
   }
@@ -64,16 +65,17 @@ export function useSwipe(el: Ref<HTMLElement | null>, width: number, area: Ref<H
       lastX = e.clientX
       lastT = now
     }
-    offset.value = Math.min(0, Math.max(-width - 24, base + dx))
+    offset.value = Math.min(0, Math.max(-maxW() - 24, base + dx))
   }
 
   function onEnd(e?: PointerEvent) {
     if (axis === 'x') {
+      const w = maxW()
       const dx = e ? e.clientX - x0 : offset.value - base
       const flickOpen = dx < -24 && velocity < -0.45
       const flickClose = dx > 24 && velocity > 0.45
-      const shouldOpen = flickClose ? false : (offset.value < -width / 2 || flickOpen)
-      offset.value = shouldOpen ? -width : 0
+      const shouldOpen = flickClose ? false : (offset.value < -w / 2 || flickOpen)
+      offset.value = shouldOpen ? -w : 0
       open.value = shouldOpen ? id : (isOpen() ? null : open.value)
       if (!shouldOpen) swallowNext = true
     } else if ((!e || activePointer === e.pointerId) && isOpen()) {

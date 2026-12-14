@@ -10,7 +10,7 @@ import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 
-const props = defineProps<{ page: Page, rect: DOMRect, to: string, compact?: boolean, canTarget?: boolean, offset?: { x: number, y: number } | null }>()
+const props = defineProps<{ page: Page, rect: DOMRect, to: string, compact?: boolean, twoLine?: boolean, canTarget?: boolean, offset?: { x: number, y: number } | null }>()
 const emit = defineEmits<{ close: [], move: [], target: [] }>()
 useBackLayer(() => true, () => emit('close'))
 const router = useRouter()
@@ -69,8 +69,11 @@ function preventScroll(event: TouchEvent) {
   if (!(event.target as Element | null)?.closest('[data-home-hold-menu]')) event.preventDefault()
 }
 function keydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') emit('close')
-  else suppressReleaseClick = false
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('close')
+  } else suppressReleaseClick = false
 }
 let suppressReleaseClick = true
 function nextPress() {
@@ -115,7 +118,7 @@ onBeforeUnmount(() => {
       <a
         :href="to"
         class="held-card absolute flex select-none items-center gap-2.5 rounded-card bg-elev px-2.5 text-left shadow-float inset-ring inset-ring-line [-webkit-touch-callout:none]"
-        :class="compact ? 'min-h-10.5 py-1.5' : 'min-h-12.5 py-1.5'"
+        :class="compact ? 'min-h-9 py-1' : twoLine ? 'min-h-12 py-1.5' : 'min-h-9.5 py-1.5'"
         :style="cardStyle"
         data-home-hold-card
         @click.prevent="openPage"
@@ -183,7 +186,7 @@ onBeforeUnmount(() => {
         </button>
         <div
           v-if="canTarget || own"
-          class="my-1 border-t border-line"
+          class="mx-1 my-1.5 h-px bg-line"
           role="separator"
         />
         <button

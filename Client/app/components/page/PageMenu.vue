@@ -5,6 +5,7 @@ import { computed, defineAsyncComponent, ref, shallowRef } from 'vue'
 import { useRouter } from '#imports'
 import type { Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { usePropSheets } from '~/composables/usePropSheets'
@@ -26,15 +27,15 @@ const DistillSheet = defineAsyncComponent(() => import('../body/DistillSheet.vue
 
 const props = defineProps<{
   page: Page
-  /** On Главная: no view settings; the row's «⋯» on desktop, a long press on the phone (`bare`, opened through v-model) */
+  /** On Главная: no view settings; the row's «⋯» on desktop, a long press on the phone */
   home?: boolean
-  bare?: boolean
   /** Offers «Выбрать записи» on open pages with selectable rows */
   canSelect?: boolean
 }>()
 const emit = defineEmits<{ settings: [], select: [] }>()
 const open = defineModel<boolean>('open', { default: false })
 const data = useDataStore()
+const journal = useJournalStore()
 const ui = useUiStore()
 const router = useRouter()
 const notify = useNotify()
@@ -125,8 +126,8 @@ const items = computed<MenuItem[][]>(() => {
     if (!props.home && !onlyCollects(props.page) && canDistill(bodyOf(props.page))) {
       primary.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', opens: true, onSelect: () => distilling.value = true })
     }
-    if (!props.home && props.page.templates?.length) {
-      primary.push({ label: 'Шаблоны', icon: 'cer:stamp', value: String(props.page.templates.length), opens: true, onSelect: openTemplates })
+    if (!props.home && !onlyCollects(props.page)) {
+      primary.push({ label: 'Шаблоны', icon: 'cer:stamp', value: props.page.templates?.length ? String(props.page.templates.length) : undefined, opens: true, onSelect: openTemplates })
     }
   }
   if (primary.length) groups.push(primary)
@@ -141,8 +142,8 @@ const items = computed<MenuItem[][]>(() => {
   }
   if (own) {
     config.push({ label: 'Переместить в секцию', icon: 'i-lucide-folder-input', value: section.value?.name ?? 'Мои страницы', opens: true, onSelect: () => moving.value = true })
-    // The words Авто files by (v23: never «описание»); omitted on collecting-only pages
-    if (!onlyCollects(props.page)) {
+    // AI routing hint: shown only when an AI model key is configured
+    if (journal.hasModel() && !onlyCollects(props.page)) {
       config.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', opens: true, onSelect: () => describing.value = true })
     }
   }
@@ -161,7 +162,6 @@ const items = computed<MenuItem[][]>(() => {
     :items="items"
     :title="page.title || 'Без названия'"
     label="Действия со страницей"
-    :bare="bare"
   >
     <template
       v-if="$slots.default"

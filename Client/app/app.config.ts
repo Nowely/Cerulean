@@ -3,8 +3,8 @@ import type { AppConfigInput } from 'nuxt/schema'
 
 // Theme-defined sizes (main.css @theme) that tailwind-merge has to know about,
 // otherwise `text-record` reads as a colour and `rounded-card` never replaces `rounded-md`
-const textRoles = ['11', '13', '15', '17', '28', '30', 'title', 'sheet', 'record', 'row', 'body', 'meta', 'cap', 'caption', 'input', 'opt']
-const radii = ['card', 'chip', 'item', 'badge', 'tile', 'tile-sm', 'tile-lg', 'opt', 'sheet', 'composer', 'tray', 'pill', 'pill-grown']
+const textRoles = ['11', '13', '15', 'title', 'sheet', 'record', 'row', 'body', 'meta', 'cap', 'caption', 'input', 'opt']
+const radii = ['card', 'chip', 'item', 'badge', 'tile', 'tile-sm', 'tile-md', 'tile-lg', 'opt', 'sheet', 'pill']
 
 // Focus is one accent outline everywhere, as in the mockups
 const focus = 'outline-primary focus-visible:outline-2 focus-visible:outline-offset-1'
@@ -181,12 +181,12 @@ export default {
     // Overlays: surface, hairline, radius 12, the float shadow
     popover: {
       slots: {
-        content: 'raised rounded-card shadow-float ring-default'
+        content: 'raised rounded-card shadow-float ring-default dark:ring-line2'
       }
     },
     dropdownMenu: {
       slots: {
-        content: 'raised rounded-card shadow-float min-w-48',
+        content: 'raised rounded-card shadow-float min-w-48 dark:ring-line2',
         group: 'p-1',
         separator: 'my-1',
         item: 'before:rounded-item items-center',
@@ -208,7 +208,7 @@ export default {
     },
     contextMenu: {
       slots: {
-        content: 'rounded-card shadow-float min-w-48',
+        content: 'raised rounded-card shadow-float min-w-48 dark:ring-line2',
         group: 'p-1',
         item: 'before:rounded-item items-center'
       },
@@ -227,7 +227,7 @@ export default {
     modal: {
       slots: {
         overlay: 'bg-scrim',
-        content: 'raised rounded-card shadow-float ring ring-default divide-y-0',
+        content: 'raised rounded-card shadow-float ring ring-default dark:ring-line2 divide-y-0',
         header: 'min-h-0 px-5 pt-5 pb-0',
         body: 'p-5',
         footer: 'px-5 pb-5 pt-0 justify-end',
@@ -244,7 +244,7 @@ export default {
     drawer: {
       slots: {
         overlay: 'bg-scrim',
-        content: 'raised bg-default ring ring-default',
+        content: 'raised bg-default ring ring-default dark:ring-line2',
         handle: '!bg-ring !opacity-100 rounded-full',
         container: 'p-0 gap-0',
         title: 'text-sheet text-highlighted',
@@ -272,14 +272,6 @@ export default {
       ],
       defaultVariants: {
         variant: 'outline'
-      }
-    },
-    skeleton: {
-      base: 'bg-sel rounded-full animate-none'
-    },
-    separator: {
-      slots: {
-        border: 'border-default'
       }
     }
   }

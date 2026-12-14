@@ -54,7 +54,6 @@ export const useCloudStore = defineStore('cloud', () => {
   const meta = computed(() => data.cloud)
   const on = computed(() => !!meta.value)
   const online = ref(typeof navigator === 'undefined' || navigator.onLine !== false)
-  const running = ref(false)
 
   const pending = computed(() => meta.value ? data.pendingAfter(meta.value.synced) : { count: 0, first: null })
   const view = computed<SyncView & { waitingSince: number | null }>(() => ({
@@ -125,11 +124,17 @@ export const useCloudStore = defineStore('cloud', () => {
     if (data.cloud) data.setCloud({ ...data.cloud, ...p })
   }
 
+  const sameBucket = (m: CloudMeta) => !!data.cloud
+    && data.cloud.bucket === m.bucket
+    && data.cloud.endpoint === m.endpoint
+    && data.cloud.keyId === m.keyId
+    && data.cloud.secret === m.secret
+
   async function once(m: CloudMeta, mine: number) {
     const cfg = config(m)
     const mark = data.clockNow()
     const got = await getObject(cfg, DATA_KEY, m.etag)
-    if (mine !== session || !data.cloud) return
+    if (mine !== session || !sameBucket(m)) return
     let newer = m.newer
     let etag = got.etag
     let synced = mark
@@ -150,7 +155,7 @@ export const useCloudStore = defineStore('cloud', () => {
     if (ahead && !newer) {
       const at = data.clockNow()
       etag = (await write(cfg, JSON.stringify(fileOf(here())), got.status === 404 ? { ifNoneMatch: true } : { ifMatch: etag })).etag
-      if (mine !== session || !data.cloud) return
+      if (mine !== session || !sameBucket(m)) return
       synced = at
     }
     patch({ etag, at: Date.now(), synced, error: null, newer })
@@ -190,15 +195,12 @@ export const useCloudStore = defineStore('cloud', () => {
         again = false
         const m = data.cloud
         if (!m || waitsForKey() || !online.value) return
-        running.value = true
         const mine = session
         try {
           await once(m, mine)
           fails = { reason: null, n: 0 }
         } catch (e) {
           if (mine === session) failed(e)
-        } finally {
-          running.value = false
         }
       } while (again)
     }
@@ -306,10 +308,12 @@ export const useCloudStore = defineStore('cloud', () => {
         const put = await write(cfg, JSON.stringify(fileOf(here())), got.status === 404 ? { ifNoneMatch: true } : { ifMatch: got.etag })
         if (mine === session) patch({ etag: put.etag, synced: at, at: Date.now() })
       } catch (e) {
-        // The check passed a moment ago: the next round trips send it
-        if (mine === session) failed(e)
-        patch({ etag: null })
-        schedule()
+        if (mine === session) {
+          // The check passed a moment ago: the next round trips send it
+          failed(e)
+          patch({ etag: null })
+          schedule()
+        }
       }
     }
     return { ok: true, text: receiptText(first.added) }
@@ -337,5 +341,5 @@ export const useCloudStore = defineStore('cloud', () => {
     }
   }
 
-  return { meta, on, online, running, view, working, stopped, pending, state, sign, start, connect, now, disconnect, roundTrip }
+  return { meta, on, online, working, stopped, pending, state, sign, start, connect, now, disconnect, roundTrip }
 })

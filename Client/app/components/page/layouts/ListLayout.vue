@@ -15,6 +15,7 @@ import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { hasOpenSwipe } from '~/composables/useSwipe'
 import { useViewFolded } from '~/composables/useViewFolded'
+import { useFreezeHeader } from '~/composables/useScreenHeader'
 import { applyView, computeViewSummary, groupRecords, type Group } from '~/domain/views'
 import { optionOf, pageHasSubitems } from '~/domain/props'
 import { isListPage } from '~/domain/auto'
@@ -142,6 +143,7 @@ function visibleTree(records: Rec[]) {
 }
 
 function previousSibling(rec: Rec, roots: Rec[]) {
+  if (props.page.kind === 'inbox' || !pageHasSubitems(props.page, data.liveRecords)) return undefined
   const siblings = rec.parentId ? data.subitemsOf(rec.parentId) : roots
   const previous = siblings[siblings.findIndex(r => r.id === rec.id) - 1]
   return previous && data.canPlaceSubtree(rec.id, previous.id) ? previous : undefined
@@ -302,6 +304,7 @@ watch(() => props.selecting, (on) => {
     stockSessions.value = new Map()
   }
 })
+useFreezeHeader('list-drag', () => Boolean(drag.lifted.value || tree.held.value))
 const heldRecord = computed(() => tree.held.value ? data.records[tree.held.value.id] : undefined)
 const heldItems = computed(() => tree.held.value ? rows.get(tree.held.value.id)?.holdItems ?? [] : [])
 const treeLine = computed(() => {
@@ -371,7 +374,7 @@ function clearInlineDone() {
     >
       <h3
         v-if="g.label"
-        class="sticky top-0 z-1 bg-[var(--row-bg,var(--bg))]"
+        class="sticky top-(--sticky-top,0px) z-1 bg-[var(--row-bg,var(--bg))] transition-[top] duration-200 ease-out"
       >
         <button
           type="button"

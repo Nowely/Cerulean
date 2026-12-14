@@ -10,6 +10,7 @@ import type { Hit } from '~/domain/search'
 import { recent, search } from '~/domain/search'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
+import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import PageTile from '../common/PageTile.vue'
@@ -31,6 +32,7 @@ const props = defineProps<{
 const emit = defineEmits<{ pick: [Hit], closed: [] }>()
 const data = useDataStore()
 const now = useNow()
+const notify = useNotify()
 // On a phone the keyboard would cover the lists the sheet opens to show (MobileLink); desktop types at once
 const { isDesktop } = useScreen()
 const open = defineModel<boolean>('open', { default: false })
@@ -54,6 +56,19 @@ function choose(h: Hit) {
     emit('pick', h)
     open.value = false
   } else if (props.rec) {
+    if (byText(h)) {
+      const targetId = idOf(h)
+      const outgoing = props.rec.mentions?.includes(targetId)
+      const targetName = h.kind === 'page' ? h.page.title || 'Без названия' : h.rec.text
+      notify(
+        outgoing
+          ? 'Упомянуто через @ в заметке — уберите прямо в тексте'
+          : `Упомянуто через @ в тексте «${targetName}» — уберите там`,
+        undefined,
+        3500
+      )
+      return
+    }
     data.toggleLink(props.rec.id, idOf(h))
   }
 }
@@ -128,7 +143,6 @@ const groups = computed(() => {
             <PageTile
               v-if="h.kind === 'page' || h.rec.glyph"
               :glyph="h.kind === 'page' ? h.page.glyph : h.rec.glyph"
-              :color="h.kind === 'page' ? h.page.color : h.rec.color"
             />
             <span
               v-else
@@ -140,12 +154,22 @@ const groups = computed(() => {
             <span class="flex min-w-0 flex-1 flex-col py-1">
               <span class="truncate text-record text-highlighted">{{ h.kind === 'page' ? h.page.title || 'Без названия' : h.rec.text }}</span>
               <span
-                v-if="h.kind === 'record' || byText(h)"
+                v-if="h.kind === 'record'"
                 class="truncate text-caption text-toned"
-              >{{ [h.kind === 'record' ? data.placeOf(h.rec).title : '', byText(h) ? 'упомянуто в тексте' : ''].filter(Boolean).join(' · ') }}</span>
+              >{{ data.placeOf(h.rec).title }}</span>
+            </span>
+            <span
+              v-if="byText(h)"
+              class="inline-flex shrink-0 items-center gap-1 rounded-item bg-btn px-1.5 py-0.5 text-caption text-toned"
+              title="Упомянуто через @ в тексте заметки"
+            >
+              <UIcon
+                name="i-lucide-at-sign"
+                class="size-3"
+              />в тексте
             </span>
             <UIcon
-              v-if="linked.has(idOf(h))"
+              v-else-if="linked.has(idOf(h))"
               name="i-lucide-check"
               class="size-4.5 shrink-0 text-accent"
             />
@@ -156,7 +180,7 @@ const groups = computed(() => {
         v-if="!groups.length"
         class="px-3 py-5 text-meta text-toned"
       >
-        {{ q.trim() ? 'Ничего не нашлось' : 'Найди страницу или запись по названию' }}
+        {{ q.trim() ? 'Ничего не нашлось' : 'Найдите страницу или запись по названию' }}
       </li>
     </ul>
   </AdaptiveOverlay>

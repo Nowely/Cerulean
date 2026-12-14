@@ -5,7 +5,7 @@
 // On a computer the page is on the right beside Главная (computer delta, items 4, 5, 17, 18): no way back, only «⋯» at
 // the window's top-right; no field of its own (Главная's is the one), the bar only for a selection, «@» or an address,
 // and «Начать с» sits under the title
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useHead, useRoute } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useScreen } from '~/composables/useScreen'
@@ -16,7 +16,6 @@ import PageView from '~/components/page/PageView.vue'
 import PageMenu from '~/components/page/PageMenu.vue'
 import PageTile from '~/components/common/PageTile.vue'
 import FlowField from '~/components/composer/FlowField.vue'
-import PageStarters from '~/components/page/PageStarters.vue'
 import BulkActionBar from '~/components/page/BulkActionBar.vue'
 import EditingBar from '~/components/body/EditingBar.vue'
 import { useBodyEditing } from '~/composables/useBodyEditing'
@@ -26,25 +25,18 @@ const data = useDataStore()
 const { isDesktop } = useScreen()
 const page = computed(() => data.pages[route.params.id as string])
 const live = computed(() => page.value && !page.value.deletedAt)
-/** The title of a page with no kind, or the «+ Новая запись» line, has the caret: the field steps aside */
+/** The «+ Новая запись» line has the caret: the field steps aside */
 const editing = ref(false)
 /** The page note has focus: the editing bar takes the composer's slot (v23) */
 const body = useBodyEditing()
-const noting = computed(() => body.on('main'))
+const noting = computed(() => body.active.value)
 /** On a computer the bar comes only for a selection, «@» and a link's address (computer delta, item 17) */
 const barUp = computed(() => noting.value && (!isDesktop.value || body.face.value !== 'caret'))
 const view = useTemplateRef<InstanceType<typeof PageView>>('view')
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
-const flowField = useTemplateRef<InstanceType<typeof FlowField>>('flowField')
 const selecting = computed(() => Boolean(view.value?.selecting))
 // Past the title block the header names the page and its tab (v23, B2)
-const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-rows]', 'top', () => route.params.id)
-
-/** On mobile a starter switches from «Начать с» to the docked FlowField and focuses it so the keyboard stays up */
-async function onStarterPicked() {
-  await nextTick()
-  flowField.value?.focus()
-}
+const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-title-block]', 'bottom', () => route.params.id)
 
 useHead({ title: computed(() => `${page.value?.title || 'Без названия'} · Cerulean`) })
 </script>
@@ -115,21 +107,13 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
           @remove="view.bulkRemove()"
           @cancel="view.exitSelection()"
         />
-        <template v-if="!isDesktop">
-          <PageStarters
-            v-if="view?.undecided && !noting && !selecting"
-            :page="page"
-            @picked="onStarterPicked"
-          />
-          <FlowField
-            v-else
-            v-show="!editing && !noting && !selecting"
-            ref="flowField"
-            :key="page.id"
-            :mode="page.kind === 'today' ? 'today' : 'page'"
-            :page-id="page.kind === 'today' ? undefined : page.id"
-          />
-        </template>
+        <FlowField
+          v-if="!isDesktop"
+          v-show="!editing && !noting && !selecting"
+          :key="page.id"
+          :mode="page.kind === 'today' ? 'today' : 'page'"
+          :page-id="page.kind === 'today' ? undefined : page.id"
+        />
         <EditingBar v-if="barUp && !selecting" />
       </template>
     </AppScreen>

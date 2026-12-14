@@ -42,7 +42,7 @@ export default [
       const expected = colorScheme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(19, 27, 34)'
       expect(bg === expected, `phone home bg: ${bg} (expected ${expected})`)
       expect(await p.locator('[data-header-settings]').isVisible(), 'no direct Settings button in header')
-      expect(await p.locator('[data-home-journal]').isVisible(), 'no compact Журнал shortcut on Home')
+      expect(!(await p.locator('[data-home-journal]').count()), 'retired Журнал shortcut still shown on Home')
       expect(await p.locator('[data-composer]').isVisible(), 'no single-surface composer')
       // Selected page chip and + toolbar stay hidden while composer input is inactive (Antigravity behavior)
       expect(!(await mainChip(p).count()), 'selected page chip visible at rest')
@@ -151,7 +151,7 @@ export default [
     expect((await text(titleBox(p))).includes('завтра в 10'), 'dropping date erased typed words')
   } },
 
-  // 5. Density switcher in HomeHeader «⋯» & borderless Notion Settings (rulesFirst disabled without API key)
+  // 5. Density switcher in HomeHeader «⋯» & borderless Notion Settings (AI switches disabled without API key)
   { id: 'ag-5-density-and-settings', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     expect(await card(p, 'Быстрый старт').locator('[data-line]').isVisible(), 'summary line missing initially')
@@ -171,8 +171,9 @@ export default [
     const aiToggle = p.getByRole('button', { name: /Возможности ИИ/ })
     expect(await aiToggle.getAttribute('aria-expanded') === 'false', 'AI switches should start collapsed without cluttering Settings')
     await aiToggle.click()
-    const rulesSwitch = p.getByRole('switch', { name: 'Сначала простые правила' })
-    expect(await rulesSwitch.isDisabled(), 'rulesFirst switch enabled without API key')
+    const routeSwitch = p.getByRole('switch', { name: 'Раскладывать по страницам' })
+    expect(await routeSwitch.isDisabled(), 'aiRoute switch enabled without API key')
+    expect(!(await p.getByRole('switch', { name: 'Сначала простые правила' }).count()), 'removed rulesFirst switch still rendered')
   } },
 
   // 6. Desktop two-column: selected page hidden at rest, follows open page when active, hover-reveal target, draft protection, isolated Search outbox
@@ -234,5 +235,88 @@ export default [
     await p.keyboard.press('Enter')
     await p.waitForTimeout(200)
     expect(await text(mainChip(p)) === 'Подарки', `new inline page context: ${await text(mainChip(p))}`)
+  } },
+
+  // 7. Mobile browser-style scroll-hiding header (40px/44px, zero-jump scroller, aligned collapsed title on 360px, tap-to-top, table scroll-through & compact Home rows)
+  { id: 'ag-7-mobile-scroll-header', device: { ...MOBILE, viewport: { width: 360, height: 640 } }, run: async (p) => {
+    await open(p, '/', false)
+    const homeHeader = p.locator('header').first()
+    const homeH = (await homeHeader.boundingBox()).height
+    expect(Math.round(homeH) === 44, `phone HomeHeader height: ${homeH}`)
+    // Single-line pages without summary stay compact (38px) instead of 50px two-line cards
+    const emptyRowH = (await card(p, 'Покупки').boundingBox()).height
+    expect(emptyRowH <= 40, `single-line Home row too tall: ${emptyRowH}`)
+    // Teleported HomeHeader menu renders inside viewport even with AppScreen overflow-hidden
+    await p.getByRole('button', { name: 'Меню Главной' }).click()
+    const menuBox = await p.locator('[data-home-menu]').boundingBox()
+    expect(!!menuBox && menuBox.y >= 40 && menuBox.x + menuBox.width <= 360, `home menu box: ${JSON.stringify(menuBox)}`)
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(120)
+
+    // Open «Быстрый старт» and verify 40px neutral header + zero-jump scroll hide/reveal + aligned collapsed title
+    await card(p, 'Быстрый старт').locator('a').click()
+    await p.waitForURL(/\/p\//)
+    await p.locator('[data-rows]').first().waitFor({ timeout: 5000 })
+    await p.waitForTimeout(200)
+
+    const pageHeader = p.locator('header').first()
+    const pageH = (await pageHeader.boundingBox()).height
+    expect(Math.round(pageH) === 40, `phone ScreenHeader height: ${pageH}`)
+    const backLink = p.getByRole('link', { name: 'Главная' }).first()
+    const backColor = await backLink.evaluate(el => getComputedStyle(el).color)
+    expect(backColor !== 'rgb(30, 108, 176)' && backColor !== 'rgb(166, 210, 244)', `back link still accent-blue: ${backColor}`)
+    const uncollapsedChevronX = (await backLink.locator('span').first().boundingBox()).x
+
+    const scroller = p.locator('.overflow-y-auto').first()
+    const beforeH = await scroller.evaluate(el => el.clientHeight)
+    const maxScroll = await scroller.evaluate(el => el.scrollHeight - el.clientHeight)
+    expect(maxScroll >= 140, `expected scrollable Быстрый старт on 360x640, got maxScroll=${maxScroll}`)
+
+    // Step down past topPin + hideThreshold -> header hides without changing scroller.clientHeight
+    await scroller.evaluate((el) => {
+      el.scrollTop = 60
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await p.waitForTimeout(50)
+    await scroller.evaluate((el) => {
+      el.scrollTop = 180
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await p.waitForTimeout(250)
+    expect(await p.locator('[data-header-hidden]').count() === 1, 'header did not auto-hide on scroll down')
+    const hiddenH = await scroller.evaluate(el => el.clientHeight)
+    expect(hiddenH === beforeH, `scroller height jumped on hide: ${beforeH} -> ${hiddenH}`)
+
+    // Scroll up 30px -> header reveals with aligned chevron, non-overlapping collapsed title, and accessible Главная link
+    await scroller.evaluate((el) => {
+      el.scrollTop = 150
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await p.waitForTimeout(250)
+    expect(await p.locator('[data-header-hidden]').count() === 0, 'header did not reveal on scroll up')
+    const collapsedTitle = p.locator('[data-collapsed-title]').first()
+    expect(await collapsedTitle.isVisible(), 'collapsed title missing after scroll up')
+    const collapsedChevronX = (await backLink.locator('span').first().boundingBox()).x
+    expect(Math.abs(uncollapsedChevronX - collapsedChevronX) <= 0.5, `chevron shifted horizontally on collapse: ${uncollapsedChevronX} -> ${collapsedChevronX}`)
+    const backBox = await backLink.boundingBox()
+    const titleBoxRect = await collapsedTitle.boundingBox()
+    expect(backBox.x + backBox.width <= titleBoxRect.x + 1, `collapsed title overlapped back link: back=${JSON.stringify(backBox)} title=${JSON.stringify(titleBoxRect)}`)
+
+    // Tap collapsed title -> smooth-scrolls to top and uncollapses
+    await collapsedTitle.click()
+    await p.waitForFunction(() => document.querySelector('.overflow-y-auto')?.scrollTop === 0, null, { timeout: 3000 })
+    await p.waitForTimeout(200)
+    expect(await p.locator('[data-collapsed-title]').count() === 0, 'collapsed title stayed visible at top')
+    expect(await p.locator('[data-header-hidden]').count() === 0, 'header hidden at top')
+
+    // Table view must never create a nested vertical scroll container (blocks mobile scroll-through)
+    await p.getByRole('tab', { name: 'Таблица' }).click()
+    await p.locator('[data-phone-table]').waitFor()
+    await p.waitForTimeout(200)
+    const tableScroll = await p.locator('[data-phone-table]').evaluate((el) => {
+      const cs = getComputedStyle(el)
+      return { overflowY: cs.overflowY, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
+    })
+    expect(tableScroll.overflowY === 'hidden' && tableScroll.scrollHeight === tableScroll.clientHeight, `table traps vertical scroll: ${JSON.stringify(tableScroll)}`)
   } }
 ]

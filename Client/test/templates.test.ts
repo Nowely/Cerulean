@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { bodyOf, docText } from '~/domain/body'
-import { copyDoc, findTemplate, templateBrings, withParagraph } from '~/domain/recordTemplates'
+import { copyDoc, findTemplate, templateBrings } from '~/domain/recordTemplates'
 import type { BodyDoc } from '~/domain/types'
 
 const para = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
@@ -41,17 +41,6 @@ describe('template helpers', () => {
     expect(templateBrings({ body: null, subs: ['a'] })).toBe('1 подпункт')
     expect(templateBrings({ body: doc(para('')), subs: ['a', 'b', 'c', 'd', 'e'] })).toBe('5 подпунктов')
     expect(templateBrings({ body: null, subs: [] })).toBe('только название')
-  })
-
-  it('appends a paragraph with a capital first letter and nothing else changed', () => {
-    const before = doc(para('Брать С0.'), para(''), para(''))
-    const after = withParagraph(before, '  мама просила ещё перепелиные, если будут.')
-    expect(after.content.map(b => docText(doc(b)))).toEqual(['Брать С0.', 'Мама просила ещё перепелиные, если будут.'])
-    expect(withParagraph(null, 'первый абзац').content).toEqual([para('Первый абзац')])
-    // A paragraph that starts with a mention keeps it as it is
-    const mention = { type: 'mention', attrs: { id: 'r1', label: 'Молоко' } }
-    expect(withParagraph(null, [mention, { type: 'text', text: ' к омлету' }]).content[0]!.content).toEqual([mention, { type: 'text', text: ' к омлету' }])
-    expect(before.content).toHaveLength(3)
   })
 
   it('copies a body deeply, and an empty one as none', () => {
@@ -131,14 +120,28 @@ describe('record templates in the store', () => {
     expect(data.subitemsOf(made.id)).toHaveLength(3)
   })
 
-  it('appends a paragraph «В заметку» to a record and to a template', async () => {
+  it('creates a blank template directly and instantiates a full record with values, body, and subitems in 1 tap', async () => {
     const { data } = await fresh()
-    const { rec } = meeting(data)
-    data.appendParagraph({ kind: 'record', id: rec.id }, 'разослать до пятницы')
-    expect(bodyOf(data.records[rec.id])!.content.at(-1)).toEqual(para('Разослать до пятницы'))
-    expect(data.subitemsOf(rec.id)).toHaveLength(3)
-    const tpl = data.makeTemplate(rec.id)!.tpl
-    data.appendParagraph({ kind: 'template', id: tpl.id }, 'ещё абзац')
-    expect(data.templateOf(tpl.id)!.tpl.body!.content.at(-1)).toEqual(para('Ещё абзац'))
+    const page = data.createPage({
+      title: 'Проекты',
+      props: [
+        { id: 'prio', name: 'Приоритет', type: 'select', options: [{ id: 'hi', name: 'Высокий', color: 'pink' }] },
+        { id: 'mins', name: 'Оценка', type: 'number', unit: 'мин' }
+      ]
+    })
+    const tpl = data.createTemplate(page.id, 'Спринт')!
+    data.updateTemplate(tpl.id, {
+      values: { prio: 'hi', mins: 45 },
+      body: doc(para('План на неделю')),
+      subs: ['Ретро', 'Планирование']
+    })
+    expect(templateBrings(data.templateOf(tpl.id)!.tpl)).toBe('2 свойства, текст и 2 подпункта')
+    const rec = data.createFromRecordTemplate(page.id, tpl.id)!
+    expect(rec.text).toBe('Спринт')
+    expect(rec.values).toEqual({ prio: 'hi', mins: 45 })
+    expect(docText(bodyOf(rec))).toBe('План на неделю')
+    expect(data.subitemsOf(rec.id).map(s => s.text)).toEqual(['Ретро', 'Планирование'])
+    // Auto-enables hasSubitems when instantiating a template that carries subitems
+    expect(data.pages[page.id]!.hasSubitems).toBe(true)
   })
 })

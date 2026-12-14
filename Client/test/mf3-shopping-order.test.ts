@@ -4,36 +4,41 @@ import { parseSnapshot } from '~/domain/export'
 import { DEFAULT_SETTINGS, newPage, newRecord } from '~/domain/factory'
 import { propList } from '~/domain/props'
 import { demo, firstRun } from '~/domain/seed'
+import { enableStock } from '~/domain/stock'
 import { applyTemplate, readPage } from '~/domain/templates'
 import { filterRecords } from '~/domain/views'
 
 const now = 1000
 const names = (page: ReturnType<typeof newPage>) => page.props.map(p => p.name)
-const ordered = ['Отдел', 'Количество', 'Осталось', 'Норма']
+const cleanOrdered = ['Отдел', 'Количество']
+const stockedOrdered = ['Отдел', 'Количество', 'Осталось', 'Норма']
 
 describe('shopping starter property order', () => {
-  it('creates the same order for a starter, first run and demo, with stock and grouping linked by ID', () => {
+  it('creates clean default Покупки without stocks on starter/first-run, and explicit opt-in stocks on demo', () => {
     const base = newPage({}, now)
-    const pages = [
-      { ...base, ...applyTemplate(base, 'shop') },
-      firstRun(now).pages.find(p => p.template === 'shop')!,
-      demo(now).pages.find(p => p.template === 'shop')!
-    ]
-    for (const page of pages) {
-      expect(names(page)).toEqual(ordered)
+    for (const page of [{ ...base, ...applyTemplate(base, 'shop') }, firstRun(now).pages.find(p => p.template === 'shop')!]) {
+      expect(names(page)).toEqual(cleanOrdered)
       const qty = page.props.find(p => p.name === 'Количество')!
-      const left = page.props.find(p => p.name === 'Осталось')!
-      const norm = page.props.find(p => p.id === left.normProp)!
       const buy = page.views.find(v => v.name === 'Купить')!
-      const stock = page.views.find(v => v.name === 'Запасы')!
       expect(buy.groupBy).toBeNull()
-      expect(buy.shown).toEqual([qty.id, left.id])
-      expect(page.stocks).toEqual([{ amountProp: left.id, normProp: norm.id, buyViewId: buy.id, stockViewId: stock.id }])
-      const low = newRecord({ pageId: page.id, text: 'Тест', values: { [left.id]: 1, [norm.id]: 2 } }, now)
-      const full = newRecord({ pageId: page.id, text: 'Тест 2', values: { [left.id]: 2, [norm.id]: 2 } }, now)
-      expect(filterRecords([low, full], buy).map(r => r.id)).toEqual([low.id])
-      expect(filterRecords([low, full], stock).map(r => r.id)).toEqual([low.id, full.id])
+      expect(buy.shown).toEqual([qty.id])
+      expect(page.stocks).toEqual([])
+      expect(page.views.map(v => v.name)).toEqual(['Купить', 'Куплено'])
     }
+    const demoShop = demo(now).pages.find(p => p.template === 'shop')!
+    expect(names(demoShop)).toEqual(stockedOrdered)
+    const qty = demoShop.props.find(p => p.name === 'Количество')!
+    const left = demoShop.props.find(p => p.name === 'Осталось')!
+    const norm = demoShop.props.find(p => p.id === left.normProp)!
+    const buy = demoShop.views.find(v => v.name === 'Купить')!
+    const stock = demoShop.views.find(v => v.name === 'Запасы')!
+    expect(buy.groupBy).toBeNull()
+    expect(buy.shown).toEqual([qty.id, left.id])
+    expect(demoShop.stocks).toEqual([{ amountProp: left.id, normProp: norm.id, buyViewId: buy.id, stockViewId: stock.id }])
+    const low = newRecord({ pageId: demoShop.id, text: 'Тест', values: { [left.id]: 1, [norm.id]: 2 } }, now)
+    const full = newRecord({ pageId: demoShop.id, text: 'Тест 2', values: { [left.id]: 2, [norm.id]: 2 } }, now)
+    expect(filterRecords([low, full], buy).map(r => r.id)).toEqual([low.id])
+    expect(filterRecords([low, full], stock).map(r => r.id)).toEqual([low.id, full.id])
   })
 
   it('maps rules (with AI enabled) and a fake model answer to the correct property IDs, and skips department without AI', () => {
@@ -54,7 +59,7 @@ describe('shopping starter property order', () => {
 
   it('preserves legacy property order and a custom order when reading and importing a snapshot', () => {
     const base = newPage({}, now)
-    const page = { ...base, ...applyTemplate(base, 'shop') }
+    const page = enableStock({ ...base, ...applyTemplate(base, 'shop') }, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
     const byName = (name: string) => page.props.find(p => p.name === name)!
     const old = { ...page, props: ['Количество', 'Отдел', 'Осталось', 'Норма'].map(byName) }
     const custom = { ...old, id: 'custom', propOrder: [byName('Осталось').id, byName('Норма').id, byName('Количество').id, byName('Отдел').id, 'due' as const, 'note' as const] }
