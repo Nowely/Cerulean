@@ -29,38 +29,46 @@ const header = useScreenHeader()
 <template>
   <header
     v-if="!isDesktop"
-    class="relative flex h-10 shrink-0 items-center gap-0.5 bg-canvas pr-1.5 pl-1 transition-colors"
+    class="relative flex h-10 shrink-0 items-center bg-canvas px-1.5 transition-colors"
     :class="collapsed ? 'border-b border-line' : ''"
   >
     <BackLink
       v-slot="{ label }"
       :to="backTo"
       :label="backLabel"
-      class="hit-44 relative flex shrink-0 items-center rounded-item text-toned transition-colors hover:text-highlighted active:bg-pressed"
+      class="hit-44 relative flex h-8.5 shrink-0 items-center rounded-item text-toned transition-colors hover:text-highlighted active:bg-pressed"
       :class="collapsed
-        ? 'size-8.5 justify-center'
-        : ['h-8.5 min-w-0 gap-0.5 pr-2 pl-1 text-13 font-normal', capBack ? 'max-w-56' : '']"
+        ? 'w-8 justify-center'
+        : ['min-w-0 pr-2 text-sm font-normal', capBack ? 'max-w-56' : '']"
     >
-      <UIcon
-        name="i-lucide-chevron-left"
-        class="size-4.5 shrink-0"
-      /><span
+      <span class="flex size-8 shrink-0 items-center justify-center">
+        <UIcon
+          name="i-lucide-chevron-left"
+          class="size-4.5"
+        />
+      </span>
+      <span
         v-if="!collapsed"
         class="truncate"
       >{{ label }}</span>
     </BackLink>
-    <button
-      v-if="collapsed && collapsedTitle"
-      type="button"
-      class="min-w-0 flex-1 cursor-pointer truncate rounded-item px-1 py-1 text-left text-sm font-semibold text-highlighted transition-colors active:bg-pressed"
-      aria-label="Наверх"
-      data-collapsed-title
-      @click="header?.scrollTop()"
+    <Transition
+      enter-active-class="transition-opacity duration-150"
+      enter-from-class="opacity-0"
     >
-      {{ collapsedTitle }}
-    </button>
+      <button
+        v-if="collapsed && collapsedTitle"
+        type="button"
+        class="min-w-0 flex-1 cursor-pointer truncate rounded-item py-1 pr-2 text-left text-sm font-medium text-highlighted transition-colors active:bg-pressed"
+        aria-label="Наверх"
+        data-collapsed-title
+        @click="header?.scrollTop()"
+      >
+        {{ collapsedTitle }}
+      </button>
+    </Transition>
     <span
-      v-else
+      v-if="!(collapsed && collapsedTitle)"
       class="flex-1"
     />
     <span
@@ -82,7 +90,7 @@ const header = useScreenHeader()
         v-slot="{ label }"
         :to="backTo"
         :label="backLabel"
-        class="flex h-8 min-w-0 shrink-0 items-center gap-0.5 rounded-item pr-2 pl-1 text-13 font-normal text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="flex h-8 min-w-0 shrink-0 items-center gap-0.5 rounded-item pr-2 pl-1 text-sm font-normal text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :class="collapsed ? 'max-w-44' : 'max-w-60'"
         data-record-back
       >
@@ -93,20 +101,24 @@ const header = useScreenHeader()
       </BackLink>
       <span
         v-if="desktopBack && collapsed && collapsedTitle"
-        class="shrink-0 text-13 text-dimmed"
+        class="shrink-0 text-sm text-dimmed"
         aria-hidden="true"
       >/</span>
-      <button
-        v-if="collapsed && collapsedTitle"
-        type="button"
-        class="min-w-0 cursor-pointer truncate rounded-item px-1 py-0.5 text-left text-sm text-highlighted transition-colors hover:bg-hover"
-        :class="desktopBack ? 'font-medium' : 'font-semibold'"
-        aria-label="Наверх"
-        data-collapsed-title
-        @click="header?.scrollTop()"
+      <Transition
+        enter-active-class="transition-opacity duration-150"
+        enter-from-class="opacity-0"
       >
-        {{ collapsedTitle }}
-      </button>
+        <button
+          v-if="collapsed && collapsedTitle"
+          type="button"
+          class="min-w-0 cursor-pointer truncate rounded-item px-1 py-0.5 text-left text-sm font-medium text-highlighted transition-colors hover:bg-hover"
+          aria-label="Наверх"
+          data-collapsed-title
+          @click="header?.scrollTop()"
+        >
+          {{ collapsedTitle }}
+        </button>
+      </Transition>
     </div>
     <span
       class="absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-0.5"

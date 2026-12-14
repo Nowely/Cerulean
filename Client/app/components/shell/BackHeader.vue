@@ -9,21 +9,24 @@ const header = useScreenHeader()
 
 <template>
   <header
-    class="relative flex h-10 shrink-0 items-center gap-1 bg-canvas pr-1.5 pl-1 transition-colors lg:hidden"
+    class="relative flex h-10 shrink-0 items-center bg-canvas px-1.5 transition-colors lg:hidden"
     :class="bordered || header?.scrolled.value ? 'border-b border-line' : ''"
   >
     <NuxtLink
       :to="to"
-      class="hit-44 relative flex h-8.5 min-w-0 shrink-0 items-center gap-0.5 rounded-item pr-2 pl-1 text-13 font-normal text-toned transition-colors hover:text-highlighted active:bg-pressed"
+      class="hit-44 relative flex h-8.5 min-w-0 shrink-0 items-center rounded-item pr-2 text-sm font-normal text-toned transition-colors hover:text-highlighted active:bg-pressed"
     >
-      <UIcon
-        name="i-lucide-chevron-left"
-        class="size-4.5 shrink-0"
-      /><span class="truncate">{{ label }}</span>
+      <span class="flex size-8 shrink-0 items-center justify-center">
+        <UIcon
+          name="i-lucide-chevron-left"
+          class="size-4.5"
+        />
+      </span>
+      <span class="truncate">{{ label }}</span>
     </NuxtLink>
     <span
       v-if="title"
-      class="min-w-0 flex-1 truncate text-center text-sm font-semibold text-highlighted"
+      class="min-w-0 flex-1 truncate text-center text-sm font-medium text-highlighted"
       aria-hidden="true"
     >{{ title }}</span>
     <span

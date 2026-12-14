@@ -91,6 +91,9 @@ onBeforeUnmount(clear)
 /** In the left column the glyph fades over the second after its fresh state (4 s + 1 s). */
 const fading = computed(() => lit.value && !freshGlyph.value)
 
+/** Only pages with an actual preview line need two-line card height; empty/single-line pages keep tight 38px rhythm */
+const twoLine = computed(() => !props.system && !props.compact && Boolean(card.value.line))
+
 const menuOpen = ref(false)
 const holdOpen = ref(false)
 const moving = ref(false)
@@ -189,7 +192,6 @@ onBeforeUnmount(() => {
     role="listitem"
     class="group/row relative flex items-center rounded-card transition-colors motion-safe:transition-[transform,background-color] motion-safe:duration-180"
     :class="[
-      compact || system ? '' : 'not-first:mt-0.5',
       !side
         ? menuOpen ? 'bg-hover' : 'hover:bg-hover has-focus-visible:bg-hover'
         : selected
@@ -206,7 +208,7 @@ onBeforeUnmount(() => {
     <a
       :href="to"
       class="flex min-w-0 flex-1 select-none items-center gap-2.5 rounded-card px-2.5 text-left [-webkit-touch-callout:none] active:bg-pressed"
-      :class="system || compact ? 'min-h-10.5 py-1.5' : 'min-h-12.5 py-1.5'"
+      :class="compact ? 'min-h-9 py-1' : twoLine ? 'min-h-12 py-1.5' : 'min-h-9.5 py-1.5'"
       @click="click"
       @pointerdown="down"
       @pointermove="move"
@@ -278,7 +280,8 @@ onBeforeUnmount(() => {
       :page="page"
       :rect="holdRect"
       :to="to"
-      :compact="compact || system"
+      :compact="compact"
+      :two-line="twoLine"
       :can-target="canTarget"
       :offset="offset"
       @close="holdOpen = false"

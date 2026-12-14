@@ -200,7 +200,7 @@ function width(col: ListedProp): number {
 
 <template>
   <div
-    class="mt-1 max-w-full overflow-x-auto border-y border-line"
+    class="mt-1 max-w-full overflow-x-auto overflow-y-hidden overscroll-x-contain border-y border-line"
     data-phone-table
   >
     <table
@@ -434,7 +434,7 @@ function width(col: ListedProp): number {
           >
             <button
               type="button"
-              class="hit-44 relative mx-auto flex size-8 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted"
+              class="flex h-full w-full cursor-pointer items-center justify-center text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
               aria-label="Новое свойство"
               @click="propSheets.create(page.id, { from: 'view' })"
             >
@@ -469,7 +469,7 @@ function width(col: ListedProp): number {
             ]"
           >
             <div
-              class="flex w-full min-w-38 items-center lg:min-w-44"
+              class="flex h-[39px] w-full min-w-38 items-center overflow-hidden lg:h-[43px] lg:min-w-44"
               :style="{ paddingLeft: `${depth * 20}px` }"
             >
               <CheckBox

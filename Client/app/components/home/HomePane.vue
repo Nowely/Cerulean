@@ -227,7 +227,7 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
     </template>
 
     <div
-      class="mx-auto min-h-[calc(100%-var(--header-h,0px))] w-full px-2.5 pt-1.5 pb-3 lg:pt-2 lg:pb-4"
+      class="mx-auto min-h-[calc(100%-var(--header-h,0px))] w-full px-2.5 pt-0.5 pb-3 lg:pt-1 lg:pb-4"
       :class="{ 'lg:max-w-196 lg:px-8': !side }"
       data-home
       @click="tapFree"

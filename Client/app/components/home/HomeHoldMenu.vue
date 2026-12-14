@@ -10,7 +10,7 @@ import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 
-const props = defineProps<{ page: Page, rect: DOMRect, to: string, compact?: boolean, canTarget?: boolean, offset?: { x: number, y: number } | null }>()
+const props = defineProps<{ page: Page, rect: DOMRect, to: string, compact?: boolean, twoLine?: boolean, canTarget?: boolean, offset?: { x: number, y: number } | null }>()
 const emit = defineEmits<{ close: [], move: [], target: [] }>()
 useBackLayer(() => true, () => emit('close'))
 const router = useRouter()
@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
       <a
         :href="to"
         class="held-card absolute flex select-none items-center gap-2.5 rounded-card bg-elev px-2.5 text-left shadow-float inset-ring inset-ring-line [-webkit-touch-callout:none]"
-        :class="compact ? 'min-h-10.5 py-1.5' : 'min-h-12.5 py-1.5'"
+        :class="compact ? 'min-h-9 py-1' : twoLine ? 'min-h-12 py-1.5' : 'min-h-9.5 py-1.5'"
         :style="cardStyle"
         data-home-hold-card
         @click.prevent="openPage"

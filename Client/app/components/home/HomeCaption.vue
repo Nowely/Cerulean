@@ -51,7 +51,7 @@ function cancel() {
 
 <template>
   <div
-    class="group/cap sticky top-(--sticky-top,0px) z-2 mt-3 flex h-7.5 items-center transition-[top] duration-200 ease-out lg:mt-4 lg:h-8"
+    class="group/cap sticky top-(--sticky-top,0px) z-2 mt-2 flex h-7 items-center transition-[top] duration-200 ease-out lg:mt-3 lg:h-7.5"
     :class="side ? 'bg-side' : 'bg-canvas'"
   >
     <input

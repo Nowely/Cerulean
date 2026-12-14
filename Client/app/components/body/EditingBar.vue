@@ -161,7 +161,7 @@ function more(h: Hit) {
         </button>
       </BarTip>
 
-      <div class="flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex-initial lg:overflow-visible">
+      <div class="flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex-initial lg:overflow-visible">
         <!-- The caret: the kind of its line is pressed, a second tap makes it a paragraph again -->
         <template v-if="face === 'caret'">
           <BarTip
