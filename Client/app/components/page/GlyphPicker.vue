@@ -192,7 +192,7 @@ function openNow() {
           v-if="!icons.length"
           class="px-1 pt-3.5 pb-0.5 text-sm text-toned"
         >
-          Такого значка нет. Попробуй другое слово.
+          Такого значка нет. Попробуйте другое слово.
         </p>
       </div>
     </template>
@@ -313,7 +313,7 @@ function openNow() {
             v-if="!icons.length"
             class="px-5 pt-3 text-sm text-toned"
           >
-            Такого значка нет. Попробуй другое слово.
+            Такого значка нет. Попробуйте другое слово.
           </p>
         </div>
       </div>

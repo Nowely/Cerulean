@@ -182,7 +182,7 @@ const groups = computed(() => {
         v-if="!groups.length"
         class="px-3 py-5 text-meta text-toned"
       >
-        {{ q.trim() ? 'Ничего не нашлось' : 'Найди страницу или запись по названию' }}
+        {{ q.trim() ? 'Ничего не нашлось' : 'Найдите страницу или запись по названию' }}
       </li>
     </ul>
   </AdaptiveOverlay>

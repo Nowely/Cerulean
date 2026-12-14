@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
+import { readLine } from '~/domain/auto'
 import { fieldDoc, fieldText, inlineOf, mdTitle, menLinks, retitle } from '~/domain/mention'
 import { demoOpened, openedFromPages, openedHits, touchOpened, type Opened } from '~/domain/opened'
 import { toMarkdown } from '~/domain/export'
@@ -103,8 +104,10 @@ describe('what a send with «@» makes', () => {
 
   it('links each record to the names in its own text, on both sides, and follows a rename', async () => {
     const { data, journal, dentist } = await seeded()
-    const e = await journal.send('позвонить @Стоматолог, купить хлеб', 'auto', { links: [dentist.id] })
-    const made = (e.recordIds ?? []).map(id => data.records[id]!)
+    const text = 'позвонить @Стоматолог, купить хлеб'
+    const drafts = readLine(text, '', { pages: journal.targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: NOW, sort: true }).drafts
+    const filed = journal.write(text, drafts, { here: () => false, links: [dentist.id] })
+    const made = filed.ids.map(id => data.records[id]!)
     const call = made.find(r => r.text.includes('@Стоматолог'))!
     expect(call.text).toBe('Позвонить @Стоматолог')
     expect(call.links).toEqual([dentist.id])
@@ -116,7 +119,7 @@ describe('what a send with «@» makes', () => {
 
     data.updateRecord(dentist.id, { text: 'Зубной врач' })
     expect(data.records[call.id]!.text).toBe('Позвонить @Зубной врач')
-    expect(data.entries.find(x => x.id === e.id)!.text).toBe('позвонить @Зубной врач, купить хлеб')
+    expect(data.entries.find(x => x.id === filed.entryId)!.text).toBe('позвонить @Зубной врач, купить хлеб')
     expect(data.records[typed.id]!.text).toBe('Спросить @Стоматолог')
     const md = toMarkdown(data.livePages, data.liveRecords, data.sectionList, NOW, data.nameOf)
     expect(md).toContain('- [ ] Позвонить [[Зубной врач]]\n')
@@ -126,15 +129,17 @@ describe('what a send with «@» makes', () => {
   it('follows a page rename, and «Отменить» takes the record and the link', async () => {
     const { data, journal, health } = await seeded()
     const tasks = data.livePages.find(p => p.title === 'Задачи')!
-    const e = await journal.send('записаться @Здоровье', tasks.id, { links: [health.id] })
-    const id = e.recordIds![0]!
+    const text = 'записаться @Здоровье'
+    const drafts = readLine(text, '', { pages: journal.targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: NOW, place: { pageId: tasks.id, by: 'user' } }).drafts
+    const filed = journal.write(text, drafts, { here: () => true, links: [health.id] })
+    const id = filed.ids[0]!
     expect(data.records[id]).toMatchObject({ text: 'Записаться @Здоровье', links: [health.id] })
     data.updatePage(health.id, { title: 'Врачи' })
     expect(data.records[id]!.text).toBe('Записаться @Врачи')
-    journal.undo(e.id)
+    journal.undo(filed.entryId)
     expect(data.records[id]).toBeUndefined()
     expect(data.linksOf(health.id)).toEqual([])
-    // The line keeps its links, so «Отменить» can give the chip back
-    expect(data.entries.find(x => x.id === e.id)).toMatchObject({ kind: 'undone', text: 'записаться @Врачи', links: [health.id] })
+    // The entry keeps its links alongside its updated text
+    expect(data.entries.find(x => x.id === filed.entryId)).toMatchObject({ kind: 'undone', text: 'записаться @Врачи', links: [health.id] })
   })
 })

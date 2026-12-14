@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
+import { readLine } from '~/domain/auto'
 import { demo } from '~/domain/seed'
 import type { Rec, ViewDef } from '~/domain/types'
 import { collectLead, collected, collects, filterWords, firstCollects, firstDay, onlyCollects, rowEnd, togglePicked } from '~/domain/collect'
@@ -176,9 +177,21 @@ describe('the composer of a collecting page (v24 item 10)', () => {
   }
   const find = (data: ReturnType<typeof useDataStore>, text: string) => Object.values(data.records).find(r => r.text === text && !r.deletedAt)
 
+  function file(data: ReturnType<typeof useDataStore>, journal: ReturnType<typeof useJournalStore>, text: string, day?: string) {
+    const drafts = readLine(text, '', {
+      pages: journal.targets(),
+      inboxId: data.inbox.id,
+      learned: data.learned,
+      recent: data.recent,
+      now: NOW,
+      sort: true
+    }).drafts.map(d => (day && !d.due ? { ...d, due: { date: day } } : d))
+    return journal.write(text, drafts, { here: () => false })
+  }
+
   it('gives a record that names no day the filter\'s first day, wherever Авто files it', async () => {
     const { data, journal } = await fresh()
-    await journal.send('повесить полку', 'auto', { day: '2026-10-20' })
+    file(data, journal, 'повесить полку', '2026-10-20')
     const rec = find(data, 'Повесить полку')
     expect(data.pages[rec!.pageId]!.title).toBe('Дела по дому')
     expect(rec!.due?.date).toBe('2026-10-20')
@@ -186,13 +199,13 @@ describe('the composer of a collecting page (v24 item 10)', () => {
 
   it('a day named in the text wins', async () => {
     const { data, journal } = await fresh()
-    await journal.send('повесить полку завтра', 'auto', { day: '2000-01-01' })
+    file(data, journal, 'повесить полку завтра', '2000-01-01')
     expect(find(data, 'Повесить полку')!.due?.date).not.toBe('2000-01-01')
   })
 
   it('never files into a page that only collects', async () => {
     const { data, journal } = await fresh()
-    await journal.send('на неделе: позвонить маме', 'auto')
+    file(data, journal, 'на неделе: позвонить маме')
     const rec = Object.values(data.records).find(r => /позвонить маме/i.test(r.text))
     expect(data.pages[rec!.pageId]!.title).not.toBe('На неделе')
   })

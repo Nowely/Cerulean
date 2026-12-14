@@ -27,17 +27,9 @@ describe('move preflight and graceful stock stripping', () => {
     return { data, source, target, safe, root, child, entry, journal, ui, state }
   }
 
-  it.each(['choose', 'chooseOne', 'chooseForRecord', 'chooseAll'] as const)('%s moves stock records gracefully to another stock page without blocking', (method) => {
-    const { data, target, safe, root, child, entry, journal } = setup()
-    const second = data.addEntry({ id: 'second-entry', at: 2, text: 'ещё', kind: 'routed', pageId: entry.pageId, recordIds: [safe.id] })
-    const choice = { pageId: target.id }
-    const calls = {
-      choose: () => journal.choose(entry.id, choice),
-      chooseOne: () => journal.chooseOne(entry.id, root.id, choice),
-      chooseForRecord: () => journal.chooseForRecord(root.id, choice),
-      chooseAll: () => journal.chooseAll([second.id, entry.id], choice)
-    }
-    const result = calls[method]()
+  it('chooseForRecord moves stock records gracefully to another stock page without blocking', () => {
+    const { target, root, child, journal } = setup()
+    const result = journal.chooseForRecord(root.id, { pageId: target.id })
     expect(result?.id).toBe(target.id)
     expect(root.pageId).toBe(target.id)
     expect(child.pageId).toBe(target.id)

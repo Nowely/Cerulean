@@ -92,10 +92,10 @@ async function save() {
       notify(`Подключено: ${modelOf(conn.value)}`, undefined, 3000)
     } else {
       error.value = result === 'key'
-        ? 'Ключ не подошёл. Проверь, что он скопирован целиком'
+        ? 'Ключ не подошёл. Проверьте, что он скопирован целиком'
         : result === 'model'
           ? `У ${info.value.name} нет модели «${modelOf(conn.value)}»`
-          : custom.value ? 'Не получилось: проверь адрес, ключ и модель' : 'Сервис ответил ошибкой. Попробуй ещё раз'
+          : custom.value ? 'Не получилось: проверьте адрес, ключ и модель' : 'Сервис ответил ошибкой. Попробуйте ещё раз'
     }
   } catch (e) {
     if (!(e instanceof ModelError && e.reason === 'offline')) throw e

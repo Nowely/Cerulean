@@ -55,7 +55,7 @@ const key = computed(() => data.settings.apiKey)
 const service = computed(() => PROVIDERS[data.settings.provider].name)
 const keyStatus = computed(() => {
   if (!key.value) return { text: 'Без ключа работают только простые правила', tone: undefined, dot: undefined }
-  if (data.settings.keyState === 'bad') return { text: 'Не работает: проверь ключ и модель', tone: 'warn' as const, dot: 'warn' as const }
+  if (data.settings.keyState === 'bad') return { text: 'Не работает: проверьте ключ и модель', tone: 'warn' as const, dot: 'warn' as const }
   // v23 (M11, F16): «OpenAI · подключено»; the key and the model live in the connection's own screen
   if (data.settings.keyState === 'ok') return { text: `${service.value} · подключено`, tone: undefined, dot: 'ok' as const }
   return { text: 'Ещё не проверено · не попадает в экспорт', tone: undefined, dot: 'faint' as const }
@@ -83,7 +83,7 @@ onMounted(async () => {
         notify('Вход через OpenRouter выполнен', undefined, 3000)
       }
     } catch {
-      notify('Не получилось войти через OpenRouter. Попробуй ещё раз', undefined, 5000)
+      notify('Не получилось войти через OpenRouter. Попробуйте ещё раз', undefined, 5000)
     }
   }
   // A connection saved offline is checked as soon as Настройки is opened with a network
@@ -132,7 +132,7 @@ const compactRows = computed({
 // The browser may clear site data when the disk runs short, unless asked to keep it (null: it cannot say)
 async function persist() {
   if (data.persisted) return
-  if (!await data.persist()) notify('Браузер не разрешил. Сохраняй копию время от времени', undefined, 4000)
+  if (!await data.persist()) notify('Браузер не разрешил. Сохраняйте копию время от времени', undefined, 4000)
 }
 
 const now = useNow()
