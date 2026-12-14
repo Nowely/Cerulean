@@ -206,6 +206,7 @@ export const useDataStore = defineStore('data', () => {
    */
   function relatedOf(recId: Id): Related[] {
     const rec = records.value[recId]
+    const page = rec ? undefined : pages.value[recId]
     const out: Related[] = []
     const seen = new Set<Id>([recId])
     const fromText = incoming.value.text.get(recId) ?? []
@@ -221,7 +222,7 @@ export const useDataStore = defineStore('data', () => {
       if (rec?.mentions?.includes(id)) push(hitOf(id), 'text')
       else push(back ?? hitOf(id), back ? 'quote' : 'hand')
     }
-    for (const id of rec?.mentions ?? []) push(hitOf(id), 'text')
+    for (const id of rec?.mentions ?? page?.mentions ?? []) push(hitOf(id), 'text')
     for (const h of fromText) push(h, 'quote')
     for (const r of incoming.value.hand.get(recId) ?? []) push({ kind: 'record', rec: r }, 'hand')
     return out
@@ -1313,38 +1314,14 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** Check the entire selection against a real or not-yet-created destination. */
-  function checkMoveRecords(ids: Id[], target: Page): { ok: true } | { ok: false, reason: 'stock-conflict' } {
-    const knownStocks = Object.values(pages.value).flatMap(p => p.stocks ?? [])
-    const conflicts = descendants(ids).some((record) => {
-      const from = pages.value[record.pageId]
-      if (from?.id === target.id) return false
-      const hasData = (id: Id) => id in record.values || id in (record.stockUnits ?? {}) || id in (record.stockBuy ?? {})
-      const sameStock = (amountProp: Id, normProp: Id) => (target.stocks ?? []).some(s => s.amountProp === amountProp && s.normProp === normProp)
-      for (const stock of from?.stocks ?? []) {
-        if ([stock.amountProp, stock.normProp].some(hasData) && !sameStock(stock.amountProp, stock.normProp)) return true
-      }
-      const metadata = new Set([...Object.keys(record.stockUnits ?? {}), ...Object.keys(record.stockBuy ?? {})])
-      const hidden = new Set([...Object.keys(record.values).filter(id => !from?.props.some(p => p.id === id)), ...metadata])
-      for (const id of hidden) {
-        if ((from?.stocks ?? []).some(s => s.amountProp === id || s.normProp === id)) continue
-        const candidates = knownStocks.filter(s => s.amountProp === id || (!metadata.has(id) && s.normProp === id))
-        if ((metadata.has(id) && !candidates.length) || candidates.some(s => !sameStock(s.amountProp, s.normProp))) return true
-      }
-      for (const stock of target.stocks ?? []) {
-        if ((from?.stocks ?? []).some(s => s.amountProp === stock.amountProp && s.normProp === stock.normProp)) continue
-        if ([stock.amountProp, stock.normProp].some(id => hasData(id) && from?.props.some(p => p.id === id))) return true
-      }
-      return false
-    })
-    return conflicts ? { ok: false, reason: 'stock-conflict' } : { ok: true }
+  function checkMoveRecords(_ids: Id[], _target: Page): { ok: true } | { ok: false, reason: 'stock-conflict' } {
+    return { ok: true }
   }
 
-  /** Moves records to another page only after the whole selection passes preflight. */
+  /** Moves records to another page, preserving matching properties and cleanly dropping incompatible stock bindings. */
   function moveRecords(ids: Id[], pageId: Id, opts: { teach?: boolean } = {}): { ok: true } | { ok: false, reason: 'stock-conflict' | 'missing-target' } {
     const target = pages.value[pageId]
     if (!target) return { ok: false, reason: 'missing-target' }
-    const checked = checkMoveRecords(ids, target)
-    if (!checked.ok) return checked
     const order = topOrder(recordsOf(pageId))
     const selected = new Set(ids)
     const covered = new Set(ids.flatMap(id => descendants([id]).slice(1).map(r => r.id)).filter(id => selected.has(id)))
@@ -1356,11 +1333,31 @@ export const useDataStore = defineStore('data', () => {
       const moved = descendants([id]).map((record) => {
         const from = pages.value[record.pageId]
         const values: Rec['values'] = { ...record.values }
+        const matchedStockIds = new Set(
+          (from?.stocks ?? [])
+            .filter(s => (target.stocks ?? []).some(t => t.amountProp === s.amountProp && t.normProp === s.normProp))
+            .flatMap(s => [s.amountProp, s.normProp])
+        )
+        const sameStock = (propId: Id) => matchedStockIds.has(propId)
         const sourceStockIds = new Set([
           ...(from?.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]),
           ...Object.keys(record.stockUnits ?? {}),
           ...Object.keys(record.stockBuy ?? {})
         ])
+        let changedValues = false
+        let clearStockMeta = false
+        if (from?.id !== target.id) {
+          for (const propId of sourceStockIds) {
+            if (!sameStock(propId) && propId in values) {
+              delete values[propId]
+              changedValues = true
+            }
+          }
+          if ((record.stockUnits && Object.keys(record.stockUnits).some(k => !sameStock(k)))
+            || (record.stockBuy && Object.keys(record.stockBuy).some(k => !sameStock(k)))) {
+            clearStockMeta = true
+          }
+        }
         for (const [propId, value] of Object.entries(record.values)) {
           if (sourceStockIds.has(propId)) continue
           const prop = from?.props.find(p => p.id === propId)
@@ -1371,17 +1368,27 @@ export const useDataStore = defineStore('data', () => {
             : value
           // Never overwrite an existing value belonging to another source property.
           if (mapped === undefined || (to.id in values && to.id !== propId && values[to.id] !== mapped)) continue
-          if (!(to.id in values)) values[to.id] = mapped
+          if (!(to.id in values)) {
+            values[to.id] = mapped
+            changedValues = true
+          }
         }
+        const nextUnits = clearStockMeta && record.stockUnits
+          ? Object.fromEntries(Object.entries(record.stockUnits).filter(([k]) => sameStock(k)))
+          : undefined
+        const nextBuy = clearStockMeta && record.stockBuy
+          ? Object.fromEntries(Object.entries(record.stockBuy).filter(([k]) => sameStock(k)))
+          : undefined
         return {
           id: record.id,
           patch: {
-            ...(Object.keys(values).length !== Object.keys(record.values).length ? { values } : {})
+            ...(changedValues ? { values } : {}),
+            ...(clearStockMeta ? { stockUnits: nextUnits && Object.keys(nextUnits).length ? nextUnits : undefined, stockBuy: nextBuy && Object.keys(nextBuy).length ? nextBuy : undefined } : {})
           }
         }
       })
       updateRecord(id, { pageId, ...moved[0]!.patch, order: order - roots.length + i + 1, tags: [], guesses: undefined, parentId: null })
-      for (const child of moved.slice(1)) if (Object.keys(child.patch).length) updateRecord(child.id, child.patch)
+      for (const child of moved.slice(1)) updateRecord(child.id, { pageId, ...child.patch })
       if (opts.teach !== false && target.kind === 'page') {
         learned.value = learn(learned.value, rec.text, pageId)
       }
@@ -1676,6 +1683,16 @@ export const useDataStore = defineStore('data', () => {
     return { ...found, undo: () => placeTemplate(found.page.id, found.tpl, at) }
   }
 
+  /** Creates a blank record template directly on a page so templates do not require creating a record first. */
+  function createTemplate(pageId: Id, name = 'Новый шаблон'): RecTemplate | null {
+    const page = pages.value[pageId]
+    if (!page || page.deletedAt || page.kind !== 'page') return null
+    const list = page.templates ?? []
+    const tpl: RecTemplate = { id: uid('t'), name: name.trim() || 'Новый шаблон', body: null, subs: [] }
+    placeTemplate(page.id, tpl, list.length)
+    return tpl
+  }
+
   /** A record made by a template (v24, item 6) gets a copy of its body, subitems (unticked), and saved property values */
   function fillFromTemplate(recId: Id, tplId: Id) {
     const found = templateOf(tplId)
@@ -1687,7 +1704,21 @@ export const useDataStore = defineStore('data', () => {
     }
     const body = copyDoc(found.tpl.body)
     if (body) setBody({ kind: 'record', id: rec.id }, body)
+    if (found.tpl.subs.length) {
+      const host = pages.value[rec.pageId]
+      if (host && host.kind === 'page' && !host.hasSubitems) updatePage(host.id, { hasSubitems: true })
+    }
     for (const text of found.tpl.subs) addRecord({ pageId: rec.pageId, parentId: rec.id, text, via: rec.via })
+  }
+
+  /** 1-tap Notion template instantiation: creates a record immediately with the template's name, properties, body, and subitems. */
+  function createFromRecordTemplate(pageId: Id, tplId: Id): Rec | null {
+    const page = pages.value[pageId]
+    const tpl = page?.templates?.find(t => t.id === tplId)
+    if (!page || page.deletedAt || !tpl) return null
+    const rec = addRecord({ pageId: page.id, text: tpl.name || 'Новая запись', via: 'manual' })
+    fillFromTemplate(rec.id, tpl.id)
+    return records.value[rec.id] ?? rec
   }
 
   // sections
@@ -2014,7 +2045,7 @@ export const useDataStore = defineStore('data', () => {
     createPage, createFromTemplate, applyQuickStart, createNamed, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
     addRecord, updateRecord, setRecordValue, toggleLink, toggleDone, leaving, checkMoveRecords, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
-    appendParagraph, templateOf, makeTemplate, updateTemplate, removeTemplate, fillFromTemplate,
+    appendParagraph, templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,
     snapshot, importSnapshot, addSnapshot, takeBack, wipe,

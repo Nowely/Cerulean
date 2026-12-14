@@ -141,4 +141,29 @@ describe('record templates in the store', () => {
     data.appendParagraph({ kind: 'template', id: tpl.id }, 'ещё абзац')
     expect(data.templateOf(tpl.id)!.tpl.body!.content.at(-1)).toEqual(para('Ещё абзац'))
   })
+
+  it('creates a blank template directly and instantiates a full record with values, body, and subitems in 1 tap', async () => {
+    const { data } = await fresh()
+    const page = data.createPage({
+      title: 'Проекты',
+      props: [
+        { id: 'prio', name: 'Приоритет', type: 'select', options: [{ id: 'hi', name: 'Высокий', color: 'pink' }] },
+        { id: 'mins', name: 'Оценка', type: 'number', unit: 'мин' }
+      ]
+    })
+    const tpl = data.createTemplate(page.id, 'Спринт')!
+    data.updateTemplate(tpl.id, {
+      values: { prio: 'hi', mins: 45 },
+      body: doc(para('План на неделю')),
+      subs: ['Ретро', 'Планирование']
+    })
+    expect(templateBrings(data.templateOf(tpl.id)!.tpl)).toBe('2 свойства, текст и 2 подпункта')
+    const rec = data.createFromRecordTemplate(page.id, tpl.id)!
+    expect(rec.text).toBe('Спринт')
+    expect(rec.values).toEqual({ prio: 'hi', mins: 45 })
+    expect(docText(bodyOf(rec))).toBe('План на неделю')
+    expect(data.subitemsOf(rec.id).map(s => s.text)).toEqual(['Ретро', 'Планирование'])
+    // Auto-enables hasSubitems when instantiating a template that carries subitems
+    expect(data.pages[page.id]!.hasSubitems).toBe(true)
+  })
 })

@@ -74,7 +74,7 @@ export function matchesChips(rec: Rec, view: ViewDef, now: number): boolean {
   const dues = view.dues ?? []
   if (dues.length && !dues.some(c => matchesDue(rec, c, now))) return false
   if (Object.entries(view.selectFilters ?? {}).some(([field, options]) => options.length > 0 && !options.some(id => rec.values[field] === id))) return false
-  return !view.asking || rec.tags.includes('clarify')
+  return true
 }
 
 /**

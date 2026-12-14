@@ -7,7 +7,7 @@ export function stockLow(rec: Rec, stock: Pick<StockConfig, 'amountProp' | 'norm
   const amount = rec.values[stock.amountProp]
   const norm = rec.values[stock.normProp]
   return typeof amount === 'number' && Number.isFinite(amount) && typeof norm === 'number' && Number.isFinite(norm)
-    && amount <= 1 && amount < norm
+    && norm > 0 && amount < norm
 }
 
 export function stockUnit(rec: Rec, page: Page, amountProp: Id): string {
@@ -157,7 +157,7 @@ export function enableStock(page: Page, ids: { amount: Id, norm: Id, buy: Id, st
   }
   const amountName = uniqueStockName('Осталось', page.props.map(p => p.name))
   const normName = uniqueStockName('Норма', [...page.props.map(p => p.name), amountName])
-  const buyName = uniqueStockName('Купить с запасами', page.views.map(v => v.name))
+  const buyName = uniqueStockName('Купить', page.views.map(v => v.name))
   const stockName = uniqueStockName('Запасы', [...page.views.map(v => v.name), buyName])
   const config: StockConfig = { amountProp: ids.amount, normProp: ids.norm, buyViewId: ids.buy, stockViewId: ids.stock }
   const buy: ViewDef = {
@@ -175,4 +175,42 @@ export function enableStock(page: Page, ids: { amount: Id, norm: Id, buy: Id, st
       { id: ids.norm, name: normName, type: 'number', unit: 'шт' }],
     views: [...page.views, buy, stock], stocks: [...(page.stocks ?? []), config]
   }
+}
+
+/**
+ * Reversibly disables stock tracking on a page: unlocks `Осталось`/`Норма` into regular editable/deletable number
+ * properties (keeping all stored record numbers intact), removes dedicated `stock`-mode views when other views exist,
+ * and strips stock bindings from remaining views.
+ */
+export function disableStock(page: Page, target?: StockConfig): Page {
+  const active = page.stocks ?? []
+  if (!active.length) return page
+  const removed = target
+    ? active.filter(s => s.amountProp === target.amountProp && s.normProp === target.normProp)
+    : active
+  if (!removed.length) return page
+  const remaining = active.filter(s => !removed.includes(s))
+  const removedAmountIds = new Set(removed.map(s => s.amountProp))
+  const removedStockViewIds = new Set(removed.map(s => s.stockViewId).filter((id): id is Id => !!id))
+
+  // Unlock stock properties into regular number properties by clearing `normProp`
+  const props = page.props.map((p) => {
+    if (!removedAmountIds.has(p.id)) return p
+    const { normProp: _n, ...rest } = p
+    return rest
+  })
+
+  // Drop dedicated «Запасы» views when another view remains; strip `stock` & empty-stock filters from remaining views
+  const cleaned = page.views.map((v) => {
+    const matchesRemoved = v.stock && removed.some(s => s.amountProp === v.stock!.amountProp && s.normProp === v.stock!.normProp)
+    const nextFilter = v.filter.filter(r => !(removedAmountIds.has(r.field) && (r.op === 'empty' || r.op === 'notEmpty')))
+    if (!matchesRemoved && nextFilter.length === v.filter.length) return v
+    const { stock: _s, ...rest } = v
+    return { ...rest, filter: nextFilter }
+  })
+  const kept = cleaned.filter(v => !removedStockViewIds.has(v.id))
+  const hasWorking = kept.some(v => !v.filter.some(r => r.field === 'done' && r.value === true))
+  const views = hasWorking ? kept : cleaned
+
+  return { ...page, props, views, stocks: remaining }
 }

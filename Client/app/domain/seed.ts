@@ -72,12 +72,14 @@ export function demo(now = Date.now()): Dataset {
   const home = newSection('Дом', 0)
   const personal = newSection('Личное', 1)
 
-  // Покупки: «Купить» grouped by Отдел, «Запасы» with numbers against a norm, «Куплено»
-  const shop = shoppingProps()
+  // Покупки (demo): showcases optional «Запасы» enabled alongside «Купить» and folded «Куплено»
+  const normProp: PropDef = { id: uid('f'), name: 'Норма', type: 'number', unit: 'шт' }
+  const leftProp: PropDef = { id: uid('f'), name: 'Осталось', type: 'number', unit: 'шт', normProp: normProp.id }
+  const shop = [...shoppingProps(), leftProp, normProp]
   const qty = shop.find(p => p.name === 'Количество')!
   const dept = shop.find(p => p.name === 'Отдел')!
-  const left = shop.find(p => p.name === 'Осталось')!
-  const norm = shop.find(p => p.id === left.normProp)!
+  const left = leftProp
+  const norm = normProp
   const opt = (name: string) => dept.options!.find(o => o.name === name)!.id
   const buyView = listView('Купить', { filter: [{ field: 'done', op: 'is', value: false }], shown: [qty.id, left.id], stock: { mode: 'buy', amountProp: left.id, normProp: norm.id } })
   const stockView = listView('Запасы', { filter: [{ field: left.id, op: 'notEmpty' }], shown: [left.id], stock: { mode: 'stock', amountProp: left.id, normProp: norm.id } })
@@ -262,9 +264,9 @@ export function demo(now = Date.now()): Dataset {
   const filter = add(chores, 'Поменять фильтр воды', { due: { date: date(2) }, addedAt: at(18, 0, -2) })
   const master = add(chores, 'Вызвать мастера', { ...chat(20, 40, -1), due: { date: date(4) } })
 
-  // Входящие: two records Авто could not place
-  const gift = add(inbox!, 'Подарок маме на др', { ...chat(9, 2), tags: ['clarify'], guesses: [tasks.id, ideas.id, chores.id] })
-  const series = add(inbox!, 'Посмотреть тот сериал', { ...chat(22, 15, -1), tags: ['clarify'], guesses: [ideas.id, tasks.id, books.id] })
+  // Входящие: two records waiting to be sorted
+  const gift = add(inbox!, 'Подарок маме на др', { ...chat(9, 2), guesses: [tasks.id, ideas.id, chores.id] })
+  const series = add(inbox!, 'Посмотреть тот сериал', { ...chat(22, 15, -1), guesses: [ideas.id, tasks.id, books.id] })
 
   // Корзина: a record from Задачи deleted yesterday, a page with its records, a record from Покупки
   add(tasks, 'Позвонить в банк', { addedAt: at(10, 0, -6), deletedAt: at(18, 0, -1) })

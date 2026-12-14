@@ -48,25 +48,16 @@ export function useRecordActions() {
           journal.moveRefused(plan.reason)
           return
         }
-        const { result, undo } = journal.undoable(journal.clarificationIds(roots, true), () => {
+        const { result, undo } = journal.undoable(roots, () => {
           const target = journal.commitTarget(plan.target)
-          let movedCount = 0
-          for (const id of roots) {
-            if (data.records[id]?.tags.includes('clarify') && data.records[id]?.pageId !== target.id) {
-              journal.chooseForRecord(id, { pageId: target.id })
-              movedCount++
-            }
-          }
           const toMove = roots.filter(id => data.records[id]?.pageId !== target.id)
-          if (toMove.length) {
-            const moved = data.moveRecords(toMove, target.id)
-            if (!moved.ok) {
-              journal.moveRefused(moved.reason)
-              return null
-            }
-            movedCount += toMove.length
+          if (!toMove.length) return null
+          const moved = data.moveRecords(toMove, target.id)
+          if (!moved.ok) {
+            journal.moveRefused(moved.reason)
+            return null
           }
-          return movedCount ? { target, movedCount } : null
+          return { target, movedCount: toMove.length }
         })
         if (result) {
           opts?.onMoved?.()

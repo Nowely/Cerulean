@@ -5,6 +5,7 @@ import { emptySide, fileOf, firstMerge, mergeSides, parseFile } from '~/domain/b
 import { mergeSnapshot, parseSnapshot, StockImportConflict, toJSON } from '~/domain/export'
 import { DEFAULT_SETTINGS, newPage, newSection } from '~/domain/factory'
 import { homeOrder, type HomePosition } from '~/domain/homeOrder'
+import { enableStock } from '~/domain/stock'
 
 async function tab(dbName: string) {
   setActivePinia(createPinia())
@@ -392,8 +393,10 @@ describe('importing Главная page order', () => {
 
   it('stops a conflicting stock import before changing pages or their order', async () => {
     const data = await tab('mf3-home-order-import-conflict')
-    const page = data.createFromTemplate('shop')
-    data.updatePage(page.id, { title: 'Тестовый магазин' })
+    const base = data.createFromTemplate('shop')
+    const enabled = enableStock(base, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    data.updatePage(base.id, { title: 'Тестовый магазин', props: enabled.props, views: enabled.views, stocks: enabled.stocks })
+    const page = data.pages[base.id]!
     const source = {
       ...page,
       id: 'other-shop',

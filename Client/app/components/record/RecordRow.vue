@@ -86,7 +86,7 @@ const { isDesktop } = useScreen()
 const actions = useRecordActions()
 const templates = useTemplates()
 const el = useTemplateRef<HTMLElement>('el')
-const ACTIONS_WIDTH = 152
+const ACTIONS_WIDTH = 198
 const swipe = useSwipe(el, ACTIONS_WIDTH, useTemplateRef<HTMLElement>('box'))
 watch(() => props.lifted, (v) => {
   if (v) swipe.cancel()
@@ -129,8 +129,6 @@ onMounted(() => {
 })
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const inbox = computed(() => props.page.kind === 'inbox')
-/** Waiting for the network: a state on the right, not a tag */
-const waiting = computed(() => inbox.value && props.rec.tags.includes('offline'))
 /** Quantity property («Количество») when visible in the current view */
 const qtyProp = computed(() => props.page.props.find(p => p.name === 'Количество' && (props.view?.shown ?? []).includes(p.id)))
 const primaryStock = computed(() => (props.page.stocks ?? [])[0])
@@ -341,6 +339,18 @@ function moveTo(to: Id | { name: string }) {
       >
         <button
           type="button"
+          class="flex h-full max-h-11 w-13 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-btn text-11 leading-none font-medium text-highlighted active:bg-btn-pressed"
+          :tabindex="swipe.offset.value === 0 ? -1 : 0"
+          :aria-label="`Ещё: ${rec.text}`"
+          @click="swipe.close(); openMenu()"
+        >
+          <UIcon
+            name="i-lucide-ellipsis"
+            class="size-4"
+          />Ещё
+        </button>
+        <button
+          type="button"
           class="flex h-full max-h-11 w-18 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-btn text-11 leading-none font-medium text-highlighted active:bg-btn-pressed"
           :tabindex="swipe.offset.value === 0 ? -1 : 0"
           @click="swipe.close(); actions.move([rec.id])"
@@ -352,7 +362,7 @@ function moveTo(to: Id | { name: string }) {
         </button>
         <button
           type="button"
-          class="flex h-full max-h-11 w-18 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-warn-fill text-11 leading-none font-medium text-on-warn active:opacity-90"
+          class="flex h-full max-h-11 w-15 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-warn-fill text-11 leading-none font-medium text-on-warn active:opacity-90"
           :tabindex="swipe.offset.value === 0 ? -1 : 0"
           @click="swipe.close(); actions.remove([rec.id])"
         >
@@ -467,11 +477,10 @@ function moveTo(to: Id | { name: string }) {
           </button>
 
           <span
-            v-if="waiting || subs.length || right.length"
+            v-if="subs.length || right.length"
             class="mt-2 flex shrink-0 items-center gap-1.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
             :class="{ 'pointer-events-none': selecting }"
           >
-            <span v-if="waiting">ждёт сети</span>
             <button
               v-if="subs.length && treeFold && !selecting"
               type="button"

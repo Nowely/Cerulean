@@ -1,8 +1,5 @@
 <script setup lang="ts">
-// «Шаблоны» of a page (v24, И9, И7), from its «⋯»: a content-sized sheet on a phone (the page name under the title,
-// 22pt under the rows); on desktop a 340px popover at that «⋯» (D1). A row is the stamp, the template's name and what
-// it brings; a tap opens the template. Its «+» (44 on a phone, 36 with a tooltip on desktop, D7) aims the page's
-// composer at the template for one record. No ×: a tap outside, a swipe down or Esc closes it.
+// «Шаблоны» of a page: 1-tap record creation from any template, direct edit on tap, and «+ Новый шаблон» right here.
 import { computed } from 'vue'
 import { useRouter } from '#imports'
 import type { Id, Page } from '~/domain/types'
@@ -29,7 +26,6 @@ const name = computed(() => props.page.title || 'Без названия')
 const rows = computed(() => (props.page.templates ?? []).map(t => ({ id: t.id, name: t.name, brings: templateBrings(t) })))
 const reference = computed(() => isDesktop.value && props.anchor?.isConnected ? props.anchor : undefined)
 
-// What a row asked for runs once the sheet is gone and focus is back, so the composer keeps the caret it takes
 let pending: (() => void) | null = null
 let fallback: ReturnType<typeof setTimeout> | undefined
 function after(run: () => void) {
@@ -46,9 +42,10 @@ function closed() {
 }
 
 const openTemplate = (id: Id) => after(() => void router.push(`/t/${id}`))
-const use = (id: Id) => after(() => templates.use(props.page.id, id))
+const createFrom = (id: Id) => after(() => templates.instantiate(props.page.id, id))
+const newTemplate = () => after(() => templates.create(props.page.id))
 
-const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-chip px-2 py-1 text-left hover:bg-muted active:bg-pressed lg:min-h-11 lg:gap-2.5'
+const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-chip px-2 py-1 text-left hover:bg-muted active:bg-pressed'
 </script>
 
 <template>
@@ -75,7 +72,10 @@ const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 roun
             {{ name }}
           </p>
         </div>
-        <ul :class="reference ? '' : 'px-3 pt-1'">
+        <ul
+          v-if="rows.length"
+          :class="reference ? '' : 'px-3 pt-1'"
+        >
           <li
             v-for="t in rows"
             :key="t.id"
@@ -98,13 +98,13 @@ const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 roun
             </button>
             <component
               :is="reference ? UTooltip : 'span'"
-              v-bind="reference ? { text: 'Запись по шаблону' } : { class: 'contents' }"
+              v-bind="reference ? { text: 'Создать запись по шаблону' } : { class: 'contents' }"
             >
               <button
                 type="button"
                 class="hit-44 relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-item bg-btn px-2.5 text-13 font-medium text-accent-ink transition-colors hover:bg-btn-pressed active:bg-pressed"
                 :aria-label="`Запись по шаблону «${t.name}»`"
-                @click="use(t.id)"
+                @click="createFrom(t.id)"
               >
                 <UIcon
                   name="i-lucide-plus"
@@ -114,6 +114,29 @@ const row = 'flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 roun
             </component>
           </li>
         </ul>
+        <p
+          v-else
+          class="px-5 py-2 text-sm text-toned lg:px-2.5"
+        >
+          Создайте шаблон, чтобы в один тап добавлять записи с готовыми свойствами и заметкой.
+        </p>
+        <div
+          class="mt-1 border-t border-default pt-1"
+          :class="reference ? '' : 'px-3'"
+        >
+          <button
+            type="button"
+            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2 text-left text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+            data-new-template
+            @click="newTemplate"
+          >
+            <UIcon
+              name="i-lucide-plus"
+              class="size-4 shrink-0"
+            />
+            <span>Новый шаблон</span>
+          </button>
+        </div>
       </div>
     </template>
   </component>

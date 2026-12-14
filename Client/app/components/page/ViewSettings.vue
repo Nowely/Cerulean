@@ -9,10 +9,13 @@ import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { groupOptions } from '~/domain/views'
 import { LAYOUT_NAMES, nameForLayout } from '~/domain/templates'
 import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
-import { collects, doneChoice, filterWords, SOURCES } from '~/domain/collect'
+import { collects, doneChoice, filterWords, onlyCollects, SOURCES, togglePicked } from '~/domain/collect'
 import { fold } from '~/domain/text'
 import { uid } from '~/domain/ids'
-import { restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
+import { pageColor } from '~/domain/look'
+import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
+import CheckBox from '../common/CheckBox.vue'
+import PageTile from '../common/PageTile.vue'
 
 export type ViewSettingsScreen = 'main' | 'group' | 'props' | 'summary' | 'layout' | 'rename-view' | 'page-options' | 'source'
 
@@ -29,7 +32,6 @@ const emit = defineEmits<{
   remove: []
   newProp: []
   editProp: [id: Id]
-  pickPages: []
 }>()
 
 const data = useDataStore()
@@ -52,6 +54,9 @@ const LAYOUTS: { value: Layout, label: string, hint: string, icon: string }[] = 
   { value: 'board', label: 'Доска', hint: 'Карточки по колонкам и статусам', icon: 'i-lucide-columns-3' },
   { value: 'calendar', label: 'Календарь', hint: 'Записи со сроком по дням месяца', icon: 'i-lucide-calendar' }
 ]
+const availableLayouts = computed(() =>
+  collecting.value ? LAYOUTS.filter(l => l.value === 'list' || l.value === 'calendar') : LAYOUTS
+)
 const currentLayoutMeta = computed(() => LAYOUTS.find(l => l.value === props.view.layout) ?? LAYOUTS[0]!)
 
 const GENERIC_LAYOUT_RE = new RegExp(`^(${Object.values(LAYOUT_NAMES).join('|')})(?: \\d+)?$`)
@@ -63,11 +68,12 @@ function setLayout(v: Layout) {
 }
 
 function onLayoutKey(e: KeyboardEvent, index: number) {
+  const list = availableLayouts.value
   const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
-  if (!dir) return
+  if (!dir || !list.length) return
   e.preventDefault()
-  const nextIndex = (index + dir + LAYOUTS.length) % LAYOUTS.length
-  setLayout(LAYOUTS[nextIndex]!.value)
+  const nextIndex = (index + dir + list.length) % list.length
+  setLayout(list[nextIndex]!.value)
   const buttons = (e.currentTarget as HTMLElement)?.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')
   buttons?.[nextIndex]?.focus()
 }
@@ -122,7 +128,7 @@ const defaultDone = computed<'open' | 'all'>(() =>
 const hasActiveFilterOrSort = computed(() => {
   if (sortSummary.value && !collecting.value) return true
   if (Object.values(props.view.selectFilters ?? {}).some(v => v.length)) return true
-  if (props.view.dues?.length || props.view.asking) return true
+  if (props.view.dues?.length) return true
   if ((props.page.hasDone || collecting.value) && doneChoice(props.view) !== defaultDone.value) return true
   return props.view.filter.some(r => r.field !== 'done' && r.field !== 'due' && !(r.op === 'empty' && stockAmountIds.value.has(r.field)))
 })
@@ -175,18 +181,26 @@ const sourceLabel = computed(() => {
   }
   return SOURCES.find(s => s.value === from.value)?.label ?? 'Эта страница'
 })
-const pickCount = computed(() => props.view.pages?.length ? String(props.view.pages.length) : 'не выбраны')
+const pickablePages = computed(() =>
+  data.livePages.filter(p => (p.kind === 'page' && !onlyCollects(p)) || p.kind === 'inbox')
+)
+const pickedPageSet = computed(() => new Set(props.view.pages ?? []))
+
+function toggleSourcePage(pageId: Id) {
+  patch({ pages: togglePicked(props.view, pageId) })
+}
 
 function setFrom(v: ViewSource) {
   if (v === from.value) return
   const { id: pageId } = props.page
   const { id: viewId, name } = props.view
-  const before: Partial<ViewDef> = { from: props.view.from, pages: props.view.pages }
+  const before: Partial<ViewDef> = { from: props.view.from, pages: props.view.pages, layout: props.view.layout }
   const own = data.liveRecords.some(r => r.pageId === pageId)
   const first = v === 'pick' && !props.view.pages?.length
-  patch({ from: v, ...(first ? { pages: own ? [pageId] : [] } : {}) })
+  // Collecting views support List and Calendar cleanly across heterogeneous pages
+  const fixLayout = v !== 'self' && (props.view.layout === 'board' || props.view.layout === 'table') ? { layout: 'list' as const } : {}
+  patch({ from: v, ...fixLayout, ...(first ? { pages: own ? [pageId] : [] } : {}) })
   notify(`Вид «${name}»: ${SOURCES.find(s => s.value === v)!.notice}`, { label: 'Отменить', run: () => patchView(pageId, viewId, before) })
-  if (first && !own) emit('pickPages')
 }
 
 // ---------- Properties visibility & order ----------
@@ -273,6 +287,22 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
   if (!page || !next) return
   data.updatePage(page.id, { views: next.views, stocks: next.stocks })
   notify(`Вид «${next.views.at(-1)!.name}» добавлен`)
+}
+
+function turnOffStocks() {
+  const page = data.pages[props.page.id]
+  if (!page || !page.stocks?.length) return
+  const snapshot = JSON.parse(JSON.stringify({
+    props: page.props,
+    views: page.views,
+    stocks: page.stocks
+  })) as Pick<Page, 'props' | 'views' | 'stocks'>
+  const next = disableStock(page)
+  data.updatePage(page.id, { props: next.props, views: next.views, stocks: next.stocks })
+  notify('Запасы выключены · числа сохранены в свойствах', {
+    label: 'Отменить',
+    run: () => data.updatePage(page.id, snapshot)
+  }, 8000)
 }
 </script>
 
@@ -421,9 +451,9 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         />
       </button>
 
-      <!-- Surface source directly on Level 0 when already collecting from other pages -->
+      <!-- View-level record source (this page / all pages / picked pages) -->
       <button
-        v-if="canFrom && collecting"
+        v-if="canFrom"
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"
@@ -432,10 +462,14 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       >
         <UIcon
           name="i-lucide-folder-symlink"
-          class="size-4 shrink-0 text-accent-ink"
+          class="size-4 shrink-0"
+          :class="collecting ? 'text-accent-ink' : 'text-toned'"
         />
         <span class="flex-1 text-highlighted">Источник записей</span>
-        <span class="max-w-[45%] truncate text-right text-13 font-medium text-accent-ink">{{ sourceLabel }}</span>
+        <span
+          class="max-w-[45%] truncate text-right text-13"
+          :class="collecting ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ sourceLabel }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -514,7 +548,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
     aria-label="Макет"
   >
     <button
-      v-for="(item, idx) in LAYOUTS"
+      v-for="(item, idx) in availableLayouts"
       :key="item.value"
       type="button"
       role="radio"
@@ -833,7 +867,7 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
       />
     </button>
     <template v-else>
-      <div class="flex min-h-11 items-center gap-2.5 px-2.5 py-1.5">
+      <div class="flex min-h-12 items-center gap-2.5 px-2.5 py-1.5">
         <UIcon
           name="i-lucide-package"
           class="size-4 shrink-0 text-accent-ink"
@@ -842,6 +876,13 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
           <span class="text-highlighted">Запасы включены</span>
           <span class="text-xs text-toned">Счётчик остатка и возврат в покупки</span>
         </span>
+        <button
+          type="button"
+          class="hit-44 relative shrink-0 cursor-pointer rounded-item px-2.5 py-1 text-13 font-medium text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+          @click="turnOffStocks"
+        >
+          Выключить
+        </button>
       </div>
       <button
         v-for="item in missingStockViews"
@@ -855,35 +896,6 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
           class="size-4 shrink-0 text-toned"
         />
         <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
-      </button>
-    </template>
-
-    <template v-if="canFrom">
-      <div
-        class="mx-2 my-1 border-t border-default"
-        role="separator"
-      />
-      <button
-        type="button"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        aria-haspopup="dialog"
-        :aria-label="`Источник записей: ${sourceLabel}`"
-        @click="emit('navigate', 'source')"
-      >
-        <UIcon
-          name="i-lucide-folder-symlink"
-          class="size-4 shrink-0"
-          :class="collecting ? 'text-accent-ink' : 'text-toned'"
-        />
-        <span class="flex-1 text-highlighted">Источник записей</span>
-        <span
-          class="max-w-[45%] truncate text-right text-13"
-          :class="collecting ? 'font-medium text-accent-ink' : 'text-toned'"
-        >{{ sourceLabel }}</span>
-        <UIcon
-          name="i-lucide-chevron-right"
-          class="size-4 shrink-0 text-dimmed"
-        />
       </button>
     </template>
   </div>
@@ -928,19 +940,35 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         class="mx-2 my-1.5 border-t border-default"
         role="separator"
       />
-      <button
-        type="button"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-        aria-haspopup="dialog"
-        @click="emit('pickPages')"
+      <div class="px-2.5 pb-1 text-xs font-medium text-dimmed">
+        Выбранные страницы
+      </div>
+      <div
+        class="flex max-h-56 flex-col gap-0.5 overflow-y-auto"
+        data-vaul-no-drag
       >
-        <span class="flex-1 text-highlighted">Выбранные страницы</span>
-        <span class="text-13 text-toned">{{ pickCount }}</span>
-        <UIcon
-          name="i-lucide-chevron-right"
-          class="size-4 shrink-0 text-dimmed"
-        />
-      </button>
+        <button
+          v-for="p in pickablePages"
+          :key="p.id"
+          type="button"
+          role="checkbox"
+          :aria-checked="pickedPageSet.has(p.id)"
+          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="toggleSourcePage(p.id)"
+        >
+          <CheckBox
+            :checked="pickedPageSet.has(p.id)"
+            size="sm"
+            static
+          />
+          <PageTile
+            :glyph="p.glyph"
+            :color="pageColor(p)"
+            :size="16"
+          />
+          <span class="min-w-0 flex-1 truncate text-highlighted">{{ p.title || 'Без названия' }}</span>
+        </button>
+      </div>
     </template>
   </div>
 </template>

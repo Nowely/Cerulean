@@ -6,7 +6,6 @@
 // The phone shows it as its first screen (pages/index.vue); a computer keeps it as the left column beside the open page,
 // on the column's own surface (computer delta, items 1, 3), the same pane with the same field.
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import { useRoute } from '#imports'
 import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
@@ -25,7 +24,6 @@ import CopyRow from '~/components/home/CopyRow.vue'
 const RECENT_SHOWN = 5
 const DRAG_EDGE = 56
 
-const route = useRoute()
 const data = useDataStore()
 const ui = useUiStore()
 const { create } = useCreatePage()
@@ -43,7 +41,6 @@ onBeforeUnmount(() => {
 })
 
 const compact = computed(() => data.settings.homeRows === 'compact')
-const onJournal = computed(() => side && route.path === '/journal')
 const activeContextId = computed<Id | null>(() => field.value?.activePageId ?? ui.homePlace ?? data.inbox.id)
 function targetPage(page: Page) {
   field.value?.target(page.id)
@@ -238,7 +235,7 @@ function toTop() {
         class="mx-2 mt-0.5 mb-2"
         :class="{ 'lg:mx-0 lg:mt-0 lg:mb-2': !side }"
       />
-      <!-- Top shortcuts: Входящие, Сегодня, Журнал -->
+      <!-- Top shortcuts: Входящие, Сегодня -->
       <div
         role="list"
         class="space-y-0"
@@ -254,26 +251,6 @@ function toTop() {
           :page="today"
           system
         />
-        <div
-          role="listitem"
-          class="rounded-card transition-colors"
-          :class="!side ? 'hover:bg-hover has-focus-visible:bg-hover' : onJournal ? 'bg-side-sel' : 'hover:bg-side-hover has-focus-visible:bg-side-hover'"
-          :aria-current="onJournal ? 'page' : undefined"
-        >
-          <NuxtLink
-            to="/journal"
-            class="flex min-h-10.5 w-full select-none items-center gap-2.5 rounded-card px-2.5 py-1.5 text-left active:bg-pressed"
-            data-home-journal
-          >
-            <span class="flex size-5 shrink-0 items-center justify-center text-toned">
-              <UIcon
-                name="cer:journal"
-                class="size-4.5"
-              />
-            </span>
-            <span class="min-w-0 flex-1 truncate text-row leading-5.5 font-normal text-highlighted">Журнал</span>
-          </NuxtLink>
-        </div>
       </div>
 
       <section

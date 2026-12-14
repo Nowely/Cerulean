@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// Журнал was «Чат» until v22: an old link or an installed shortcut still lands there
+// Retired legacy /chat route: redirect cleanly to Главная.
 import { navigateTo } from '#imports'
 
-await navigateTo('/journal', { replace: true })
+await navigateTo('/', { replace: true })
 </script>
 
 <template>

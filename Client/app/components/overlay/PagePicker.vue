@@ -84,23 +84,15 @@ const container = computed(() => {
 const choosable = computed(() => pickable(data.livePages))
 const sectionName = (p: Page) => p.kind === 'inbox' ? '' : p.sectionId ? data.sections[p.sectionId]?.name ?? '' : 'Мои страницы'
 
-/** «Откуда записи» (v24): the pages picked so far, on top and checked, in the order they were picked */
-const multi = computed(() => ui.picker?.multi)
-const picked = computed(() => {
-  const m = multi.value
-  if (!m) return []
-  const skip = new Set(m.skip ?? [])
-  return m.picked().map(id => data.pages[id]).filter((p): p is Page => !!p && !skip.has(p.id) && choosable.value.includes(p))
-})
 /** Every page once: «Эта страница» on top stands for itself, the page the records are on keeps its section */
 const groups = computed<PickGroup[]>(() => pickerGroups({
   pages: data.livePages,
   sections: data.sectionList,
   query: q.value,
-  guesses: multi.value ? undefined : ui.picker?.guesses,
-  skip: multi.value ? [...picked.value.map(p => p.id), ...(multi.value.skip ?? [])] : ui.picker?.thisPage ? [ui.picker.thisPage] : [],
+  guesses: ui.picker?.guesses,
+  skip: ui.picker?.thisPage ? [ui.picker.thisPage] : [],
   current: ui.picker?.current
-}).map(g => multi.value && g.label === 'Найдено' ? { ...g, pages: g.pages.filter(p => !multi.value!.skip?.includes(p.id)) } : g))
+}))
 
 /** The page's record templates (v24, item 6): under «Шаблоны» after the top rows; a query finds them by name */
 const templates = computed(() => {
@@ -120,8 +112,6 @@ const exists = computed(() => !!newName.value && choosable.value.some(p => fold(
 const thisPage = computed(() => ui.picker?.thisPage ? data.pages[ui.picker.thisPage] : undefined)
 
 function pick(pageId: string) {
-  // «Откуда записи»: a tap adds or removes the page, and the picker stays
-  if (multi.value) return multi.value.toggle(pageId)
   const run = ui.picker?.run
   const here = pageId === ui.picker?.current
   ui.picker = null
@@ -139,7 +129,7 @@ function auto() {
   run?.()
 }
 
-const row = 'flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm hover:bg-muted active:bg-pressed lg:min-h-10 lg:px-2'
+const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm hover:bg-muted active:bg-pressed lg:min-h-10 lg:px-2'
 </script>
 
 <template>
@@ -242,35 +232,6 @@ const row = 'flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-
               </button>
             </li>
           </ul>
-          <ul
-            v-if="!q.trim() && picked.length"
-            class="pt-1"
-            aria-label="Выбраны"
-          >
-            <li
-              v-for="p in picked"
-              :key="p.id"
-            >
-              <button
-                type="button"
-                class="text-highlighted"
-                :class="row"
-                aria-pressed="true"
-                @click="pick(p.id)"
-              >
-                <PageTile
-                  :glyph="p.glyph"
-                  :color="pageColor(p)"
-                  tint
-                />
-                <span class="min-w-0 flex-1 truncate">{{ p.title || 'Без названия' }}</span>
-                <UIcon
-                  name="i-lucide-check"
-                  class="size-4.5 text-accent"
-                />
-              </button>
-            </li>
-          </ul>
           <section
             v-if="templates.length"
             aria-label="Шаблоны"
@@ -327,7 +288,6 @@ const row = 'flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-
                   class="text-highlighted"
                   :class="row"
                   :aria-current="p.id === ui.picker?.current || undefined"
-                  :aria-pressed="multi ? multi.picked().includes(p.id) : undefined"
                   @click="pick(p.id)"
                 >
                   <PageTile
@@ -337,7 +297,7 @@ const row = 'flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-
                   />
                   <span class="min-w-0 flex-1 truncate">{{ p.title || 'Без названия' }}</span>
                   <UIcon
-                    v-if="p.id === ui.picker?.current || p.id === ui.picker?.chosen || multi?.picked().includes(p.id)"
+                    v-if="p.id === ui.picker?.current || p.id === ui.picker?.chosen"
                     name="i-lucide-check"
                     class="size-4.5 text-accent"
                   />
@@ -357,7 +317,7 @@ const row = 'flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-
             Ничего не нашлось
           </p>
           <button
-            v-if="!exists && !multi"
+            v-if="!exists"
             type="button"
             class="mt-1 text-accent-ink"
             :class="row"

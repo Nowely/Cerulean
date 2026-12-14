@@ -120,18 +120,13 @@ function applyAll() {
     return
   }
   const ids = chosen.map(r => r.rec.id)
-  const { result: movedCount, undo } = journal.undoable(journal.clarificationIds(ids, true), () => {
+  const { result: movedCount, undo } = journal.undoable(ids, () => {
     let moved = 0
     for (const row of chosen) {
       const current = data.records[row.rec.id]
       if (!current || current.deletedAt || row.pageId === 'skip') continue
-      if (current.tags.includes('clarify')) {
-        journal.chooseForRecord(current.id, { pageId: row.pageId })
-        moved++
-      } else {
-        const res = data.moveRecords([current.id], row.pageId)
-        if (res.ok) moved++
-      }
+      const res = data.moveRecords([current.id], row.pageId)
+      if (res.ok) moved++
       if (journal.hasModel()) data.teach(current.text, row.pageId)
     }
     return moved

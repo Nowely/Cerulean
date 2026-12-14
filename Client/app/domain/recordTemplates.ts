@@ -6,11 +6,19 @@ import { isEmptyDoc } from './body'
 import { count } from './text'
 
 const SUB_FORMS = ['подпункт', 'подпункта', 'подпунктов'] as const
+const PROP_FORMS = ['свойство', 'свойства', 'свойств'] as const
 
-/** What a template brings, on its rows: «текст и 3 подпункта», «текст», «3 подпункта», «только название» */
-export function templateBrings(t: Pick<RecTemplate, 'body' | 'subs'>): string {
-  const parts = [isEmptyDoc(t.body) ? '' : 'текст', t.subs.length ? count(t.subs.length, SUB_FORMS) : ''].filter(Boolean)
-  return parts.join(' и ') || 'только название'
+/** What a template brings, on its rows: «2 свойства, текст и 3 подпункта», «текст», «только название» */
+export function templateBrings(t: Pick<RecTemplate, 'body' | 'subs' | 'values'>): string {
+  const propCount = Object.values(t.values ?? {}).filter(v => v !== null && v !== undefined && v !== '' && v !== false).length
+  const parts = [
+    propCount ? count(propCount, PROP_FORMS) : '',
+    isEmptyDoc(t.body) ? '' : 'текст',
+    t.subs.length ? count(t.subs.length, SUB_FORMS) : ''
+  ].filter(Boolean)
+  if (!parts.length) return 'только название'
+  if (parts.length === 1) return parts[0]!
+  return `${parts.slice(0, -1).join(', ')} и ${parts.at(-1)}`
 }
 
 /** The template with this id and the page it belongs to, among live pages */

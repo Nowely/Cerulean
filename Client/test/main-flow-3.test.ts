@@ -54,7 +54,7 @@ describe('main flow iteration 3: field order', () => {
       make('Молоко', 1, 2000),
       make('Хлеб', 2, 500, '2026-11-03')
     ]
-    expect(cardLine(shop, rows, new Date(2026, 10, 2, 12).getTime()).line).toBe('завтра хлеб, молоко, сыр')
+    expect(cardLine(shop, rows, new Date(2026, 10, 2, 12).getTime()).line).toBe('завтра Хлеб, Молоко, Сыр')
   })
 
   it('uses the same low-stock threshold in summaries, including for existing number properties', async () => {
@@ -67,6 +67,6 @@ describe('main flow iteration 3: field order', () => {
     const rows = amounts.map(([amount, norm], index) => newRecord({
       pageId: page.id, text: String(index), values: { left: amount!, norm: norm! }
     }))
-    expect(lowStock(page, rows).map(row => row.text)).toEqual(['1', '2', '3'])
+    expect(lowStock(page, rows).map(row => row.text)).toEqual(['1', '2', '3', '5'])
   })
 })

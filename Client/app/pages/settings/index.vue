@@ -477,37 +477,6 @@ function runCacheReset() {
               class="lg:w-57"
             />
           </SettingRow>
-          <SettingRow
-            label="Что класть на страницы"
-            icon="i-lucide-lightbulb"
-            hint="Для ИИ-раскладки и разбора Входящих"
-            :value="`${described} из ${userPages.length}`"
-            opens
-            @open="router.push('/settings/descriptions')"
-          >
-            <UButton
-              variant="ghost"
-              trailing-icon="i-lucide-chevron-right"
-              :aria-expanded="descOpen"
-              aria-controls="desc-table"
-              :ui="{ trailingIcon: `size-4 text-dimmed transition-transform ${descOpen ? 'rotate-90' : ''}` }"
-              class="text-sm"
-              @click="descOpen = !descOpen"
-            >
-              {{ described }} из {{ userPages.length }}
-            </UButton>
-            <template
-              v-if="descOpen"
-              #after
-            >
-              <div
-                id="desc-table"
-                class="w-full"
-              >
-                <DescriptionList variant="table" />
-              </div>
-            </template>
-          </SettingRow>
           <button
             type="button"
             class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 border-t border-line px-4 py-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:-mx-2 lg:w-[calc(100%+16px)] lg:rounded-item lg:px-2 lg:py-2.5"
@@ -522,7 +491,7 @@ function runCacheReset() {
             <span class="min-w-0 flex-1">
               <span class="block text-sm font-medium text-highlighted">Возможности ИИ</span>
               <span class="mt-0.5 block text-xs leading-snug text-toned lg:text-13">
-                {{ key ? 'Раскладка, разделение строк, отделы и правила' : 'Откроются после добавления ключа модели' }}
+                {{ key ? 'Раскладка, разделение строк, отделы и подсказки страниц' : 'Откроются после добавления ключа модели' }}
               </span>
             </span>
             <span class="shrink-0 text-13 text-toned tabular-nums">
@@ -539,6 +508,38 @@ function runCacheReset() {
             id="ai-options-panel"
             class="border-t border-line bg-card/40 lg:bg-transparent"
           >
+            <SettingRow
+              v-if="key"
+              label="Что класть на страницы"
+              icon="i-lucide-lightbulb"
+              hint="Подсказки для ИИ-раскладки и разбора Входящих"
+              :value="`${described} из ${userPages.length}`"
+              opens
+              @open="router.push('/settings/descriptions')"
+            >
+              <UButton
+                variant="ghost"
+                trailing-icon="i-lucide-chevron-right"
+                :aria-expanded="descOpen"
+                aria-controls="desc-table"
+                :ui="{ trailingIcon: `size-4 text-dimmed transition-transform ${descOpen ? 'rotate-90' : ''}` }"
+                class="text-sm"
+                @click="descOpen = !descOpen"
+              >
+                {{ described }} из {{ userPages.length }}
+              </UButton>
+              <template
+                v-if="descOpen"
+                #after
+              >
+                <div
+                  id="desc-table"
+                  class="w-full"
+                >
+                  <DescriptionList variant="table" />
+                </div>
+              </template>
+            </SettingRow>
             <div
               v-for="feature in aiFeatures"
               :key="feature.id"

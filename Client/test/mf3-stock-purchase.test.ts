@@ -163,6 +163,6 @@ describe('stock purchase', () => {
     expect(data.toggleDone(rec.id, context)).toBe('conflict')
     expect(rec.values.amount).toBe(4)
     expect(stockLow({ ...rec, values: { amount: 0.5, norm: 0.5 } }, stock)).toBe(false)
-    expect(stockLow({ ...rec, values: { amount: 2, norm: 5 } }, stock)).toBe(false)
+    expect(stockLow({ ...rec, values: { amount: 2, norm: 5 } }, stock)).toBe(true)
   })
 })

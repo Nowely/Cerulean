@@ -5,6 +5,7 @@ import { parseSnapshot, toJSON } from '~/domain/export'
 import { DEFAULT_SETTINGS, newPage, newRecord } from '~/domain/factory'
 import { doneViewOf, isPlainDoneView, MIGRATIONS, migrateDataset, migratePage, migrateRecord, MIGRATION_VERSION, showsInlineDone, visiblePageViews, type MigrationStep } from '~/domain/migrate'
 import { formatQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
+import { enableStock } from '~/domain/stock'
 import { applyTemplate, listView } from '~/domain/templates'
 import type { Page, PropType, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -131,10 +132,13 @@ describe('startup data migration and view visibility', () => {
     expect(showsInlineDone(base, base.views[0]!)).toBe(true)
 
     const shop = { ...base, ...applyTemplate(base, 'shop') }
-    expect(visiblePageViews(shop, shop.views).map(v => v.name)).toEqual(['Купить', 'Запасы'])
+    expect(visiblePageViews(shop, shop.views).map(v => v.name)).toEqual(['Купить'])
     expect(doneViewOf(shop)?.name).toBe('Куплено')
     expect(showsInlineDone(shop, shop.views[0]!)).toBe(true)
-    expect(showsInlineDone(shop, shop.views[1]!)).toBe(false)
+
+    const stockedShop = enableStock(shop, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    expect(visiblePageViews(stockedShop, stockedShop.views).map(v => v.name)).toEqual(['Купить', 'Купить 2', 'Запасы'])
+    expect(showsInlineDone(stockedShop, stockedShop.views.find(v => v.id === 'stock')!)).toBe(false)
 
     const todo = { ...base, ...applyTemplate(base, 'todo') }
     expect(visiblePageViews(todo, todo.views).map(v => v.name)).toEqual(['Список', 'Календарь'])
@@ -158,14 +162,14 @@ describe('startup data migration and view visibility', () => {
 
   it('respects user hidden toggles, never converts arbitrary non-shop normProp pages, and repairs array record values', () => {
     const base = newPage({ title: 'Покупки' }, now)
-    const shop = { ...base, ...applyTemplate(base, 'shop') }
-    // User explicitly hides «Осталось» from shown in «Купить» — migratePage must NOT force it back
+    const shop = enableStock({ ...base, ...applyTemplate(base, 'shop') }, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    // User explicitly hides «Осталось» from shown in the buy view — migratePage must NOT force it back
     const userHidden: Page = {
       ...shop,
       views: shop.views.map(v => v.stock?.mode === 'buy' ? { ...v, shown: [] } : v)
     }
     expect(migratePage(userHidden).changed).toBe(false)
-    expect(migratePage(userHidden).page.views[0]!.shown).toEqual([])
+    expect(migratePage(userHidden).page.views.find(v => v.id === 'buy')!.shown).toEqual([])
 
     // Arbitrary non-shop page with normProp stays untouched
     const customPage: Page = {

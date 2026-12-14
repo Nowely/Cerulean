@@ -1,45 +1,81 @@
 <script setup lang="ts">
-// «Свойства»: the page's properties in their order, Срок and Заметка among them («встроенное», they only move).
-// A row opens its editor; a long press lifts it to reorder, and screen readers get «Выше» and «Ниже».
-import { computed } from 'vue'
+// Unified page property manager list (used inside PropSheets): matches ViewSettings' compact 44px/14px Notion rhythm,
+// search input when ≥6 properties, and drag-to-reorder disabled while filtered.
+import { computed, ref, watch } from 'vue'
 import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
+import { fold } from '~/domain/text'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 
 const props = defineProps<{ page: Page }>()
 const emit = defineEmits<{ edit: [id: Id], create: [] }>()
 const data = useDataStore()
 const rows = computed(() => propList(props.page))
-const drag = useDragSort({ onDrop: (id, _group, index) => data.moveProp(props.page.id, id, index) })
+
+const query = ref('')
+watch(() => props.page.id, () => {
+  query.value = ''
+})
+const showSearch = computed(() => rows.value.length >= 6)
+const isFiltered = computed(() => showSearch.value && Boolean(query.value.trim()))
+const filteredRows = computed(() => {
+  if (!isFiltered.value) return rows.value
+  const q = fold(query.value.trim())
+  return rows.value.filter(p => fold(p.name).includes(q) || fold(TYPE_NAMES[p.type]).includes(q))
+})
+
+const drag = useDragSort({
+  onDrop: (id, _group, index) => data.moveProp(props.page.id, id, index),
+  disabled: () => isFiltered.value
+})
+watch(isFiltered, (on) => {
+  if (on) drag.cancel()
+})
 </script>
 
 <template>
-  <div class="flex flex-col pb-1">
+  <div class="flex flex-col px-1 pb-1 text-sm">
+    <div
+      v-if="showSearch"
+      class="px-1.5 pb-1.5"
+      data-vaul-no-drag
+    >
+      <UInput
+        v-model="query"
+        icon="i-lucide-search"
+        variant="soft"
+        size="md"
+        placeholder="Найти свойство"
+        aria-label="Найти свойство"
+        class="w-full"
+        @keydown.esc.stop="query ? (query = '') : undefined"
+      />
+    </div>
     <ul
       v-bind="drag.group('props')"
       aria-label="Свойства страницы"
     >
       <li
-        v-for="p in rows"
+        v-for="p in filteredRows"
         :key="p.key"
         v-bind="drag.item(p.key)"
-        class="rounded-chip"
+        class="rounded-item"
         :class="LIFTED"
       >
         <button
           type="button"
-          class="flex min-h-12.5 w-full items-center gap-3 rounded-chip px-3 text-left text-base lg:min-h-10 lg:text-15"
-          :class="p.builtin ? 'cursor-default' : 'cursor-pointer hover:bg-muted active:bg-pressed'"
+          class="flex min-h-11 w-full items-center gap-2.5 rounded-item px-2.5 text-left transition-colors lg:min-h-9.5"
+          :class="p.builtin ? 'cursor-default' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
           :aria-label="p.builtin ? (p.key === 'due' ? 'Срок, встроенное: Сегодня и календарь работают по нему' : `${p.name}, встроенное`) : `Изменить «${p.name}»`"
           @click="p.builtin || emit('edit', p.key)"
         >
           <UIcon
-            :name="TYPE_ICONS[p.type]"
-            class="size-5 shrink-0 text-toned"
+            :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
+            class="size-4 shrink-0 text-toned"
           />
           <span class="min-w-0 flex-1 truncate text-highlighted">{{ p.name }}</span>
-          <span class="shrink-0 text-15 text-toned lg:text-sm">{{ p.builtin ? 'встроенное' : TYPE_NAMES[p.type] }}</span>
+          <span class="shrink-0 text-13 text-toned">{{ p.builtin ? 'встроенное' : TYPE_NAMES[p.type] }}</span>
           <UIcon
             v-if="!p.builtin"
             name="i-lucide-chevron-right"
@@ -50,7 +86,6 @@ const drag = useDragSort({ onDrop: (id, _group, index) => data.moveProp(props.pa
             class="w-4 shrink-0"
           />
         </button>
-        <!-- The long press for screen readers (keyboards have Alt+↑/↓ on the row) -->
         <button
           type="button"
           class="sr-only"
@@ -69,15 +104,25 @@ const drag = useDragSort({ onDrop: (id, _group, index) => data.moveProp(props.pa
         </button>
       </li>
     </ul>
+    <p
+      v-if="isFiltered && !filteredRows.length"
+      class="px-2.5 py-2 text-sm text-toned"
+    >
+      Свойств не найдено
+    </p>
+    <div
+      class="mx-2 my-1 border-t border-default"
+      role="separator"
+    />
     <button
       type="button"
-      class="flex min-h-12.5 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-toned hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
       aria-haspopup="dialog"
       @click="emit('create')"
     >
       <UIcon
         name="i-lucide-plus"
-        class="size-5 shrink-0"
+        class="size-4 shrink-0"
       />Новое свойство
     </button>
   </div>

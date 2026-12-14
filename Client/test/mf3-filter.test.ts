@@ -34,7 +34,7 @@ describe('mf3 filter compatibility', () => {
     expect(collected({ ...view, from: 'pick', pages: ['other'] }, rows, now).map(r => r.id)).toEqual(['undated'])
   })
 
-  it('applies and clears clarification in all-page and selected-page collecting views', () => {
+  it('ignores legacy asking flag cleanly in all-page and selected-page collecting views', () => {
     const base = listView('Collect', { filter: [{ field: 'done', op: 'is', value: false }], dues: ['none'] })
     const rows = [
       record('clarify', {}, { tags: ['clarify'] }),
@@ -45,7 +45,7 @@ describe('mf3 filter compatibility', () => {
     for (const view of [{ ...base, from: 'all' as const }, { ...base, from: 'pick' as const, pages: ['page'] }]) {
       const off = collected(view, rows, now).map(r => r.id)
       const on = collected({ ...view, asking: true }, rows, now).map(r => r.id)
-      expect(on).toEqual(view.from === 'all' ? ['clarify', 'other-page'] : ['clarify'])
+      expect(on).toEqual(off)
       expect(off).toContain('normal')
       expect(collected({ ...view, asking: false }, rows, now).map(r => r.id)).toEqual(off)
     }

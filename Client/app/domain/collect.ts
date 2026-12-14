@@ -2,8 +2,8 @@
 // ones, through the view's «Фильтр» (Срок chips, Сделано, «Ждут уточнения»; `matchesChips` in views.ts, which a page's
 // own records go through too). A collecting page is an ordinary page; Сегодня stays the fixed case (B4) and has none of it.
 import type { DueChip, Id, Page, Rec, ViewDef, ViewSource } from './types'
-import { addDays, dayKey, formatDue, isOverdue, weekday } from './dates'
-import { capitalize, count, plural } from './text'
+import { dayKey, formatDue, isOverdue, weekday } from './dates'
+import { capitalize, count, plural, RECORD_FORMS } from './text'
 import { filterRecords, inWeek, sortRecords, type Leaving } from './views'
 
 /** «Срок» chips after «Любой», in the order their words go into the «Фильтр» select */
@@ -37,26 +37,26 @@ export function doneChoice(view: ViewDef): 'open' | 'done' | 'all' {
 
 /**
  * What a collecting view shows: live records and subitems of every page or of the chosen ones, through its filter,
- * by date («По сроку», fixed). `all` is every live record; rows a tick is taking out stay until they leave
+ * honoring view.sort (defaulting to 'due' when 'manual'). `all` is every live record; leaving rows stay until timeout.
  */
 export function collected(view: ViewDef, all: Rec[], now: number, leaving?: Leaving): Rec[] {
   const from = view.from === 'pick' ? new Set(view.pages ?? []) : null
-  return sortRecords(filterRecords(from ? all.filter(r => from.has(r.pageId)) : all, view, leaving, now), 'due')
+  const sort = view.sort === 'manual' ? 'due' : view.sort
+  return sortRecords(filterRecords(from ? all.filter(r => from.has(r.pageId)) : all, view, leaving, now), sort, { dir: view.sortDir })
 }
 
-/** The day a record written here gets when it names none (v24): «завтра» under «На неделе», today under «Сегодня» */
+/** The day a record written here gets when it names none: today under «Сегодня», never silently stamping tomorrow */
 export function firstDay(view: ViewDef, now: number): string | null {
   const dues = view.dues ?? []
-  if (dues.includes('week')) return addDays(dayKey(now), 1)
   if (dues.includes('today')) return dayKey(now)
   return null
 }
 
-/** The page's line for a collecting view: «7 дел со всех страниц», «5 дел с 2 страниц»; empty with nothing in it */
-export function collectLead(page: Page, view: ViewDef, rows: number, pages = view.pages?.length ?? 0): string {
+/** The page's line for a collecting view: «7 записей со всех страниц», «5 записей с 2 страниц»; empty with nothing in it */
+export function collectLead(_page: Page, view: ViewDef, rows: number, pages = view.pages?.length ?? 0): string {
   if (!rows) return ''
   const where = view.from === 'pick' ? `с ${pages} ${plural(pages, ['страницы', 'страниц', 'страниц'])}` : 'со всех страниц'
-  return `${count(rows, page.noun)} ${where}`
+  return `${count(rows, RECORD_FORMS)} ${where}`
 }
 
 /**
@@ -66,7 +66,7 @@ export function collectLead(page: Page, view: ViewDef, rows: number, pages = vie
 export function filterWords(page: Page, view: ViewDef): string {
   const shop = page.template === 'shop'
   const done = { open: shop ? 'не куплено' : 'не сделано', done: shop ? 'куплено' : 'сделано', all: 'все' }[doneChoice(view)]
-  const words = [...DUE_CHIPS.filter(c => view.dues?.includes(c.key)).map(c => c.label), done, view.asking ? 'ждут уточнения' : '']
+  const words = [...DUE_CHIPS.filter(c => view.dues?.includes(c.key)).map(c => c.label), done]
   return capitalize(words.filter(Boolean).join(' · '))
 }
 

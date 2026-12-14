@@ -15,9 +15,7 @@ import { useNotify } from '~/composables/useNotify'
 import { usePeek } from '~/composables/usePeek'
 import { useScreen } from '~/composables/useScreen'
 import { usePropSheets } from '~/composables/usePropSheets'
-import { useRecordActions } from '~/composables/useRecordActions'
 import { useToggleDone } from '~/composables/useToggleDone'
-import { useFreshTail } from '~/composables/useTemplates'
 import { nb, plural, RECORD_FORMS } from '~/domain/text'
 import { hasValue, isNorm, isStockProperty, isSystemPropType, pageHasSubitems, propDisplayOf, propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp } from '~/domain/props'
 import RecordMark from '../common/RecordMark.vue'
@@ -34,8 +32,8 @@ import { bodyOf } from '~/domain/body'
 
 const props = withDefaults(defineProps<{
   rec: Rec
-  container?: 'full' | 'preview' | 'glance'
-  /** The phone's sheet and the desktop panel: the body can be changed there too */
+  container?: 'full' | 'glance'
+  /** The body can be changed inline */
   edit?: boolean
   /** The screen shows «Связано» in a column of its own on wide screens */
   aside?: boolean
@@ -44,7 +42,6 @@ const data = useDataStore()
 const notify = useNotify()
 const router = useRouter()
 const peek = usePeek()
-const actions = useRecordActions()
 const toggleRec = useToggleDone()
 const { isDesktop } = useScreen()
 
@@ -74,8 +71,6 @@ watch([() => ui.focusTitle, titleField], async ([id, field]) => {
   await nextTick()
   field.focus()
 }, { immediate: true })
-const bodyBox = useTemplateRef<HTMLElement>('bodyBox')
-const tail = useFreshTail(() => full.value ? props.rec.id : undefined, bodyBox)
 
 const PROP_FORMS: [string, string, string] = ['свойство', 'свойства', 'свойств']
 const DISPLAY_OPTIONS: { mode: PropDisplay, label: string }[] = [
@@ -253,7 +248,7 @@ function openPlace() {
           <slot name="menu" />
         </span>
       </div>
-      <!-- PreviewPane already shows parent breadcrumb in its own header; glance keeps it here -->
+      <!-- Glance (search preview) renders parent breadcrumb directly under the title -->
       <button
         v-if="glance"
         type="button"
@@ -281,7 +276,7 @@ function openPlace() {
       data-record-values
     >
       <div
-        v-if="parent || renderedRows.length || showSubitemsRow || rec.tags.includes('clarify')"
+        v-if="parent || renderedRows.length || showSubitemsRow"
         class="flex flex-col gap-0"
       >
         <!-- Parent record property row (only on subitems) -->
@@ -563,41 +558,13 @@ function openPlace() {
             />
           </div>
         </div>
-
-        <div
-          v-if="rec.tags.includes('clarify')"
-          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
-        >
-          <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13">
-            <UIcon
-              name="i-lucide-folder-input"
-              class="size-3.5 shrink-0 text-dimmed"
-            />
-            <span class="truncate">Страница</span>
-          </span>
-          <div class="flex min-w-0 flex-1 items-center">
-            <button
-              v-if="!glance"
-              type="button"
-              class="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-opt bg-accent-soft px-2 text-13 font-medium text-accent-ink transition-colors hover:bg-accent/15 active:bg-pressed"
-              aria-label="Уточнить страницу записи"
-              @click="actions.move([rec.id])"
-            >
-              <span>уточнить</span>
-            </button>
-            <span
-              v-else
-              class="inline-flex h-6.5 items-center rounded-opt bg-card px-2 text-13 text-toned"
-            >уточнить</span>
-          </div>
-        </div>
       </div>
 
       <!-- Inline Notion footer: expand hidden/empty properties + direct 1-tap new property catalog -->
       <div
         v-if="!glance && (hiddenCount || page?.kind === 'page')"
         class="flex flex-wrap items-center gap-x-1 gap-y-0.5"
-        :class="parent || renderedRows.length || showSubitemsRow || rec.tags.includes('clarify') ? 'mt-0.5' : ''"
+        :class="parent || renderedRows.length || showSubitemsRow ? 'mt-0.5' : ''"
       >
         <button
           v-if="hiddenCount"
@@ -634,18 +601,9 @@ function openPlace() {
 
     <!-- Document canvas: separated cleanly from properties by a subtle hairline -->
     <div
-      ref="bodyBox"
       class="relative isolate mt-2 border-t border-line pt-2.5 pb-1 lg:mt-3.5 lg:pt-3.5"
       :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': editable }]"
     >
-      <!-- The paragraph just sent «В заметку» (v24, И3) -->
-      <span
-        v-if="tail"
-        :key="tail.key"
-        class="fresh-tint pointer-events-none absolute -inset-x-1.5 -z-1 rounded-item"
-        :style="tail.style"
-        aria-hidden="true"
-      />
       <BodyField
         :key="rec.id"
         :owner="{ kind: 'record', id: rec.id }"
@@ -657,16 +615,14 @@ function openPlace() {
       />
     </div>
 
-    <!-- Связано: both ways; in preview mode «Связать» lives right in this section -->
+    <!-- Связано: bidirectional links with quiet inline + Связать right on full record header -->
     <section
-      v-if="links.length || (!full && !glance)"
+      v-if="links.length"
       class="mt-2"
       :class="aside ? 'xl:hidden' : ''"
-      :aria-labelledby="links.length ? linksTitle : undefined"
-      :aria-label="links.length ? undefined : 'Связано'"
+      :aria-labelledby="linksTitle"
     >
       <div
-        v-if="links.length"
         class="flex items-center justify-between px-4 pt-3 lg:px-0 lg:pb-1"
         :class="!full ? 'lg:px-4' : ''"
       >
@@ -677,43 +633,27 @@ function openPlace() {
           Связано
         </h2>
         <LinkPicker
-          v-if="!full && !glance"
+          v-if="full"
           :rec="rec"
         >
           <button
             type="button"
             class="hit-44 relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+            data-inline-link
           >
             <UIcon
-              name="i-lucide-link"
+              name="i-lucide-plus"
               class="size-3.5"
             />Связать
           </button>
         </LinkPicker>
       </div>
       <RecordLinks
-        v-if="links.length"
         :rec="rec"
         :readonly="!full"
         class="px-2 lg:px-0"
         :class="!full ? 'lg:px-2' : '-ml-1 lg:-ml-2.5'"
       />
-      <div
-        v-else-if="!full && !glance"
-        class="px-4 pt-2"
-      >
-        <LinkPicker :rec="rec">
-          <button
-            type="button"
-            class="-mx-1.5 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          >
-            <UIcon
-              name="i-lucide-link"
-              class="size-4"
-            />Связать
-          </button>
-        </LinkPicker>
-      </div>
     </section>
   </div>
 </template>

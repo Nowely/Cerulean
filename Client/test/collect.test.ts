@@ -76,22 +76,25 @@ describe('На неделе (v24 items 9, 11, 18, 19)', () => {
     expect(texts.length).toBeGreaterThan(7)
   })
 
-  it('«Ждут уточнения» on every page leaves the two of Входящие', () => {
-    const texts = collected({ ...view, dues: [], asking: true }, w.records, NOW).map(r => r.text).sort()
-    expect(texts).toEqual(['Подарок маме на др', 'Посмотреть тот сериал'])
+  it('ignores legacy asking flag and honors view.sort', () => {
+    const withLegacyAsking = collected({ ...view, dues: [], asking: true }, w.records, NOW).map(r => r.text)
+    const plain = collected({ ...view, dues: [] }, w.records, NOW).map(r => r.text)
+    expect(withLegacyAsking).toEqual(plain)
+    const byName = collected({ ...view, sort: 'name' }, w.records, NOW).map(r => r.text)
+    expect(byName).toEqual([...byName].sort((a, b) => a.localeCompare(b, 'ru')))
   })
 
   it('sums itself up from what it collects, with no overdue signal of its own', () => {
-    expect(pageSubline(week, [], NOW, w.records)).toBe('7 дел со всех страниц · 1 просрочено')
+    expect(pageSubline(week, [], NOW, w.records)).toBe('7 записей со всех страниц · 1 просрочено')
     const s = pageSummary(week, [], NOW, w.records)
-    expect(s.lead).toBe('7 дел')
-    expect(s.list?.[0]).toBe('оплатить интернет')
+    expect(s.lead).toBe('7 записей')
+    expect(s.list?.[0]).toBe('Оплатить интернет')
     expect(s.total).toBe(7)
     expect(pageBadge(week, [], NOW, w.records)).toBeNull()
   })
 
-  it('gives a record that names no day the filter\'s first day', () => {
-    expect(firstDay(view, NOW)).toBe('2026-10-20')
+  it('gives a default day only under «Сегодня», never silently stamping tomorrow under «На неделе»', () => {
+    expect(firstDay(view, NOW)).toBeNull()
     expect(firstDay({ ...view, dues: ['today'] }, NOW)).toBe('2026-10-19')
     expect(firstDay({ ...view, dues: ['late'] }, NOW)).toBeNull()
   })
@@ -110,7 +113,7 @@ describe('«Фильтр» (v24 items 8, 20, 27)', () => {
     const view = week.views[0]!
     expect(filterWords(week, view)).toBe('Просрочено · На неделе · не сделано')
     expect(filterWords(week, { ...view, dues: ['week', 'today', 'late'] })).toBe('Просрочено · Сегодня · На неделе · не сделано')
-    expect(filterWords(week, { ...view, dues: ['late'], asking: true })).toBe('Просрочено · не сделано · ждут уточнения')
+    expect(filterWords(week, { ...view, dues: ['late'], asking: true })).toBe('Просрочено · не сделано')
     const tasks = w.page('Задачи')
     expect(filterWords(tasks, tasks.views[0]!)).toBe('Не сделано')
     const shop = w.page('Покупки')
@@ -132,7 +135,7 @@ describe('«Фильтр» (v24 items 8, 20, 27)', () => {
     expect(two.pages).toEqual([tasks.id, home.id])
     expect(togglePicked(two, tasks.id)).toEqual([home.id])
     const rows = collected(two, w.records, NOW)
-    expect(collectLead(w.page('На неделе'), two, rows.length)).toBe('5 дел с 2 страниц')
+    expect(collectLead(w.page('На неделе'), two, rows.length)).toBe('5 записей с 2 страниц')
   })
 })
 
@@ -145,17 +148,17 @@ describe('summaries never cut a name (v24 item 17)', () => {
   }
 
   it('drops whole names at 330 on the phone', () => {
-    expect(fit('Сегодня', 330)).toBe('3 дела · оплатить интернет +2')
-    expect(fit('Задачи', 330)).toBe('3 дела · оплатить интернет +2')
-    expect(fit('На неделе', 330)).toBe('7 дел · оплатить интернет +6')
-    expect(fit('Покупки', 330)).toBe('8 купить · хлеб, молоко, сыр +5')
-    expect(fit('Дела по дому', 330)).toBe('2 дела · поменять фильтр воды, вызвать мастера')
+    expect(fit('Сегодня', 330)).toBe('3 дела · Оплатить интернет +2')
+    expect(fit('Задачи', 330)).toBe('3 записи · Оплатить интернет +2')
+    expect(fit('На неделе', 330)).toBe('7 записей · Оплатить интернет +6')
+    expect(fit('Покупки', 330)).toBe('8 записей · Хлеб, Молоко, Сыр +5')
+    expect(fit('Дела по дому', 330)).toBe('2 записи · Поменять фильтр воды +1')
   })
 
   it('names three at most at 634 on desktop', () => {
-    expect(fit('Сегодня', 634)).toBe('3 дела · оплатить интернет, позвонить стоматологу, пробежка 6 км')
-    expect(fit('На неделе', 634)).toBe('7 дел · оплатить интернет, позвонить стоматологу, пробежка 6 км +4')
-    expect(fit('Задачи', 634)).toBe('3 дела · оплатить интернет, позвонить стоматологу, вернуть книгу в библиотеку')
+    expect(fit('Сегодня', 634)).toBe('3 дела · Оплатить интернет, Позвонить стоматологу, Пробежка 6 км')
+    expect(fit('На неделе', 634)).toBe('7 записей · Оплатить интернет, Позвонить стоматологу, Пробежка 6 км +4')
+    expect(fit('Задачи', 634)).toBe('3 записи · Оплатить интернет, Позвонить стоматологу, Вернуть книгу в библиотеку')
   })
 
   it('with no room for one name, the count alone', () => {

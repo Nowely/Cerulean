@@ -3,7 +3,6 @@
 import { ref, watch } from 'vue'
 import { useRoute } from '#imports'
 import { useDataStore } from '~/stores/data'
-import { usePeek } from '~/composables/usePeek'
 import type { Id } from '~/domain/types'
 import { demoOpened, openedFromPages, touchOpened, type Opened } from '~/domain/opened'
 
@@ -81,7 +80,6 @@ export function startPage(): Id {
 export function useOpenedTracking() {
   const route = useRoute()
   const data = useDataStore()
-  const peek = usePeek()
   const opened = useOpened()
   if (!loaded) {
     loaded = true
@@ -95,8 +93,5 @@ export function useOpenedTracking() {
     const m = /^\/(p|r)\/([^/]+)/.exec(path)
     if (m && data[m[1] === 'p' ? 'pages' : 'records'][m[2]!]) opened.touch({ kind: m[1] === 'p' ? 'page' : 'record', id: m[2]! })
     if (m?.[1] === 'p' && data.pages[m[2]!]) keepLast(m[2]!)
-  }, { immediate: true })
-  watch(() => peek.target.value, (t) => {
-    if (t && (t.kind === 'page' ? data.pages[t.id] : data.records[t.id])) opened.touch(t)
   }, { immediate: true })
 }

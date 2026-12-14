@@ -1,23 +1,29 @@
 <script setup lang="ts">
-// A template's own page (v24, И9, И7): a record page of its own kind. The stamp (22, `muted`) in the checkbox's slot,
-// the title edited in place, «Шаблон для новых записей» under it (no banner), the body edited as on a record, then
-// «Подпункты» that are not tickable. No properties, no «Связать», no «Связано»: those belong to the records made by it.
-import { computed, nextTick, useTemplateRef, watch } from 'vue'
-import type { Page, RecTemplate } from '~/domain/types'
+// Record template editor (/t/[id]): Notion-style title, editable non-system page properties, rich note canvas,
+// and opt-in template subitems (matching the host page's hasSubitems capability).
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import type { Id, Page, PropDef, Rec, RecTemplate } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { useFreshTail } from '~/composables/useTemplates'
+import { isStockProperty, isSystemPropType, optionColor, pageHasSubitems, TYPE_ICONS } from '~/domain/props'
+import { formatDue } from '~/domain/dates'
+import { useNow } from '~/composables/useNow'
 import TitleField from '../common/TitleField.vue'
+import CheckBox from '../common/CheckBox.vue'
+import OptionPill from '../common/OptionPill.vue'
+import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import BodyField from '../body/BodyField.vue'
 import AddRow from '../common/AddRow.vue'
+import DatePicker from './DatePicker.vue'
 import TemplateSub from './TemplateSub.vue'
 
 const props = defineProps<{ tpl: RecTemplate, page: Page }>()
 const data = useDataStore()
 const ui = useUiStore()
+const now = useNow()
+const openDateProp = ref<Id | null>(null)
 
 const titleField = useTemplateRef<InstanceType<typeof TitleField>>('titleField')
-// «Переименовать» in «⋯»
 watch([() => ui.focusTitle, titleField], async ([id, field]) => {
   if (id !== props.tpl.id || !field) return
   ui.focusTitle = null
@@ -25,10 +31,32 @@ watch([() => ui.focusTitle, titleField], async ([id, field]) => {
   field.focus()
 }, { immediate: true })
 
-const bodyBox = useTemplateRef<HTMLElement>('bodyBox')
-const tail = useFreshTail(() => props.tpl.id, bodyBox)
+const editableProps = computed(() =>
+  props.page.props.filter(p => !isSystemPropType(p.type) && !isStockProperty(props.page, p.id))
+)
+const values = computed(() => props.tpl.values ?? {})
+
+function setVal(propId: Id, val: Rec['values'][Id]) {
+  const next = { ...values.value }
+  if (val === null || val === undefined || val === '' || val === false) delete next[propId]
+  else next[propId] = val
+  data.updateTemplate(props.tpl.id, { values: Object.keys(next).length ? next : undefined })
+}
+
+function setNumber(propId: Id, raw: string) {
+  const cleaned = raw.trim().replace(',', '.')
+  if (!cleaned) return setVal(propId, null)
+  const n = Number(cleaned)
+  if (Number.isFinite(n)) setVal(propId, n)
+}
+
+function dateLabel(prop: PropDef): string {
+  const v = values.value[prop.id]
+  return typeof v === 'string' && v ? formatDue({ date: v }, now.value) : 'Пусто'
+}
 
 const subs = computed(() => props.tpl.subs)
+const showSubs = computed(() => pageHasSubitems(props.page, data.liveRecords) || subs.value.length > 0)
 const rows: (InstanceType<typeof TemplateSub> | null)[] = []
 const keepRow = (i: number, el: unknown) => {
   rows[i] = el as InstanceType<typeof TemplateSub> | null
@@ -80,39 +108,124 @@ async function move(i: number, by: -1 | 1, text: string) {
           @save="t => data.updateTemplate(tpl.id, { name: t })"
         />
       </div>
-      <p class="mt-1 text-sm text-toned">
-        Шаблон для новых записей
+      <p class="mt-1 text-13 text-toned">
+        Шаблон для новых записей на странице «{{ page.title || 'Без названия' }}»
       </p>
     </div>
 
-    <!-- The body, as on a record; the paragraph just sent «В заметку» is tinted fresh -->
+    <!-- Editable non-system page properties applied automatically to every record created from this template -->
     <div
-      ref="bodyBox"
-      class="body-target relative isolate mx-4 mt-3 mb-1.5 lg:mx-0 lg:mt-4"
+      v-if="editableProps.length"
+      class="mt-2.5 flex flex-col px-4 text-record lg:mt-3.5 lg:px-0 lg:text-15"
+      data-template-values
     >
-      <span
-        v-if="tail"
-        :key="tail.key"
-        class="fresh-tint pointer-events-none absolute -inset-x-1.5 -z-1 rounded-item"
-        :style="tail.style"
-        aria-hidden="true"
-      />
+      <div
+        v-for="p in editableProps"
+        :key="p.id"
+        class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
+      >
+        <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13">
+          <UIcon
+            :name="TYPE_ICONS[p.type]"
+            class="size-3.5 shrink-0 text-dimmed"
+          />
+          <span class="truncate">{{ p.name }}</span>
+        </span>
+        <div class="flex min-w-0 flex-1 items-center gap-1.5">
+          <CheckBox
+            v-if="p.type === 'checkbox'"
+            :checked="values[p.id] === true"
+            :label="p.name"
+            size="sm"
+            hit="tight"
+            class="-ml-2"
+            @toggle="setVal(p.id, values[p.id] !== true)"
+          />
+          <div
+            v-else-if="p.type === 'select'"
+            class="flex flex-wrap items-center gap-1 py-0.5"
+          >
+            <button
+              v-for="opt in p.options ?? []"
+              :key="opt.id"
+              type="button"
+              class="cursor-pointer rounded-opt transition-opacity"
+              :class="values[p.id] === opt.id ? 'opacity-100 ring-1 ring-accent' : 'opacity-65 hover:opacity-100'"
+              :aria-pressed="values[p.id] === opt.id"
+              @click="setVal(p.id, values[p.id] === opt.id ? null : opt.id)"
+            >
+              <OptionPill
+                :name="opt.name"
+                :color="optionColor(opt)"
+              />
+            </button>
+          </div>
+          <AdaptiveOverlay
+            v-else-if="p.type === 'date'"
+            :open="openDateProp === p.id"
+            :title="p.name"
+            width="w-80"
+            align="start"
+            @update:open="v => { openDateProp = v ? p.id : null }"
+          >
+            <template #trigger>
+              <button
+                type="button"
+                class="-ml-1.5 inline-flex h-7 cursor-pointer items-center rounded-item px-1.5 text-record transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
+                :class="values[p.id] ? 'text-highlighted' : 'text-dimmed'"
+              >
+                {{ dateLabel(p) }}
+              </button>
+            </template>
+            <DatePicker
+              :date="typeof values[p.id] === 'string' ? String(values[p.id]) : null"
+              clear-label="Убрать дату"
+              @change="d => setVal(p.id, d?.date ?? null)"
+              @close="openDateProp = null"
+            />
+          </AdaptiveOverlay>
+          <input
+            v-else-if="p.type === 'number'"
+            type="text"
+            inputmode="decimal"
+            :value="values[p.id] ?? ''"
+            :placeholder="p.unit ? `0 ${p.unit}` : 'Пусто'"
+            :aria-label="p.name"
+            class="-ml-1.5 h-7 min-w-0 flex-1 rounded-item bg-transparent px-1.5 text-record text-highlighted outline-none placeholder:text-dimmed hover:bg-hover focus:bg-hover lg:text-sm"
+            @change="e => setNumber(p.id, (e.target as HTMLInputElement).value)"
+          >
+          <input
+            v-else
+            :type="p.type === 'url' ? 'url' : 'text'"
+            :value="typeof values[p.id] === 'string' ? values[p.id] : ''"
+            :placeholder="p.type === 'url' ? 'https://…' : 'Пусто'"
+            :aria-label="p.name"
+            class="-ml-1.5 h-7 min-w-0 flex-1 rounded-item bg-transparent px-1.5 text-record text-highlighted outline-none placeholder:text-dimmed hover:bg-hover focus:bg-hover lg:text-sm"
+            @change="e => setVal(p.id, (e.target as HTMLInputElement).value.trim() || null)"
+          >
+        </div>
+      </div>
+    </div>
+
+    <div class="mx-4 mt-3.5 border-t border-default/60 lg:mx-0 lg:mt-4" />
+
+    <div class="body-target relative isolate mx-4 mt-3 mb-1.5 lg:mx-0 lg:mt-4">
       <BodyField
         :key="tpl.id"
         :owner="{ kind: 'template', id: tpl.id }"
         :doc="tpl.body"
-        placeholder="Заметка"
+        placeholder="Заметка шаблона…"
         label="Заметка"
         :context="tpl.name"
       />
     </div>
 
     <section
+      v-if="showSubs"
       class="lg:mt-2"
       aria-labelledby="subs-title"
     >
       <h2
-        v-if="subs.length"
         id="subs-title"
         class="px-4 pt-3 text-cap leading-6 text-toned lg:px-0 lg:pb-1 lg:leading-5"
       >
@@ -134,7 +247,7 @@ async function move(i: number, by: -1 | 1, text: string) {
       </ul>
       <AddRow
         label="Подпункт"
-        :class="subs.length ? 'pt-0.5' : 'pt-2'"
+        :class="subs.length ? 'pt-0.5' : 'pt-1'"
         @add="addSub"
       />
     </section>

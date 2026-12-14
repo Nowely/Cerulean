@@ -10,7 +10,7 @@ describe('stock views and collecting', () => {
     const buy = page.views.find(v => v.id === 'buy')!
     const stock = page.views.find(v => v.id === 'stock')!
     const own = newRecord({ id: 'own', pageId: 'shop', text: 'Молоко', values: { amount: 1, norm: 5 } }, 1)
-    const full = newRecord({ id: 'full', pageId: 'shop', text: 'Кола', values: { amount: 4, norm: 5 } }, 1)
+    const full = newRecord({ id: 'full', pageId: 'shop', text: 'Кола', values: { amount: 5, norm: 5 } }, 1)
     const outside = newRecord({ id: 'outside', pageId: 'other', text: 'Хлеб', values: {} }, 1)
     const records = [own, full, outside]
     const before = JSON.stringify({ page, records })

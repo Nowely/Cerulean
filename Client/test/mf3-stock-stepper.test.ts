@@ -22,13 +22,13 @@ describe('stock stepper', () => {
   })
 
   it('uses the current record, preserves unrelated fields and units, and reports only entering low', () => {
-    const rec = record({ amount: 2, norm: 5, other: 42 }, { done: true, stockUnits: { amount: 'уп' } })
+    const rec = record({ amount: 5, norm: 5, other: 42 }, { done: true, stockUnits: { amount: 'уп' } })
     const before = structuredClone(rec)
     const change = stepperPatch(page(), rec, stock, -1, false)
-    expect(change).toEqual({ patch: { values: { amount: 1, norm: 5, other: 42 }, done: false }, becameLow: true })
+    expect(change).toEqual({ patch: { values: { amount: 4, norm: 5, other: 42 }, done: false }, becameLow: true })
     expect(rec).toEqual(before)
     const low = { ...rec, ...change!.patch }
-    expect(stepperPatch(page(), low, stock, -1, false)).toEqual({ patch: { values: { amount: 0, norm: 5, other: 42 } }, becameLow: false })
+    expect(stepperPatch(page(), low, stock, -1, false)).toEqual({ patch: { values: { amount: 3, norm: 5, other: 42 } }, becameLow: false })
     expect(stepperPatch(page(), low, stock, 1, false)?.becameLow).toBe(false)
     expect(low.stockUnits).toEqual({ amount: 'уп' })
   })

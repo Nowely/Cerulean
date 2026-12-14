@@ -15,7 +15,7 @@ import { usePeek } from '~/composables/usePeek'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { dueToday, dueThisWeek, overdue } from '~/domain/summary'
-import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects, togglePicked } from '~/domain/collect'
+import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
 import { dayKey, formatDue, nextRepeatDate, weekday } from '~/domain/dates'
 import { bodyOf, docText } from '~/domain/body'
@@ -41,6 +41,7 @@ import ViewTabs from './ViewTabs.vue'
 import NewViewTiles from './NewViewTiles.vue'
 import { insertView } from './viewTabsModel'
 import RecordLine from '../record/RecordLine.vue'
+import RecordLinks from '../record/RecordLinks.vue'
 import CollectRow from '../record/CollectRow.vue'
 import PageNote from '../body/PageNote.vue'
 import PageStarters from './PageStarters.vue'
@@ -69,7 +70,7 @@ const PropEditor = defineAsyncComponent(loadPropEditor)
 const StockSetup = defineAsyncComponent(loadStockSetup)
 const InboxTriageSheet = defineAsyncComponent(loadInboxTriage)
 
-const props = withDefaults(defineProps<{ page: Page, container?: 'full' | 'preview' | 'glance' }>(), { container: 'full' })
+const props = withDefaults(defineProps<{ page: Page, container?: 'full' | 'glance' }>(), { container: 'full' })
 const emit = defineEmits<{ editing: [boolean] }>()
 
 const data = useDataStore()
@@ -86,6 +87,11 @@ const { isDesktop } = useScreen()
 
 const full = computed(() => props.container === 'full')
 const records = computed(() => data.recordsOf(props.page.id))
+const pageLinks = computed(() => props.page.kind === 'page' ? data.relatedOf(props.page.id) : [])
+const backlinksOpen = ref(false)
+watch(() => props.page.id, () => {
+  backlinksOpen.value = false
+})
 const triageOpen = ref(false)
 const openInboxRecords = computed(() => props.page.kind === 'inbox' ? records.value.filter(r => !r.done && !r.parentId) : [])
 const today = computed(() => props.page.kind === 'today')
@@ -97,9 +103,13 @@ const gathers = computed(() => props.page.views.some(collects))
  * new page in Notion): the text fills the screen, and with nothing written «Начать с» offers a kind over the keyboard
  */
 const autoApplied = ref(props.page.autoGlyph ? props.page.glyph : null)
-const textual = computed(() => full.value && props.page.kind === 'page' && !hasOwn.value && !props.page.template && !gathers.value)
 const bodyText = computed(() => docText(bodyOf(props.page)).trim())
-const undecided = computed(() => textual.value && !bodyText.value)
+/** Genuinely blank user page: offers inline starters while keeping toolbar, note, and record creation ready */
+const blank = computed(() =>
+  full.value && props.page.kind === 'page' && !hasOwn.value && !props.page.template
+  && !gathers.value && !props.page.props.length && view.value.layout === 'list'
+)
+const undecided = computed(() => blank.value && !bodyText.value)
 /**
  * Under the title only the warn word «1 просрочено» (main flow, acceptance 1): no count and no source line. The list
  * shows itself, and the count is on Главная's card
@@ -164,7 +174,7 @@ function changeGlyph(patch: { glyph?: Page['glyph'], color?: Page['color'] }) {
     data.updatePage(props.page.id, { ...patch, autoGlyph: false })
   } else data.updatePage(props.page.id, patch)
 }
-const taken = computed(() => textual.value ? pageNamed(titleDraft.value, data.livePages.filter(p => p.id !== props.page.id)) : undefined)
+const taken = computed(() => blank.value ? pageNamed(titleDraft.value, data.livePages.filter(p => p.id !== props.page.id)) : undefined)
 const takenText = computed(() => {
   const p = taken.value
   const section = p?.sectionId ? data.sections[p.sectionId]?.name : undefined
@@ -398,7 +408,6 @@ const filterChips = computed(() => {
     chips.push({ key: `prop:${p.id}`, label: `${p.name}: ${val}`, field: { kind: 'prop', id: p.id } })
   }
   if (view.value.dues?.length) chips.push({ key: 'due', label: `Срок: ${DUE_CHIPS.filter(c => view.value.dues?.includes(c.key)).map(c => c.label).join(', ')}`, field: { kind: 'due' } })
-  if (view.value.asking) chips.push({ key: 'asking', label: 'Ждут уточнения', field: { kind: 'asking' } })
   return chips
 })
 const hasUserFilters = computed(() => filterChips.value.length > 0)
@@ -419,8 +428,6 @@ function removeFilter(field: FilterField) {
     data.updateView(page.id, current.id, { filter: current.filter.filter(r => r.field !== field.id || (r.op === 'empty' && stockAmountIds.value.has(r.field))) })
   } else if (field.kind === 'due') {
     data.updateView(page.id, current.id, { dues: [] })
-  } else if (field.kind === 'asking') {
-    data.updateView(page.id, current.id, { asking: false })
   }
 }
 function resetAllFilters() {
@@ -505,38 +512,6 @@ async function openFilterDirect(event: Event, field: FilterField | null = null) 
   settingsOpen.value = true
 }
 
-/**
- * «Страницы» of «Выбранные» (v24 fixes, 15): the page picker «Откуда записи» in its multi-pick mode, a sheet on the
- * phone, on desktop a popover at the same anchor; closing it returns right back to the «Источник записей» sub-sheet
- */
-function pickPages() {
-  const pageId = props.page.id
-  const viewId = view.value.id
-  const anchor = isDesktop.value ? settingsAnchor.value ?? settingsButton.value ?? null : null
-  const own = data.liveRecords.some(r => r.pageId === pageId)
-  const current = () => data.pages[pageId]?.views.find(v => v.id === viewId)
-  afterSettings = () => ui.pick({
-    title: 'Откуда записи',
-    subtitle: `вид «${current()?.name ?? view.value.name}»`,
-    anchor,
-    multi: {
-      picked: () => current()?.pages ?? [],
-      toggle: (id) => {
-        const page = data.pages[pageId]
-        const v = current()
-        if (page && v) data.updatePage(pageId, { views: page.views.map(x => x.id === viewId ? { ...x, pages: togglePicked(v, id) } : x) })
-      },
-      // A page without records of its own is not offered to itself
-      skip: own ? [] : [pageId]
-    },
-    onClose: () => {
-      settingsOpen.value = true
-    },
-    run: () => {}
-  })
-  settingsOpen.value = false
-}
-
 /** In-place drill-down inside the single ViewSettings overlay — zero close/reopen sheet flicker. */
 let afterSettings: (() => void) | null = null
 function newProp() {
@@ -602,7 +577,7 @@ const searching = ref(false)
 /**
  * The view bar (tabs or unified customize control, search, filter); Сегодня shows it only while searching; a collecting page always.
  */
-const bar = computed(() => !glance.value && (hasOwn.value || gathers.value || barSettings.value || searching.value) && (!today.value || searching.value))
+const bar = computed(() => !glance.value && (!today.value || searching.value))
 const query = ref('')
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 async function toggleSearch() {
@@ -679,16 +654,15 @@ function toggleWeek() {
 const titleInput = useTemplateRef<InstanceType<typeof TitleField>>('titleInput')
 const titleFocused = ref(false)
 const addRowOpen = ref(false)
-watch([titleFocused, addRowOpen, undecided], () => {
-  // Split title focus and AddRow open state so TitleField blur never clobbers an active AddRow
-  emit('editing', Boolean(addRowOpen.value || (titleFocused.value && undecided.value)))
+watch(addRowOpen, () => {
+  emit('editing', Boolean(addRowOpen.value))
 })
 function onTitleFocus(v: boolean) {
   titleFocused.value = v
 }
-/** Enter in the title goes on to the page's text (Notion); a list with nothing in it goes on to its first record */
+/** Enter in the title focuses the note on a blank page, or starts adding a record on list pages */
 function titleEnter() {
-  if (textual.value) note.value?.focus()
+  if (blank.value && !bodyText.value) note.value?.focus()
   else if (canAdd.value && !hasOwn.value) adder.value?.start()
 }
 const glyphOpen = ref(false)
@@ -754,7 +728,7 @@ const emptyText = computed(() => {
 const adder = useTemplateRef<InstanceType<typeof AddRow>>('adder')
 const note = useTemplateRef<InstanceType<typeof PageNote>>('note')
 const openView = computed(() => !view.value.filter.some(r => r.field === 'done' && r.value === true))
-const canAdd = computed(() => isDesktop.value && full.value && !glance.value && !selecting.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value && !textual.value)))
+const canAdd = computed(() => isDesktop.value && full.value && !glance.value && !selecting.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value)))
 
 // ---------- «Сегодня» contextual row menu ----------
 
@@ -788,7 +762,7 @@ const visibleIds = computed<Id[]>(() => {
   if (collecting.value && layout.value === 'list') return collectedRows.value.map(r => r.id)
   return layoutVisibleIds.value
 })
-const canSelect = computed(() => full.value && !today.value && !textual.value && layout.value !== 'calendar' && visibleIds.value.length > 0)
+const canSelect = computed(() => full.value && !today.value && layout.value !== 'calendar' && visibleIds.value.length > 0)
 
 function startSelect(initialId?: Id) {
   if (!full.value || today.value || layout.value === 'calendar') return
@@ -1100,23 +1074,21 @@ defineExpose({
       </p>
     </div>
 
-    <!-- Computer: «Начать с» sits in the page under the title, since the field on the left is Главная's (computer delta,
-         item 18); a phone has it over the keyboard (pages/p/[id].vue) -->
+    <!-- Inline starters for a genuinely blank page (phone & desktop); FlowField and + Новая запись stay ready -->
     <PageStarters
-      v-if="full && isDesktop && undecided"
-      class="pt-3 pb-1"
+      v-if="undecided && !taken"
+      class="pt-2.5 pb-1"
       :page="page"
-      @picked="startAdd"
+      @picked="focusAdd => focusAdd && startAdd()"
     />
 
-    <!-- The page's text (v23 «Заметка к странице»): between the title block and the tabs, drawn once it has text. A page
-         with no records and no kind is its text, which fills the screen -->
+    <!-- The page's text (v23 «Заметка к странице»): calm compact canvas on blank pages, folds over 4 lines once filled -->
     <PageNote
       v-if="page.kind === 'page'"
       ref="note"
       :page="page"
       :editable="full"
-      :fill="textual && !taken"
+      :fill="blank && !taken"
     />
 
     <!-- Clean Notion toolbar: tabs appear only when 2+ working views exist; single-view pages keep a calm customize strip -->
@@ -1290,7 +1262,6 @@ defineExpose({
           @remove="removeView()"
           @new-prop="newProp"
           @edit-prop="editProp"
-          @pick-pages="pickPages"
         />
       </AdaptiveOverlay>
       <AdaptiveOverlay
@@ -1609,6 +1580,35 @@ defineExpose({
         @add="addHere"
         @open="v => addRowOpen = v"
       />
+      <section
+        v-if="full && page.kind === 'page' && pageLinks.length"
+        class="mt-5 px-4 lg:px-0"
+        data-page-backlinks
+      >
+        <button
+          type="button"
+          class="-ml-2 inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          :aria-expanded="backlinksOpen"
+          @click="backlinksOpen = !backlinksOpen"
+        >
+          <UIcon
+            name="i-lucide-chevron-down"
+            class="size-3.5 transition-transform duration-150"
+            :class="{ '-rotate-90': !backlinksOpen }"
+          />
+          <UIcon
+            name="i-lucide-link"
+            class="size-3.5 text-dimmed"
+          />
+          <span>Связано · {{ pageLinks.length }}</span>
+        </button>
+        <RecordLinks
+          v-if="backlinksOpen"
+          :target-id="page.id"
+          readonly
+          class="-mx-2 mt-0.5 lg:-ml-2.5"
+        />
+      </section>
     </div>
   </div>
 </template>

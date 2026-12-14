@@ -7,7 +7,7 @@ import type { BodyOwner, MentionTarget } from '~/domain/body'
 
 export type BodySurface = 'main' | 'peek'
 
-/** Which surface a body belongs to; PreviewPane provides 'peek', everything else is 'main' */
+/** Which surface a body belongs to; screens provide 'main' (keeping 'peek' for isolated modal/sheet editors if needed) */
 export const BODY_SURFACE: InjectionKey<BodySurface> = Symbol('body-surface')
 
 export type BodyKind = 'heading' | 'todo' | 'bullet' | 'ordered' | 'quote' | 'callout' | 'code' | 'toggle'

@@ -196,7 +196,7 @@ export default [
     expect((await summary.innerText()).includes('1') && (await summary.innerText()).includes('000'), `filtered summary should be 1 000 ₽, got ${await summary.innerText()}`)
   } },
 
-  // 6. Property-indexed global search with status pills + actionable @Hub inline add
+  // 6. Property-indexed global search with status pills + inline + Связать LinkPicker & progress
   { id: 'cbn-search-hub', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)
     const recId = await store(p, (data) => {
@@ -206,6 +206,7 @@ export default [
         props: [{ id: 'url', name: 'Сайт', type: 'url' }]
       })
       const r2 = data.addRecord({ pageId: page.id, text: 'Куртка', done: true, values: { url: 'https://ozon.ru/jacket' } })
+      data.addRecord({ pageId: page.id, text: 'Сравнить размеры' })
       const r1 = data.addRecord({ pageId: page.id, text: 'Кроссовки', values: { url: 'https://ozon.ru/sneakers' }, due: { date: '2026-12-20' }, links: [r2.id] })
       return r1.id
     })
@@ -224,18 +225,22 @@ export default [
     expect((await list.innerText()).includes('Кроссовки') && !(await list.innerText()).includes('Куртка'), 'Со сроком pill did not filter search results')
     await p.keyboard.press('Escape')
 
-    // Open record and create a linked record directly from @Hub («Связано»)
+    // Open record and link an existing record directly via inline + Связать («Связано»)
     await open(p, `/r/${recId}`, false)
     await p.locator('[data-hub-progress]').waitFor()
     expect((await p.locator('[data-hub-progress]').innerText()).includes('Выполнено 1 из 1'), 'initial hub progress mismatch')
-    await p.locator('[data-hub-add]').getByRole('button').click()
-    await p.keyboard.type('Сравнить размеры')
-    await p.keyboard.press('Enter')
-    await p.waitForTimeout(250)
-    expect((await p.locator('[data-hub-progress]').innerText()).includes('Выполнено 1 из 2'), 'hub progress did not update after adding linked record')
+    await p.locator('[data-inline-link]').click()
+    const linkDialog = p.getByRole('dialog', { name: 'Связать' })
+    await linkDialog.waitFor()
+    await linkDialog.getByPlaceholder('Страницы и записи').fill('Сравнить размеры')
+    await p.waitForTimeout(150)
+    await linkDialog.getByRole('button', { name: /Сравнить размеры/ }).click()
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(200)
+    expect((await p.locator('[data-hub-progress]').innerText()).includes('Выполнено 1 из 2'), 'hub progress did not update after linking record')
   } },
 
-  // 7. Capture pills (with × restore), Batch Inbox Triage, Note Distillation, and clean desktop /journal
+  // 7. Capture pills (with × restore), Batch Inbox Triage, Note Distillation, and clean /journal redirect
   { id: 'cbn-capture-triage-distill', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)
     const { shopId, recId } = await store(p, (data) => {
@@ -305,10 +310,10 @@ export default [
     const subCount = await store(p, (data, id) => data.subitemsOf(id).length, recId)
     expect(subCount === 2, `expected 2 distilled subitems, got ${subCount}`)
 
-    // D) Desktop /journal has zero duplicate composer inside main (only left column FlowField)
+    // D) Retired /journal route redirects cleanly off /journal (to / or desktop's open /p/ page) with one unified FlowField
     await open(p, '/journal', false)
-    expect(await p.locator('[data-composer]').count() === 1, `expected single unified FlowField on desktop /journal, got ${await p.locator('[data-composer]').count()}`)
-    expect(await p.locator('main [data-composer]').count() === 0, 'duplicate composer rendered inside desktop /journal main column')
+    expect(new URL(p.url()).pathname !== '/journal', `expected /journal to redirect away from /journal, got ${p.url()}`)
+    expect(await p.locator('[data-composer]').count() === 1, `expected single unified FlowField after /journal redirect, got ${await p.locator('[data-composer]').count()}`)
   } },
 
   // 8. Rich note blocks: Callout (::), Code block (``` + copy), Toggle (>> + collapse/persist)

@@ -79,7 +79,10 @@ describe('data store', () => {
     // Сегодня sits at the top with Входящие: Избранное is only the person's own stars
     expect(data.favorites).toEqual([])
     expect(shop.props.find(p => p.type === 'select')?.options?.map(o => o.name)).toContain('Молочное')
-    expect(shop.views.map(v => v.name)).toEqual(['Купить', 'Запасы', 'Куплено'])
+    expect(shop.views.map(v => v.name)).toEqual(['Купить', 'Куплено'])
+    expect(shop.stocks).toEqual([])
+    // Page backlinks resolve records mentioning this page
+    expect(data.relatedOf(shop.id).map(({ hit }) => hit.kind === 'record' ? hit.rec.id : hit.page.id)).toContain(steps[4]!.id)
   })
 
   it('populates a new page with non-seed «Быстрый старт» via applyQuickStart', async () => {
@@ -370,7 +373,7 @@ describe('day one (main flow)', () => {
     expect(data.records[gift.id]).toMatchObject({ pageId: tasks.id, tags: [] })
     expect(entry.kind).toBe('routed')
     undo()
-    expect(data.records[gift.id]).toMatchObject({ pageId: data.inbox.id, tags: ['clarify'] })
+    expect(data.records[gift.id]).toMatchObject({ pageId: data.inbox.id, tags: [] })
     expect(entry.kind).toBe('ask')
   })
 

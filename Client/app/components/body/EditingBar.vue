@@ -263,21 +263,22 @@ function more(h: Hit) {
           </button>
         </BarTip>
 
-        <!-- The product's empty checkbox ring: «Сделать подпунктом» on a record, «Сделать записью» on a page note (v24) -->
+        <!-- Selection-to-subitem / selection-to-record cut button with clear icon & short label -->
         <BarTip
           v-if="face === 'select' && s?.canSub"
           :label="s.subLabel"
         >
           <button
             type="button"
-            class="ebt"
+            class="inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1 rounded-item px-2 text-13 font-medium whitespace-nowrap text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
             :aria-label="s.subLabel"
             @click="act?.toSub()"
           >
-            <span
-              class="size-5 rounded-full border-[1.5px] border-ring lg:size-4.5"
-              aria-hidden="true"
+            <UIcon
+              name="i-lucide-corner-down-right"
+              class="size-4 shrink-0"
             />
+            <span>{{ s.subLabel === 'Сделать подпунктом' ? 'Подпункт' : 'Запись' }}</span>
           </button>
         </BarTip>
       </div>

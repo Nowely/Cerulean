@@ -80,7 +80,7 @@ describe('first connect preserves pages and examples', () => {
     }
   )
 
-  it('deduplicates untouched starters, including the shopping template with stock and rich Quick Start with body', () => {
+  it('deduplicates untouched starters, including the clean shopping template and rich Quick Start with body', () => {
     const a = side(100)
     const b = side(100)
     const first = firstMerge(a, b)
@@ -92,7 +92,7 @@ describe('first connect preserves pages and examples', () => {
     const startA = pageNamed(a, 'Быстрый старт')
     expect(startA.body?.content?.length).toBeGreaterThan(0)
     expect(a.records.filter(r => r.pageId === startA.id).every(r => first.dropped.records.includes(r.id))).toBe(true)
-    expect(pageNamed(a, 'Покупки').stocks?.length).toBeGreaterThan(0)
+    expect(pageNamed(a, 'Покупки').stocks).toEqual([])
     const same = firstMerge(a, a)
     expect(same.added).toEqual({ pages: 0, records: 0 })
     expect(mergeSides(same.here, a).take.pages).toEqual([])

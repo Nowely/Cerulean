@@ -42,7 +42,7 @@ export default [
       const expected = colorScheme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(19, 27, 34)'
       expect(bg === expected, `phone home bg: ${bg} (expected ${expected})`)
       expect(await p.locator('[data-header-settings]').isVisible(), 'no direct Settings button in header')
-      expect(await p.locator('[data-home-journal]').isVisible(), 'no compact Журнал shortcut on Home')
+      expect(!(await p.locator('[data-home-journal]').count()), 'retired Журнал shortcut still shown on Home')
       expect(await p.locator('[data-composer]').isVisible(), 'no single-surface composer')
       // Selected page chip and + toolbar stay hidden while composer input is inactive (Antigravity behavior)
       expect(!(await mainChip(p).count()), 'selected page chip visible at rest')

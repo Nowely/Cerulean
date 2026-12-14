@@ -13,7 +13,7 @@ const root = useTemplateRef<HTMLElement>('root')
 function names(page: Page) {
   const amount = uniqueStockName('Осталось', page.props.map(p => p.name))
   const norm = uniqueStockName('Норма', [...page.props.map(p => p.name), amount])
-  const buy = uniqueStockName('Купить с запасами', page.views.map(v => v.name))
+  const buy = uniqueStockName('Купить', page.views.map(v => v.name))
   const stock = uniqueStockName('Запасы', [...page.views.map(v => v.name), buy])
   return { amount, norm, buy, stock }
 }
@@ -64,7 +64,7 @@ function confirm() {
       На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), а также виды «{{ proposed.buy }}» и «{{ proposed.stock }}».
     </p>
     <p class="text-13 leading-relaxed text-toned">
-      Когда остаток упадёт до 1 или ниже (при норме больше 1), запись сама появится в списке покупок. Текущие записи и поля останутся как есть.
+      Когда остаток станет меньше нормы, запись сама появится в списке покупок. Запасы можно выключить в любой момент — числа сохранятся в свойствах.
     </p>
     <p
       v-if="changed"

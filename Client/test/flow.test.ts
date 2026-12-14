@@ -198,19 +198,19 @@ describe('Главная\'s cards (main flow, item 17)', () => {
     const { todo, shop, today, records } = week()
     const of = (p: Page) => records.filter(r => r.pageId === p.id)
     expect(cardLine(todo, of(todo), NOW, records)).toMatchObject({
-      line: '19:00 забрать посылку, оплатить интернет, завтра 10:00 позвонить маме, записаться к стоматологу',
+      line: '19:00 Забрать посылку, Оплатить интернет, завтра 10:00 Позвонить маме, Записаться к стоматологу',
       open: 4,
       isNew: true
     })
-    expect(cardLine(today, [], NOW, records)).toMatchObject({ line: '19:00 забрать посылку, оплатить интернет', open: 2, late: 0 })
-    expect(cardLine(shop, of(shop), NOW, records)).toMatchObject({ line: 'порошок для стирки, кофе, сыр, яйца, хлеб, молоко', open: 6 })
+    expect(cardLine(today, [], NOW, records)).toMatchObject({ line: '19:00 Забрать посылку, Оплатить интернет', open: 2, late: 0 })
+    expect(cardLine(shop, of(shop), NOW, records)).toMatchObject({ line: 'Порошок для стирки, Кофе, Сыр, Яйца, Хлеб, Молоко', open: 6 })
   })
 
   it('keeps the typed order inside one send (acceptance 1)', () => {
     const { shop } = week()
     // As the field files a send: one time for all, the first typed on top of the page
     const sent = ['Молоко', 'Хлеб', 'Яйца'].map((text, i) => newRecord({ pageId: shop.id, text, addedAt: NOW + 1000, order: i - 3, via: 'chat' }))
-    expect(cardLine(shop, [...sent].reverse(), NOW, sent).line).toBe('молоко, хлеб, яйца')
+    expect(cardLine(shop, [...sent].reverse(), NOW, sent).line).toBe('Молоко, Хлеб, Яйца')
   })
 
   it('drops a ticked record, and the dot goes once the page is opened', () => {
@@ -218,7 +218,7 @@ describe('Главная\'s cards (main flow, item 17)', () => {
     const own = records.filter(r => r.pageId === shop.id).map(r => r.text === 'Молоко' ? { ...r, done: true } : r)
     const card = cardLine(shop, own, NOW, records)
     expect(card.open).toBe(5)
-    expect(card.line).not.toContain('молоко')
+    expect(card.line).not.toContain('Молоко')
     expect(cardLine({ ...shop, seenAt: NOW + 120_000 }, own, NOW, records).isNew).toBe(false)
   })
 

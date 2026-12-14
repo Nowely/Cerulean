@@ -28,11 +28,6 @@ export interface Picker {
   templates?: { list: { id: Id, name: string, brings: string }[], chosen?: Id, run: (id: Id) => void }
   /** Desktop: the button it opens at, as a popover (without one, a dialog). By default the one that was just pressed */
   anchor?: HTMLElement | null
-  /**
-   * «Откуда записи» (v24): several pages at once. A tap adds or removes a page and the picker stays; the picked ones
-   * are on top, checked. No guesses, no «Новая страница»; `skip` is left out (a page not offered to itself)
-   */
-  multi?: { picked: () => Id[], toggle: (id: Id) => void, skip?: Id[] }
   /** Runs once the picker is closed, whatever closed it (the sheet that opened it comes back) */
   onClose?: () => void
   run: (choice: PageChoice) => void
@@ -93,8 +88,6 @@ export const useUiStore = defineStore('ui', () => {
   const findQuery = ref('')
   /** «Записать «гараж»» in Поиск: Главная's composer sends it as typed and docks the receipt there (v22, N19) */
   const outbox = ref<string | null>(null)
-  /** «Отменить» on a receipt: its text goes back to the composer on screen, aimed for that one send, its «@» names as chips */
-  const refill = ref<{ text: string, aim: Id | 'auto', links?: Id[] } | null>(null)
   /** The notice on screen; a new one replaces it, and a docked card goes when one shows (useNotify) */
   const notice = shallowRef<Notice | null>(null)
   /**
@@ -123,7 +116,6 @@ export const useUiStore = defineStore('ui', () => {
     renameSection,
     findQuery,
     outbox,
-    refill,
     notice,
     docks,
     freshPages,

@@ -104,14 +104,14 @@ describe('demo summaries match the spec', () => {
   const line = (title: string) => summaryText(pageSummary(page(title), top(title), NOW, d.records))
 
   it('home rows', () => {
-    expect(line('Покупки')).toBe('8 купить · хлеб, молоко, сыр +5')
-    expect(line('Задачи')).toBe('3 дела · оплатить интернет, позвонить стоматологу, вернуть книгу в библиотеку') // v23 B1: overdue leads the summary; the list keeps manual order
-    expect(line('Цели')).toBe('2 цели · полумарафон к маю, 24 книги за год')
-    expect(line('Книги')).toBe('1 книга · «Атомные привычки»')
-    expect(line('Входящие')).toBe('подарок маме на др, посмотреть тот сериал')
+    expect(line('Покупки')).toBe('8 записей · Хлеб, Молоко, Сыр +5')
+    expect(line('Задачи')).toBe('3 записи · Оплатить интернет, Позвонить стоматологу, Вернуть книгу в библиотеку') // v23 B1: overdue leads the summary; the list keeps manual order
+    expect(line('Цели')).toBe('2 записи · Полумарафон к маю, 24 книги за год')
+    expect(line('Книги')).toBe('1 запись · Атомные привычки')
+    expect(line('Входящие')).toBe('Подарок маме на др, Посмотреть тот сериал')
     // v24 fixes, 10: Сегодня's row has the formula of every row; «со всех страниц» stays on the page's own line
-    expect(line('Сегодня')).toBe('3 дела · оплатить интернет, позвонить стоматологу, пробежка 6 км')
-    expect(line('На неделе')).toBe('7 дел · оплатить интернет, позвонить стоматологу, пробежка 6 км +4')
+    expect(line('Сегодня')).toBe('3 дела · Оплатить интернет, Позвонить стоматологу, Пробежка 6 км')
+    expect(line('На неделе')).toBe('7 записей · Оплатить интернет, Позвонить стоматологу, Пробежка 6 км +4')
     const marathon = d.records.find(r => r.text === 'Полумарафон к маю')!
     expect(summaryText(recordSummary(d.records.filter(r => r.parentId === marathon.id), NOW))).toBe('3 из 6 · дальше пробежка 6 км, 19:00')
   })
@@ -119,14 +119,14 @@ describe('demo summaries match the spec', () => {
   it('badges', () => {
     expect(pageBadge(page('Покупки'), top('Покупки'), NOW)?.text).toBe('1 новая')
     expect(pageBadge(page('Задачи'), top('Задачи'), NOW)).toEqual({ text: '1 просрочено', tone: 'warn' })
-    expect(pageBadge(page('Входящие'), top('Входящие'), NOW)).toEqual({ text: '2 уточнить', tone: 'accent' })
+    expect(pageBadge(page('Входящие'), top('Входящие'), NOW)).toBeNull()
     expect(pageBadge(page('Сегодня'), [], NOW, d.records)?.text).toBe('1 просрочено')
   })
 
   it('page sub-lines', () => {
-    expect(pageSubline(page('Покупки'), top('Покупки'), NOW)).toBe('8 купить · 2 заканчиваются')
-    expect(pageSubline(page('Задачи'), top('Задачи'), NOW)).toBe('3 дела · 1 просрочено')
-    expect(pageSubline(page('Входящие'), top('Входящие'), NOW)).toBe('2 уточнить')
+    expect(pageSubline(page('Покупки'), top('Покупки'), NOW)).toBe('8 записей · 2 заканчиваются')
+    expect(pageSubline(page('Задачи'), top('Задачи'), NOW)).toBe('3 записи · 1 просрочено')
+    expect(pageSubline(page('Входящие'), top('Входящие'), NOW)).toBe('2 записи')
     expect(pageSubline(page('Сегодня'), [], NOW, d.records)).toBe('3 дела со всех страниц · 1 просрочено')
   })
 
@@ -172,7 +172,7 @@ describe('demo summaries match the spec', () => {
     expect(names).not.toContain('Макароны')
   })
 
-  it('shows stock in «Купить» only at most one and below its norm', () => {
+  it('shows stock in «Купить» whenever amount is strictly below a positive norm', () => {
     const p = page('Покупки')
     const left = p.props.find(prop => prop.name === 'Осталось')!
     const norm = p.props.find(prop => prop.name === 'Норма')!
@@ -183,9 +183,10 @@ describe('demo summaries match the spec', () => {
     expect(shown(0, 1)).toHaveLength(1)
     expect(shown(1, 2)).toHaveLength(1)
     expect(shown(0.5, 2)).toHaveLength(1)
+    expect(shown(2, 3)).toHaveLength(1)
     expect(shown(1, 1)).toHaveLength(0)
     expect(shown(0.5, 0.5)).toHaveLength(0)
-    expect(shown(2, 3)).toHaveLength(0)
+    expect(shown(0, 0)).toHaveLength(0)
   })
 
   it('search answers a question and groups recent things', () => {

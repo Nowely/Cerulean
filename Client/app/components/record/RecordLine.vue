@@ -56,8 +56,7 @@ const when = computed(() => {
   return late.value ? `было ${d}` : d
 })
 const parts = computed(() => splitMatch(props.rec.text, props.query))
-const tag = computed(() => props.rec.tags.includes('offline') ? 'ждёт сети' : props.rec.tags.includes('clarify') ? 'уточнить' : '')
-const hasLine2 = computed(() => (props.place && where.value) || when.value || tag.value || props.reason)
+const hasLine2 = computed(() => (props.place && where.value) || when.value || props.reason)
 const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf(props.rec)))
 const hasMenu = computed(() => !props.selecting && Boolean(props.menu?.length))
 
@@ -113,13 +112,8 @@ function onRowClick(e: MouseEvent) {
         <template v-if="reason">{{ place && where ? `${where} · ${reason}` : reason }}</template>
         <template v-else>
           <template v-if="place && where">{{ where }}</template>
-          <template v-if="place && where && (when || tag)"> · </template>
+          <template v-if="place && where && when"> · </template>
           <template v-if="when">{{ when }}</template>
-          <template v-if="when && tag"> · </template>
-          <span
-            v-if="tag"
-            :class="tag === 'уточнить' ? 'text-accent-ink' : ''"
-          >{{ tag }}</span>
         </template>
       </span>
     </button>
