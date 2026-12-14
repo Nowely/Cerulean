@@ -240,6 +240,7 @@ function kindAt(ed: Editor): BodyKind | null {
     const name = $from.node(d).type.name
     if (name === 'heading') return 'heading'
     if (name === 'codeBlock') return 'code'
+    if (name === 'taskList') return 'todo'
     if (name === 'bulletList') return 'bullet'
     if (name === 'orderedList') return 'ordered'
     if (name === 'blockquote') return 'quote'
@@ -270,6 +271,7 @@ function applyKind(kind: BodyKind | 'mention' | 'hr') {
   if (!ed) return
   const chain = ed.chain().focus()
   if (kind === 'heading') chain.toggleHeading({ level: 2 }).run()
+  else if (kind === 'todo') chain.toggleTaskList().run()
   else if (kind === 'bullet') chain.toggleBulletList().run()
   else if (kind === 'ordered') chain.toggleOrderedList().run()
   else if (kind === 'quote') chain.toggleBlockquote().run()
@@ -429,6 +431,10 @@ function toSub() {
   const made = rec
     ? data.addRecord({ pageId: rec.pageId, parentId: rec.id, text: cut.text })
     : data.addRecord({ pageId: owner.id, text: cut.text })
+  if (rec) {
+    const host = data.pages[rec.pageId]
+    if (host && host.kind === 'page' && !host.hasSubitems) data.updatePage(host.id, { hasSubitems: true })
+  }
   if (page) ui.firstView = page.id
   // The new row scrolls into view as it mounts; the edges settle after that
   void nextTick(settleSoon)

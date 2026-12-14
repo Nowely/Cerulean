@@ -10,7 +10,7 @@ export type BodySurface = 'main' | 'peek'
 /** Which surface a body belongs to; PreviewPane provides 'peek', everything else is 'main' */
 export const BODY_SURFACE: InjectionKey<BodySurface> = Symbol('body-surface')
 
-export type BodyKind = 'heading' | 'bullet' | 'ordered' | 'quote' | 'callout' | 'code' | 'toggle'
+export type BodyKind = 'heading' | 'todo' | 'bullet' | 'ordered' | 'quote' | 'callout' | 'code' | 'toggle'
 
 /** What the bar shows of the editor's state, refreshed on every change of the text or the selection */
 export interface BodyState {

@@ -12,14 +12,21 @@ const props = defineProps<{ page: Page }>()
 const emit = defineEmits<{ picked: [] }>()
 const data = useDataStore()
 
-const STARTERS: { name: string, icon: string, template?: TemplateKey }[] = [
+const STARTERS: { name: string, icon: string, template?: TemplateKey, quickStart?: boolean }[] = [
   { name: 'Список', icon: 'i-lucide-list' },
   { name: 'Список покупок', icon: 'i-lucide-shopping-basket', template: 'shop' },
-  { name: 'Список дел', icon: 'i-lucide-square-check', template: 'todo' }
+  { name: 'Список дел', icon: 'i-lucide-square-check', template: 'todo' },
+  { name: 'Быстрый старт', icon: 'i-lucide-sparkles', quickStart: true }
 ]
 
 function pick(s: typeof STARTERS[number]) {
   const p = props.page
+  if (s.quickStart) {
+    // Commit any typed title and release editing mode on TitleField first so blur never overwrites «Быстрый старт»
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    data.applyQuickStart(p.id)
+    return
+  }
   if (s.template) data.updatePage(p.id, { ...applyTemplate(p, s.template), title: p.title })
   else data.updatePage(p.id, { glyph: 'list' })
   emit('picked')

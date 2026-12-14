@@ -6,6 +6,7 @@ import { UIcon } from '#components'
 import type { BodyDoc, BodyNode, Id } from '~/domain/types'
 import { inlineText, plainName } from '~/domain/body'
 import { safeHref } from '~/domain/props'
+import CheckBox from '../common/CheckBox.vue'
 import MentionChip from './MentionChip.vue'
 
 export default defineComponent({
@@ -13,9 +14,11 @@ export default defineComponent({
   props: {
     doc: { type: Object as PropType<BodyDoc | null>, default: null },
     /** Shown faint when the body is empty */
-    placeholder: { type: String, default: '' }
+    placeholder: { type: String, default: '' },
+    /** Allows 1-tap toggling of checklist items directly in read view */
+    editable: { type: Boolean, default: false }
   },
-  emits: { mention: (_id: Id) => true },
+  emits: { mention: (_id: Id) => true, toggleTask: (_path: string) => true },
   setup(props, { emit }) {
     /** Local open/closed overrides for toggles while reading without Tiptap */
     const toggleState = ref<Record<string, boolean>>({})
@@ -80,6 +83,27 @@ export default defineComponent({
         case 'bulletList': return h('ul', kids())
         case 'orderedList': return h('ol', { start: Number(n.attrs?.start ?? 1) || 1 }, kids())
         case 'listItem': return h('li', kids())
+        case 'taskList': return h('ul', { 'class': 'body-task-list', 'data-type': 'taskList' }, kids())
+        case 'taskItem': {
+          const checked = n.attrs?.checked === true
+          return h('li', {
+            'class': 'body-task-item',
+            'data-type': 'taskItem',
+            'data-checked': checked ? 'true' : 'false'
+          }, [
+            h('span', { class: 'body-task-check' }, [
+              h(CheckBox, {
+                checked,
+                size: 'sm',
+                hit: 'none',
+                static: !props.editable,
+                label: checked ? 'Снять отметку' : 'Отметить пункт',
+                onToggle: () => emit('toggleTask', path)
+              })
+            ]),
+            h('div', { class: 'body-task-body' }, kids())
+          ])
+        }
         case 'blockquote': return h('blockquote', kids())
         case 'callout': return h('div', { 'class': 'body-callout', 'data-type': 'callout' }, [
           h('span', { 'class': 'body-callout-icon', 'aria-hidden': 'true' }, [

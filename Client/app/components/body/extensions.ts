@@ -17,6 +17,7 @@ import type { SlashItem } from '~/composables/useBodyEditing'
 import MentionNode from './MentionNode.vue'
 import CalloutNode from './CalloutNode.vue'
 import DetailsNode from './DetailsNode.vue'
+import TaskItemNode from './TaskItemNode.vue'
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -27,6 +28,9 @@ declare module '@tiptap/core' {
       setDetails: () => ReturnType
       unsetDetails: () => ReturnType
       toggleDetails: () => ReturnType
+    }
+    taskList: {
+      toggleTaskList: () => ReturnType
     }
   }
 }
@@ -40,6 +44,7 @@ const DETAILS_CARET_KEY = new PluginKey('bodyDetailsCaret')
 /** «/»: the caret face's tools, each with its Markdown shortcut and RU/EN search aliases */
 export const SLASH_ITEMS: SlashItem[] = [
   { kind: 'heading', label: 'Заголовок', keys: '#', icon: 'i-cer-body-heading', aliases: ['h', 'h2', 'heading', 'title'] },
+  { kind: 'todo', label: 'Чек-лист', keys: '[]', icon: 'i-lucide-square-check', aliases: ['todo', 'task', 'check', 'чек', 'чеклист', 'флажок', 'задача'] },
   { kind: 'bullet', label: 'Список', keys: '-', icon: 'i-cer-body-list', aliases: ['list', 'ul', 'bullet', 'пункты'] },
   { kind: 'ordered', label: 'Нумерованный список', keys: '1.', icon: 'i-cer-body-numbered', aliases: ['ol', 'numbered', 'числа'] },
   { kind: 'quote', label: 'Цитата', keys: '>', icon: 'i-cer-body-quote', aliases: ['quote', 'blockquote'] },
@@ -481,6 +486,95 @@ const Details = Node.create({
   }
 })
 
+/** Interactive checklist inside a note (`[] ` / `/todo` / toolbar): stores standard Tiptap `taskList` > `taskItem` JSON */
+const TaskList = Node.create({
+  name: 'taskList',
+  group: 'block list',
+  content: 'taskItem+',
+  parseHTML() {
+    return [{ tag: 'ul[data-type="taskList"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['ul', mergeAttributes(HTMLAttributes, { 'class': 'body-task-list', 'data-type': 'taskList' }), 0]
+  },
+  addCommands() {
+    return {
+      toggleTaskList: () => ({ commands }) => commands.toggleList(this.name, 'taskItem')
+    }
+  },
+  addKeyboardShortcuts() {
+    return {
+      'Mod-Shift-9': () => this.editor.commands.toggleTaskList()
+    }
+  }
+})
+
+const TaskItem = Node.create({
+  name: 'taskItem',
+  content: 'paragraph block*',
+  defining: true,
+  addAttributes() {
+    return {
+      checked: {
+        default: false,
+        keepOnSplit: false,
+        parseHTML: el => el.getAttribute('data-checked') === 'true',
+        renderHTML: attrs => ({ 'data-checked': attrs.checked ? 'true' : 'false' })
+      }
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'li[data-type="taskItem"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['li', mergeAttributes(HTMLAttributes, { 'class': 'body-task-item', 'data-type': 'taskItem' }), 0]
+  },
+  addNodeView() {
+    return VueNodeViewRenderer(TaskItemNode)
+  },
+  addKeyboardShortcuts() {
+    return {
+      'Enter': () => this.editor.commands.splitListItem(this.name),
+      'Tab': () => this.editor.commands.sinkListItem(this.name),
+      'Shift-Tab': () => this.editor.commands.liftListItem(this.name),
+      'Backspace': ({ editor }) => {
+        const { selection } = editor.state
+        if (!selection.empty || selection.$from.parentOffset !== 0) return false
+        const itemDepth = findDepth(selection.$from, this.name)
+        if (itemDepth < 1) return false
+        if (selection.$from.index(itemDepth) !== 0) return false
+        return editor.commands.liftListItem(this.name)
+      }
+    }
+  },
+  addInputRules() {
+    return [new InputRule({
+      find: /^\s*\[([ xXхХ]?)\]\s$/,
+      handler: ({ state, range, match }) => {
+        const { $from } = state.selection
+        if ($from.parent.type.name !== 'paragraph' || $from.parent.type.spec.code) return null
+        if (findDepth($from, 'taskItem') > 0) return null
+        const listType = state.schema.nodes.taskList
+        const itemType = state.schema.nodes.taskItem
+        const paraType = state.schema.nodes.paragraph
+        if (!listType || !itemType || !paraType) return null
+        const parent = $from.node($from.depth - 1)
+        const index = $from.index($from.depth - 1)
+        if (!parent.canReplaceWith(index, index + 1, listType)) return null
+        const checked = /[xXхХ]/.test(match[1] ?? '')
+        const blockStart = $from.before($from.depth)
+        const blockEnd = $from.after($from.depth)
+        const rest = $from.parent.content.cut(range.to - ($from.start()))
+        const node = listType.create(null, [
+          itemType.create({ checked }, [paraType.create(null, rest)])
+        ])
+        state.tr.replaceWith(blockStart, blockEnd, node)
+        state.tr.setSelection(TextSelection.create(state.tr.doc, blockStart + 3))
+      }
+    })]
+  }
+})
+
 /** Vanilla ProseMirror NodeView for StarterKit's codeBlock: adds a 1-tap copy button without transitive imports */
 function createCodeBlockViewPlugin() {
   return new Plugin({
@@ -695,6 +789,8 @@ export function bodyExtensions(hooks: BodyHooks) {
     DetailsSummary,
     DetailsContent,
     Details,
+    TaskList,
+    TaskItem,
     CodeBlockView,
     HeadingRule,
     Keys,
@@ -705,4 +801,4 @@ export function bodyExtensions(hooks: BodyHooks) {
 }
 
 /** Input rules only for the approved Markdown shortcuts («**» does nothing special) */
-export const INPUT_RULES = ['bulletList', 'orderedList', 'blockquote', 'codeBlock', 'callout', 'details', 'horizontalRule', 'bodyHeadingRule']
+export const INPUT_RULES = ['bulletList', 'orderedList', 'blockquote', 'codeBlock', 'callout', 'details', 'taskItem', 'horizontalRule', 'bodyHeadingRule']

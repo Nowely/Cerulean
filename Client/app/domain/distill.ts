@@ -22,6 +22,7 @@ export function distillOffline(doc: BodyDoc | null | undefined, nameOf: NameOf =
   const seen = new Set<string>()
   for (const line of linesOf(doc)) {
     if (line.kind === 'h' || line.kind === 'code' || line.kind === 'hr') continue
+    if (line.kind === 'todo' && line.checked) continue
     const raw = inlineText(line.inline, nameOf).trim()
     if (!raw || DONE_MARK.test(raw)) continue
     // Split multi-sentence pasted lines only on explicit newlines; bullets/paragraphs stay one item each

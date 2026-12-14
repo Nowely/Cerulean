@@ -10,6 +10,7 @@ export interface Template {
   glyph: Glyph
   description: string
   hasDone: boolean
+  hasSubitems?: boolean
   noun: Page['noun']
   props: () => PropDef[]
   views: (props: PropDef[]) => ViewDef[]
@@ -110,6 +111,7 @@ export const TEMPLATES: Template[] = [
     glyph: 'target',
     description: 'цели с подпунктами',
     hasDone: true,
+    hasSubitems: true,
     noun: ['цель', 'цели', 'целей'],
     props: () => [],
     views: () => defaultViews(true)
@@ -162,6 +164,7 @@ export function applyTemplate(page: Page, key: TemplateKey): Partial<Page> {
     // A page that only collects has no «Что сюда класть»: nothing is filed there by words
     description: key === 'week' ? '' : page.description.trim() ? page.description : t.description,
     hasDone: t.hasDone,
+    ...(t.hasSubitems ? { hasSubitems: true } : {}),
     noun: t.noun,
     props,
     views,

@@ -80,7 +80,7 @@ describe('first connect preserves pages and examples', () => {
     }
   )
 
-  it('deduplicates untouched starters, including the shopping template with stock', () => {
+  it('deduplicates untouched starters, including the shopping template with stock and rich Quick Start with body', () => {
     const a = side(100)
     const b = side(100)
     const first = firstMerge(a, b)
@@ -89,10 +89,22 @@ describe('first connect preserves pages and examples', () => {
       expect(pageA.id).not.toBe(pageNamed(b, name).id)
       expect(first.dropped.pages).toContain(pageA.id)
     }
+    const startA = pageNamed(a, 'Быстрый старт')
+    expect(startA.body?.content?.length).toBeGreaterThan(0)
+    expect(a.records.filter(r => r.pageId === startA.id).every(r => first.dropped.records.includes(r.id))).toBe(true)
     expect(pageNamed(a, 'Покупки').stocks?.length).toBeGreaterThan(0)
     const same = firstMerge(a, a)
     expect(same.added).toEqual({ pages: 0, records: 0 })
     expect(mergeSides(same.here, a).take.pages).toEqual([])
+  })
+
+  it('preserves Быстрый старт when the user edits its page note', () => {
+    const changed = side(100)
+    const other = side(200)
+    const start = pageNamed(changed, 'Быстрый старт')
+    start.body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Моя заметка' }] }] }
+    start.updatedAt = 300
+    preservedOnBothSides(changed, other, start)
   })
 
   it('stamps a manual department choice through the real store', () => {

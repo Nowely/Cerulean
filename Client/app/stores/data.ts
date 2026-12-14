@@ -16,6 +16,7 @@ import { learn, learnWord } from '~/domain/rules'
 import { addLeaving, doneIn, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
 import { purchaseStock } from '~/domain/stock'
 import { applyTemplate, TEMPLATES } from '~/domain/templates'
+import { buildQuickStart } from '~/domain/quickStart'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
 import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList } from '~/domain/props'
 import { uid } from '~/domain/ids'
@@ -570,6 +571,29 @@ export const useDataStore = defineStore('data', () => {
     const page = createPage({ title: '', ...init })
     updatePage(page.id, applyTemplate(page, key))
     return pages.value[page.id]!
+  }
+
+  /** Populates a page with the interactive 3-view «Быстрый старт» showcase */
+  function applyQuickStart(id: Id): Page | null {
+    const page = pages.value[id]
+    if (!page || page.deletedAt) return null
+    const was = page.title
+    const shopPage = livePages.value.find(p => p.id !== id && (p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки'))
+    const todoPage = livePages.value.find(p => p.id !== id && (p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи'))
+    const built = buildQuickStart(id, {
+      now: Date.now(),
+      desk: madeOnDesk(),
+      seed: false,
+      title: page.title.trim() ? page.title : 'Быстрый старт',
+      shopPage,
+      todoPage
+    })
+    Object.assign(page, built.patch, { autoGlyph: false })
+    for (const r of built.records) records.value[r.id] = r
+    save('pages', page)
+    saveMany('records', built.records)
+    if (page.title !== was) follow(id, was, page.title)
+    return page
   }
 
   /** «Новая страница «Покупки»»: a starter's name makes the page from that starter while there is none yet */
@@ -1987,7 +2011,7 @@ export const useDataStore = defineStore('data', () => {
     livePages, liveRecords, inbox, clarify, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
-    createPage, createFromTemplate, createNamed, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
+    createPage, createFromTemplate, applyQuickStart, createNamed, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
     addRecord, updateRecord, setRecordValue, toggleLink, toggleDone, leaving, checkMoveRecords, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
     appendParagraph, templateOf, makeTemplate, updateTemplate, removeTemplate, fillFromTemplate,

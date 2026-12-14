@@ -3,7 +3,7 @@
 // same both ways, so nothing moves when the editor arrives. A chip at rest opens the preview.
 import { onMounted, shallowRef, useTemplateRef, watch, type Component, type ShallowRef } from 'vue'
 import type { BodyDoc } from '~/domain/types'
-import type { BodyOwner } from '~/domain/body'
+import { toggleTaskAt, type BodyOwner } from '~/domain/body'
 import { useDataStore } from '~/stores/data'
 import { usePeek } from '~/composables/usePeek'
 import BodyView from './BodyView'
@@ -46,6 +46,12 @@ function openMention(id: string) {
   else if (data.pages[id]) peek.peek({ kind: 'page', id })
 }
 
+function onToggleTask(path: string) {
+  if (!props.editable || !props.doc) return
+  const next = toggleTaskAt(props.doc, path)
+  if (next !== props.doc) data.setBody(props.owner, next)
+}
+
 defineExpose({ focus })
 </script>
 
@@ -66,6 +72,8 @@ defineExpose({ focus })
     v-else
     :doc="doc"
     :placeholder="editable ? placeholder : ''"
+    :editable="editable"
     @mention="openMention"
+    @toggle-task="onToggleTask"
   />
 </template>

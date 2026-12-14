@@ -116,7 +116,7 @@
     margin-top: 2px;
   }
 
-  .body-text ul > li::before {
+  .body-text ul:not(.body-task-list) > li::before {
     content: "";
     position: absolute;
     left: -14px;
@@ -125,6 +125,40 @@
     height: 5px;
     border-radius: 50%;
     background: var(--faint);
+  }
+
+  .body-text ul.body-task-list {
+    padding-left: 0;
+  }
+
+  .body-text li > ul.body-task-list {
+    padding-left: 24px;
+  }
+
+  .body-text .body-task-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .body-text .body-task-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    height: var(--body-lh);
+  }
+
+  .body-text .body-task-body {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .body-text .body-task-item[data-checked="true"] > .body-task-body > p:first-child,
+  .body-text .body-task-item[data-checked="true"] > .body-task-body > div > p:first-child {
+    color: var(--faint);
+    text-decoration: line-through;
+    text-decoration-color: var(--line2);
   }
 
   .body-text ol {

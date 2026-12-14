@@ -176,6 +176,10 @@ export interface Page {
   homeOrder?: { sectionId: Id | null, position: number, importGroup?: string }
   /** Pages with the checkbox (a «Сделано» view) show checkboxes, the rest show a dot */
   hasDone: boolean
+  /** Opt-in Notion-style subitems capability on a page; off by default on plain lists */
+  hasSubitems?: boolean
+  /** Card visibility mode for the Подпункты property row when subitems are enabled (default 'nonEmpty') */
+  subitemsDisplay?: PropDisplay
   /** «Что сюда класть»: the words that tell Авто what goes here (v23: never called «описание» on screen) */
   description: string
   /** «Заметка к странице» (v23): the page's body, drawn between the title block and the view tabs; null or absent: none */

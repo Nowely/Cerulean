@@ -108,6 +108,8 @@ function apply() {
   }
   const created: Id[] = []
   if (props.target.kind === 'record') {
+    const host = data.pages[props.target.pageId]
+    if (host && host.kind === 'page' && !host.hasSubitems) data.updatePage(host.id, { hasSubitems: true })
     let order = data.subitemsOf(props.target.recId).reduce((m, r) => Math.max(m, r.order), -1) + 1
     for (const item of list) {
       const made = data.addRecord({

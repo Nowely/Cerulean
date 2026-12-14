@@ -8,7 +8,7 @@ import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { groupOptions } from '~/domain/views'
 import { LAYOUT_NAMES, nameForLayout } from '~/domain/templates'
-import { propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
+import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
 import { collects, doneChoice, filterWords, SOURCES } from '~/domain/collect'
 import { fold } from '~/domain/text'
 import { uid } from '~/domain/ids'
@@ -243,10 +243,15 @@ const propsSummary = computed(() => {
   return `${visible} из ${total}`
 })
 
-// ---------- Page capabilities (hasDone, stocks) ----------
+// ---------- Page capabilities (hasDone, hasSubitems, stocks) ----------
 
 function togglePageHasDone(on: boolean) {
   data.setPageHasDone(props.page.id, on)
+}
+
+const subitemsEnabled = computed(() => pageHasSubitems(props.page, data.liveRecords))
+function togglePageSubitems(on: boolean) {
+  data.updatePage(props.page.id, { hasSubitems: on })
 }
 
 const missingStockViews = computed(() => (props.page.stocks ?? []).flatMap(s => (['buy', 'stock'] as const)
@@ -256,8 +261,9 @@ const missingStockViews = computed(() => (props.page.stocks ?? []).flatMap(s => 
 const pageOptionsSummary = computed(() => {
   const parts: string[] = []
   if (props.page.hasDone) parts.push('Флажки')
+  if (subitemsEnabled.value) parts.push('Подпункты')
   if (props.page.stocks?.length) parts.push('Запасы')
-  return parts.length ? parts.join(' · ') : 'Без флажков'
+  return parts.length ? parts.join(' · ') : 'Базовые'
 })
 
 function restore(amountProp: Id, normProp: Id, mode: StockMode) {
@@ -782,6 +788,22 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
         :model-value="page.hasDone"
         aria-label="Флажки выполнения"
         @update:model-value="togglePageHasDone"
+      />
+    </div>
+
+    <div class="flex min-h-12 items-center gap-2.5 px-2.5 py-1.5">
+      <UIcon
+        name="i-lucide-list-tree"
+        class="size-4 shrink-0 text-toned"
+      />
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="text-highlighted">Подпункты</span>
+        <span class="text-xs text-toned">Вложенные записи и свойство на карточке</span>
+      </span>
+      <USwitch
+        :model-value="subitemsEnabled"
+        aria-label="Подпункты"
+        @update:model-value="togglePageSubitems"
       />
     </div>
 

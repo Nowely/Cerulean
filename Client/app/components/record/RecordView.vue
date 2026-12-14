@@ -19,7 +19,7 @@ import { useRecordActions } from '~/composables/useRecordActions'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { useFreshTail } from '~/composables/useTemplates'
 import { nb, plural, RECORD_FORMS } from '~/domain/text'
-import { hasValue, isNorm, isStockProperty, isSystemPropType, propDisplayOf, propList, TYPE_ICONS, type ListedProp } from '~/domain/props'
+import { hasValue, isNorm, isStockProperty, isSystemPropType, pageHasSubitems, propDisplayOf, propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp } from '~/domain/props'
 import RecordMark from '../common/RecordMark.vue'
 import TitleField from '../common/TitleField.vue'
 import PageTile from '../common/PageTile.vue'
@@ -55,7 +55,12 @@ const page = computed(() => data.pages[props.rec.pageId])
 const parent = computed(() => props.rec.parentId ? data.records[props.rec.parentId] : undefined)
 const subs = computed(() => data.subitemsOf(props.rec.id))
 const subsOpen = ref(true)
-watch(() => props.rec.id, () => subsOpen.value = true)
+const addingSub = ref(false)
+const subAdder = useTemplateRef<InstanceType<typeof AddRow>>('subAdder')
+watch(() => props.rec.id, () => {
+  subsOpen.value = true
+  addingSub.value = false
+})
 const done = computed(() => subs.value.filter(s => s.done).length)
 const links = computed(() => data.linksOf(props.rec.id))
 const linksTitle = useId()
@@ -78,6 +83,7 @@ const DISPLAY_OPTIONS: { mode: PropDisplay, label: string }[] = [
   { mode: 'nonEmpty', label: 'Если заполнено' },
   { mode: 'never', label: 'Скрывать' }
 ]
+const SUBITEMS_KEY = '__subitems__'
 
 // A just-created empty property stays visible until its editor closes.
 const added = ref<Id[]>([])
@@ -102,6 +108,20 @@ function isRowVisible(p: ListedProp): boolean {
 const visibleRows = computed(() => cardProps.value.filter(isRowVisible))
 const hiddenRows = computed(() => cardProps.value.filter(p => !isRowVisible(p)))
 const renderedRows = computed(() => (!glance.value && showHidden.value) ? [...visibleRows.value, ...hiddenRows.value] : visibleRows.value)
+
+// Opt-in Notion-style Sub-items property (Вариант В)
+const subitemsEnabled = computed(() => pageHasSubitems(page.value, data.liveRecords))
+const hasSubitemsProp = computed(() => subitemsEnabled.value || subs.value.length > 0)
+const subitemsDisplay = computed(() => subitemsDisplayOf(page.value))
+const subitemsRowVisible = computed(() => {
+  if (!hasSubitemsProp.value) return false
+  if (addingSub.value) return true
+  if (subs.value.length > 0 && subitemsDisplay.value !== 'never') return true
+  return subitemsDisplay.value === 'always'
+})
+const subitemsHidden = computed(() => hasSubitemsProp.value && !subitemsRowVisible.value)
+const hiddenCount = computed(() => hiddenRows.value.length + (subitemsHidden.value ? 1 : 0))
+const showSubitemsRow = computed(() => hasSubitemsProp.value && (subitemsRowVisible.value || (!glance.value && showHidden.value)))
 
 const values: Record<string, InstanceType<typeof PropValue> | null> = {}
 const keepValue = (key: string, el: unknown) => {
@@ -134,6 +154,18 @@ function setDisplay(prop: PropDef, mode: PropDisplay) {
   data.updateProp(page.value.id, prop.id, { display: mode })
 }
 
+function setSubitemsDisplay(mode: PropDisplay) {
+  if (!page.value) return
+  labelMenuKey.value = null
+  data.updatePage(page.value.id, { subitemsDisplay: mode })
+}
+
+function disableSubitems() {
+  if (!page.value || subs.value.length) return
+  labelMenuKey.value = null
+  data.updatePage(page.value.id, { hasSubitems: false })
+}
+
 function deleteProperty(prop: PropDef) {
   if (!page.value) return
   labelMenuKey.value = null
@@ -145,6 +177,14 @@ function deleteProperty(prop: PropDef) {
 
 function valueClosed(key: Id) {
   added.value = added.value.filter(id => id !== key)
+}
+
+async function startAddSub() {
+  if (!full.value) return
+  subsOpen.value = true
+  addingSub.value = true
+  await nextTick()
+  subAdder.value?.start()
 }
 
 /** «+ Подпункт»: the subitem goes to the end of the list and expands the group if it was folded */
@@ -241,9 +281,33 @@ function openPlace() {
       data-record-values
     >
       <div
-        v-if="renderedRows.length || rec.tags.includes('clarify')"
+        v-if="parent || renderedRows.length || showSubitemsRow || rec.tags.includes('clarify')"
         class="flex flex-col gap-0"
       >
+        <!-- Parent record property row (only on subitems) -->
+        <div
+          v-if="parent"
+          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
+          data-parent-prop
+        >
+          <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13">
+            <UIcon
+              name="i-lucide-corner-left-up"
+              class="size-3.5 shrink-0 text-dimmed"
+            />
+            <span class="truncate">Родитель</span>
+          </span>
+          <div class="flex min-w-0 flex-1 items-center">
+            <button
+              type="button"
+              class="-ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-0.5 text-left text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
+              @click="openPlace"
+            >
+              <span class="truncate">{{ parent.text }}</span>
+            </button>
+          </div>
+        </div>
+
         <div
           v-for="p in renderedRows"
           :key="p.key"
@@ -343,6 +407,163 @@ function openPlace() {
           </div>
         </div>
 
+        <!-- Opt-in Notion Sub-items property row with standard card visibility controls -->
+        <div
+          v-if="showSubitemsRow"
+          class="flex flex-col"
+          data-subitems-prop
+        >
+          <div class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3">
+            <AdaptiveOverlay
+              v-if="!glance && page"
+              :open="labelMenuKey === SUBITEMS_KEY"
+              title="Подпункты"
+              width="w-60"
+              align="start"
+              @update:open="v => labelMenuKey = v ? SUBITEMS_KEY : null"
+            >
+              <template #trigger>
+                <button
+                  type="button"
+                  class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2 lg:text-13"
+                  aria-label="Свойство «Подпункты»"
+                  :aria-expanded="labelMenuKey === SUBITEMS_KEY"
+                  data-subitems-label
+                >
+                  <UIcon
+                    name="i-lucide-list-tree"
+                    class="size-3.5 shrink-0 text-dimmed"
+                  />
+                  <span class="truncate">Подпункты</span>
+                </button>
+              </template>
+              <div class="flex flex-col pb-1">
+                <div class="px-3 pt-1.5 pb-1 text-xs font-medium text-dimmed">
+                  На карточке записи
+                </div>
+                <button
+                  v-for="opt in DISPLAY_OPTIONS"
+                  :key="opt.mode"
+                  type="button"
+                  class="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                  :aria-pressed="subitemsDisplay === opt.mode"
+                  @click="setSubitemsDisplay(opt.mode)"
+                >
+                  <span class="min-w-0 flex-1 truncate">{{ opt.label }}</span>
+                  <UIcon
+                    v-if="subitemsDisplay === opt.mode"
+                    name="i-lucide-check"
+                    class="size-4 shrink-0 text-accent"
+                  />
+                </button>
+                <template v-if="page.kind === 'page' && !subs.length">
+                  <div class="mx-3 my-1 border-t border-default" />
+                  <button
+                    type="button"
+                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+                    @click="disableSubitems"
+                  >
+                    <UIcon
+                      name="i-lucide-eye-off"
+                      class="size-4 shrink-0"
+                    />
+                    <span>Выключить на странице</span>
+                  </button>
+                </template>
+              </div>
+            </AdaptiveOverlay>
+            <span
+              v-else
+              class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13"
+            >
+              <UIcon
+                name="i-lucide-list-tree"
+                class="size-3.5 shrink-0 text-dimmed"
+              />
+              <span class="truncate">Подпункты</span>
+            </span>
+            <div class="flex min-w-0 flex-1 items-center gap-1">
+              <button
+                v-if="subs.length"
+                type="button"
+                class="-ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
+                :aria-expanded="subsOpen"
+                data-subitems-toggle
+                @click="subsOpen = !subsOpen"
+              >
+                <span class="tabular-nums">{{ done }} из {{ subs.length }}</span>
+                <UIcon
+                  name="i-lucide-chevron-down"
+                  class="size-3.5 text-dimmed transition-transform duration-150"
+                  :class="{ '-rotate-90': !subsOpen }"
+                />
+              </button>
+              <button
+                v-if="full && subs.length"
+                type="button"
+                class="hit-44 relative flex size-7 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                aria-label="Добавить подпункт"
+                data-subitems-add
+                @click="startAddSub"
+              >
+                <UIcon
+                  name="i-lucide-plus"
+                  class="size-3.5"
+                />
+              </button>
+              <button
+                v-else-if="full"
+                type="button"
+                class="-ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:text-sm"
+                data-subitems-add
+                @click="startAddSub"
+              >
+                <UIcon
+                  name="i-lucide-plus"
+                  class="size-3.5"
+                />
+                <span>Добавить</span>
+              </button>
+              <span
+                v-else
+                class="text-meta text-dimmed"
+              >Пусто</span>
+            </div>
+          </div>
+
+          <!-- Full-width expandable subitems list directly under the Подпункты property row -->
+          <div
+            v-if="(subs.length && subsOpen && page) || addingSub"
+            class="-mx-4 mt-0.5 mb-1 lg:mx-0"
+            data-subitems-list
+          >
+            <ul v-if="subs.length && subsOpen && page">
+              <li
+                v-for="s in subs"
+                :key="s.id"
+              >
+                <RecordRow
+                  :rec="s"
+                  :page="page"
+                  :view="undefined"
+                  :readonly="!full"
+                  wrap
+                  reveal
+                  @open="openSub(s)"
+                />
+              </li>
+            </ul>
+            <AddRow
+              v-if="full && (subs.length || addingSub)"
+              ref="subAdder"
+              label="Подпункт"
+              class="pt-0.5"
+              @add="addSub"
+              @open="v => { if (!v) addingSub = false }"
+            />
+          </div>
+        </div>
+
         <div
           v-if="rec.tags.includes('clarify')"
           class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
@@ -374,12 +595,12 @@ function openPlace() {
 
       <!-- Inline Notion footer: expand hidden/empty properties + direct 1-tap new property catalog -->
       <div
-        v-if="!glance && (hiddenRows.length || page?.kind === 'page')"
+        v-if="!glance && (hiddenCount || page?.kind === 'page')"
         class="flex flex-wrap items-center gap-x-1 gap-y-0.5"
-        :class="renderedRows.length || rec.tags.includes('clarify') ? 'mt-0.5' : ''"
+        :class="parent || renderedRows.length || showSubitemsRow || rec.tags.includes('clarify') ? 'mt-0.5' : ''"
       >
         <button
-          v-if="hiddenRows.length"
+          v-if="hiddenCount"
           type="button"
           class="hit-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           :aria-expanded="showHidden"
@@ -390,13 +611,13 @@ function openPlace() {
             :name="showHidden ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
             class="size-3.5 shrink-0"
           />
-          <span>{{ showHidden ? 'Скрыть пустые' : `Ещё ${hiddenRows.length} ${plural(hiddenRows.length, PROP_FORMS)}` }}</span>
+          <span>{{ showHidden ? 'Скрыть пустые' : `Ещё ${hiddenCount} ${plural(hiddenCount, PROP_FORMS)}` }}</span>
         </button>
         <button
           v-if="page?.kind === 'page'"
           type="button"
           class="hit-44 relative z-10 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          :class="!hiddenRows.length ? '-ml-2' : ''"
+          :class="!hiddenCount ? '-ml-2' : ''"
           aria-label="Добавить свойство"
           aria-haspopup="dialog"
           data-add-prop
@@ -493,58 +714,6 @@ function openPlace() {
           </button>
         </LinkPicker>
       </div>
-    </section>
-
-    <!-- Подпункты: checklist block aligned cleanly on the document axis -->
-    <section
-      v-if="subs.length || full"
-      class="mt-2"
-      :aria-labelledby="subs.length ? 'subs-title' : undefined"
-      :aria-label="subs.length ? undefined : 'Подпункты'"
-    >
-      <h2
-        v-if="subs.length"
-        id="subs-title"
-        class="px-4 pt-3 pb-0.5 text-cap leading-6 text-toned lg:px-0 lg:pb-1 lg:leading-5"
-        :class="!full ? 'lg:px-4' : ''"
-      >
-        <button
-          type="button"
-          class="flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
-          :aria-expanded="subsOpen"
-          @click="subsOpen = !subsOpen"
-        >
-          <UIcon
-            name="i-lucide-chevron-down"
-            class="size-3.5 text-dimmed transition-transform duration-150"
-            :class="{ '-rotate-90': !subsOpen }"
-          />
-          <span>Подпункты</span>
-          <span class="font-normal text-dimmed tabular-nums">{{ done }}/{{ subs.length }}</span>
-        </button>
-      </h2>
-      <ul v-if="subs.length && page && subsOpen">
-        <li
-          v-for="s in subs"
-          :key="s.id"
-        >
-          <RecordRow
-            :rec="s"
-            :page="page"
-            :view="undefined"
-            :readonly="!full"
-            wrap
-            reveal
-            @open="openSub(s)"
-          />
-        </li>
-      </ul>
-      <AddRow
-        v-if="full"
-        label="Подпункт"
-        :class="subs.length ? 'pt-0.5' : 'pt-1'"
-        @add="addSub"
-      />
     </section>
   </div>
 </template>

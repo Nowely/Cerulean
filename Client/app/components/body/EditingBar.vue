@@ -31,6 +31,7 @@ const face = computed(() => body.face.value)
 
 const KINDS: { kind: BodyKind, label: string, icon: string, keys: string }[] = [
   { kind: 'heading', label: 'Заголовок', icon: 'i-cer-body-heading', keys: '# пробел' },
+  { kind: 'todo', label: 'Чек-лист', icon: 'i-lucide-square-check', keys: '[] пробел' },
   { kind: 'bullet', label: 'Список', icon: 'i-cer-body-list', keys: '- пробел' },
   { kind: 'ordered', label: 'Нумерованный список', icon: 'i-cer-body-numbered', keys: '1. пробел' },
   { kind: 'quote', label: 'Цитата', icon: 'i-cer-body-quote', keys: '> пробел' },

@@ -16,7 +16,7 @@ import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { hasOpenSwipe } from '~/composables/useSwipe'
 import { useViewFolded } from '~/composables/useViewFolded'
 import { applyView, computeViewSummary, groupRecords, type Group } from '~/domain/views'
-import { optionOf } from '~/domain/props'
+import { optionOf, pageHasSubitems } from '~/domain/props'
 import { isListPage } from '~/domain/auto'
 import { count, RECORD_FORMS } from '~/domain/text'
 import RecordRow from '../../record/RecordRow.vue'
@@ -232,6 +232,7 @@ function treeDestination(drop: TreeDrop) {
   if (!rec || !target || !group || !from || rec.id === target.id || rec.pageId !== props.page.id || target.pageId !== props.page.id) return null
   const badDue = props.view.groupBy === 'due' && groupRecords([rec], 'due', props.page, now.value)[0]?.key !== group.key
   if (drop.zone === 'inside') {
+    if (!pageHasSubitems(props.page, data.liveRecords)) return null
     if (!data.canPlaceSubtree(rec.id, target.id)) return null
     if (from.key !== group.key && !groupProp.value && props.view.groupBy !== 'due') return null
     return { parentId: target.id, index: data.subitemsOf(target.id).filter(r => r.id !== rec.id).length, depth: 1, group, topLevel: false, badDue }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   bodyMarkdown, bodyOf, closeUp, docText, firstWords, isEmptyDoc, linesOf, mentionIds, mentionOptions, mentionReason,
-  noteDoc, remapMentions, sentence, snippet, subText, unmention
+  noteDoc, remapMentions, sentence, snippet, subText, toggleTaskAt, unmention
 } from '~/domain/body'
 import type { BodyDoc, BodyNode } from '~/domain/types'
 import { demo } from '~/domain/seed'
@@ -247,5 +247,44 @@ describe('bodies', () => {
     d.records[0]!.body = rich
     const parsed = parseSnapshot(toJSON({ ...d, settings: {} as never, learned: {} }))
     expect(parsed.records[0]!.body).toEqual(rich)
+  })
+
+  it('supports native taskList/taskItem checklists across lines, markdown, toggleTaskAt, and distillOffline', async () => {
+    const { distillOffline } = await import('~/domain/distill')
+    const task = (checked: boolean, text: string, nested?: BodyNode): BodyNode => ({
+      type: 'taskItem',
+      attrs: { checked },
+      content: nested ? [p(t(text)), nested] : [p(t(text))]
+    })
+    const checklist = doc({
+      type: 'taskList',
+      content: [
+        task(true, 'Купить хлеб'),
+        task(false, 'Проверить почту', {
+          type: 'taskList',
+          content: [task(false, 'Ответить на письмо')]
+        })
+      ]
+    })
+
+    expect(isEmptyDoc(checklist)).toBe(false)
+    expect(linesOf(checklist).map(l => [l.kind, l.depth, l.checked])).toEqual([
+      ['todo', 0, true],
+      ['todo', 0, false],
+      ['todo', 1, false]
+    ])
+    expect(docText(checklist)).toBe('Купить хлеб\nПроверить почту\nОтветить на письмо')
+    expect(bodyMarkdown(checklist)).toBe('- [x] Купить хлеб\n- [ ] Проверить почту\n  - [ ] Ответить на письмо')
+
+    // Immutable 1-tap toggle in read view (top-level and nested)
+    const toggledTop = toggleTaskAt(checklist, '0.1')
+    expect(linesOf(toggledTop).map(l => l.checked)).toEqual([true, true, false])
+    expect(linesOf(checklist).map(l => l.checked)).toEqual([true, false, false])
+    const toggledNested = toggleTaskAt(toggledTop, '0.1.1.0')
+    expect(linesOf(toggledNested).map(l => l.checked)).toEqual([true, true, true])
+
+    // Distillation skips already-checked checklist items
+    const distilled = distillOffline(checklist, nameOf, Date.UTC(2026, 11, 13, 12, 0))
+    expect(distilled.map(c => c.text)).toEqual(['Проверить почту', 'Ответить на письмо'])
   })
 })

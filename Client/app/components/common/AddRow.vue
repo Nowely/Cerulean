@@ -1,9 +1,8 @@
 <script setup lang="ts">
-// «+ Новая запись», «+ Подпункт», «+ Свойство» (main flow, items 11, 13, 15; Todoist's «+ Add task», Reminders' «New
-// Reminder»): the last row of a list, a «+» and the action's name in muted. A tap turns it into a line with a record's
-// circle and the caret: Enter adds the line and opens the next one, Enter on an empty line or Esc closes it, and tapping
-// away keeps the typed words. Without `line` (`+ Свойство`) the row only says it was tapped.
-// The line's field is mounted while closed (unseen), so a tap focuses it at once and a phone brings its keyboard up.
+// «+ Новая запись», «+ Подпункт», «+ Связанная запись», «+ Свойство»: the add row of a list.
+// Uses a native `<form>` + `beforeinput` fallback + inline submit button so Android Gboard IME
+// (where Enter often fires `key: 'Unidentified'` / `isComposing: true`) and iOS Safari always
+// submit reliably without dropping keystrokes.
 import { nextTick, ref, useTemplateRef } from 'vue'
 import { capitalize } from '~/domain/text'
 
@@ -17,6 +16,8 @@ const emit = defineEmits<{ add: [text: string], start: [], open: [boolean] }>()
 const open = ref(false)
 const text = ref('')
 const input = useTemplateRef<HTMLInputElement>('input')
+/** Guards against firing submit twice when both keydown/beforeinput and form submit trigger on the same Enter */
+let submitting = false
 
 function start() {
   if (!props.line) {
@@ -28,6 +29,7 @@ function start() {
   input.value?.focus()
   void nextTick(() => input.value?.focus())
 }
+
 /** Adds what is typed; false when there was nothing */
 function add(): boolean {
   const t = text.value.replace(/\s+/g, ' ').trim()
@@ -36,25 +38,51 @@ function add(): boolean {
   emit('add', capitalize(t))
   return true
 }
+
 function close() {
   if (!open.value) return
   open.value = false
   text.value = ''
   emit('open', false)
 }
-function key(e: KeyboardEvent) {
-  if (e.isComposing) return
-  if (e.key === 'Enter') {
-    e.preventDefault()
-    if (add()) return
+
+function submit() {
+  if (!open.value || submitting) return
+  submitting = true
+  try {
+    if (add()) {
+      void nextTick(() => input.value?.focus())
+      return
+    }
     close()
     input.value?.blur()
-  } else if (e.key === 'Escape') {
+  } finally {
+    queueMicrotask(() => {
+      submitting = false
+    })
+  }
+}
+
+function beforeInput(e: InputEvent) {
+  if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
+    e.preventDefault()
+    submit()
+  }
+}
+
+function key(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
     e.stopPropagation()
     close()
     input.value?.blur()
+    return
+  }
+  if ((e.key === 'Enter' || e.keyCode === 13) && !e.isComposing) {
+    e.preventDefault()
+    submit()
   }
 }
+
 function blur() {
   if (!open.value) return
   add()
@@ -83,12 +111,13 @@ defineExpose({ start, isOpen: open })
         />
       </span><span class="pl-0.5">{{ label }}</span>
     </button>
-    <div
+    <form
       v-if="line"
-      class="mx-1 flex min-h-10.5 items-center rounded-chip pr-2.5 lg:mx-0 lg:min-h-10"
+      class="mx-1 flex min-h-10.5 items-center rounded-chip pr-1.5 lg:mx-0 lg:min-h-10"
       :class="open ? '' : 'pointer-events-none absolute inset-x-0 top-0 opacity-0'"
       :aria-hidden="open ? undefined : 'true'"
       data-add-line
+      @submit.prevent="submit"
     >
       <span
         class="flex size-9.5 shrink-0 items-center justify-center lg:size-9"
@@ -99,17 +128,32 @@ defineExpose({ start, isOpen: open })
       <input
         ref="input"
         v-model="text"
+        type="text"
         class="h-10.5 min-w-0 flex-1 bg-transparent px-0.5 text-input text-highlighted caret-accent outline-none placeholder:text-dimmed lg:h-10"
         :placeholder="label"
         :aria-label="label"
         :tabindex="open ? undefined : -1"
-        enterkeyhint="next"
+        enterkeyhint="enter"
         autocomplete="off"
         autocapitalize="sentences"
         @focus="!open && start()"
+        @beforeinput="beforeInput"
         @keydown="key"
         @blur="blur"
       >
-    </div>
+      <button
+        v-if="open && text.trim()"
+        type="submit"
+        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+        aria-label="Добавить"
+        @pointerdown.prevent
+        @mousedown.prevent
+      >
+        <UIcon
+          name="i-lucide-corner-down-left"
+          class="size-4"
+        />
+      </button>
+    </form>
   </div>
 </template>

@@ -39,34 +39,69 @@ const online = (value: boolean) => Object.defineProperty(globalThis.navigator, '
 beforeEach(() => online(true))
 
 describe('data store', () => {
-  it('starts with Входящие, Сегодня, «Быстрый старт» and empty Покупки, Задачи and Идеи on the first run (main flow, item 1; Josh 28 Oct, 5)', async () => {
+  it('starts with Входящие, Сегодня, rich 3-view «Быстрый старт» and empty Покупки, Задачи and Идеи on the first run', async () => {
     const { data } = await fresh()
     expect(data.livePages.map(p => p.title)).toEqual(['Входящие', 'Сегодня', 'Быстрый старт', 'Покупки', 'Задачи', 'Идеи'])
     expect(data.recentlyMade.map(p => [p.title, p.template])).toEqual([['Быстрый старт', undefined], ['Покупки', 'shop'], ['Задачи', 'todo'], ['Идеи', 'note']])
-    // «Быстрый старт» holds six records to tick, the first with its text; none of them is the person's own
     const start = data.recentlyMade[0]!
     expect(start.glyph).toBe('list')
-    const steps = data.recordsOf(start.id)
-    expect(steps.map(r => r.text)).toEqual([
-      'Запишите что-нибудь в поле внизу',
-      'Откройте запись и добавьте к ней заметку',
-      'Разберите Входящие: кнопка справа у записи переносит её',
-      'Создайте свою страницу: «+» у «Мои страницы»',
-      'Подключите модель в Настройках, и записи будут раскладываться сами',
-      'Удалите эту страницу, когда она станет не нужна: «⋯» → «Удалить»'
+    expect(start.hasDone).toBe(true)
+    expect(start.hasSubitems).toBe(true)
+    expect(start.subitemsDisplay).toBe('nonEmpty')
+    expect(bodyOf(start)).not.toBeNull()
+    expect(start.views.map(v => [v.name, v.layout])).toEqual([
+      ['Шаги', 'list'],
+      ['Доска', 'board'],
+      ['Таблица', 'table'],
+      ['Сделано', 'list']
     ])
+    expect(start.props.map(p => [p.name, p.type])).toEqual([
+      ['Тема', 'select'],
+      ['Время', 'number'],
+      ['Создано', 'created']
+    ])
+    const steps = data.recordsOf(start.id)
+    expect(steps).toHaveLength(7)
     expect(steps.every(r => r.seed && !r.done)).toBe(true)
-    expect(data.liveRecords).toHaveLength(6)
+    // Step 2 has a weekly due date tomorrow so Сегодня stays clean on day one
+    expect(steps[1]!.due?.repeat).toEqual({ every: 1, unit: 'week' })
+    expect(steps[1]!.due?.time).toBe('10:00')
+    // Step 3 carries two showcase subitems (1 done, 1 open)
+    const subs = data.subitemsOf(steps[2]!.id)
+    expect(subs).toHaveLength(2)
+    expect(subs.filter(r => r.done)).toHaveLength(1)
+    expect(subs.every(r => r.seed)).toBe(true)
+    // Step 5 cross-links live Покупки and Задачи via @mentions
+    const shop = data.recentlyMade[1]!
+    const todo = data.recentlyMade[2]!
+    expect(steps[4]!.mentions).toEqual([shop.id, todo.id])
+    expect(data.liveRecords).toHaveLength(9)
     // Сегодня sits at the top with Входящие: Избранное is only the person's own stars
     expect(data.favorites).toEqual([])
-    const shop = data.recentlyMade[1]!
     expect(shop.props.find(p => p.type === 'select')?.options?.map(o => o.name)).toContain('Молочное')
     expect(shop.views.map(v => v.name)).toEqual(['Купить', 'Запасы', 'Куплено'])
   })
 
+  it('populates a new page with non-seed «Быстрый старт» via applyQuickStart', async () => {
+    const { data } = await fresh()
+    const blank = data.createPage({ title: '' })
+    const applied = data.applyQuickStart(blank.id)
+    expect(applied?.title).toBe('Быстрый старт')
+    expect(applied?.views.map(v => v.name)).toEqual(['Шаги', 'Доска', 'Таблица', 'Сделано'])
+    expect(applied?.hasSubitems).toBe(true)
+    const steps = data.recordsOf(blank.id)
+    expect(steps).toHaveLength(7)
+    expect(steps.every(r => !r.seed)).toBe(true)
+    expect(data.subitemsOf(steps[2]!.id)).toHaveLength(2)
+    // Custom title typed before picking the starter is preserved
+    const named = data.createPage({ title: 'Мой песочный лист' })
+    data.applyQuickStart(named.id)
+    expect(data.pages[named.id]!.title).toBe('Мой песочный лист')
+  })
+
   it('takes a ticked row out of its list after a moment; a second tap before that keeps it (Josh 28 Oct, 12)', async () => {
     const { data } = await fresh()
-    const [a, b] = data.recordsOf(data.recentlyMade[0]!.id)
+    const [a, b] = data.recordsOf(data.recentlyMade[0]!.id).filter(r => !r.due?.repeat)
     vi.useFakeTimers()
     try {
       data.toggleDone(a!.id)
