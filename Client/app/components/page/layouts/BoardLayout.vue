@@ -16,6 +16,7 @@ import { useRecordActions } from '~/composables/useRecordActions'
 import { useTemplates } from '~/composables/useTemplates'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { useBoardDrag } from '~/composables/useBoardDrag'
+import { useFreezeHeader } from '~/composables/useScreenHeader'
 import { filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
 import { DUE_COLUMNS, dueBucketOf, dueForBoardColumn, type DueBucket } from '~/domain/boardDrag'
 import { nb } from '~/domain/text'
@@ -224,6 +225,7 @@ const drag = useBoardDrag({
 watch(dragDisabled, (off) => {
   if (off) drag.cancel()
 })
+useFreezeHeader('board-drag', () => Boolean(drag.active.value))
 
 const draggedRec = computed(() => drag.active.value ? data.records[drag.active.value.id] ?? null : null)
 const ghostStyle = computed(() => {
@@ -394,7 +396,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     <div
       v-if="!isDesktop"
       class="flex flex-wrap gap-1.5 px-4 pt-2.5 pb-1.5 transition-colors"
-      :class="drag.active.value?.mode === 'mobile' ? 'sticky top-0 z-20 border-b border-line bg-canvas/95 backdrop-blur-xs' : ''"
+      :class="drag.active.value?.mode === 'mobile' ? 'sticky top-(--sticky-top,0px) z-20 border-b border-line bg-canvas/95 backdrop-blur-xs' : ''"
       role="tablist"
       aria-label="Колонки"
     >

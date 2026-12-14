@@ -731,9 +731,11 @@ function settle() {
     return { top: top - lh, bottom: top + lh }
   }
   const box = scroller.getBoundingClientRect()
+  const topInset = Number.parseFloat(getComputedStyle(scroller).getPropertyValue('--sticky-top')) || 0
+  const topEdge = box.top + topInset
   const first = line()
   if (first.bottom > box.bottom) scroller.scrollTop += first.bottom - box.bottom
-  else if (first.top < box.top) scroller.scrollTop -= box.top - first.top
+  else if (first.top < topEdge) scroller.scrollTop -= topEdge - first.top
   settleEdges(scroller, line())
   caretTop = ed.view.coordsAtPos(ed.state.selection.head).top
 }

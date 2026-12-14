@@ -30,6 +30,7 @@ import { askIcon } from '~/domain/iconModel'
 import { clip, count, nb, RECORD_FORMS } from '~/domain/text'
 import { useLater } from '~/composables/useLater'
 import { useBackLayer } from '~/composables/useBackLayer'
+import { usePinHeader } from '~/composables/useScreenHeader'
 import type { MenuItem } from '../overlay/ActionMenu.vue'
 import PageTile from '../common/PageTile.vue'
 import TitleField from '../common/TitleField.vue'
@@ -798,6 +799,7 @@ function exitSelection() {
 }
 
 useBackLayer(() => !isDesktop.value && selecting.value, exitSelection, 0)
+usePinHeader('page-active', () => selecting.value || searching.value)
 watch(() => [props.page.id, view.value.id, layout.value], exitSelection)
 watch(visibleIds, (ids) => {
   if (!selecting.value || !selectedIds.value.size) return
@@ -1005,6 +1007,7 @@ defineExpose({
     <div
       class="pt-1 pr-4 pl-2 lg:px-0"
       :class="!full ? 'lg:px-4' : 'lg:pt-px'"
+      data-title-block
     >
       <!-- The page glyph keeps its slot over the check circles without a permanent plate. -->
       <div class="flex items-center gap-2 lg:gap-1.5 lg:pl-1">

@@ -234,5 +234,72 @@ export default [
     await p.keyboard.press('Enter')
     await p.waitForTimeout(200)
     expect(await text(mainChip(p)) === 'Подарки', `new inline page context: ${await text(mainChip(p))}`)
+  } },
+
+  // 7. Mobile browser-style scroll-hiding header (40px/44px, zero-jump scroller, non-overlapping collapsed title on 360px, tap-to-top)
+  { id: 'ag-7-mobile-scroll-header', device: { ...MOBILE, viewport: { width: 360, height: 640 } }, run: async (p) => {
+    await open(p, '/', false)
+    const homeHeader = p.locator('header').first()
+    const homeH = (await homeHeader.boundingBox()).height
+    expect(Math.round(homeH) === 44, `phone HomeHeader height: ${homeH}`)
+    // Teleported HomeHeader menu renders inside viewport even with AppScreen overflow-hidden
+    await p.getByRole('button', { name: 'Меню Главной' }).click()
+    const menuBox = await p.locator('[data-home-menu]').boundingBox()
+    expect(!!menuBox && menuBox.y >= 40 && menuBox.x + menuBox.width <= 360, `home menu box: ${JSON.stringify(menuBox)}`)
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(120)
+
+    // Open «Быстрый старт» and verify 40px neutral header + zero-jump scroll hide/reveal + non-overlapping collapsed title
+    await card(p, 'Быстрый старт').locator('a').click()
+    await p.waitForURL(/\/p\//)
+    await p.locator('[data-rows]').first().waitFor({ timeout: 5000 })
+    await p.waitForTimeout(200)
+
+    const pageHeader = p.locator('header').first()
+    const pageH = (await pageHeader.boundingBox()).height
+    expect(Math.round(pageH) === 40, `phone ScreenHeader height: ${pageH}`)
+    const backLink = p.getByRole('link', { name: 'Главная' }).first()
+    const backColor = await backLink.evaluate(el => getComputedStyle(el).color)
+    expect(backColor !== 'rgb(30, 108, 176)' && backColor !== 'rgb(166, 210, 244)', `back link still accent-blue: ${backColor}`)
+
+    const scroller = p.locator('.overflow-y-auto').first()
+    const beforeH = await scroller.evaluate(el => el.clientHeight)
+    const maxScroll = await scroller.evaluate(el => el.scrollHeight - el.clientHeight)
+    expect(maxScroll >= 140, `expected scrollable Быстрый старт on 360x640, got maxScroll=${maxScroll}`)
+
+    // Step down past topPin + hideThreshold -> header hides without changing scroller.clientHeight
+    await scroller.evaluate((el) => {
+      el.scrollTop = 60
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await p.waitForTimeout(50)
+    await scroller.evaluate((el) => {
+      el.scrollTop = 180
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await p.waitForTimeout(250)
+    expect(await p.locator('[data-header-hidden]').count() === 1, 'header did not auto-hide on scroll down')
+    const hiddenH = await scroller.evaluate(el => el.clientHeight)
+    expect(hiddenH === beforeH, `scroller height jumped on hide: ${beforeH} -> ${hiddenH}`)
+
+    // Scroll up 30px -> header reveals with non-overlapping collapsed title and accessible Главная link
+    await scroller.evaluate((el) => {
+      el.scrollTop = 150
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await p.waitForTimeout(250)
+    expect(await p.locator('[data-header-hidden]').count() === 0, 'header did not reveal on scroll up')
+    const collapsedTitle = p.locator('[data-collapsed-title]').first()
+    expect(await collapsedTitle.isVisible(), 'collapsed title missing after scroll up')
+    const backBox = await backLink.boundingBox()
+    const titleBoxRect = await collapsedTitle.boundingBox()
+    expect(backBox.x + backBox.width <= titleBoxRect.x + 1, `collapsed title overlapped back link: back=${JSON.stringify(backBox)} title=${JSON.stringify(titleBoxRect)}`)
+
+    // Tap collapsed title -> smooth-scrolls to top and uncollapses
+    await collapsedTitle.click()
+    await p.waitForFunction(() => document.querySelector('.overflow-y-auto')?.scrollTop === 0, null, { timeout: 3000 })
+    await p.waitForTimeout(150)
+    expect(await p.locator('[data-collapsed-title]').count() === 0, 'collapsed title stayed visible at top')
+    expect(await p.locator('[data-header-hidden]').count() === 0, 'header hidden at top')
   } }
 ]

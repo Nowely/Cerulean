@@ -36,7 +36,7 @@ const view = useTemplateRef<InstanceType<typeof PageView>>('view')
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
 const selecting = computed(() => Boolean(view.value?.selecting))
 // Past the title block the header names the page and its tab (v23, B2)
-const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-rows]', 'top', () => route.params.id)
+const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-title-block]', 'bottom', () => route.params.id)
 
 useHead({ title: computed(() => `${page.value?.title || 'Без названия'} · Cerulean`) })
 </script>

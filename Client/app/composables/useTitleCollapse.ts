@@ -21,7 +21,8 @@ export function useTitleCollapse(scroller: Ref<HTMLElement | null | undefined>, 
       collapsed.value = false
       return
     }
-    collapsed.value = (edge === 'top' ? r.top : r.bottom) <= box.getBoundingClientRect().top + 0.5
+    const inset = Number.parseFloat(getComputedStyle(box).getPropertyValue('--header-h')) || 0
+    collapsed.value = (edge === 'top' ? r.top : r.bottom) <= box.getBoundingClientRect().top + inset + 0.5
   }
 
   useEventListener(scroller, 'scroll', check, { passive: true })

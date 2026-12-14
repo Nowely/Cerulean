@@ -18,6 +18,7 @@ import { useNow } from '~/composables/useNow'
 import { useSide } from '~/composables/useSide'
 import { useCreatePage } from '~/composables/useCreatePage'
 import { useBackLayer } from '~/composables/useBackLayer'
+import { usePinHeader, useScreenHeader } from '~/composables/useScreenHeader'
 import { updateWaiting } from '~/composables/useAppUpdate'
 import { pendingWords } from '~/domain/bucket'
 
@@ -29,6 +30,7 @@ const find = useFind()
 const cloud = useCloudStore()
 const now = useNow()
 const side = useSide()
+const header = useScreenHeader()
 const { create } = useCreatePage()
 
 const onSettings = computed(() => side && route.path.startsWith('/settings'))
@@ -54,13 +56,26 @@ const go = [
   { label: 'Корзина', icon: 'i-lucide-trash-2', run: () => void router.push('/settings/trash') }
 ]
 
-// ---------- the header's popover ----------
+// ---------- the header's popover (teleported to body so AppScreen overflow-hidden never clips it) ----------
 
 const open = ref(false)
+usePinHeader('home-menu', () => open.value)
 useBackLayer(() => !side && open.value, () => close(false))
 const button = useTemplateRef<HTMLButtonElement>('button')
 const menu = useTemplateRef<HTMLElement>('menu')
+const menuPos = ref({ top: 52, right: 10 })
+
+function placeMenu() {
+  const btn = button.value
+  if (!btn || typeof window === 'undefined') return
+  const r = btn.getBoundingClientRect()
+  menuPos.value = {
+    top: Math.round(r.bottom + 4),
+    right: Math.max(8, Math.round(window.innerWidth - r.right))
+  }
+}
 function toggle() {
+  if (!open.value) placeMenu()
   open.value = !open.value
 }
 function close(focus = true) {
@@ -79,20 +94,27 @@ function key(e: KeyboardEvent) {
 }
 watch(open, async (v) => {
   if (v) {
+    placeMenu()
     document.addEventListener('keydown', key, true)
+    window.addEventListener('resize', placeMenu, { passive: true })
     await nextTick()
+    placeMenu()
     menu.value?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
   } else {
     document.removeEventListener('keydown', key, true)
+    window.removeEventListener('resize', placeMenu)
   }
 })
-onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', key, true)
+  window.removeEventListener('resize', placeMenu)
+})
 </script>
 
 <template>
   <header
-    class="relative box-content flex h-12 shrink-0 items-center gap-0.5 pr-2"
-    :class="side ? 'pl-5' : 'pl-5 pt-[env(safe-area-inset-top)] lg:hidden'"
+    class="relative flex shrink-0 items-center gap-0.5 pr-2 pl-5 transition-colors"
+    :class="side ? 'h-12 bg-side' : ['h-11 bg-canvas lg:hidden', header?.scrolled.value ? 'border-b border-line' : '']"
   >
     <h1 class="min-w-0 flex-1">
       <button
@@ -185,67 +207,69 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key, true))
       </button>
     </UTooltip>
 
-    <template v-if="open">
-      <button
-        type="button"
-        class="fixed inset-0 z-20 cursor-default"
-        aria-label="Закрыть меню"
-        tabindex="-1"
-        @click="close()"
-      />
-      <div
-        ref="menu"
-        class="absolute right-2.5 z-21 w-54 rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
-        :class="side ? 'top-13' : 'top-[calc(env(safe-area-inset-top)+50px)]'"
-        role="menu"
-        aria-label="Меню Главной"
-        data-home-menu
-      >
-        <div
-          class="px-2.5 pt-0.5 pb-0.5 text-cap leading-5 text-toned"
-          aria-hidden="true"
-        >
-          Вид
-        </div>
+    <Teleport to="body">
+      <template v-if="open">
         <button
-          v-for="v in VIEWS"
-          :key="v.value"
           type="button"
-          class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
-          role="menuitemradio"
-          :aria-checked="view === v.value"
-          @click="pick(() => setView(v.value))"
-        >
-          <UIcon
-            :name="v.icon"
-            class="size-4 shrink-0 text-toned"
-          />
-          <span class="min-w-0 flex-1 truncate">{{ v.label }}</span>
-          <UIcon
-            v-if="view === v.value"
-            name="i-lucide-check"
-            class="size-4 shrink-0 text-accent-ink"
-          />
-        </button>
-        <div
-          class="mx-1 my-1 h-px bg-line"
-          role="separator"
+          class="fixed inset-0 z-40 cursor-default"
+          aria-label="Закрыть меню"
+          tabindex="-1"
+          @click="close()"
         />
-        <button
-          v-for="g in go"
-          :key="g.label"
-          type="button"
-          class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
-          role="menuitem"
-          @click="pick(g.run)"
+        <div
+          ref="menu"
+          class="fixed z-41 w-54 rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+          :style="{ top: `${menuPos.top}px`, right: `${menuPos.right}px` }"
+          role="menu"
+          aria-label="Меню Главной"
+          data-home-menu
         >
-          <UIcon
-            :name="g.icon"
-            class="size-4 shrink-0 text-toned"
+          <div
+            class="px-2.5 pt-0.5 pb-0.5 text-cap leading-5 text-toned"
+            aria-hidden="true"
+          >
+            Вид
+          </div>
+          <button
+            v-for="v in VIEWS"
+            :key="v.value"
+            type="button"
+            class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
+            role="menuitemradio"
+            :aria-checked="view === v.value"
+            @click="pick(() => setView(v.value))"
+          >
+            <UIcon
+              :name="v.icon"
+              class="size-4 shrink-0 text-toned"
+            />
+            <span class="min-w-0 flex-1 truncate">{{ v.label }}</span>
+            <UIcon
+              v-if="view === v.value"
+              name="i-lucide-check"
+              class="size-4 shrink-0 text-accent-ink"
+            />
+          </button>
+          <div
+            class="mx-1 my-1 h-px bg-line"
+            role="separator"
           />
-          <span>{{ g.label }}</span>
-        </button>
-      </div>
-    </template>
+          <button
+            v-for="g in go"
+            :key="g.label"
+            type="button"
+            class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
+            role="menuitem"
+            @click="pick(g.run)"
+          >
+            <UIcon
+              :name="g.icon"
+              class="size-4 shrink-0 text-toned"
+            />
+            <span>{{ g.label }}</span>
+          </button>
+        </div>
+      </template>
+    </Teleport>
   </header>
 </template>

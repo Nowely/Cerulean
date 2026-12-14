@@ -207,8 +207,10 @@ function tapFree(e: MouseEvent) {
 
 // A pull down at the top is the browser's own: it reloads the page. The title scrolls to the top
 function toTop() {
-  screen.value?.scroller?.scrollTo({ top: 0, behavior: 'smooth' })
+  screen.value?.scrollToTop()
 }
+
+watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active)))
 </script>
 
 <template>
@@ -225,7 +227,7 @@ function toTop() {
     </template>
 
     <div
-      class="mx-auto min-h-full w-full px-2.5 pt-1.5 pb-3 lg:pt-2 lg:pb-4"
+      class="mx-auto min-h-[calc(100%-var(--header-h,0px))] w-full px-2.5 pt-1.5 pb-3 lg:pt-2 lg:pb-4"
       :class="{ 'lg:max-w-196 lg:px-8': !side }"
       data-home
       @click="tapFree"

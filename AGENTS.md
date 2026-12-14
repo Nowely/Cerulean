@@ -34,5 +34,5 @@ See [docs/design-workflow.md](docs/design-workflow.md) for the broader product w
 - One add row (`AddRow.vue`) serves every «+ …» row that turns into a line, and one field (`FlowField.vue`) serves Главная, pages and Журнал; reuse them rather than adding another.
 - One places list (`PlacesPopover.vue`, its pages from `usePlaces`) serves the field's chip and Входящие's move button, and ends with «Новая страница» (`useCreatePage().list`).
 - Without a model nothing is sorted or split: `readLine` sorts only with `LineContext.sort`, which the field and «+ Новая запись» set from `journal.hasModel()`.
-- Every phone header is `box-content` with `pt-[env(safe-area-inset-top)]`, so the inset adds to its height.
+- Phone top safe-area (`env(safe-area-inset-top)`) is owned by `AppScreen.vue` via a dedicated opaque cap above its auto-hiding overlay header (`--header-h` / `--sticky-top`); full-screen overlays outside `AppScreen` (`FindScreen.vue`, `spa-loading-template.html`) keep `pt-[env(safe-area-inset-top)]`.
 - Do not build from a guess. What a delta lists under «Not built» stays unbuilt until Josh says otherwise.
