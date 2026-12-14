@@ -4,12 +4,10 @@ Read this first. The product is the client in `Client/`, a Notion-like browser a
 
 ## Where the design lives
 
-- **Recovered local workspace:** `design/mockups/` is a runnable reconstruction of the unpublished iteration-3 Canvas and prototype, not a byte-exact recovery of `99ac6ff`. Its README and `recovery/` record the evidence and limitations. Serve it with `cd design/mockups && python3 -m http.server 8765 --bind 127.0.0.1` and validate it with `python3 tools/validate.py`. Both viewers share the 18 `project/*.dc.html` components; the current proposed delta and brief are in `handoff/`, and the unchanged recovered draft is in `recovery/handoff/`. Implementation awaits approval of the brief's open decisions.
-- **Mockups:** the canvas at https://claude.ai/artifact/HJnpYt6yHSTfmdGMcQM41F. Its sources are in the project folder `/mnt/project-files/design/mockups/`. Never run git on that mount: clone `history/mockups.bundle` into scratch.
-- **Spec:** `spec/spec.md` in the mockups. It wins over a picture. Lines are marked with the version that set them (**v21**).
-- **Handoff:** each mockup iteration sends the client a brief (`handoff/client-brief-*.md`) and a delta (`handoff/v21-delta.md`, …). Every item in them ends with a **Check:** line saying what to tap and what must happen.
-- **Decisions journal:** [`docs/decisions.md`](docs/decisions.md). Read the entries for an area before changing how it behaves. Add or edit entries in the same PR.
-- **State report:** `docs/ui-current-state.html` holds the current-state overview and historical mockup archive. Regenerate it (`pnpm shots`) only when Josh explicitly asks.
+- **Decisions journal (current source of truth):** [`docs/decisions.md`](docs/decisions.md). Read the entries for an area before changing how it behaves, and record behavioural changes in the same PR.
+- **State report:** [`docs/ui-current-state.html`](docs/ui-current-state.html) holds the milestone visual overview (light & dark WebP sprites from `Client/scripts/shots/current-ui.mjs` via `docs/report/current-2026-12.py`) plus the historical mockup archive. Regenerate it (`pnpm shots`) only at milestones or when Josh explicitly asks.
+- **Historical mockups archive (pre-PR #21, do not update retroactively):** `design/mockups/` is a static reconstruction of the earlier iteration-3 Canvas and prototype (149 `.dc.html` boards, 93 states) preserved for historical reference only — since PR #21, product design and acceptance run directly on the live client + Vercel Preview and `docs/decisions.md`. Do not treat `design/mockups/` or its `handoff/` drafts as active requirements; for future exploratory concepts, build lightweight throwaway HTML prototypes ahead of code instead.
+- **External archive pointers:** the original pre-PR #21 canvas (https://claude.ai/artifact/HJnpYt6yHSTfmdGMcQM41F) and `/mnt/project-files/design/mockups/` (never run git on that mount) are historical only.
 
 ## Fast iteration & verification loop
 
@@ -19,7 +17,7 @@ See [docs/design-workflow.md](docs/design-workflow.md) for the broader product w
 2. **Required pre-push gate (always):** run `pnpm lint`, `pnpm typecheck`, and `pnpm test` in `Client/`.
 3. **`pnpm build`:** run locally only when changing `nuxt.config.ts`, dependencies, PWA/service worker, or routing/dynamic imports; otherwise Vercel Preview builds the production bundle on push.
 4. **Playwright checks (`Client/scripts/checks/`):** run **strictly targeted** checks (`node scripts/checks.mjs <filter>`, 1–3 checks covering the changed UI/flow, sequential — never run broad sweeps over unrelated suites or concurrent Chromium workers in the container). Skip Playwright entirely for pure logic/copy/unit-tested changes. Keep `Client/scripts/checks/` lean (`lib.mjs`, `antigravity-ux.mjs`, `notion-page.mjs`, `core-beyond-notion.mjs`, `sync.mjs`, `data.mjs`, `update-banner.mjs`) and retire superseded checks in the same PR.
-5. **Screenshots & `docs/ui-current-state.html`:** do **not** run `pnpm shots` or rebuild `docs/ui-current-state.html` unless Josh explicitly asks.
+5. **Screenshots & `docs/ui-current-state.html`:** do **not** run `pnpm shots` or rebuild `docs/ui-current-state.html` on routine PRs — regenerate only at major milestones or when Josh explicitly asks (via `Client/scripts/shots/current-ui.mjs` + `python3 docs/report/current-2026-12.py`).
 6. **Merging:** Josh merges PRs himself («Ready for review», then «Squash and merge»). Agents never mark a PR ready or merge it unless Josh explicitly asks.
 
 ## Constraints

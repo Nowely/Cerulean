@@ -265,9 +265,10 @@ describe('S3 sync context sharing (v1. & v1e.)', () => {
 
     await expect(decryptSyncToken(token, 'wrong-pass-0000', { iterations: 1000 })).rejects.toThrow(SyncShareError)
 
-    // Flip one character in ciphertext -> GCM auth tag must reject
-    const last = token.at(-1) === 'A' ? 'B' : 'A'
-    const tampered = `${token.slice(0, -1)}${last}`
+    // Flip a character inside the GCM auth tag (not the final padded base64url char) -> GCM must reject
+    const idx = token.length - 6
+    const flipped = token[idx] === 'A' ? 'Z' : 'A'
+    const tampered = `${token.slice(0, idx)}${flipped}${token.slice(idx + 1)}`
     await expect(decryptSyncToken(tampered, pass, { iterations: 1000 })).rejects.toThrow(SyncShareError)
   })
 

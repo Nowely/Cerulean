@@ -1,6 +1,8 @@
 # Design workflow
 
-For future features, take an idea from a user story through a shared prototype, a checked handoff and acceptance of the app. This workflow records the existing loop in [AGENTS.md](../AGENTS.md) and adds explicit prototype approval, independent design review and handling of real-device gaps. It does not retrospectively change iteration 3 or PR #20.
+> **Current workflow note (Dec 2026, PR #21–#27+):** `design/mockups/` is frozen as a **historical archive of iteration 3** and is not updated retroactively. Active iteration follows the fast loop in [AGENTS.md](../AGENTS.md#fast-iteration--verification-loop): live client changes + **Vercel Preview** on an early Draft PR, recorded in [decisions.md](decisions.md), with lightweight throwaway HTML prototypes used forward-only when exploring a genuinely new or uncertain interaction, and `docs/ui-current-state.html` refreshed only at major milestones (or on Josh's explicit request).
+
+For major new features that need design exploration first, take an idea from a user story through a focused prototype, explicit approval, and acceptance on the live app. The full 10-stage process below documents the original iteration-3 handoff protocol and remains a reference for heavy exploratory rounds.
 
 The coordinator, designer, client implementer, independent reviewer and Josh are roles, not required sessions or new infrastructure. People or agents may fill them; the independent reviewer must not review their own work. Josh makes product decisions. The coordinator keeps the artifacts, questions and acceptance results connected.
 

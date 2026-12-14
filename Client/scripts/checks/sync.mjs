@@ -34,8 +34,8 @@ function expected(method, url, headers, secret) {
 }
 
 /**
- * One bucket in memory, shared by every device a check attaches it to (the shots of scripts/shots/sync.mjs use it
- * too): `keys` are the key IDs it knows with their secrets, `denied` makes every key lack the rights
+ * One bucket in memory, shared by every device a check attaches it to (the sync-share shot in
+ * scripts/shots/current-ui.mjs uses it too): `keys` are the key IDs it knows with their secrets, `denied` makes every key lack the rights
  */
 export function fakeBucket(keys = { [KEY_ID]: SECRET }, bucketName = BUCKET) {
   const b = { objects: new Map(), keys, delay: 0, n: 0, writes: 0, reads: 0, denied: false }
