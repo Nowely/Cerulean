@@ -320,7 +320,13 @@ function settingsBack() {
   propPickingType.value = false
   if (settingsStack.value.length > 1) settingsStack.value = settingsStack.value.slice(0, -1)
 }
-useBackLayer(() => settingsOpen.value && settingsBackAvailable.value, settingsBack, 2)
+const settingsSubOpen = computed(() => {
+  const cur = currentSettings.value
+  return (cur.kind === 'filter' && !!cur.field)
+    || (cur.kind === 'prop-edit' && (propConfirming.value || propPickingType.value))
+})
+useBackLayer(() => settingsOpen.value && settingsStack.value.length > 1, settingsBack, 2)
+useBackLayer(() => settingsOpen.value && settingsSubOpen.value, settingsBack, 3)
 
 const filterTitle = computed(() => {
   const cur = currentSettings.value
@@ -436,7 +442,7 @@ function resetAllFilters() {
   if (!page || !current) return
   const stockRules = current.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
   const nextDone = defaultDone.value === 'open' ? [{ field: 'done', op: 'is' as const, value: false }] : []
-  data.updateView(page.id, current.id, { selectFilters: {}, dues: [], asking: false, filter: [...nextDone, ...stockRules] })
+  data.updateView(page.id, current.id, { selectFilters: {}, dues: [], filter: [...nextDone, ...stockRules] })
 }
 /** Desktop: the page «⋯» it was opened from, where the 420px popover stands (D1); else the view bar's button */
 const settingsAnchor = ref<HTMLElement | null>(null)
@@ -706,10 +712,21 @@ onBeforeUnmount(() => {
   if (full.value && data.pages[props.page.id] && typed && typed !== props.page.title) data.updatePage(props.page.id, { title: typed })
   const p = data.pages[props.page.id]
   if (full.value && p?.autoGlyph) data.updatePage(p.id, { autoGlyph: false })
-  cancelIcon()
-  if (full.value && p && p.kind === 'page' && !p.title.trim() && !p.description.trim() && !docText(bodyOf(p)).trim() && !data.liveRecords.some(r => r.pageId === p.id)) {
-    data.purgePages([p.id])
-  }
+  const pristine = !!p
+    && p.kind === 'page'
+    && !p.title.trim()
+    && !p.description.trim()
+    && !docText(bodyOf(p)).trim()
+    && !p.template
+    && p.favorite === null
+    && !p.props.length
+    && !p.templates?.length
+    && !p.stocks?.length
+    && p.views.length <= 2
+    && (p.views[0]?.layout ?? 'list') === 'list'
+    && !p.views.some(v => v.from && v.from !== 'self')
+    && !Object.values(data.records).some(r => r.pageId === p.id)
+  if (full.value && pristine) data.purgePages([p.id])
 })
 
 /** Nothing describes an empty page (main flow, item 2): only search, active filters or a view of ticked records says it found nothing */
@@ -1054,7 +1071,7 @@ defineExpose({
       </div>
       <p
         v-if="taken"
-        class="mt-0.5 text-meta text-toned lg:mt-1.5 lg:text-sm"
+        class="mt-0.5 pl-2 text-meta text-toned lg:mt-1.5 lg:pl-0 lg:text-sm"
         role="status"
       >
         {{ takenText }} <button
@@ -1068,7 +1085,7 @@ defineExpose({
       </p>
       <p
         v-else-if="late && !today"
-        class="mt-0.5 text-meta font-medium text-warn lg:mt-1.5 lg:text-sm"
+        class="mt-0.5 pl-2 text-meta font-medium text-warn lg:mt-1.5 lg:pl-0 lg:text-sm"
       >
         {{ late }} просрочено
       </p>
@@ -1553,7 +1570,7 @@ defineExpose({
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
-        :can-add="full && !glance && !collecting && openView && !query.trim()"
+        :can-add="full && isDesktop && !glance && !collecting && openView && !query.trim()"
         :selecting="selecting"
         :selected-ids="selectedIds"
         @open="openRecord"

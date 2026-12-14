@@ -10,6 +10,7 @@ import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { formatDayShort } from '~/domain/dates'
 import { count, into, plural, RECORD_FORMS } from '~/domain/text'
+import { pageColor } from '~/domain/look'
 import AppScreen from '~/components/shell/AppScreen.vue'
 import DeskHeader from '~/components/shell/DeskHeader.vue'
 import BackHeader from '~/components/shell/BackHeader.vue'
@@ -184,7 +185,7 @@ function empty() {
             <PageTile
               v-if="i.kind === 'page'"
               :glyph="i.page.glyph"
-              :color="i.page.color"
+              :color="pageColor(i.page)"
             />
             <span
               v-else

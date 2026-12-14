@@ -32,6 +32,13 @@ const drag = useDragSort({
 watch(isFiltered, (on) => {
   if (on) drag.cancel()
 })
+
+function onSearchEsc(e: KeyboardEvent) {
+  if (query.value) {
+    e.stopPropagation()
+    query.value = ''
+  }
+}
 </script>
 
 <template>
@@ -49,7 +56,7 @@ watch(isFiltered, (on) => {
         placeholder="Найти свойство"
         aria-label="Найти свойство"
         class="w-full"
-        @keydown.esc.stop="query ? (query = '') : undefined"
+        @keydown.esc="onSearchEsc"
       />
     </div>
     <ul

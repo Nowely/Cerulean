@@ -303,6 +303,7 @@ export const useDataStore = defineStore('data', () => {
 
   function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[]) {
     if (!values.length) return
+    if (kind === 'records') for (const v of values) delete waiting.value[v.id]
     for (const v of values) v.updatedAt = stamp()
     void storage.value?.putMany(kind, values)
     tell(kind, values.map(v => v.id))
@@ -312,6 +313,7 @@ export const useDataStore = defineStore('data', () => {
   /** Gone for good: a tombstone remembers when, for the bucket */
   function drop(kind: Kind, ids: Id[]) {
     if (!ids.length) return
+    if (kind === 'records') for (const id of ids) delete waiting.value[id]
     const at = stamp()
     for (const id of ids) gone.value[kind][id] = at
     void storage.value?.delete(kind, ids)
@@ -320,9 +322,9 @@ export const useDataStore = defineStore('data', () => {
     changed()
   }
 
-  function saveMeta(key: string, value: unknown) {
+  function saveMeta(key: string, value: unknown, remote = false) {
     void storage.value?.setMeta(key, value)
-    tell('meta', [key])
+    tell('meta', [key], remote)
   }
 
   function failed(e: unknown, what: Touched) {
@@ -698,13 +700,23 @@ export const useDataStore = defineStore('data', () => {
     return liveRecords.value.filter(r => r.pageId === pageId && propIds.some(id => optionId ? r.values[id] === optionId : hasValue(r.values[id]))).length
   }
 
-  /** The page's properties and views, and the values of `propIds`, as they are now; the result puts them back */
+  /** The page's properties, views, templates, and the values of `propIds`, as they are now; the result puts them back */
   function keepProps(pageId: Id, propIds: Id[]) {
     const page = pages.value[pageId]!
-    const kept = JSON.parse(JSON.stringify({ props: page.props, views: page.views, propOrder: page.propOrder ?? null })) as Pick<Page, 'props' | 'views'> & { propOrder: Page['propOrder'] | null }
+    const kept = JSON.parse(JSON.stringify({
+      props: page.props,
+      views: page.views,
+      propOrder: page.propOrder ?? null,
+      templates: page.templates ?? null
+    })) as Pick<Page, 'props' | 'views'> & { propOrder: Page['propOrder'] | null, templates: Page['templates'] | null }
     const values = allOf(pageId).map(r => [r.id, Object.fromEntries(propIds.filter(id => id in r.values).map(id => [id, r.values[id]!]))] as const)
     return () => {
-      updatePage(pageId, { props: kept.props, views: kept.views, propOrder: kept.propOrder ?? undefined })
+      updatePage(pageId, {
+        props: kept.props,
+        views: kept.views,
+        propOrder: kept.propOrder ?? undefined,
+        templates: kept.templates ?? undefined
+      })
       for (const [id, was] of values) {
         const rec = records.value[id]
         if (!rec) continue
@@ -799,15 +811,21 @@ export const useDataStore = defineStore('data', () => {
     updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, ...patch } : v) })
   }
 
-  /** Deleting an option: records that had it lose the value */
+  /** Deleting an option: records and templates that had it lose the value */
   function removeOption(pageId: Id, propId: Id, optionId: Id) {
     const page = pages.value[pageId]
     const prop = page?.props.find(p => p.id === propId)
     if (!page || !prop) return null
     const undo = keepProps(pageId, [propId])
     const count = propUsage(pageId, [propId], optionId)
+    const templates = page.templates?.map((t) => {
+      if (!t.values || t.values[propId] !== optionId) return t
+      const { [propId]: _old, ...rest } = t.values
+      return { ...t, values: Object.keys(rest).length ? rest : undefined }
+    })
     updatePage(pageId, {
       props: page.props.map(p => p.id === propId ? { ...p, options: (p.options ?? []).filter(o => o.id !== optionId) } : p),
+      ...(templates ? { templates } : {}),
       views: page.views.map((v) => {
         const selected = v.selectFilters?.[propId]
         const selectFilters = selected?.includes(optionId) ? { ...v.selectFilters } : v.selectFilters
@@ -832,10 +850,22 @@ export const useDataStore = defineStore('data', () => {
     if (isSystemPropType(type) && page.props.some(p => p.id !== propId && p.type === type)) return null
     const undo = keepProps(pageId, [propId])
     const entries = allOf(pageId).map(r => [r.id, r.values[propId] ?? null] as [Id, Rec['values'][string]])
-    const out = convertValues(prop, type, entries, Date.now(), () => uid('o'))
+    const tplPrefix = '__tpl:'
+    const tplEntries = (page.templates ?? [])
+      .filter(t => t.values && propId in t.values)
+      .map(t => [`${tplPrefix}${t.id}`, t.values![propId] ?? null] as [Id, Rec['values'][string]])
+    const out = convertValues(prop, type, [...entries, ...tplEntries], Date.now(), () => uid('o'))
+    const templates = page.templates?.map((t) => {
+      if (!t.values || !(propId in t.values)) return t
+      const converted = isSystemPropType(type) ? null : out.values.get(`${tplPrefix}${t.id}`)
+      const { [propId]: _old, ...rest } = t.values
+      const nextValues = hasValue(converted) ? { ...rest, [propId]: converted! } : rest
+      return { ...t, values: Object.keys(nextValues).length ? nextValues : undefined }
+    })
     const filtersRemoved = type === 'select' ? 0 : page.views.filter(v => (v.selectFilters?.[propId]?.length ?? 0) > 0).length
     updatePage(pageId, {
       props: page.props.map(p => p.id === propId ? out.prop : p),
+      ...(templates ? { templates } : {}),
       // A filter on one value no longer matches anything; «пусто» and «не пусто» still mean the same
       views: page.views.map((v) => {
         const selectFilters = v.selectFilters && { ...v.selectFilters }
@@ -864,9 +894,16 @@ export const useDataStore = defineStore('data', () => {
     if (ids.some(id => isStockProperty(page, id))) return null
     const undo = keepProps(pageId, ids)
     const count = propUsage(pageId, ids)
+    const templates = page.templates?.map((t) => {
+      if (!t.values || !ids.some(id => id in t.values!)) return t
+      const rest = { ...t.values }
+      for (const id of ids) delete rest[id]
+      return { ...t, values: Object.keys(rest).length ? rest : undefined }
+    })
     updatePage(pageId, {
       props: page.props.filter(p => !ids.includes(p.id)),
       propOrder: page.propOrder?.filter(k => !ids.includes(k)),
+      ...(templates ? { templates } : {}),
       views: page.views.map((v) => {
         const selectFilters = v.selectFilters && { ...v.selectFilters }
         if (selectFilters) for (const id of ids) delete selectFilters[id]
@@ -1327,6 +1364,7 @@ export const useDataStore = defineStore('data', () => {
     const covered = new Set(ids.flatMap(id => descendants([id]).slice(1).map(r => r.id)).filter(id => selected.has(id)))
     const roots = [...selected].filter(id => !covered.has(id))
     const targetStockIds = new Set((target.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]))
+    const prevLearned = learned.value
     roots.forEach((id, i) => {
       const rec = records.value[id]
       if (!rec) return
@@ -1393,14 +1431,16 @@ export const useDataStore = defineStore('data', () => {
         learned.value = learn(learned.value, rec.text, pageId)
       }
     })
-    saveLearned()
+    if (learned.value !== prevLearned) saveLearned()
     return { ok: true }
   }
 
   /** A place picked by hand on send: Авто learns the title's first word for it, silently (main flow, item 5) */
   function teach(title: string, pageId: Id) {
     if (pages.value[pageId]?.kind !== 'page') return
-    learned.value = learnWord(learned.value, title, pageId)
+    const next = learnWord(learned.value, title, pageId)
+    if (next === learned.value) return
+    learned.value = next
     saveLearned()
   }
 
@@ -1653,7 +1693,7 @@ export const useDataStore = defineStore('data', () => {
     const had = list[at]
     const values: Rec['values'] = {}
     for (const p of page.props) {
-      if (isSystemPropType(p.type)) continue
+      if (isSystemPropType(p.type) || isStockProperty(page, p.id)) continue
       const v = rec.values[p.id]
       if (v !== null && v !== undefined && v !== '' && v !== false) values[p.id] = v
     }
@@ -1698,15 +1738,24 @@ export const useDataStore = defineStore('data', () => {
     const found = templateOf(tplId)
     const rec = records.value[recId]
     if (!found || !rec) return
-    if (found.tpl.values && Object.keys(found.tpl.values).length) {
-      const merged = { ...found.tpl.values, ...rec.values }
-      updateRecord(rec.id, { values: merged })
+    const host = pages.value[rec.pageId]
+    if (found.tpl.values && Object.keys(found.tpl.values).length && host) {
+      const valid: Rec['values'] = {}
+      for (const [propId, v] of Object.entries(found.tpl.values)) {
+        const prop = host.props.find(p => p.id === propId)
+        if (!prop || isSystemPropType(prop.type) || isStockProperty(host, prop.id) || !hasValue(v)) continue
+        if (prop.type === 'select' && (typeof v !== 'string' || !prop.options?.some(o => o.id === v))) continue
+        if (prop.type === 'number' && typeof v !== 'number') continue
+        if (prop.type === 'checkbox' && typeof v !== 'boolean') continue
+        if ((prop.type === 'text' || prop.type === 'date') && typeof v !== 'string') continue
+        valid[propId] = v
+      }
+      if (Object.keys(valid).length) updateRecord(rec.id, { values: { ...valid, ...rec.values } })
     }
     const body = copyDoc(found.tpl.body)
     if (body) setBody({ kind: 'record', id: rec.id }, body)
-    if (found.tpl.subs.length) {
-      const host = pages.value[rec.pageId]
-      if (host && host.kind === 'page' && !host.hasSubitems) updatePage(host.id, { hasSubitems: true })
+    if (found.tpl.subs.length && host && host.kind === 'page' && !host.hasSubitems) {
+      updatePage(host.id, { hasSubitems: true })
     }
     for (const text of found.tpl.subs) addRecord({ pageId: rec.pageId, parentId: rec.id, text, via: rec.via })
   }
@@ -1828,7 +1877,18 @@ export const useDataStore = defineStore('data', () => {
 
   /** Everything is replaced; sync's own meta (its key, tombstones, stamps) only when `sync` hands it on */
   async function replaceAll(data: Dataset, keep: Partial<Settings> = {}, words: Learned = {}, kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps } | null = null) {
-    apply(data)
+    const safePages = data.pages.map(p => (p.kind === 'inbox' || p.kind === 'today') && p.deletedAt ? { ...p, deletedAt: null } : p)
+    if (!safePages.some(p => p.kind === 'inbox') || !safePages.some(p => p.kind === 'today')) {
+      const fallback = firstRun(Date.now(), madeOnDesk()).pages
+      for (const kind of ['inbox', 'today'] as const) {
+        if (!safePages.some(p => p.kind === kind)) {
+          const base = fallback.find(p => p.kind === kind)
+          if (base) safePages.push(base)
+        }
+      }
+    }
+    const safeData = { ...data, pages: safePages }
+    apply(safeData)
     learned.value = words
     settings.value = { ...DEFAULT_SETTINGS, ...keep }
     waiting.value = {}
@@ -1841,7 +1901,7 @@ export const useDataStore = defineStore('data', () => {
       ['schemaVersion', MIGRATION_VERSION]
     ])
     if (kept) for (const [k, v] of Object.entries(kept)) meta.set(k, v)
-    await storage.value?.replaceAll(data, meta)
+    await storage.value?.replaceAll(safeData, meta)
     sync?.post({ all: true })
   }
 
@@ -1918,7 +1978,7 @@ export const useDataStore = defineStore('data', () => {
 
   function setCloud(meta: CloudMeta | null) {
     cloud.value = meta
-    saveMeta('cloud', meta)
+    saveMeta('cloud', meta, true)
   }
 
   /** Settings that follow the person, as this browser has them (the theme is the cloud store's to add) */
@@ -1987,20 +2047,20 @@ export const useDataStore = defineStore('data', () => {
     }
     if (!same(gone.value, m.gone)) {
       gone.value = m.gone
-      saveMeta('gone', gone.value)
+      saveMeta('gone', gone.value, true)
     }
     if (m.settings) {
       const value = Object.fromEntries(Object.entries(m.settings.value).filter(([k]) => !LOCAL_SETTINGS.has(k) && k !== 'theme'))
       settings.value = { ...settings.value, ...value }
-      saveMeta('settings', settings.value)
+      saveMeta('settings', settings.value, true)
       stamps.value = { ...stamps.value, settings: m.settings.at }
     }
     if (m.learned) {
       learned.value = m.learned.value
-      saveMeta('learned', learned.value)
+      saveMeta('learned', learned.value, true)
       stamps.value = { ...stamps.value, learned: m.learned.at }
     }
-    if (m.settings || m.learned) saveMeta('stamps', stamps.value)
+    if (m.settings || m.learned) saveMeta('stamps', stamps.value, true)
     return m.settings?.value ?? null
   }
 
@@ -2023,7 +2083,7 @@ export const useDataStore = defineStore('data', () => {
     }
     if (f.here.learned && f.here.learned.value !== learned.value) {
       learned.value = f.here.learned.value
-      saveMeta('learned', learned.value)
+      saveMeta('learned', learned.value, true)
     }
     // The bucket's own starter pages this device stands for: a tombstone at least as late as their version there
     let retiring = false
@@ -2034,7 +2094,7 @@ export const useDataStore = defineStore('data', () => {
         retiring = true
       }
     }
-    if (retiring) saveMeta('gone', gone.value)
+    if (retiring) saveMeta('gone', gone.value, true)
   }
 
   return {

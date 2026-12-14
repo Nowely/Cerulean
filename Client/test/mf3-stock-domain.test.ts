@@ -95,16 +95,26 @@ describe('stock domain', () => {
     expect(filterRecords(rows, { ...buy, filter: [...buy.filter, { field: 'left', op: 'empty' }] }).map(r => r.id)).toEqual(['ordinary'])
   })
 
-  it('starts new shopping templates cleanly without stocks until explicitly enabled', () => {
+  it('starts new shopping templates cleanly without stocks until explicitly enabled, then adopts Купить and round-trips cleanly', () => {
     const base = newPage({}, 1)
     const p = { ...base, ...applyTemplate(base, 'shop') }
     expect(p.stocks).toEqual([])
+    const buyBefore = p.views[0]!
     const enabled = enableStock(p, ids)
     expect(enabled.stocks).toHaveLength(1)
     const s = enabled.stocks![0]!
+    expect(s.buyViewId).toBe(buyBefore.id)
+    expect(enabled.views.map(v => v.name)).toEqual(['Купить', 'Куплено', 'Запасы'])
     expect(enabled.props.find(x => x.id === s.amountProp)?.normProp).toBe(s.normProp)
     expect(enabled.views.find(x => x.id === s.buyViewId)?.stock?.mode).toBe('buy')
     expect(enabled.views.find(x => x.id === s.stockViewId)?.filter).toEqual([{ field: s.amountProp, op: 'notEmpty' }])
+
+    // Disabling stock strips amountProp from shown and keeps the primary working view intact
+    const disabled = disableStock(enabled)
+    expect(disabled.stocks).toEqual([])
+    expect(disabled.views.map(v => v.name)).toEqual(['Купить', 'Куплено'])
+    expect(disabled.views[0]!.shown).not.toContain(s.amountProp)
+    expect(disabled.views[0]!.filter).toEqual([{ field: 'done', op: 'is', value: false }])
   })
 
   it('round trips JSON and merges separate stock configurations by ID, not by name', () => {

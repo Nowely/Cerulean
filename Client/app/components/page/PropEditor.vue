@@ -489,7 +489,7 @@ defineExpose({ tidy, removeProp })
       На карточке записи
     </p>
     <div
-      class="grid grid-cols-3 gap-1 rounded-item bg-card p-1"
+      class="grid grid-cols-3 gap-1 rounded-item bg-trk p-1"
       role="radiogroup"
       aria-label="Показ на карточке записи"
     >
@@ -500,7 +500,7 @@ defineExpose({ tidy, removeProp })
         role="radio"
         :aria-checked="displayMode === m.value"
         class="flex min-h-8 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium transition-colors"
-        :class="displayMode === m.value ? 'bg-elev text-highlighted ring-1 ring-inset ring-line' : 'text-toned hover:text-highlighted'"
+        :class="displayMode === m.value ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
         @click="setDisplay(m.value)"
       >
         {{ m.label }}

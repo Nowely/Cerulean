@@ -181,7 +181,7 @@ const dayLabel = (d: string) => {
         v-for="r in pickedRecords"
         :key="r.id"
         :rec="r"
-        :page="page"
+        :page="data.pages[r.pageId] ?? page"
         :view="view"
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
@@ -207,14 +207,14 @@ const dayLabel = (d: string) => {
         v-for="w in WEEK"
         :key="w"
         role="columnheader"
-        class="bg-side/70 py-1.5 text-center text-xs font-medium text-toned"
+        class="bg-side py-1.5 text-center text-xs font-medium text-toned"
       >{{ w }}</span>
       <div
         v-for="d in days"
         :key="d"
         role="gridcell"
         class="group/day flex min-h-26 flex-col items-stretch gap-1 p-1.5 text-left transition-colors hover:bg-hover/60"
-        :class="d.slice(0, 7) !== month ? 'bg-side/70 text-dimmed' : 'bg-canvas'"
+        :class="d.slice(0, 7) !== month ? 'bg-side text-dimmed' : 'bg-canvas'"
         @click="pick(d)"
       >
         <div class="flex items-center justify-between gap-1">
@@ -283,7 +283,7 @@ const dayLabel = (d: string) => {
           v-for="r in daySheetRecords"
           :key="r.id"
           :rec="r"
-          :page="page"
+          :page="data.pages[r.pageId] ?? page"
           :view="view"
           :readonly="readonly"
           :purchase="!readonly && (!view.from || view.from === 'self')"
@@ -313,7 +313,7 @@ const dayLabel = (d: string) => {
         v-for="r in undated"
         :key="r.id"
         :rec="r"
-        :page="page"
+        :page="data.pages[r.pageId] ?? page"
         :view="view"
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"

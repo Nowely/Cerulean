@@ -300,6 +300,7 @@
 @utility raised {
   --btn: var(--chip-elev);
   --btn-pressed: var(--chip-elev-pressed);
+  --row-bg: var(--elev);
 }
 
 /* A page's body on a phone (Входящие chips, the board's column chips, an empty page): chips sit sunk into it */

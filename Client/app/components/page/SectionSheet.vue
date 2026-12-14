@@ -10,6 +10,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useLater } from '~/composables/useLater'
 import { useBackLayer } from '~/composables/useBackLayer'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
+import AddRow from '../common/AddRow.vue'
 
 const props = defineProps<{ page: Page, menu?: boolean }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -24,8 +25,16 @@ function move(to: Id | null) {
   if (to === from) return
   const id = props.page.id
   data.updatePage(id, { sectionId: to })
-  const name = to ? data.sections[to]?.name : 'Мои страницы'
-  notify(`Страница в секции «${name}»`, { label: 'Отменить', run: () => data.updatePage(id, { sectionId: from }) })
+  const label = to ? `Страница в секции «${data.sections[to]?.name ?? ''}»` : 'Страница перенесена в «Мои страницы»'
+  notify(label, {
+    label: 'Отменить',
+    run: () => data.updatePage(id, { sectionId: from && data.sections[from] ? from : null })
+  })
+}
+
+function createAndMove(name: string) {
+  const sec = data.createSection(name)
+  move(sec.id)
 }
 
 const asMenu = computed(() => props.menu && isDesktop.value)
@@ -73,7 +82,7 @@ function openNow() {
         v-for="s in [null, ...data.sectionList]"
         :key="s?.id ?? 'none'"
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10"
         @click="move(s?.id ?? null)"
       >
         <span class="min-w-0 flex-1 truncate">{{ s?.name ?? 'Мои страницы' }}</span>
@@ -83,6 +92,12 @@ function openNow() {
           class="size-4.5 text-accent"
         />
       </button>
+      <div class="mt-1 border-t border-default pt-1">
+        <AddRow
+          label="Новая секция"
+          @add="createAndMove"
+        />
+      </div>
     </div>
   </AdaptiveOverlay>
 </template>

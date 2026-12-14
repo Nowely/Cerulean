@@ -477,32 +477,34 @@ function runCacheReset() {
               class="lg:w-57"
             />
           </SettingRow>
-          <button
-            type="button"
-            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 border-t border-line px-4 py-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:-mx-2 lg:w-[calc(100%+16px)] lg:rounded-item lg:px-2 lg:py-2.5"
-            :aria-expanded="aiOptionsOpen"
-            aria-controls="ai-options-panel"
-            @click="aiOptionsOpen = !aiOptionsOpen"
-          >
-            <UIcon
-              name="i-lucide-sliders-horizontal"
-              class="size-4 shrink-0 text-toned lg:hidden"
-            />
-            <span class="min-w-0 flex-1">
-              <span class="block text-sm font-medium text-highlighted">Возможности ИИ</span>
-              <span class="mt-0.5 block text-xs leading-snug text-toned lg:text-13">
-                {{ key ? 'Раскладка, разделение строк, отделы и подсказки страниц' : 'Откроются после добавления ключа модели' }}
+          <div class="border-t border-line">
+            <button
+              type="button"
+              class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left transition-colors hover:bg-hover active:bg-pressed lg:-mx-2 lg:w-[calc(100%+16px)] lg:rounded-item lg:px-2 lg:py-2.5"
+              :aria-expanded="aiOptionsOpen"
+              aria-controls="ai-options-panel"
+              @click="aiOptionsOpen = !aiOptionsOpen"
+            >
+              <UIcon
+                name="i-lucide-sliders-horizontal"
+                class="size-4 shrink-0 text-toned lg:hidden"
+              />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium text-highlighted">Возможности ИИ</span>
+                <span class="mt-0.5 block text-xs leading-snug text-toned lg:text-13">
+                  {{ key ? 'Раскладка, разделение строк, отделы и подсказки страниц' : 'Откроются после добавления ключа модели' }}
+                </span>
               </span>
-            </span>
-            <span class="shrink-0 text-13 text-toned tabular-nums">
-              {{ key ? `${enabledAiCount} из ${aiFeatures.length + 1}` : 'Нужен ключ' }}
-            </span>
-            <UIcon
-              name="i-lucide-chevron-down"
-              class="size-4 shrink-0 text-dimmed transition-transform duration-150"
-              :class="{ 'rotate-180': aiOptionsOpen }"
-            />
-          </button>
+              <span class="shrink-0 text-13 text-toned tabular-nums">
+                {{ key ? `${enabledAiCount} из ${aiFeatures.length + 1}` : 'Нужен ключ' }}
+              </span>
+              <UIcon
+                name="i-lucide-chevron-down"
+                class="size-4 shrink-0 text-dimmed transition-transform duration-150"
+                :class="{ 'rotate-180': aiOptionsOpen }"
+              />
+            </button>
+          </div>
           <div
             v-if="aiOptionsOpen"
             id="ai-options-panel"

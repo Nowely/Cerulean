@@ -626,7 +626,13 @@ export const useJournalStore = defineStore('journal', () => {
     return {
       result,
       undo: () => {
-        for (const { id, ...patch } of recs) data.updateRecord(id, patch)
+        for (const { id, ...patch } of recs) {
+          const pageLive = data.pages[patch.pageId] && !data.pages[patch.pageId]!.deletedAt
+          const safePageId = pageLive ? patch.pageId : data.inbox.id
+          const parent = patch.parentId ? data.records[patch.parentId] : undefined
+          const safeParentId = parent && !parent.deletedAt && parent.pageId === safePageId ? patch.parentId : null
+          data.updateRecord(id, { ...patch, pageId: safePageId, parentId: safeParentId })
+        }
         for (const { id, ...patch } of lines) data.updateEntry(id, patch)
         for (const id of created) dropIfEmpty(id)
       }

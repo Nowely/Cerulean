@@ -19,7 +19,11 @@ function select(item: MenuItem) {
   item.onSelect()
 }
 function key(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    emit('close')
+  }
 }
 onMounted(() => document.addEventListener('keydown', key))
 onBeforeUnmount(() => document.removeEventListener('keydown', key))
@@ -45,7 +49,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key))
         role="button"
         tabindex="0"
         :aria-label="`Открыть «${title}»`"
-        class="record-held absolute select-none rounded-chip bg-elev shadow-float ring ring-line [-webkit-touch-callout:none]"
+        class="raised record-held absolute select-none rounded-chip bg-elev shadow-float ring ring-line [-webkit-touch-callout:none]"
         :style="rowStyle"
         data-record-held-row
         @click="emit('open')"

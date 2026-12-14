@@ -69,8 +69,11 @@ function preventScroll(event: TouchEvent) {
   if (!(event.target as Element | null)?.closest('[data-home-hold-menu]')) event.preventDefault()
 }
 function keydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') emit('close')
-  else suppressReleaseClick = false
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('close')
+  } else suppressReleaseClick = false
 }
 let suppressReleaseClick = true
 function nextPress() {
@@ -183,7 +186,7 @@ onBeforeUnmount(() => {
         </button>
         <div
           v-if="canTarget || own"
-          class="my-1 border-t border-line"
+          class="mx-1 my-1.5 h-px bg-line"
           role="separator"
         />
         <button

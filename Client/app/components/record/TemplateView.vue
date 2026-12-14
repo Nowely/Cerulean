@@ -156,9 +156,13 @@ async function move(i: number, by: -1 | 1, text: string) {
             >
               <OptionPill
                 :name="opt.name"
-                :color="optionColor(opt)"
+                :color="optionColor(p.options ?? [], opt)"
               />
             </button>
+            <span
+              v-if="!(p.options ?? []).length"
+              class="text-record text-dimmed lg:text-sm"
+            >Нет вариантов</span>
           </div>
           <AdaptiveOverlay
             v-else-if="p.type === 'date'"

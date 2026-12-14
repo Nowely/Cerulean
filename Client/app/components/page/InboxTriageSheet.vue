@@ -2,7 +2,7 @@
 // 1-Tap Batch Inbox Triage: explicitly triggered from «Входящие» toolbar («Разобрать»).
 // Runs 1 batched BYOK AI call when connected & online, or instant local rules/history preview offline.
 // Every row is reviewable & overridable; applying moves all checked items in ONE atomic undoable step.
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import type { Id, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -35,6 +35,7 @@ const rows = ref<TriageRow[]>([])
 let manualIds = new Set<Id>()
 let controller: AbortController | null = null
 
+const openCount = computed(() => props.records.filter(r => !r.done && !r.parentId).length)
 const targetPages = computed(() => data.livePages.filter(p => p.kind === 'page' && !onlyCollects(p)))
 const pageItems = computed(() => [
   { label: 'Оставить во Входящих', value: 'skip' },
@@ -99,6 +100,8 @@ watch(open, (v) => {
   }
 }, { immediate: true })
 
+onBeforeUnmount(() => controller?.abort())
+
 function setRowPage(row: TriageRow, val: string) {
   manualIds.add(row.rec.id)
   row.pageId = val
@@ -160,6 +163,13 @@ function applyAll() {
         </span>
         <span class="tabular-nums text-dimmed">{{ readyRows.length }} из {{ rows.length }}</span>
       </div>
+
+      <p
+        v-if="openCount > 25"
+        class="-mt-1.5 px-1 text-12 text-dimmed"
+      >
+        Показаны первые 25 из {{ openCount }} записей
+      </p>
 
       <p
         v-if="!targetPages.length"

@@ -89,9 +89,11 @@ watch(() => props.screen, async (s) => {
   nameInput.value?.select()
 })
 
+const collecting = computed(() => collects(props.view))
+
 // ---------- Grouping ----------
 
-const supportsGrouping = computed(() => props.view.layout === 'list' || props.view.layout === 'board')
+const supportsGrouping = computed(() => !collecting.value && (props.view.layout === 'list' || props.view.layout === 'board'))
 const groups = computed(() => groupOptions(props.page).map(o => ({ label: o.label, value: o.value ?? 'none' })))
 const groupBy = computed(() => props.view.groupBy ?? 'none')
 const groupLabel = computed(() => groups.value.find(g => g.value === groupBy.value)?.label ?? 'Без групп')
@@ -107,16 +109,15 @@ const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
   created: 'Сначала новые',
   updated: 'По изменению'
 }
-const collecting = computed(() => collects(props.view))
 const sortSummary = computed(() => {
   if (props.view.layout === 'calendar') return ''
-  if (collecting.value) return 'По сроку'
   const arrow = props.view.sortDir === 'desc' ? ' ↓' : props.view.sortDir === 'asc' ? ' ↑' : ''
-  if (props.view.sortProp) {
+  if (!collecting.value && props.view.sortProp) {
     const p = props.page.props.find(x => x.id === props.view.sortProp)
     return p ? `${p.name}${arrow}` : ''
   }
-  const base = SORT_LABELS[props.view.sort] ?? ''
+  const effSort = collecting.value && props.view.sort === 'manual' ? 'due' : props.view.sort
+  const base = SORT_LABELS[effSort] ?? ''
   return base ? `${base}${props.view.sortDir ? arrow : ''}` : ''
 })
 
@@ -126,19 +127,24 @@ const defaultDone = computed<'open' | 'all'>(() =>
   props.view.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collecting.value) ? 'open' : 'all'
 )
 const hasActiveFilterOrSort = computed(() => {
-  if (sortSummary.value && !collecting.value) return true
+  const nonDefaultSort = collecting.value
+    ? (props.view.sort !== 'manual' && props.view.sort !== 'due') || !!props.view.sortDir
+    : !!sortSummary.value
+  if (nonDefaultSort) return true
   if (Object.values(props.view.selectFilters ?? {}).some(v => v.length)) return true
   if (props.view.dues?.length) return true
   if ((props.page.hasDone || collecting.value) && doneChoice(props.view) !== defaultDone.value) return true
   return props.view.filter.some(r => r.field !== 'done' && r.field !== 'due' && !(r.op === 'empty' && stockAmountIds.value.has(r.field)))
 })
 const filterText = computed(() => {
-  const choices = Object.entries(props.view.selectFilters ?? {}).flatMap(([id, values]) => {
-    if (!values.length) return []
-    const property = props.page.props.find(p => p.id === id && p.type === 'select')
-    const names = values.map(value => property?.options?.find(o => o.id === value)?.name ?? `удалённый вариант ${value}`)
-    return [`${property?.name ?? `удалённое свойство ${id}`}: ${names.join(', ')}`]
-  })
+  const choices = collecting.value
+    ? []
+    : Object.entries(props.view.selectFilters ?? {}).flatMap(([id, values]) => {
+        if (!values.length) return []
+        const property = props.page.props.find(p => p.id === id && p.type === 'select')
+        const names = values.map(value => property?.options?.find(o => o.id === value)?.name ?? `удалённый вариант ${value}`)
+        return [`${property?.name ?? `удалённое свойство ${id}`}: ${names.join(', ')}`]
+      })
   const text = [filterWords(props.page, props.view), ...choices, sortSummary.value].filter(Boolean).join(' · ')
   return text || 'По умолчанию'
 })
@@ -146,7 +152,7 @@ const filterText = computed(() => {
 // ---------- Summary (numeric footer) ----------
 
 const numericProps = computed(() => props.page.props.filter(p => p.type === 'number' && !props.page.props.some(x => x.normProp === p.id)))
-const hasSummary = computed(() => numericProps.value.length > 0 && (props.view.layout === 'list' || props.view.layout === 'table'))
+const hasSummary = computed(() => !collecting.value && numericProps.value.length > 0 && (props.view.layout === 'list' || props.view.layout === 'table'))
 const summaryItems = computed(() => [
   { label: 'Не показывать', value: 'none' },
   ...numericProps.value.flatMap(p => [
@@ -363,6 +369,7 @@ function turnOffStocks() {
       </button>
 
       <button
+        v-if="!collecting"
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"

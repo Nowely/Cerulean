@@ -84,7 +84,7 @@ function pick(s: Starter) {
       v-for="s in STARTERS"
       :key="s.name"
       type="button"
-      class="relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-chip bg-chip pr-2.5 pl-2 text-13 whitespace-nowrap text-default transition-colors hover:bg-hover active:bg-chip-pressed dark:bg-chip-elev dark:active:bg-chip-elev-pressed"
+      class="relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-chip bg-card pr-2.5 pl-2 text-13 whitespace-nowrap text-default transition-colors hover:bg-pressed active:bg-pressed"
       @pointerdown.prevent
       @mousedown.prevent
       @click="pick(s)"

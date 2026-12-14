@@ -137,7 +137,7 @@ describe('startup data migration and view visibility', () => {
     expect(showsInlineDone(shop, shop.views[0]!)).toBe(true)
 
     const stockedShop = enableStock(shop, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
-    expect(visiblePageViews(stockedShop, stockedShop.views).map(v => v.name)).toEqual(['Купить', 'Купить 2', 'Запасы'])
+    expect(visiblePageViews(stockedShop, stockedShop.views).map(v => v.name)).toEqual(['Купить', 'Запасы'])
     expect(showsInlineDone(stockedShop, stockedShop.views.find(v => v.id === 'stock')!)).toBe(false)
 
     const todo = { ...base, ...applyTemplate(base, 'todo') }
@@ -169,7 +169,7 @@ describe('startup data migration and view visibility', () => {
       views: shop.views.map(v => v.stock?.mode === 'buy' ? { ...v, shown: [] } : v)
     }
     expect(migratePage(userHidden).changed).toBe(false)
-    expect(migratePage(userHidden).page.views.find(v => v.id === 'buy')!.shown).toEqual([])
+    expect(migratePage(userHidden).page.views.find(v => v.stock?.mode === 'buy')!.shown).toEqual([])
 
     // Arbitrary non-shop page with normProp stays untouched
     const customPage: Page = {

@@ -22,9 +22,10 @@ function patch(p: Partial<ViewDef>) {
 
 // ---------- Universal sorting (built-ins + any property + direction) ----------
 
-const sortableProps = computed(() => props.page.props.filter(p => !isNorm(props.page, p)))
+const collecting = computed(() => collects(props.view))
+const sortableProps = computed(() => collecting.value ? [] : props.page.props.filter(p => !isNorm(props.page, p)))
 const sortItems = computed(() => [
-  { label: 'Вручную', value: 'manual' },
+  ...(collecting.value ? [] : [{ label: 'Вручную', value: 'manual' }]),
   { label: 'По сроку', value: 'due' },
   { label: 'По названию', value: 'name' },
   { label: 'Сначала новые', value: 'created' },
@@ -33,7 +34,10 @@ const sortItems = computed(() => [
 ])
 
 const sortKey = computed({
-  get: () => props.view.sortProp ? `prop:${props.view.sortProp}` : props.view.sort,
+  get: () => {
+    if (collecting.value) return props.view.sort === 'manual' ? 'due' : props.view.sort
+    return props.view.sortProp ? `prop:${props.view.sortProp}` : props.view.sort
+  },
   set: (v: string) => {
     if (v.startsWith('prop:')) {
       const propId = v.slice(5)
@@ -46,14 +50,14 @@ const sortKey = computed({
   }
 })
 
-const isSorted = computed(() => !!props.view.sortProp || props.view.sort !== 'manual')
+const isSorted = computed(() => collecting.value ? true : (!!props.view.sortProp || props.view.sort !== 'manual'))
 const effectiveDir = computed<'asc' | 'desc'>(() => {
   if (props.view.sortDir) return props.view.sortDir
   if (props.view.sort === 'created' || props.view.sort === 'updated') return 'desc'
   return 'asc'
 })
 const sortLabel = computed(() => {
-  const base = sortItems.value.find(i => i.value === sortKey.value)?.label ?? 'Вручную'
+  const base = sortItems.value.find(i => i.value === sortKey.value)?.label ?? (collecting.value ? 'По сроку' : 'Вручную')
   if (!isSorted.value) return base
   return `${base} ${effectiveDir.value === 'desc' ? '↓' : '↑'}`
 })
@@ -70,7 +74,7 @@ function toggleDue(key: DueChip) {
 }
 
 const shop = computed(() => props.page.template === 'shop')
-const hasDone = computed(() => props.page.hasDone || collects(props.view))
+const hasDone = computed(() => props.page.hasDone || collecting.value)
 const dones = computed(() => [
   { value: 'open' as const, label: shop.value ? 'Не куплено' : 'Не сделано' },
   { value: 'done' as const, label: shop.value ? 'Куплено' : 'Сделано' },
@@ -84,10 +88,10 @@ function setDone(v: 'open' | 'done' | 'all') {
 }
 
 const selections = computed(() => props.view.selectFilters ?? {})
-const selectProps = computed(() => props.page.props.filter(p => p.type === 'select'))
+const selectProps = computed(() => collecting.value ? [] : props.page.props.filter(p => p.type === 'select'))
 const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
-const otherProps = computed(() => props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
-const orphanFields = computed(() => Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
+const otherProps = computed(() => collecting.value ? [] : props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
+const orphanFields = computed(() => collecting.value ? [] : Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
 
 const propQuery = ref('')
 watch(() => [props.page.id, props.view.id], () => {
@@ -211,7 +215,7 @@ const choiceCounts = computed(() => {
 function resetFilters() {
   const stockRules = props.view.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
   const defaultDoneRule: FilterRule[] = defaultDone.value === 'open' ? [{ field: 'done', op: 'is', value: false }] : []
-  patch({ selectFilters: {}, dues: [], asking: false, filter: [...defaultDoneRule, ...stockRules] })
+  patch({ selectFilters: {}, dues: [], filter: [...defaultDoneRule, ...stockRules] })
 }
 </script>
 

@@ -69,18 +69,38 @@ function onSearchEnter() {
   createAndPick()
 }
 
+let cancelling = false
+
+function onSearchEsc(e: KeyboardEvent) {
+  if (query.value) {
+    e.preventDefault()
+    e.stopPropagation()
+    query.value = ''
+  }
+}
+
 async function openEdit(option: PropOption) {
   if (editingId.value === option.id) {
     editingId.value = null
     return
   }
+  cancelling = false
   editingId.value = option.id
   editName.value = option.name
   await nextTick()
   editInput.value?.focus()
 }
 
+function cancelEdit() {
+  cancelling = true
+  editingId.value = null
+}
+
 function saveEdit(option: PropOption) {
+  if (cancelling) {
+    cancelling = false
+    return
+  }
   const clean = editName.value.trim()
   if (clean && clean !== option.name) {
     data.updateProp(props.page.id, liveProp.value.id, {
@@ -120,6 +140,7 @@ function deleteOption(option: PropOption) {
           placeholder="Найти или создать…"
           aria-label="Найти или создать вариант"
           @keydown.enter.prevent="onSearchEnter"
+          @keydown.esc="onSearchEsc"
         >
       </div>
     </div>
@@ -188,7 +209,7 @@ function deleteOption(option: PropOption) {
           aria-label="Название варианта"
           @blur="saveEdit(o)"
           @keydown.enter.prevent="saveEdit(o); editingId = null"
-          @keydown.esc.stop="editingId = null"
+          @keydown.esc.prevent.stop="cancelEdit"
         >
         <div class="flex items-center justify-between gap-1">
           <ColorSwatches

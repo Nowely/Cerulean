@@ -8,6 +8,7 @@ import { MIGRATION_VERSION, migratePage, migrateRecord } from './migrate'
 import { bodyMarkdown, bodyOf, mentionIds, remapMentions, type NameOf } from './body'
 import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
+import { DEFAULT_SETTINGS } from './factory'
 import { homeOrder, type HomePosition } from './homeOrder'
 
 export interface Snapshot {
@@ -100,14 +101,14 @@ export function parseSnapshot(text: string): Snapshot {
     app: 'cerulean',
     version: 1,
     ...(typeof s.schemaVersion === 'number' ? { schemaVersion: s.schemaVersion } : {}),
-    exportedAt: s.exportedAt ?? 0,
+    exportedAt: typeof s.exportedAt === 'number' ? s.exportedAt : 0,
     // Older copies normalize losslessly to the current schema baseline
     pages: s.pages.map(p => migratePage(p).page),
     records: s.records.map(r => migrateRecord(r).rec),
-    sections: s.sections ?? [],
-    entries: s.entries ?? [],
-    settings: s.settings!,
-    learned: s.learned ?? {}
+    sections: Array.isArray(s.sections) ? s.sections : [],
+    entries: Array.isArray(s.entries) ? s.entries : [],
+    settings: s.settings && typeof s.settings === 'object' ? s.settings : DEFAULT_SETTINGS,
+    learned: s.learned && typeof s.learned === 'object' && !Array.isArray(s.learned) ? s.learned : {}
   }
 }
 

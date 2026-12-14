@@ -30,6 +30,7 @@ function toggle() {
         :checked="checked"
         size="sm"
         hit="none"
+        class="hit-44 relative"
         :label="checked ? 'Снять отметку' : 'Отметить пункт'"
         @toggle="toggle"
       />

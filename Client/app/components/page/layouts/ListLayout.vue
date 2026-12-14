@@ -142,6 +142,7 @@ function visibleTree(records: Rec[]) {
 }
 
 function previousSibling(rec: Rec, roots: Rec[]) {
+  if (props.page.kind === 'inbox' || !pageHasSubitems(props.page, data.liveRecords)) return undefined
   const siblings = rec.parentId ? data.subitemsOf(rec.parentId) : roots
   const previous = siblings[siblings.findIndex(r => r.id === rec.id) - 1]
   return previous && data.canPlaceSubtree(rec.id, previous.id) ? previous : undefined

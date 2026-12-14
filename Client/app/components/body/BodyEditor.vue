@@ -421,11 +421,23 @@ function cutSelection(): { text: string, before: BodyDoc } | null {
  * On a page note «Сделать записью» (v24, И9): they become the newest record of the page, in its first view, with no
  * group and no date (reading dates is Авто's job). Both are medium: the toast puts the words back and takes the row away
  */
+function recordDepth(id: string): number {
+  let d = 0
+  const seen = new Set<string>([id])
+  let p = data.records[id]?.parentId ?? null
+  while (p && !seen.has(p)) {
+    seen.add(p)
+    d++
+    p = data.records[p]?.parentId ?? null
+  }
+  return d
+}
+
 function toSub() {
   const owner = { ...props.owner }
   const rec = owner.kind === 'record' ? data.records[owner.id] : undefined
   const page = owner.kind === 'page' ? data.pages[owner.id] : undefined
-  if (!rec && !page) return
+  if ((!rec && !page) || (rec && recordDepth(rec.id) >= 2)) return
   const cut = cutSelection()
   if (!cut) return
   const made = rec
@@ -438,11 +450,19 @@ function toSub() {
   if (page) ui.firstView = page.id
   // The new row scrolls into view as it mounts; the edges settle after that
   void nextTick(settleSoon)
+  const expectedDoc = editor.value!.state.doc
+  const expectedRec = JSON.stringify(data.records[made.id])
   const undo = () => {
     lastCut = null
+    const ed = editor.value
+    const docIntact = !ed || ed.isDestroyed || ed.state.doc.eq(expectedDoc)
+    const recIntact = JSON.stringify(data.records[made.id]) === expectedRec
+    if (!docIntact || !recIntact) {
+      notify('Нельзя отменить — текст уже изменился', undefined, 3000)
+      return
+    }
     data.purgeRecords([made.id])
     // The words come back outside the editor's undo, as they left: ↶ never cuts them again with no row to hold them
-    const ed = editor.value
     if (ed && !ed.isDestroyed) {
       takeIn(ed, cut.before, false)
       stored = JSON.stringify(cut.before)
@@ -451,10 +471,10 @@ function toSub() {
   }
   const id = notify(rec ? 'Строка стала подпунктом' : 'Строка стала записью', { label: 'Отменить', run: undo })
   lastCut = {
-    doc: editor.value!.state.doc,
+    doc: expectedDoc,
     notice: id,
     rec: made.id,
-    as: JSON.stringify(data.records[made.id]),
+    as: expectedRec,
     undo: () => {
       if (ui.notice?.id === id) ui.notice = null
       undo()
@@ -507,7 +527,7 @@ const session: BodySession = {
   owner: { ...props.owner },
   surface,
   root: null as unknown as HTMLElement,
-  canSub: props.owner.kind !== 'template',
+  canSub: props.owner.kind !== 'template' && (props.owner.kind !== 'record' || recordDepth(props.owner.id) < 2),
   subLabel: props.owner.kind === 'record' ? 'Сделать подпунктом' : 'Сделать записью',
   actions
 }

@@ -5,6 +5,7 @@ import { useJournalStore } from '~/stores/journal'
 import type { PropDef } from '~/domain/types'
 import { applyView } from '~/domain/views'
 import { bodyOf, docText } from '~/domain/body'
+import { newPage } from '~/domain/factory'
 
 vi.mock('~/domain/model', async (orig) => {
   const real = await orig<typeof import('~/domain/model')>()
@@ -663,5 +664,61 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     done.undo()
     expect(ids.every(id => !data.records[id]!.deletedAt)).toBe(true)
     expect(data.recordsOf(page().id).filter(r => r.done).map(r => r.text).sort()).toEqual(['Кофе в зёрнах', 'Помидоры'])
+  })
+
+  it('scrubs and converts page template values when options or properties change, and restores them on undo', async () => {
+    const { data } = await fresh()
+    const p = data.createPage({ title: 'Проекты' })
+    const status = data.addProp(p.id, {
+      name: 'Статус',
+      type: 'select',
+      options: [{ id: 'opt-a', name: 'В работе', color: 'sky' }, { id: 'opt-b', name: 'Готово', color: 'green' }]
+    })!
+    const score = data.addProp(p.id, { name: 'Оценка', type: 'text' })!
+    const rec = data.addRecord({ pageId: p.id, text: 'Релиз', values: { [status.id]: 'opt-a', [score.id]: '42' } })
+    const made = data.makeTemplate(rec.id)!
+    expect(made.tpl.values).toEqual({ [status.id]: 'opt-a', [score.id]: '42' })
+
+    // Deleting an option removes it from templates too, and undo brings it back
+    const rmOpt = data.removeOption(p.id, status.id, 'opt-a')!
+    expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBeUndefined()
+    rmOpt.undo()
+    expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBe('opt-a')
+
+    // Retyping text -> number converts template values, and undo restores the string
+    const retyped = data.retypeProp(p.id, score.id, 'number')!
+    expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe(42)
+    retyped.undo()
+    expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
+
+    // Removing a property scrubs it from templates and restores on undo
+    const rmProp = data.removeProp(p.id, score.id)!
+    expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBeUndefined()
+    rmProp.undo()
+    expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
+
+    // Instantiating a template with stale/corrupted property values skips invalid entries safely
+    data.updateTemplate(made.tpl.id, { values: { [status.id]: 'ghost-opt', ghostProp: 'x', [score.id]: 'ok' } })
+    const freshRec = data.createFromRecordTemplate(p.id, made.tpl.id)!
+    expect(freshRec.values).toEqual({ [score.id]: 'ok' })
+  })
+
+  it('importSnapshot synthesizes missing inbox and today pages so malformed backups never crash the app', async () => {
+    const { data } = await fresh()
+    const custom = newPage({ id: 'p-only', title: 'Только моя' }, Date.now())
+    await data.importSnapshot({
+      app: 'cerulean',
+      version: 1,
+      exportedAt: Date.now(),
+      pages: [custom],
+      records: [],
+      sections: [],
+      entries: [],
+      settings: data.snapshot().settings,
+      learned: {}
+    })
+    expect(data.inbox).toBeDefined()
+    expect(data.livePages.some(p => p.kind === 'today')).toBe(true)
+    expect(data.pages['p-only']?.title).toBe('Только моя')
   })
 })

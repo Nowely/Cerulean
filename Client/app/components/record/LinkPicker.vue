@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue'
 import type { Id, Rec } from '~/domain/types'
 import type { Hit } from '~/domain/search'
 import { recent, search } from '~/domain/search'
+import { pageColor } from '~/domain/look'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
@@ -57,7 +58,16 @@ function choose(h: Hit) {
     open.value = false
   } else if (props.rec) {
     if (byText(h)) {
-      notify('Упомянуто через @ в заметке — уберите прямо в тексте', undefined, 3500)
+      const targetId = idOf(h)
+      const outgoing = props.rec.mentions?.includes(targetId)
+      const targetName = h.kind === 'page' ? h.page.title || 'Без названия' : h.rec.text
+      notify(
+        outgoing
+          ? 'Упомянуто через @ в заметке — уберите прямо в тексте'
+          : `Упомянуто через @ в тексте «${targetName}» — уберите там`,
+        undefined,
+        3500
+      )
       return
     }
     data.toggleLink(props.rec.id, idOf(h))
@@ -134,7 +144,7 @@ const groups = computed(() => {
             <PageTile
               v-if="h.kind === 'page' || h.rec.glyph"
               :glyph="h.kind === 'page' ? h.page.glyph : h.rec.glyph"
-              :color="h.kind === 'page' ? h.page.color : h.rec.color"
+              :color="h.kind === 'page' ? pageColor(h.page) : h.rec.color"
             />
             <span
               v-else

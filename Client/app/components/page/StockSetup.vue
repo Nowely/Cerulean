@@ -2,7 +2,7 @@
 import { nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import type { Id, Page } from '~/domain/types'
 import { uid } from '~/domain/ids'
-import { enableStock, uniqueStockName } from '~/domain/stock'
+import { adoptableBuyView, enableStock, uniqueStockName } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
 
 const props = defineProps<{ pageId: Id, viewId: Id, embedded?: boolean }>()
@@ -13,9 +13,10 @@ const root = useTemplateRef<HTMLElement>('root')
 function names(page: Page) {
   const amount = uniqueStockName('Осталось', page.props.map(p => p.name))
   const norm = uniqueStockName('Норма', [...page.props.map(p => p.name), amount])
-  const buy = uniqueStockName('Купить', page.views.map(v => v.name))
-  const stock = uniqueStockName('Запасы', [...page.views.map(v => v.name), buy])
-  return { amount, norm, buy, stock }
+  const adopted = adoptableBuyView(page, page.views.find(v => v.id === props.viewId))
+  const buy = adopted ? adopted.name : uniqueStockName('Купить', page.views.map(v => v.name))
+  const stock = uniqueStockName('Запасы', [...page.views.map(v => v.name), ...(adopted ? [] : [buy])])
+  return { amount, norm, buy, stock, adopted: !!adopted }
 }
 
 const initial = data.pages[props.pageId]
@@ -61,7 +62,12 @@ function confirm() {
       Включить запасы?
     </h3>
     <p class="text-sm leading-relaxed text-default">
-      На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), а также виды «{{ proposed.buy }}» и «{{ proposed.stock }}».
+      <template v-if="proposed.adopted">
+        На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), вид «{{ proposed.buy }}» начнёт показывать заканчивающееся и добавится вид «{{ proposed.stock }}».
+      </template>
+      <template v-else>
+        На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), а также виды «{{ proposed.buy }}» и «{{ proposed.stock }}».
+      </template>
     </p>
     <p class="text-13 leading-relaxed text-toned">
       Когда остаток станет меньше нормы, запись сама появится в списке покупок. Запасы можно выключить в любой момент — числа сохранятся в свойствах.

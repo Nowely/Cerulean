@@ -86,8 +86,8 @@ const { isDesktop } = useScreen()
 const actions = useRecordActions()
 const templates = useTemplates()
 const el = useTemplateRef<HTMLElement>('el')
-const ACTIONS_WIDTH = 198
-const swipe = useSwipe(el, ACTIONS_WIDTH, useTemplateRef<HTMLElement>('box'))
+const actionsWidth = computed(() => props.rec.parentId ? 122 : 202)
+const swipe = useSwipe(el, actionsWidth, useTemplateRef<HTMLElement>('box'))
 watch(() => props.lifted, (v) => {
   if (v) swipe.cancel()
 })
@@ -214,7 +214,7 @@ const menu = computed(() => {
     { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
     ...(props.selectable && !props.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('select') }] : []),
     { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
-    { label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }
+    ...(props.rec.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }])
   ]
   const tools = [
     ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
@@ -329,17 +329,17 @@ function moveTo(to: Id | { name: string }) {
       v-if="!readonly && !isDesktop && !selecting"
       class="absolute inset-y-0 right-1 z-2 overflow-hidden"
       :class="{ 'pointer-events-none': swipe.offset.value === 0 }"
-      :style="{ width: `${ACTIONS_WIDTH}px` }"
+      :style="{ width: `${actionsWidth}px` }"
       :aria-hidden="swipe.offset.value === 0"
     >
       <div
         class="flex h-full w-full items-center justify-end gap-1 bg-[var(--row-bg,var(--bg))] py-0.5 pl-1.5"
         :class="swipe.dragging.value ? 'will-change-transform' : 'transition-transform duration-200 ease-out-soft'"
-        :style="{ transform: `translateX(${Math.max(0, ACTIONS_WIDTH + swipe.offset.value)}px)` }"
+        :style="{ transform: `translateX(${Math.max(0, actionsWidth + swipe.offset.value)}px)` }"
       >
         <button
           type="button"
-          class="flex h-full max-h-11 w-13 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-btn text-11 leading-none font-medium text-highlighted active:bg-btn-pressed"
+          class="flex h-full max-h-11 w-13 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-card text-11 leading-none font-medium text-highlighted active:bg-pressed"
           :tabindex="swipe.offset.value === 0 ? -1 : 0"
           :aria-label="`Ещё: ${rec.text}`"
           @click="swipe.close(); openMenu()"
@@ -350,8 +350,9 @@ function moveTo(to: Id | { name: string }) {
           />Ещё
         </button>
         <button
+          v-if="!rec.parentId"
           type="button"
-          class="flex h-full max-h-11 w-18 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-btn text-11 leading-none font-medium text-highlighted active:bg-btn-pressed"
+          class="flex h-full max-h-11 w-19 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-card text-11 leading-none font-medium text-highlighted active:bg-pressed"
           :tabindex="swipe.offset.value === 0 ? -1 : 0"
           @click="swipe.close(); actions.move([rec.id])"
         >
@@ -383,13 +384,13 @@ function moveTo(to: Id | { name: string }) {
         ref="el"
         class="group/row relative mx-1 flex min-h-10.5 items-start rounded-chip pr-2.5 lg:mx-0 lg:min-h-10 lg:pr-1.5"
         :class="[
-          dropTarget ? 'bg-accent-soft ring-2 ring-inset ring-accent' : selected ? 'bg-sel' : lifted ? '' : 'bg-[var(--row-bg,var(--bg))] lg:hover:bg-hover',
+          dropTarget ? 'bg-accent-soft ring-2 ring-inset ring-accent' : selected ? 'bg-sel' : lifted ? '' : menuOpen ? 'bg-[var(--row-bg,var(--bg))] lg:bg-hover' : 'bg-[var(--row-bg,var(--bg))] lg:hover:bg-hover lg:focus-within:bg-hover',
           // A computer marks «new» with a bar at the left edge, as a filled row means «open» there (computer delta, item 13)
           { 'fresh-tint': fresh && !isDesktop, 'fresh-bar': fresh && isDesktop, 'animate-leave': leaving, 'swipe-fade': swipe.offset.value !== 0 || swipeClosing },
           // The browser keeps vertical scroll and leaves the sideways drag to the swipe (no pointercancel)
           readonly || selecting ? '' : 'touch-pan-y'
         ]"
-        :style="swipe.offset.value ? { '--swipe-cut': `${Math.min(ACTIONS_WIDTH, -swipe.offset.value)}px` } : undefined"
+        :style="swipe.offset.value ? { '--swipe-cut': `${Math.min(actionsWidth, -swipe.offset.value)}px` } : undefined"
         @pointerdown.capture="!readonly && !selecting && swipe.onStart($event)"
         @pointermove="!readonly && !selecting && !lifted && swipe.onMove($event)"
         @pointerup="swipe.onEnd($event)"
@@ -619,16 +620,16 @@ function moveTo(to: Id | { name: string }) {
           />
         </span>
 
-        <!-- Desktop: hover actions float over the trailing edge so hovering never shifts right-aligned properties -->
+        <!-- Desktop: hover actions sit in a dedicated trailing flex slot so they never overlap steppers, +1, or move buttons -->
         <span
           v-if="!readonly && !selecting && isDesktop && !lifted"
-          class="absolute top-1 right-1 z-2 flex items-center gap-0.5 rounded-chip bg-hover pl-1.5 transition-opacity duration-120"
+          class="ml-1 flex shrink-0 items-center gap-0.5 self-start pt-1 transition-opacity duration-120"
           :class="menuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100'"
         >
-          <!-- In Входящие the move button is the row's own, so it is not offered twice -->
+          <!-- In Входящие the move button is the row's own; subitems cannot move independently -->
           <component
             :is="later.ready.value ? LazyUTooltip : Bare"
-            v-if="!moving"
+            v-if="!moving && !rec.parentId"
             text="Переместить"
           >
             <UButton

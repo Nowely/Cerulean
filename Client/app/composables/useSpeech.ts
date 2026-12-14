@@ -46,13 +46,43 @@ export function useSpeech(onText: (text: string) => void) {
       rec = null
     }
     listening.value = true
-    rec.start()
+    try {
+      rec.start()
+    } catch {
+      rec.onresult = null
+      rec.onerror = null
+      rec.onend = null
+      rec = null
+      listening.value = false
+    }
   }
 
   function stop() {
-    rec?.stop()
+    if (!rec) return
+    const current = rec
+    try {
+      current.stop()
+    } catch {
+      current.onresult = null
+      current.onerror = null
+      current.onend = null
+      if (rec === current) rec = null
+      listening.value = false
+    }
   }
 
-  onBeforeUnmount(stop)
+  onBeforeUnmount(() => {
+    if (!rec) return
+    rec.onresult = null
+    rec.onerror = null
+    rec.onend = null
+    try {
+      rec.stop()
+    } catch {
+      // ignore already stopped
+    }
+    rec = null
+    listening.value = false
+  })
   return { supported, listening, error, start, stop }
 }

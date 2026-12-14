@@ -6,6 +6,7 @@
  * components only use those names.
  */
 :root {
+  color-scheme: light;
   /* Canvas and surfaces: bg the crisp white canvas; surface recessed cards; tray the soft outer shell of the
      layered composer; elev raised surfaces (composer card, sheets, menus, fields); side the desktop left column */
   --bg: #FFFFFF;
@@ -103,6 +104,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --bg: #131B22;
   --surface: #18222B;
   --tray: #17212A;
@@ -118,8 +120,8 @@
   --seg-on: #263440;
   --seg-shadow: none;
 
-  --hover: #1B2630;
-  --pressed: #23303C;
+  --hover: #24323E;
+  --pressed: #2C3C4A;
   --sel: #253543;
   --fresh: #163146;
   --active-ctx: #152C3F;

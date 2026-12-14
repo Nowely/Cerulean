@@ -18,6 +18,7 @@ import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { nb, plural, RECORD_FORMS } from '~/domain/text'
 import { hasValue, isNorm, isStockProperty, isSystemPropType, pageHasSubitems, propDisplayOf, propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp } from '~/domain/props'
+import { pageColor } from '~/domain/look'
 import RecordMark from '../common/RecordMark.vue'
 import TitleField from '../common/TitleField.vue'
 import PageTile from '../common/PageTile.vue'
@@ -50,6 +51,18 @@ const glance = computed(() => props.container === 'glance')
 const editable = computed(() => full.value || props.edit)
 const page = computed(() => data.pages[props.rec.pageId])
 const parent = computed(() => props.rec.parentId ? data.records[props.rec.parentId] : undefined)
+const depth = computed(() => {
+  let d = 0
+  const seen = new Set<Id>([props.rec.id])
+  let p = props.rec.parentId
+  while (p && !seen.has(p)) {
+    seen.add(p)
+    d++
+    p = data.records[p]?.parentId ?? null
+  }
+  return d
+})
+const canAddSub = computed(() => full.value && depth.value < 2)
 const subs = computed(() => data.subitemsOf(props.rec.id))
 const subsOpen = ref(true)
 const addingSub = ref(false)
@@ -104,9 +117,9 @@ const visibleRows = computed(() => cardProps.value.filter(isRowVisible))
 const hiddenRows = computed(() => cardProps.value.filter(p => !isRowVisible(p)))
 const renderedRows = computed(() => (!glance.value && showHidden.value) ? [...visibleRows.value, ...hiddenRows.value] : visibleRows.value)
 
-// Opt-in Notion-style Sub-items property (Вариант В)
+// Opt-in Notion-style Sub-items property (Вариант В); lists support at most 3 levels (depth 0, 1, 2)
 const subitemsEnabled = computed(() => pageHasSubitems(page.value, data.liveRecords))
-const hasSubitemsProp = computed(() => subitemsEnabled.value || subs.value.length > 0)
+const hasSubitemsProp = computed(() => (depth.value < 2 && subitemsEnabled.value) || subs.value.length > 0)
 const subitemsDisplay = computed(() => subitemsDisplayOf(page.value))
 const subitemsRowVisible = computed(() => {
   if (!hasSubitemsProp.value) return false
@@ -175,7 +188,7 @@ function valueClosed(key: Id) {
 }
 
 async function startAddSub() {
-  if (!full.value) return
+  if (!canAddSub.value) return
   subsOpen.value = true
   addingSub.value = true
   await nextTick()
@@ -184,6 +197,7 @@ async function startAddSub() {
 
 /** «+ Подпункт»: the subitem goes to the end of the list and expands the group if it was folded */
 function addSub(text: string) {
+  if (!canAddSub.value) return
   subsOpen.value = true
   data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text })
 }
@@ -258,7 +272,7 @@ function openPlace() {
         <PageTile
           v-if="!parent"
           :glyph="page?.glyph"
-          :color="page?.color"
+          :color="page ? pageColor(page) : undefined"
           :size="16"
         />
         <span class="text-default">{{ parent?.text ?? page?.title }}</span>
@@ -494,7 +508,7 @@ function openPlace() {
                 />
               </button>
               <button
-                v-if="full && subs.length"
+                v-if="canAddSub && subs.length"
                 type="button"
                 class="hit-44 relative flex size-7 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
                 aria-label="Добавить подпункт"
@@ -507,7 +521,7 @@ function openPlace() {
                 />
               </button>
               <button
-                v-else-if="full"
+                v-else-if="canAddSub"
                 type="button"
                 class="-ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:text-sm"
                 data-subitems-add
@@ -520,7 +534,7 @@ function openPlace() {
                 <span>Добавить</span>
               </button>
               <span
-                v-else
+                v-else-if="!subs.length"
                 class="text-meta text-dimmed"
               >Пусто</span>
             </div>
@@ -549,7 +563,7 @@ function openPlace() {
               </li>
             </ul>
             <AddRow
-              v-if="full && (subs.length || addingSub)"
+              v-if="canAddSub && (subs.length || addingSub)"
               ref="subAdder"
               label="Подпункт"
               class="pt-0.5"

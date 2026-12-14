@@ -364,7 +364,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
   >
     Для доски нужно свойство «Выбор»: его варианты станут колонками, например «Надо», «В процессе», «Сделано».
     <UButton
-      class="mt-3 block"
+      class="mt-3 flex"
       aria-haspopup="dialog"
       @click="addProp"
     >
@@ -378,7 +378,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     У свойства «{{ prop?.name }}» пока нет вариантов — добавьте хотя бы один, чтобы появились колонки доски.
     <UButton
       v-if="!readonly && prop"
-      class="mt-3 block"
+      class="mt-3 flex"
       aria-haspopup="dialog"
       @click="propSheets.edit(page.id, prop.id, { from: 'view' })"
     >
@@ -470,7 +470,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           </div>
           <article
             :data-board-card="r.id"
-            class="group/card flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-[opacity,border-color,background-color] lg:raised lg:min-h-0 lg:p-0"
+            class="raised group/card flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-[opacity,border-color,background-color] lg:min-h-0 lg:p-0"
             :class="[
               selecting && selectedIds?.has(r.id) ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev dark:border-line2',
               drag.active.value?.id === r.id ? 'opacity-35' : '',

@@ -528,8 +528,8 @@ function width(col: ListedProp): number {
         </tr>
       </tbody>
       <tfoot v-if="canAdd && !readonly && !selecting">
-        <tr class="transition-colors hover:bg-hover">
-          <td class="sticky left-0 z-10 h-10 bg-canvas p-0">
+        <tr class="group/tfoot transition-colors hover:bg-hover">
+          <td class="sticky left-0 z-10 h-10 bg-canvas p-0 transition-colors group-hover/tfoot:bg-hover">
             <div
               v-if="adding"
               class="flex h-full min-w-38 items-center px-3 lg:min-w-44"

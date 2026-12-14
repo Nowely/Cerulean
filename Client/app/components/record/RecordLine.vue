@@ -68,7 +68,7 @@ function onRowClick(e: MouseEvent) {
 
 <template>
   <div
-    class="group/line flex items-start rounded-chip"
+    class="group/line flex items-start rounded-chip transition-colors lg:hover:bg-hover"
     :class="[
       density === 'card' ? 'min-h-10.5 pr-2.5 pl-0.5' : hasMenu ? 'min-h-10.5 pr-1' : 'min-h-10.5 pr-2.5',
       selecting && selected ? 'bg-sel' : ''
@@ -93,7 +93,7 @@ function onRowClick(e: MouseEvent) {
     />
     <button
       type="button"
-      class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-1.5 pr-1.5 text-left transition-colors lg:hover:bg-hover"
+      class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-1.5 pr-1.5 text-left"
       :class="[density === 'card' ? 'text-record leading-[1.35]' : 'pl-0.5 text-record leading-[1.35]', !selecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
       @click="onRowClick"
     >

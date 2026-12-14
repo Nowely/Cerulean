@@ -51,8 +51,8 @@ Bare.inheritAttrs = false
     :items="desk"
   >
     <div
-      class="relative mx-1 rounded-chip lg:mx-0 lg:hover:bg-hover"
-      :class="{ 'fresh-tint': fresh }"
+      class="relative mx-1 rounded-chip lg:mx-0"
+      :class="{ 'fresh-bar': fresh && isDesktop, 'fresh-tint': fresh && !isDesktop }"
       data-collect-row
     >
       <RecordLine

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // «Шаблоны» of a page: 1-tap record creation from any template, direct edit on tap, and «+ Новый шаблон» right here.
-import { computed } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 import { useRouter } from '#imports'
 import type { Id, Page } from '~/domain/types'
 import { useScreen } from '~/composables/useScreen'
 import { useTemplates } from '~/composables/useTemplates'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { templateBrings } from '~/domain/recordTemplates'
-import { UDrawer, UPopover, UTooltip } from '#components'
+import { UDrawer, UModal, UPopover, UTooltip } from '#components'
 
 const props = defineProps<{
   page: Page
@@ -40,6 +40,10 @@ function closed() {
   pending = null
   run?.()
 }
+onBeforeUnmount(() => {
+  clearTimeout(fallback)
+  pending = null
+})
 
 const openTemplate = (id: Id) => after(() => void router.push(`/t/${id}`))
 const createFrom = (id: Id) => after(() => templates.instantiate(props.page.id, id))
@@ -50,21 +54,23 @@ const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 ro
 
 <template>
   <component
-    :is="reference ? UPopover : UDrawer"
+    :is="reference ? UPopover : isDesktop ? UModal : UDrawer"
     v-model:open="open"
     v-bind="reference
       ? {
         reference,
         content: { 'side': 'bottom', 'align': 'end', 'sideOffset': 6, 'collisionPadding': 12, 'aria-label': `Шаблоны: ${name}`, 'onCloseAutoFocus': closed }
       }
-      : { title: 'Шаблоны', content: { 'aria-label': `Шаблоны: ${name}`, 'onCloseAutoFocus': closed } }"
+      : isDesktop
+        ? { title: 'Шаблоны', ui: { content: 'max-w-sm' }, content: { 'aria-label': `Шаблоны: ${name}`, 'onCloseAutoFocus': closed } }
+        : { title: 'Шаблоны', content: { 'aria-label': `Шаблоны: ${name}`, 'onCloseAutoFocus': closed } }"
   >
     <template #content>
-      <div :class="reference ? 'w-85 px-1.5 pt-3 pb-1.5' : 'pb-[max(env(safe-area-inset-bottom),1.375rem)]'">
-        <div :class="reference ? 'px-2.5 pb-2' : 'flex min-h-11 flex-col justify-center px-5 pt-0.5'">
+      <div :class="isDesktop ? (reference ? 'w-85 px-1.5 pt-3 pb-1.5' : 'px-1.5 pt-3 pb-1.5') : 'pb-[max(env(safe-area-inset-bottom),1.375rem)]'">
+        <div :class="isDesktop ? 'px-2.5 pb-2' : 'flex min-h-11 flex-col justify-center px-5 pt-0.5'">
           <h2
             class="truncate text-highlighted"
-            :class="reference ? 'text-15 font-semibold' : 'text-sheet'"
+            :class="isDesktop ? 'text-15 font-semibold' : 'text-sheet'"
           >
             Шаблоны
           </h2>
@@ -74,7 +80,7 @@ const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 ro
         </div>
         <ul
           v-if="rows.length"
-          :class="reference ? '' : 'px-3 pt-1'"
+          :class="isDesktop ? '' : 'px-3 pt-1'"
         >
           <li
             v-for="t in rows"
@@ -97,8 +103,8 @@ const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 ro
               </span>
             </button>
             <component
-              :is="reference ? UTooltip : 'span'"
-              v-bind="reference ? { text: 'Создать запись по шаблону' } : { class: 'contents' }"
+              :is="isDesktop ? UTooltip : 'span'"
+              v-bind="isDesktop ? { text: 'Создать запись по шаблону' } : { class: 'contents' }"
             >
               <button
                 type="button"
@@ -122,7 +128,7 @@ const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 ro
         </p>
         <div
           class="mt-1 border-t border-default pt-1"
-          :class="reference ? '' : 'px-3'"
+          :class="isDesktop ? '' : 'px-3'"
         >
           <button
             type="button"

@@ -205,7 +205,7 @@ function save() {
     >
       <button
         type="button"
-        class="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-xs text-highlighted hover:bg-btn-pressed group-hover/cell:flex group-focus-within/cell:flex"
+        class="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted hover:bg-btn-pressed group-hover/cell:flex group-focus-within/cell:flex dark:border-line2"
         :aria-label="`Уменьшить «${column.name}»: ${rec.text}`"
         @click.stop="stepNumber(-1)"
       >
@@ -221,7 +221,7 @@ function save() {
       </button>
       <button
         type="button"
-        class="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-xs text-highlighted hover:bg-btn-pressed group-hover/cell:flex group-focus-within/cell:flex"
+        class="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted hover:bg-btn-pressed group-hover/cell:flex group-focus-within/cell:flex dark:border-line2"
         :aria-label="`Увеличить «${column.name}»: ${rec.text}`"
         @click.stop="stepNumber(1)"
       >

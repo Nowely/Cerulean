@@ -7,6 +7,7 @@ import { useDataStore, type Related } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { usePeek } from '~/composables/usePeek'
 import { pageSubline } from '~/domain/summary'
+import { pageColor } from '~/domain/look'
 import PageTile from '../common/PageTile.vue'
 import RecordLine from './RecordLine.vue'
 
@@ -55,7 +56,7 @@ function pageLine(l: Related, page: Page) {
         >
           <PageTile
             :glyph="l.hit.page.glyph"
-            :color="l.hit.page.color"
+            :color="pageColor(l.hit.page)"
           />
           <span class="flex min-w-0 flex-1 flex-col py-1">
             <span class="truncate text-record text-highlighted">{{ l.hit.page.title || 'Без названия' }}</span>

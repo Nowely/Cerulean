@@ -14,7 +14,8 @@ const props = withDefaults(defineProps<{
   showTime?: boolean
   showRepeat?: boolean
   clearLabel?: string
-}>(), { time: undefined, repeat: undefined, showTime: false, showRepeat: false, clearLabel: 'Без срока' })
+  allowClear?: boolean
+}>(), { time: undefined, repeat: undefined, showTime: false, showRepeat: false, clearLabel: 'Без срока', allowClear: false })
 
 const emit = defineEmits<{ change: [due: Due | null], close: [] }>()
 
@@ -248,11 +249,11 @@ function clear() {
 
     <!-- Footer: Clear & Done -->
     <div
-      v-if="date || showTime || showRepeat"
+      v-if="date || allowClear || showTime || showRepeat"
       class="flex items-center justify-between gap-2 border-t border-line pt-2"
     >
       <button
-        v-if="date"
+        v-if="date || allowClear"
         type="button"
         class="-ml-1.5 cursor-pointer rounded-item px-2 py-1 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted"
         @click="clear"

@@ -48,7 +48,7 @@ function onFocus(focused: boolean) {
   <button
     v-else
     type="button"
-    class="block h-[39px] w-41.5 truncate text-left lg:h-[43px]"
+    class="block h-[39px] w-full truncate text-left lg:h-[43px]"
     :aria-label="readonly ? `Заметка: открыть «${rec.text}»` : `Заметка: изменить «${rec.text}»`"
     @click="edit"
   >

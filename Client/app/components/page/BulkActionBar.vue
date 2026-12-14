@@ -112,6 +112,7 @@ function onPickDue(due: Due | null) {
           :date="null"
           :show-time="false"
           :show-repeat="false"
+          allow-clear
           @change="onPickDue"
           @close="dueOpen = false"
         />

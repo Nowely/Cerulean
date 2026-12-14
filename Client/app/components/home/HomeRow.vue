@@ -16,7 +16,6 @@ import { useSide } from '~/composables/useSide'
 import { useOpenCard } from '~/composables/useRightPage'
 import { cardLine, type CardLine } from '~/domain/summary'
 import { firstCollects, onlyCollects } from '~/domain/collect'
-import { lowerFirst } from '~/domain/text'
 import DotsButton from '../common/DotsButton.vue'
 import PageMenu from '../page/PageMenu.vue'
 import SectionSheet from '../page/SectionSheet.vue'
@@ -62,7 +61,7 @@ const card = computed<CardLine>(() => {
   // A starred record: its open subitems, as a page's records
   const open = data.subitemsOf(props.rec!.id).filter(r => !r.done)
   return {
-    line: props.compact ? '' : open.slice(0, 10).map(r => lowerFirst(r.text)).join(', '),
+    line: props.compact ? '' : open.slice(0, 10).map(r => r.text).join(', '),
     open: open.length || null,
     isNew: false,
     late: 0
@@ -176,6 +175,11 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
   timer = undefined
   start = null
+  if (offset.value) {
+    emit('dragCancel')
+    offset.value = null
+    holdOpen.value = false
+  }
 })
 </script>
 
@@ -187,10 +191,10 @@ onBeforeUnmount(() => {
     :class="[
       compact || system ? '' : 'not-first:mt-0.5',
       !side
-        ? 'hover:bg-hover has-focus-visible:bg-hover'
+        ? menuOpen ? 'bg-hover' : 'hover:bg-hover has-focus-visible:bg-hover'
         : selected
           ? 'bg-side-sel'
-          : 'hover:bg-side-hover has-focus-visible:bg-side-hover',
+          : menuOpen ? 'bg-side-hover' : 'hover:bg-side-hover has-focus-visible:bg-side-hover',
       { 'fresh-tint': lit && !side, 'opacity-0': dragging }
     ]"
     :data-fresh="lit || undefined"
@@ -242,7 +246,7 @@ onBeforeUnmount(() => {
       >
         <DotsButton
           label="Действия со страницей"
-          :class="!side ? 'hover:bg-pressed' : 'hover:bg-pressed'"
+          class="hover:bg-pressed"
         />
       </PageMenu>
       <UTooltip
