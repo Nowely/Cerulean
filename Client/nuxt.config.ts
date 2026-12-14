@@ -38,6 +38,8 @@ export default defineNuxtConfig({
       htmlAttrs: { lang: 'ru' },
       meta: [
         { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },
+        { name: 'theme-color', content: '#FFFFFF', media: '(prefers-color-scheme: light)' },
+        { name: 'theme-color', content: '#131B22', media: '(prefers-color-scheme: dark)' },
         { name: 'description', content: 'Записи, списки и страницы в одном месте. Работает офлайн, данные хранятся в этом браузере.' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
         { name: 'apple-mobile-web-app-status-bar-style', content: 'default' }
@@ -129,8 +131,8 @@ export default defineNuxtConfig({
       lang: 'ru',
       start_url: '/',
       display: 'standalone',
-      background_color: '#F6F8FA',
-      theme_color: '#F6F8FA',
+      background_color: '#FFFFFF',
+      theme_color: '#FFFFFF',
       icons: [
         { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
         { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },

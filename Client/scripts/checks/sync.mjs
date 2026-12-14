@@ -34,8 +34,8 @@ function expected(method, url, headers, secret) {
 }
 
 /**
- * One bucket in memory, shared by every device a check attaches it to (the shots of scripts/shots/sync.mjs use it
- * too): `keys` are the key IDs it knows with their secrets, `denied` makes every key lack the rights
+ * One bucket in memory, shared by every device a check attaches it to (the sync-share shot in
+ * scripts/shots/current-ui.mjs uses it too): `keys` are the key IDs it knows with their secrets, `denied` makes every key lack the rights
  */
 export function fakeBucket(keys = { [KEY_ID]: SECRET }, bucketName = BUCKET) {
   const b = { objects: new Map(), keys, delay: 0, n: 0, writes: 0, reads: 0, denied: false }
@@ -100,7 +100,7 @@ async function another(p, b, path = '/settings', demo = false) {
 }
 
 const row = p => p.locator('main button').filter({ hasText: /^Синхронизация/ }).first()
-const rowHint = p => row(p).locator('span.text-13').first().innerText().then(t => t.replace(/\u00A0/g, ' ').trim())
+const rowHint = p => row(p).locator('span.text-xs, span.text-13').first().innerText().then(t => t.replace(/\u00A0/g, ' ').trim())
 const rowValue = p => row(p).locator('> span.truncate').first().innerText({ timeout: 1000 }).catch(() => '')
 const sheet = p => p.getByRole('dialog', { name: 'Синхронизация' })
 const field = (p, name) => sheet(p).getByLabel(name, { exact: true })
@@ -400,7 +400,7 @@ export default [
     await add(p, 'Задачи', ['Один', 'Два', 'Три'])
     await p.waitForTimeout(300)
     expect(await rowHint(p) === 'Ждёт сети · 3 изменения не отправлены', `offline: ${await rowHint(p)}`)
-    expect(await row(p).locator('span.text-13').first().evaluate(e => e.className.includes('text-toned')), 'not grey')
+    expect(await row(p).locator('span.text-xs, span.text-13').first().evaluate(e => e.className.includes('text-toned')), 'not grey')
     await p.context().setOffline(false)
     await p.waitForTimeout(1500)
     expect(b.file().records.some(r => r.text === 'Три'), 'not sent when the network came back')
@@ -554,6 +554,77 @@ export default [
     await round(p)
     expect(await store(other, (data, a) => !data.records[a], id), 'still on B')
     expect(await store(p, (data, a) => !data.records[a], id), 'back on A')
+    await other.context().close()
+  } },
+
+  // 17. Share context: QR + obfuscated string + AES-256-GCM passphrase + #sync= magic link with immediate hash scrub
+  { id: 's3-17-share', device: MOBILE, run: async (p) => {
+    const b = fakeBucket()
+    await device(p, b)
+    await add(p, 'Покупки', ['Овсяное молоко'])
+    await connect(p)
+    await row(p).click()
+    await sheet(p).waitFor()
+    await sheet(p).locator('[data-sync-share-btn]').click()
+    const shareView = p.locator('[data-sync-share-view]')
+    await shareView.waitFor()
+    const qrPath = shareView.locator('[data-sync-qr] svg path')
+    await qrPath.waitFor()
+    const plainD = await qrPath.getAttribute('d')
+    expect((plainD?.length ?? 0) > 100, `plain QR path too short: ${plainD?.length}`)
+    // Spy on clipboard writes so we can capture the copied string & link cleanly
+    await p.evaluate(() => {
+      window.__copied = []
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text) => {
+            window.__copied.push(text)
+          }
+        }
+      })
+    })
+    await shareView.locator('[data-sync-copy-token]').click()
+    const plainToken = await p.evaluate(() => window.__copied.at(-1))
+    expect(plainToken?.startsWith('cerulean-sync:v1.') && !plainToken.includes(SECRET) && !plainToken.includes(KEY_ID), `plain token: ${plainToken}`)
+    // Enable passphrase protection -> AES-256-GCM v1e. payload + generated passphrase
+    await shareView.getByRole('switch', { name: 'Защитить паролем' }).click()
+    const passInput = shareView.locator('input[data-sync-share-pass]')
+    await passInput.waitFor()
+    const pass = (await passInput.inputValue()).trim()
+    expect(/^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/.test(pass), `generated pass: ${pass}`)
+    // Wait for async PBKDF2 + AES-GCM QR generation
+    await p.waitForFunction(() => !document.querySelector('[data-sync-copy-link]')?.disabled, { timeout: 10000 })
+    const encD = await qrPath.getAttribute('d')
+    expect((encD?.length ?? 0) > 100 && encD !== plainD, 'encrypted QR did not update')
+    await shareView.locator('[data-sync-copy-link]').click()
+    const link = await p.evaluate(() => window.__copied.at(-1))
+    expect(link?.includes('#sync=v1e.') && !link.includes(SECRET), `encrypted link: ${link}`)
+    // Open Device B with the #sync= magic link: hash must scrub immediately and open decrypt prompt
+    const parsedLink = new URL(link)
+    const hashPath = `${parsedLink.pathname}${parsedLink.hash}`
+    const other = await another(p, b, hashPath, false)
+    const decryptForm = other.locator('[data-sync-decrypt-form]')
+    await decryptForm.waitFor({ timeout: 10000 })
+    const currentHash = await other.evaluate(() => window.location.hash)
+    expect(currentHash === '', `#sync= hash was not scrubbed: ${currentHash}`)
+    // Wrong password rejected
+    await decryptForm.locator('input[data-sync-decrypt-input]').fill('wrong-pass-0000')
+    await decryptForm.locator('[data-sync-decrypt-submit]').click()
+    await decryptForm.getByRole('alert').waitFor({ timeout: 10000 })
+    // Correct password unlocks and prefills the connect form (secret remains masked)
+    await decryptForm.locator('input[data-sync-decrypt-input]').fill(pass)
+    await decryptForm.locator('[data-sync-decrypt-submit]').click()
+    await field(other, 'Бакет').waitFor({ timeout: 10000 })
+    expect(await field(other, 'Бакет').inputValue() === BUCKET, 'bucket not prefilled')
+    expect(await field(other, 'ID ключа').inputValue() === KEY_ID, 'keyId not prefilled')
+    expect(await field(other, 'Секретный ключ').getAttribute('type') === 'password', 'secret exposed on prefill')
+    await connectButton(other).click()
+    await sheet(other).waitFor({ state: 'hidden', timeout: 10000 })
+    await other.waitForTimeout(300)
+    expect(await rowHint(other) === 'Синхронизировано · только что', `device B hint: ${await rowHint(other)}`)
+    const imported = await store(other, data => Object.values(data.records).some(r => r.text === 'Овсяное молоко' && !r.deletedAt))
+    expect(imported, 'device B did not receive synced record from device A')
     await other.context().close()
   } }
 ]

@@ -57,11 +57,16 @@ const glyph = computed(() => props.page ? props.page.glyph : props.rec!.glyph ??
 const card = computed<CardLine>(() => {
   if (props.page) {
     const needsAll = props.page.kind === 'today' || firstCollects(props.page)
-    return cardLine(props.page, data.recordsOf(props.page.id), now.value, needsAll ? data.liveRecords : [])
+    return cardLine(props.page, data.recordsOf(props.page.id), now.value, needsAll ? data.liveRecords : [], props.compact)
   }
   // A starred record: its open subitems, as a page's records
   const open = data.subitemsOf(props.rec!.id).filter(r => !r.done)
-  return { line: open.map(r => lowerFirst(r.text)).join(', '), open: open.length || null, isNew: false, late: 0 }
+  return {
+    line: props.compact ? '' : open.slice(0, 10).map(r => lowerFirst(r.text)).join(', '),
+    open: open.length || null,
+    isNew: false,
+    late: 0
+  }
 })
 /** Сегодня keeps today's warn signal for overdue, in the number's place */
 const late = computed(() => card.value.late ? { text: `${card.value.late} просрочено`, tone: 'warn' as const } : null)
@@ -103,15 +108,18 @@ function targetFromHold() {
 }
 let timer: ReturnType<typeof setTimeout> | undefined
 let pressed = false
-let start: { x: number, y: number } | null = null
+let start: { x: number, y: number, pointerId: number } | null = null
 const offset = ref<{ x: number, y: number } | null>(null)
 function down(e: PointerEvent) {
+  clearTimeout(timer)
+  timer = undefined
   pressed = false
-  if (isDesktop.value || !props.page || e.pointerType === 'mouse') return
-  start = { x: e.clientX, y: e.clientY }
+  if (isDesktop.value || !props.page || e.pointerType === 'mouse' || start) return
+  start = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
   const row = (e.currentTarget as HTMLElement).parentElement
   timer = setTimeout(() => {
-    if (!row) return
+    timer = undefined
+    if (!row || !start) return
     pressed = true
     holdRect.value = row.getBoundingClientRect()
     holdOpen.value = true
@@ -119,18 +127,25 @@ function down(e: PointerEvent) {
   }, 400)
 }
 function move(e: PointerEvent) {
-  if (!start) return
+  if (!start || e.pointerId !== start.pointerId) return
   const dx = e.clientX - start.x
   const dy = e.clientY - start.y
   const distance = Math.hypot(dx, dy)
-  if (!pressed && distance > 8) clearTimeout(timer)
+  if (!pressed && distance > 8) {
+    clearTimeout(timer)
+    timer = undefined
+    start = null
+    return
+  }
   if (!pressed || !props.draggable || props.page?.kind !== 'page' || (distance <= 6 && !offset.value)) return
   if (!offset.value) emit('dragStart', props.page, e.clientX, e.clientY, holdRect.value?.height ?? 0)
   offset.value = { x: dx, y: dy }
   emit('dragMove', e.clientX, e.clientY)
 }
-function up() {
+function up(e: PointerEvent) {
+  if (start && e.pointerId !== start.pointerId) return
   clearTimeout(timer)
+  timer = undefined
   start = null
   if (offset.value) {
     emit('dragEnd')
@@ -138,8 +153,10 @@ function up() {
     holdOpen.value = false
   }
 }
-function cancel() {
+function cancel(e: PointerEvent) {
+  if (start && e.pointerId !== start.pointerId) return
   clearTimeout(timer)
+  timer = undefined
   start = null
   if (offset.value) {
     emit('dragCancel')
@@ -157,6 +174,8 @@ function click(e: MouseEvent) {
 }
 onBeforeUnmount(() => {
   clearTimeout(timer)
+  timer = undefined
+  start = null
 })
 </script>
 
@@ -205,11 +224,14 @@ onBeforeUnmount(() => {
         :fading="fading"
       />
     </a>
-    <!-- Desktop hover/focus actions: zero reserved dead-zone at rest so text reads edge to edge -->
+    <!-- Desktop hover/focus actions float over the trailing edge so hovering never reflows titles or counts -->
     <div
       v-if="page && isDesktop && (page.kind !== 'today' || canTarget)"
-      class="shrink-0 items-center gap-0.5 pr-1"
-      :class="menuOpen ? 'flex' : 'hidden group-hover/row:flex group-has-focus-visible/row:flex'"
+      class="absolute top-1/2 right-1 z-1 flex -translate-y-1/2 items-center gap-0.5 rounded-chip pl-1.5 transition-opacity duration-120"
+      :class="[
+        !side ? 'bg-hover' : selected ? 'bg-side-sel' : 'bg-side-hover',
+        menuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-focus-visible/row:pointer-events-auto group-has-focus-visible/row:opacity-100'
+      ]"
     >
       <PageMenu
         v-if="page.kind !== 'today'"
@@ -220,7 +242,7 @@ onBeforeUnmount(() => {
       >
         <DotsButton
           label="Действия со страницей"
-          :class="!side ? 'hover:bg-hover' : selected ? 'hover:bg-side-sel' : 'hover:bg-side-hover'"
+          :class="!side ? 'hover:bg-pressed' : 'hover:bg-pressed'"
         />
       </PageMenu>
       <UTooltip
@@ -232,12 +254,12 @@ onBeforeUnmount(() => {
           class="flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors active:bg-pressed"
           :class="activeCtx
             ? 'bg-accent-soft text-accent-ink'
-            : side
-              ? 'text-dimmed hover:bg-side-hover hover:text-highlighted'
-              : 'text-dimmed hover:bg-hover hover:text-highlighted'"
+            : 'text-dimmed hover:bg-pressed hover:text-highlighted'"
           :aria-label="`Записать в «${name}»`"
           :aria-pressed="activeCtx || undefined"
           data-target-context
+          @pointerdown.prevent
+          @mousedown.prevent
           @click.stop="emit('target', page)"
         >
           <UIcon

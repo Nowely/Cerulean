@@ -31,6 +31,7 @@ const face = computed(() => body.face.value)
 
 const KINDS: { kind: BodyKind, label: string, icon: string, keys: string }[] = [
   { kind: 'heading', label: 'Заголовок', icon: 'i-cer-body-heading', keys: '# пробел' },
+  { kind: 'todo', label: 'Чек-лист', icon: 'i-lucide-square-check', keys: '[] пробел' },
   { kind: 'bullet', label: 'Список', icon: 'i-cer-body-list', keys: '- пробел' },
   { kind: 'ordered', label: 'Нумерованный список', icon: 'i-cer-body-numbered', keys: '1. пробел' },
   { kind: 'quote', label: 'Цитата', icon: 'i-cer-body-quote', keys: '> пробел' },
@@ -134,7 +135,7 @@ function more(h: Hit) {
         autocomplete="off"
         placeholder="Адрес ссылки"
         aria-label="Адрес ссылки"
-        class="h-10 min-w-0 flex-1 bg-transparent pl-3.5 text-base text-highlighted outline-none placeholder:text-dimmed lg:h-9 lg:pl-3"
+        class="h-10 min-w-0 flex-1 bg-transparent pl-3.5 text-input text-highlighted outline-none placeholder:text-dimmed lg:h-9 lg:pl-3"
         @keydown.enter.prevent="applyLink"
         @keydown.esc.prevent="act?.cancelLink()"
       >

@@ -2,7 +2,7 @@
 // One page, three containers: full (from navigation), preview (from a link: sheet or right panel)
 // and glance (beside search results). Preview reads and ticks only: no composer, no swipe, no editing
 // of the title. Glance is a look before opening: the first view as a plain list, no tabs.
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { useRouter } from '#imports'
 import type { Due, Id, Layout, Page, PropDef, Rec, ViewDef } from '~/domain/types'
@@ -47,15 +47,27 @@ import PageStarters from './PageStarters.vue'
 import type { ViewSettingsScreen } from './ViewSettings.vue'
 import type { FilterField } from './ViewFilter.vue'
 
-// A list is what most pages show; the other views and the settings load when a page needs them
-const BoardLayout = defineAsyncComponent(() => import('./layouts/BoardLayout.vue'))
-const TableLayout = defineAsyncComponent(() => import('./layouts/TableLayout.vue'))
-const CalendarLayout = defineAsyncComponent(() => import('./layouts/CalendarLayout.vue'))
-const ViewSettings = defineAsyncComponent(() => import('./ViewSettings.vue'))
-const ViewFilter = defineAsyncComponent(() => import('./ViewFilter.vue'))
-const PropEditor = defineAsyncComponent(() => import('./PropEditor.vue'))
-const StockSetup = defineAsyncComponent(() => import('./StockSetup.vue'))
-const InboxTriageSheet = defineAsyncComponent(() => import('./InboxTriageSheet.vue'))
+// A list is what most pages show; non-list views and overlay chunks preload on idle or before first open so
+// popovers measure their real content height on frame 1 instead of jumping after mounting.
+const loadBoard = () => import('./layouts/BoardLayout.vue')
+const loadTable = () => import('./layouts/TableLayout.vue')
+const loadCalendar = () => import('./layouts/CalendarLayout.vue')
+const loadViewSettings = () => import('./ViewSettings.vue')
+const loadViewFilter = () => import('./ViewFilter.vue')
+const loadPropEditor = () => import('./PropEditor.vue')
+const loadStockSetup = () => import('./StockSetup.vue')
+const loadInboxTriage = () => import('./InboxTriageSheet.vue')
+
+const LayoutLoading = () => h('div', { 'class': 'px-4 py-6 text-meta text-toned lg:px-0', 'aria-busy': 'true' }, 'Загрузка вида…')
+
+const BoardLayout = defineAsyncComponent({ loader: loadBoard, loadingComponent: LayoutLoading, delay: 150 })
+const TableLayout = defineAsyncComponent({ loader: loadTable, loadingComponent: LayoutLoading, delay: 150 })
+const CalendarLayout = defineAsyncComponent({ loader: loadCalendar, loadingComponent: LayoutLoading, delay: 150 })
+const ViewSettings = defineAsyncComponent(loadViewSettings)
+const ViewFilter = defineAsyncComponent(loadViewFilter)
+const PropEditor = defineAsyncComponent(loadPropEditor)
+const StockSetup = defineAsyncComponent(loadStockSetup)
+const InboxTriageSheet = defineAsyncComponent(loadInboxTriage)
 
 const props = withDefaults(defineProps<{ page: Page, container?: 'full' | 'preview' | 'glance' }>(), { container: 'full' })
 const emit = defineEmits<{ editing: [boolean] }>()
@@ -426,17 +438,38 @@ const menuSlot = useTemplateRef<HTMLElement>('menuSlot')
 const settingsButton = useTemplateRef<HTMLElement>('settingsButton')
 const customizeButton = useTemplateRef<HTMLElement>('customizeButton')
 
-function openTabSettings() {
+// Idle-preload non-list layouts present on this page so switching tabs is instantaneous
+watch(() => props.page.views.map(v => v.layout).join(','), () => {
+  if (!full.value) return
+  for (const v of props.page.views) {
+    if (v.layout === 'board') void loadBoard()
+    else if (v.layout === 'table') void loadTable()
+    else if (v.layout === 'calendar') void loadCalendar()
+  }
+}, { immediate: true })
+
+async function preloadSettingsChunks(screen: SettingsScreen['kind']) {
+  const jobs: Promise<unknown>[] = [later.load()]
+  if (screen === 'filter') jobs.push(loadViewFilter())
+  else if (screen === 'prop-edit') jobs.push(loadPropEditor())
+  else if (screen === 'stock-setup') jobs.push(loadStockSetup())
+  else jobs.push(loadViewSettings())
+  await Promise.all(jobs)
+}
+
+async function openTabSettings() {
   settingsStack.value = [{ kind: 'main' }]
   settingsAnchor.value = tabs.value?.currentTab() ?? null
   settingsAlign.value = 'start'
+  await preloadSettingsChunks('main')
   settingsOpen.value = true
 }
 
-function openSettingsDirect(event: Event, align: 'start' | 'end' = 'end', screen: SettingsScreen = { kind: 'main' }) {
+async function openSettingsDirect(event: Event, align: 'start' | 'end' = 'end', screen: SettingsScreen = { kind: 'main' }) {
   settingsStack.value = [screen]
   settingsAlign.value = align
   settingsAnchor.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  await preloadSettingsChunks(screen.kind)
   settingsOpen.value = true
 }
 
@@ -450,19 +483,25 @@ async function openSettingsFromMenu() {
     const dots = el instanceof HTMLElement && el !== document.body && el.isConnected ? el.closest<HTMLElement>('button') : null
     settingsAnchor.value = dots ?? menuSlot.value?.querySelector<HTMLElement>('button') ?? null
   }
+  await preloadSettingsChunks('main')
   barSettings.value = true
 }
 
 function onSettingsNavigate(screen: ViewSettingsScreen | 'filter' | 'new-view' | 'stock-setup') {
-  if (screen === 'filter') pushSettings({ kind: 'filter', field: null })
-  else pushSettings({ kind: screen })
+  if (screen === 'filter') {
+    void loadViewFilter()
+    pushSettings({ kind: 'filter', field: null })
+  } else {
+    if (screen === 'stock-setup') void loadStockSetup()
+    pushSettings({ kind: screen })
+  }
 }
 
 async function openFilterDirect(event: Event, field: FilterField | null = null) {
   settingsAnchor.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   settingsAlign.value = field ? 'start' : 'end'
   settingsStack.value = [{ kind: 'filter', field }]
-  await later.load()
+  await preloadSettingsChunks('filter')
   settingsOpen.value = true
 }
 
@@ -973,11 +1012,11 @@ defineExpose({
   >
     <!-- Title -->
     <div
-      class="px-4 pt-1 lg:px-0"
+      class="pt-1 pr-4 pl-2 lg:px-0"
       :class="!full ? 'lg:px-4' : 'lg:pt-px'"
     >
       <!-- The page glyph keeps its slot over the check circles without a permanent plate. -->
-      <div class="flex items-center gap-2.5 lg:gap-1.5 lg:pl-1">
+      <div class="flex items-center gap-2 lg:gap-1.5 lg:pl-1">
         <GlyphPicker
           v-if="full && page.kind === 'page'"
           v-model:open="glyphOpen"

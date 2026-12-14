@@ -75,6 +75,18 @@ export function propDisplayOf(prop: PropDef): PropDisplay {
   return isSystemPropType(prop.type) || prop.type === 'checkbox' ? 'always' : 'nonEmpty'
 }
 
+/** Whether opt-in subitems are active for a page (explicit toggle, legacy goal template, or existing subitems). */
+export function pageHasSubitems(page: Page | undefined, records: readonly Rec[] = []): boolean {
+  if (!page || page.kind !== 'page') return false
+  if (page.hasSubitems !== undefined) return page.hasSubitems
+  return page.template === 'goal' || records.some(r => r.pageId === page.id && !!r.parentId && !r.deletedAt)
+}
+
+/** Card visibility mode for the managed Подпункты property row on a record card (defaults to 'nonEmpty'). */
+export function subitemsDisplayOf(page: Page | undefined): PropDisplay {
+  return page?.subitemsDisplay ?? 'nonEmpty'
+}
+
 /** Unique property name on a page («Создано», «Создано 2», ...). */
 export function uniquePropName(page: Page, base: string): string {
   const taken = new Set(page.props.map(p => p.name.trim().toLowerCase()))

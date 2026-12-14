@@ -4,11 +4,12 @@
 // Each tap applies at once and the sheet stays. A sheet on a phone; on desktop a popover at the page «⋯» when it was
 // opened from there (`anchor`), else at its own trigger. No ×: a tap outside, a swipe down or Esc closes it.
 import { computed, ref, useTemplateRef, watch } from 'vue'
-import { COLOR_NAMES, GLYPHS, type Glyph, type PageColor } from '~/domain/types'
+import { GLYPHS, type Glyph, type PageColor } from '~/domain/types'
 import { findGlyphs, PAGE_CHOICES, suggestedGlyphs } from '~/domain/look'
 import { useScreen } from '~/composables/useScreen'
 import { useLater } from '~/composables/useLater'
 import { useBackLayer } from '~/composables/useBackLayer'
+import ColorSwatches from '../common/ColorSwatches.vue'
 
 const props = defineProps<{
   glyph: Glyph | null | undefined
@@ -40,7 +41,6 @@ const recommendations = computed(() => {
 const current = computed(() => props.glyph ?? 'doc')
 /** The selected icon shows in the page's colour, or neutral without one */
 const tint = computed(() => props.color ? `var(--c-${props.color})` : 'var(--muted)')
-const swatch = (c: PageColor | null) => c ? `var(--c-${c})` : 'var(--muted)'
 
 const field = useTemplateRef<{ inputRef?: HTMLInputElement | null }>('field')
 /** What opens it here (the page tile, «Добавить значок») */
@@ -175,37 +175,20 @@ function openNow() {
         </div>
         <p
           v-if="!icons.length"
-          class="px-1 pt-3.5 pb-0.5 text-15 text-toned"
+          class="px-1 pt-3.5 pb-0.5 text-sm text-toned"
         >
           Такого значка нет. Попробуй другое слово.
         </p>
         <p class="px-1 pt-3.5 pb-0.5 text-cap text-toned">
           Цвет
         </p>
-        <div
-          class="flex gap-1.5 pt-1"
-          role="group"
-          aria-label="Цвет"
-        >
-          <UTooltip
-            v-for="c in PAGE_CHOICES"
-            :key="c ?? 'none'"
-            :text="c ? COLOR_NAMES[c] : 'Без цвета'"
-          >
-            <button
-              type="button"
-              class="flex size-9 cursor-pointer items-center justify-center rounded-full hover:bg-hover"
-              :aria-label="c ? COLOR_NAMES[c] : 'Без цвета'"
-              :aria-pressed="c === color"
-              @click="emit('change', { color: c })"
-            >
-              <span
-                class="size-5.5 rounded-full"
-                :style="{ background: swatch(c), boxShadow: c === color ? `0 0 0 2px var(--elev), 0 0 0 4px ${swatch(c)}` : undefined }"
-              />
-            </button>
-          </UTooltip>
-        </div>
+        <ColorSwatches
+          :model-value="color"
+          :choices="PAGE_CHOICES"
+          tooltips
+          class="gap-1.5 pt-1"
+          @update:model-value="c => emit('change', { color: c })"
+        />
       </div>
     </template>
   </LazyUPopover>
@@ -259,26 +242,13 @@ function openNow() {
           <p class="px-5 pt-2 pb-0.5 text-cap text-toned">
             Цвет
           </p>
-          <div
-            class="flex justify-between px-3"
-            role="group"
-            aria-label="Цвет"
-          >
-            <button
-              v-for="c in PAGE_CHOICES"
-              :key="c ?? 'none'"
-              type="button"
-              class="flex size-10 cursor-pointer items-center justify-center"
-              :aria-label="c ? COLOR_NAMES[c] : 'Без цвета'"
-              :aria-pressed="c === color"
-              @click="emit('change', { color: c })"
-            >
-              <span
-                class="size-5.5 rounded-full"
-                :style="{ background: swatch(c), boxShadow: c === color ? `0 0 0 2px var(--elev), 0 0 0 3.5px ${swatch(c)}` : undefined }"
-              />
-            </button>
-          </div>
+          <ColorSwatches
+            :model-value="color"
+            :choices="PAGE_CHOICES"
+            spread
+            class="px-3"
+            @update:model-value="c => emit('change', { color: c })"
+          />
           <div
             v-if="recommendations.length"
             class="px-3 pt-2"

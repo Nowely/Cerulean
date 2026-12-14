@@ -50,6 +50,7 @@ function fromMore(h: Hit) {
         class="flex h-9 max-w-34 min-w-0 cursor-pointer items-center gap-1.75 rounded-item pr-3 pl-2.25 text-sm text-highlighted ring ring-default ring-inset active:bg-chip-pressed dark:ring-0 dark:active:bg-chip-elev-pressed lg:max-w-55 lg:hover:bg-chip-pressed lg:dark:hover:bg-chip-elev-pressed"
         :class="isDesktop && mention.hi === i ? 'bg-chip-pressed dark:bg-chip-elev-pressed' : 'bg-chip dark:bg-chip-elev'"
         :aria-label="`Упомянуть «${t.name}»${where(t)}`"
+        @pointerdown.prevent
         @mousedown.prevent
         @click="emit('pick', t)"
       >
@@ -71,9 +72,10 @@ function fromMore(h: Hit) {
     >
       <button
         type="button"
-        class="h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-1 pl-3 text-15 font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
+        class="h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-1 pl-3 text-sm font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
         aria-haspopup="dialog"
         :aria-expanded="more"
+        @pointerdown.prevent
         @mousedown.prevent
       >
         Ещё…

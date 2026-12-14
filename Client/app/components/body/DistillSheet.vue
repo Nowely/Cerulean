@@ -14,6 +14,7 @@ import { askDistill } from '~/domain/model'
 import { formatDue } from '~/domain/dates'
 import { count, RECORD_FORMS } from '~/domain/text'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
+import CheckBox from '../common/CheckBox.vue'
 
 interface ItemRow {
   key: string
@@ -107,6 +108,8 @@ function apply() {
   }
   const created: Id[] = []
   if (props.target.kind === 'record') {
+    const host = data.pages[props.target.pageId]
+    if (host && host.kind === 'page' && !host.hasSubitems) data.updatePage(host.id, { hasSubitems: true })
     let order = data.subitemsOf(props.target.recId).reduce((m, r) => Math.max(m, r.order), -1) + 1
     for (const item of list) {
       const made = data.addRecord({
@@ -184,26 +187,18 @@ function apply() {
           :key="row.key"
           class="flex items-center gap-2 rounded-card border border-line bg-card/55 px-2.5 py-2"
         >
-          <button
-            type="button"
-            role="checkbox"
-            :aria-checked="row.checked"
-            :aria-label="`Выбрать «${row.text}»`"
-            class="hit-44 relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border transition-colors"
-            :class="row.checked ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-            @click="row.checked = !row.checked"
-          >
-            <UIcon
-              v-if="row.checked"
-              name="i-lucide-check"
-              class="size-3.25 stroke-[2.5]"
-            />
-          </button>
+          <CheckBox
+            :checked="row.checked"
+            :label="`Выбрать «${row.text}»`"
+            hit="none"
+            class="hit-44 relative"
+            @toggle="row.checked = !row.checked"
+          />
           <input
             v-model="row.text"
             type="text"
             aria-label="Текст пункта"
-            class="min-w-0 flex-1 bg-transparent text-15 text-highlighted outline-none"
+            class="min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none"
           >
           <span
             v-if="row.due"

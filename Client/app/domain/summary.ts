@@ -246,18 +246,28 @@ export function isNewRecord(rec: Rec, page: Page): boolean {
  * newest; how many are open; the dot. Сегодня is made of what is due today and overdue, from every page; a page of
  * text with no records shows its first line and no number; an empty page is its name alone
  */
-export function cardLine(page: Page, records: Rec[], now: number, all: Rec[] = []): CardLine {
+export function cardLine(page: Page, records: Rec[], now: number, all: Rec[] = [], compact = false): CardLine {
   if (page.kind === 'today') {
     const due = dueToday(all, now).filter(r => !r.done)
-    return { line: cardOrder(due).map(r => cardName(r, now)).join(', '), open: due.length || null, isNew: false, late: overdue(due, now).length }
+    return {
+      line: compact ? '' : cardOrder(due).slice(0, 10).map(r => cardName(r, now)).join(', '),
+      open: due.length || null,
+      isNew: false,
+      late: overdue(due, now).length
+    }
   }
   const own = records.filter(r => !r.parentId && !r.deletedAt)
   const list = firstCollects(page) ? collected(page.views[0]!, all, now) : own
   const open = list.filter(r => !r.done)
   const isNew = own.some(r => isNewRecord(r, page))
   if (!own.length && !firstCollects(page)) {
-    const text = docText(bodyOf(page)).split('\n').find(l => l.trim())?.trim() ?? ''
+    const text = compact ? '' : (docText(bodyOf(page)).split('\n').find(l => l.trim())?.trim() ?? '')
     return { line: text, open: null, isNew, late: 0 }
   }
-  return { line: cardOrder(open).map(r => cardName(r, now)).join(', '), open: open.length || null, isNew, late: 0 }
+  return {
+    line: compact ? '' : cardOrder(open).slice(0, 10).map(r => cardName(r, now)).join(', '),
+    open: open.length || null,
+    isNew,
+    late: 0
+  }
 }

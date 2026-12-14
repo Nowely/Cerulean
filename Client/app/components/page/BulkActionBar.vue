@@ -69,11 +69,11 @@ function onPickDue(due: Due | null) {
       </button>
     </div>
 
-    <div class="flex flex-wrap items-center gap-1 border-t border-default pt-1.5">
+    <div class="grid auto-cols-fr grid-flow-col gap-1 border-t border-default pt-1.5 lg:flex lg:items-center">
       <button
         v-if="canDone"
         type="button"
-        class="flex min-h-9.5 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-chip px-2.5 text-13 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:flex-initial"
+        class="flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-11 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:min-h-9.5 lg:flex-row lg:gap-1.5 lg:rounded-chip lg:px-2.5 lg:text-13"
         :disabled="!count"
         data-bulk-done
         @click="emit('done')"
@@ -82,7 +82,7 @@ function onPickDue(due: Due | null) {
           :name="allDone ? 'i-lucide-rotate-ccw' : 'i-lucide-circle-check'"
           class="size-4 shrink-0 text-toned"
         />
-        <span class="truncate">{{ doneLabel }}</span>
+        <span class="max-w-full truncate">{{ doneLabel }}</span>
       </button>
 
       <AdaptiveOverlay
@@ -95,7 +95,7 @@ function onPickDue(due: Due | null) {
         <template #trigger>
           <button
             type="button"
-            class="flex min-h-9.5 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-chip px-2.5 text-13 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:flex-initial"
+            class="flex min-h-11 w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-11 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:min-h-9.5 lg:w-auto lg:flex-row lg:gap-1.5 lg:rounded-chip lg:px-2.5 lg:text-13"
             :disabled="!count"
             aria-haspopup="dialog"
             :aria-expanded="dueOpen"
@@ -105,7 +105,7 @@ function onPickDue(due: Due | null) {
               name="i-lucide-calendar"
               class="size-4 shrink-0 text-toned"
             />
-            <span class="truncate">Срок</span>
+            <span class="max-w-full truncate">Срок</span>
           </button>
         </template>
         <DatePicker
@@ -120,7 +120,7 @@ function onPickDue(due: Due | null) {
       <button
         v-if="canMove"
         type="button"
-        class="flex min-h-9.5 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-chip px-2.5 text-13 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:flex-initial"
+        class="flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-11 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:min-h-9.5 lg:flex-row lg:gap-1.5 lg:rounded-chip lg:px-2.5 lg:text-13"
         :disabled="!count"
         data-bulk-move
         @click="emit('move')"
@@ -129,12 +129,12 @@ function onPickDue(due: Due | null) {
           name="i-lucide-folder-input"
           class="size-4 shrink-0 text-toned"
         />
-        <span class="truncate">Переместить</span>
+        <span class="max-w-full truncate">Перенести</span>
       </button>
 
       <button
         type="button"
-        class="flex min-h-9.5 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-chip px-2.5 text-13 font-medium text-warn-ink transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:ml-auto lg:flex-initial"
+        class="flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-11 font-medium text-warn-ink transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:ml-auto lg:min-h-9.5 lg:flex-row lg:gap-1.5 lg:rounded-chip lg:px-2.5 lg:text-13"
         :disabled="!count"
         data-bulk-delete
         @click="emit('remove')"
@@ -143,7 +143,7 @@ function onPickDue(due: Due | null) {
           name="i-lucide-trash-2"
           class="size-4 shrink-0"
         />
-        <span class="truncate">Удалить</span>
+        <span class="max-w-full truncate">Удалить</span>
       </button>
     </div>
   </div>

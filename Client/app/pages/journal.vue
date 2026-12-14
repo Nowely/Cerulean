@@ -70,15 +70,17 @@ watch(() => data.entries.length, toBottom)
         :title="collapsed ? 'Журнал' : undefined"
         :bordered="collapsed"
       >
-        <UButton
-          icon="i-lucide-search"
-          variant="ghost"
-          square
-          size="lg"
+        <button
+          type="button"
+          class="hit-44 relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           aria-label="Найти"
-          class="text-toned"
           @click="find.open()"
-        />
+        >
+          <UIcon
+            name="i-lucide-search"
+            class="size-4.5"
+          />
+        </button>
       </BackHeader>
       <TitleHeader
         title="Журнал"

@@ -190,9 +190,11 @@ export function firstMerge(here: Side, there: Side): First {
     }
   }
   const owned = new Set(here.records.filter(r => !r.seed || r.updatedAt !== undefined).map(r => r.pageId))
+  const hasSeed = new Set(here.records.filter(r => r.seed && r.updatedAt === undefined).map(r => r.pageId))
+  const hasUserBody = (p: Page, seeded: Set<Id>) => !seeded.has(p.id) && !isEmptyDoc(bodyOf(p))
   const starters = new Set<Id>()
   for (const p of here.pages) {
-    if (p.kind !== 'page' || p.deletedAt || !p.title.trim() || theirIds.has(p.id) || owned.has(p.id) || changedPage(p) || !isEmptyDoc(bodyOf(p))) continue
+    if (p.kind !== 'page' || p.deletedAt || !p.title.trim() || theirIds.has(p.id) || owned.has(p.id) || changedPage(p) || hasUserBody(p, hasSeed)) continue
     const t = theirPages.find(x => x.kind === 'page' && !taken.has(x.id) && normalize(x.title) === normalize(p.title))
     if (!t) continue
     to.set(p.id, t.id)
@@ -201,10 +203,11 @@ export function firstMerge(here: Side, there: Side): First {
   }
   const mineIds = new Set<Id>([...here.pages, ...here.records].map(x => x.id))
   const theirOwned = new Set(there.records.filter(r => !r.seed || r.updatedAt !== undefined).map(r => r.pageId))
+  const theirSeed = new Set(there.records.filter(r => r.seed && r.updatedAt === undefined).map(r => r.pageId))
   const retired: First['retired'] = { pages: {}, records: {}, sections: {}, entries: {} }
   const kept = new Set<Id>()
   for (const t of theirPages) {
-    if (t.kind !== 'page' || !t.title.trim() || mineIds.has(t.id) || taken.has(t.id) || theirOwned.has(t.id) || changedPage(t) || !isEmptyDoc(bodyOf(t))) continue
+    if (t.kind !== 'page' || !t.title.trim() || mineIds.has(t.id) || taken.has(t.id) || theirOwned.has(t.id) || changedPage(t) || hasUserBody(t, theirSeed)) continue
     const h = here.pages.find(p => p.kind === 'page' && !p.deletedAt && !to.has(p.id) && !kept.has(p.id) && normalize(p.title) === normalize(t.title))
     if (!h) continue
     kept.add(h.id)

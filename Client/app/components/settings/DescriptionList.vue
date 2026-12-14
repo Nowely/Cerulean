@@ -77,7 +77,7 @@ const open = computed({
       >
         <PageTile :glyph="p.glyph" />
         <span class="min-w-0 flex-1">
-          <span class="block truncate text-base text-highlighted">{{ p.title || 'Без названия' }}</span>
+          <span class="block truncate text-row text-highlighted">{{ p.title || 'Без названия' }}</span>
           <span
             class="mt-0.5 line-clamp-2 block text-sm leading-snug"
             :class="p.description ? 'text-toned' : 'text-dimmed'"

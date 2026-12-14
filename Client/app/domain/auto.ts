@@ -186,17 +186,18 @@ export interface LineRead {
   date: FieldDate | null
 }
 
-/** The date of the field's title line; null without one or once its chip was tapped away */
-export function fieldDate(title: string, now: number, noDate?: string | null): FieldDate | null {
+/** Parse a title's due date once: returns the live date (unless tapped away) and whether the user explicitly dropped it */
+function parseFieldDate(title: string, now: number, noDate?: string | null): { date: FieldDate | null, dropped: boolean } {
   const found = readDue(title, now)
-  if (!found.due) return null
+  if (!found.due) return { date: null, dropped: false }
   const words = dueWords(title, found.spans)
-  return noDate && noDate === words ? null : { spans: found.spans, words, due: found.due }
+  if (noDate && noDate === words) return { date: null, dropped: true }
+  return { date: { spans: found.spans, words, due: found.due }, dropped: false }
 }
 
-/** The date chip was tapped away: the words read as a date, but the record is filed without one */
-function dropped(title: string, date: FieldDate | null, now: number): boolean {
-  return !date && !!readDue(title, now).due
+/** The date of the field's title line; null without one or once its chip was tapped away */
+export function fieldDate(title: string, now: number, noDate?: string | null): FieldDate | null {
+  return parseFieldDate(title, now, noDate).date
 }
 
 /** Задачи, where a dated line goes when no page claims it (main flow, item 7) */
@@ -213,8 +214,8 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
   if (!text) return { drafts: [], date: null }
   // A space after the last word finishes it: the reading below sees the trimmed text, so it is told here
   const live = !!ctx.live && !/\s$/.test(title)
-  const date = fieldDate(title, ctx.now, ctx.noDate)
-  const dates = !dropped(title, date, ctx.now)
+  const { date, dropped: undated } = parseFieldDate(title, ctx.now, ctx.noDate)
+  const dates = !undated
   const page = (id: Id | null | undefined) => id ? ctx.pages.find(p => p.id === id) : undefined
   const inbox = page(ctx.inboxId)!
   const out: LineDraft[] = []
@@ -283,7 +284,7 @@ function retarget(d: LineDraft, pageId: Id, ctx: LineContext): Pick<Draft, 'valu
  */
 export function readModel(result: ModelResult, title: string, note: string, ctx: LineContext): LineDraft[] {
   if (result.kind !== 'record' || !result.items.length) return []
-  const undated = dropped(title, fieldDate(title, ctx.now, ctx.noDate), ctx.now)
+  const undated = parseFieldDate(title, ctx.now, ctx.noDate).dropped
   const page = (id: Id | null) => id ? ctx.pages.find(p => p.id === id) : undefined
   const inbox = page(ctx.inboxId)!
   const chosen = page(ctx.place?.pageId ?? null)

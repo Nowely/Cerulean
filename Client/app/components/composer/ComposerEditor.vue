@@ -181,11 +181,15 @@ watch([text, links, editor], ([t, ids]) => {
   ed.commands.setContent(fieldDoc(t, named(ids)), { emitUpdate: false })
   measure()
 })
-// The runs change after the words do: the decorations are drawn again
-watch(() => props.marks, () => {
+// The runs change after the words do: redraw decorations only when the span tuples actually changed
+let lastMarksKey = ''
+watch(() => props.marks, (next) => {
+  const key = next.length ? next.map(([a, b]) => `${a}:${b}`).join(',') : ''
+  if (key === lastMarksKey) return
+  lastMarksKey = key
   const ed = editor.value
   if (ed) ed.view.dispatch(ed.state.tr.setMeta(MARKS, true))
-}, { deep: true })
+})
 watch(() => [props.label, props.placeholder], () => {
   const dom = editor.value?.view.dom
   dom?.setAttribute('aria-label', props.label)
@@ -194,16 +198,24 @@ watch(() => [props.label, props.placeholder], () => {
 
 /** More than one line: the pill's corners follow (radius 20 instead of 22) */
 const lines = shallowRef(false)
+let measureRaf = 0
 function measure() {
-  const dom = editor.value?.view.dom
-  if (!dom) return
-  const css = getComputedStyle(dom)
-  const line = parseFloat(css.lineHeight) || 22
-  const multi = dom.scrollHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) > line * 1.5
-  if (multi !== lines.value) emit('multi', lines.value = multi)
+  if (measureRaf) return
+  measureRaf = requestAnimationFrame(() => {
+    measureRaf = 0
+    const dom = editor.value?.view.dom
+    if (!dom) return
+    const css = getComputedStyle(dom)
+    const line = parseFloat(css.lineHeight) || 22
+    const multi = dom.scrollHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) > line * 1.5
+    if (multi !== lines.value) emit('multi', lines.value = multi)
+  })
 }
 
-onBeforeUnmount(() => editor.value?.destroy())
+onBeforeUnmount(() => {
+  cancelAnimationFrame(measureRaf)
+  editor.value?.destroy()
+})
 
 defineExpose({
   mention,

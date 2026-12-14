@@ -62,6 +62,7 @@ function outside(e: PointerEvent) {
 }
 function key(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  e.preventDefault()
   e.stopPropagation()
   // Esc in the name field gives the row back; the list stays
   if (naming.value) return back()
@@ -70,6 +71,7 @@ function key(e: KeyboardEvent) {
     return
   }
   emit('close')
+  emit('back')
 }
 onMounted(() => {
   measure()
@@ -142,7 +144,7 @@ function startNaming() {
     </div>
     <div
       v-if="showSearch"
-      class="mb-1 flex h-8.5 items-center gap-1.5 rounded-item bg-card px-2.5"
+      class="mb-1 flex h-8.5 items-center gap-1.5 rounded-item bg-card px-2.5 ring-1 ring-inset ring-transparent transition-colors focus-within:ring-accent"
     >
       <UIcon
         name="i-lucide-search"
@@ -153,13 +155,13 @@ function startNaming() {
         type="search"
         placeholder="Найти страницу…"
         aria-label="Найти страницу"
-        class="min-w-0 flex-1 bg-transparent text-13 text-highlighted outline-none placeholder:text-dimmed"
+        class="min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-13"
       >
     </div>
     <button
       v-if="auto && !search.trim()"
       type="button"
-      class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 text-highlighted transition-colors active:bg-pressed lg:hover:bg-hover"
+      class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors active:bg-pressed lg:hover:bg-hover"
       :class="{ 'bg-accent-soft text-accent-ink': auto.on }"
       :aria-current="auto.on || undefined"
       data-place-auto
@@ -182,7 +184,7 @@ function startNaming() {
       v-for="r in rows"
       :key="r.page.id"
       type="button"
-      class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 transition-colors active:bg-pressed lg:hover:bg-hover"
+      class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors active:bg-pressed lg:hover:bg-hover"
       :class="r.sug ? 'bg-accent-soft text-accent-ink' : r.on ? 'bg-sel text-highlighted' : 'text-highlighted'"
       :aria-current="r.on || undefined"
       @pointerdown.prevent
@@ -203,8 +205,8 @@ function startNaming() {
     </button>
     <!-- One element for the row and its name field: the tap focuses it natively, so the keyboard never drops -->
     <label
-      class="mt-0.5 flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-15 text-toned transition-colors"
-      :class="naming ? 'cursor-text inset-ring inset-ring-line2' : 'active:bg-pressed lg:hover:bg-hover'"
+      class="mt-0.5 flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-sm text-toned transition-colors"
+      :class="naming ? 'cursor-text inset-ring inset-ring-accent' : 'active:bg-pressed lg:hover:bg-hover'"
       data-place-new
     >
       <UIcon
@@ -215,7 +217,7 @@ function startNaming() {
       <input
         ref="nameEl"
         v-model="name"
-        class="h-10 min-w-0 flex-1 cursor-[inherit] bg-transparent text-highlighted outline-none"
+        class="h-10 min-w-0 flex-1 cursor-[inherit] bg-transparent text-input text-highlighted outline-none"
         :class="naming ? 'placeholder:text-dimmed' : 'placeholder:text-toned'"
         style="caret-color: var(--accent)"
         :placeholder="naming ? 'Название' : 'Новая страница'"

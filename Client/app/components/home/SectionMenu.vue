@@ -81,7 +81,7 @@ function closed(event: Event) {
           v-for="item in items"
           :key="item.label"
           type="button"
-          class="flex h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-15 text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+          class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
           @click="select(item.run)"
         >
           <UIcon
@@ -105,7 +105,7 @@ function closed(event: Event) {
               class="mt-0.5 size-4.25 shrink-0"
             />
             <span class="flex min-w-0 flex-1 flex-col">
-              <span class="text-15 leading-snug">Удалить секцию</span>
+              <span class="text-sm leading-snug">Удалить секцию</span>
               <span class="text-xs leading-snug text-toned">Страницы перейдут в Мои страницы</span>
             </span>
           </button>

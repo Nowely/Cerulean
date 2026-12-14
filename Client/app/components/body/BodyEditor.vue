@@ -19,7 +19,7 @@ import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
 import { BODY_SURFACE, useBodyEditing, type BodyActions, type BodyKind, type BodySession, type SlashItem } from '~/composables/useBodyEditing'
 import { bodyExtensions, INPUT_RULES, MENTION_KEY, SLASH_KEY } from './extensions'
-import { settleEdges } from './settle'
+import { bodyLineHeight, settleEdges } from './settle'
 import BodyView from './BodyView'
 
 const props = defineProps<{
@@ -240,6 +240,7 @@ function kindAt(ed: Editor): BodyKind | null {
     const name = $from.node(d).type.name
     if (name === 'heading') return 'heading'
     if (name === 'codeBlock') return 'code'
+    if (name === 'taskList') return 'todo'
     if (name === 'bulletList') return 'bullet'
     if (name === 'orderedList') return 'ordered'
     if (name === 'blockquote') return 'quote'
@@ -253,13 +254,16 @@ function refresh() {
   const ed = editor.value
   if (!ed || !mine()) return
   const sel = ed.state.selection
-  body.state.value = {
+  const next = {
     canUndo: ed.can().undo() || cutLive(),
     selected: !sel.empty && sel instanceof TextSelection,
     kind: kindAt(ed),
     bold: ed.isActive('bold'),
     italic: ed.isActive('italic')
   }
+  const cur = body.state.value
+  if (cur.canUndo === next.canUndo && cur.selected === next.selected && cur.kind === next.kind && cur.bold === next.bold && cur.italic === next.italic) return
+  body.state.value = next
 }
 
 function applyKind(kind: BodyKind | 'mention' | 'hr') {
@@ -267,6 +271,7 @@ function applyKind(kind: BodyKind | 'mention' | 'hr') {
   if (!ed) return
   const chain = ed.chain().focus()
   if (kind === 'heading') chain.toggleHeading({ level: 2 }).run()
+  else if (kind === 'todo') chain.toggleTaskList().run()
   else if (kind === 'bullet') chain.toggleBulletList().run()
   else if (kind === 'ordered') chain.toggleOrderedList().run()
   else if (kind === 'quote') chain.toggleBlockquote().run()
@@ -426,6 +431,10 @@ function toSub() {
   const made = rec
     ? data.addRecord({ pageId: rec.pageId, parentId: rec.id, text: cut.text })
     : data.addRecord({ pageId: owner.id, text: cut.text })
+  if (rec) {
+    const host = data.pages[rec.pageId]
+    if (host && host.kind === 'page' && !host.hasSubitems) data.updatePage(host.id, { hasSubitems: true })
+  }
   if (page) ui.firstView = page.id
   // The new row scrolls into view as it mounts; the edges settle after that
   void nextTick(settleSoon)
@@ -584,9 +593,27 @@ function onFocus() {
   settleSoon()
 }
 
+let blurTimer: ReturnType<typeof setTimeout> | undefined
+let coordsRaf = 0
+let settleRaf = 0
+
+function onLinkPopKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !linkPop.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  linkPop.value = null
+  editor.value?.commands.focus()
+}
+watch(() => Boolean(linkPop.value), (on) => {
+  if (on) document.addEventListener('keydown', onLinkPopKey, true)
+  else document.removeEventListener('keydown', onLinkPopKey, true)
+})
+
 function onBlur() {
   flush()
-  setTimeout(() => {
+  clearTimeout(blurTimer)
+  blurTimer = setTimeout(() => {
+    blurTimer = undefined
     if (!mine() || editor.value?.isFocused) return
     if (body.keeps(document.activeElement)) return
     finish()
@@ -600,12 +627,21 @@ function outside(e: PointerEvent) {
 }
 
 function finish() {
+  clearTimeout(blurTimer)
+  blurTimer = undefined
+  clearTimeout(settleTimer)
+  settleTimer = undefined
+  cancelAnimationFrame(settleRaf)
+  settleRaf = 0
+  cancelAnimationFrame(coordsRaf)
+  coordsRaf = 0
   pending = true
   flush()
   seeded = null
   linkRange = null
   linkPop.value = null
   document.removeEventListener('pointerdown', outside, true)
+  document.removeEventListener('keydown', onLinkPopKey, true)
   window.visualViewport?.removeEventListener('resize', settleSoon)
   sized?.disconnect()
   sized = null
@@ -629,9 +665,14 @@ function onTransaction() {
   const sel = ed.state.selection
   if (seeded && (sel.from !== seeded.from || sel.to !== seeded.to)) clearSeeded()
   refresh()
-  if (!isDesktop.value) {
-    const top = ed.view.coordsAtPos(sel.head).top
-    if (Math.abs(top - caretTop) > 12) settleSoon()
+  if (!isDesktop.value && !coordsRaf) {
+    coordsRaf = requestAnimationFrame(() => {
+      coordsRaf = 0
+      const cur = editor.value
+      if (!cur || cur.isDestroyed || !mine()) return
+      const top = cur.view.coordsAtPos(cur.state.selection.head).top
+      if (Math.abs(top - caretTop) > 12) settleSoon()
+    })
   }
 }
 
@@ -648,18 +689,26 @@ function watchScroller() {
 function settleSoon() {
   if (isDesktop.value) return
   clearTimeout(settleTimer)
-  settleTimer = setTimeout(() => requestAnimationFrame(settle), 80)
+  settleTimer = setTimeout(() => {
+    settleTimer = undefined
+    cancelAnimationFrame(settleRaf)
+    settleRaf = requestAnimationFrame(() => {
+      settleRaf = 0
+      settle()
+    })
+  }, 80)
 }
 function settle() {
   const ed = editor.value
   if (!ed || ed.isDestroyed || !mine() || !ed.isFocused) return
   const scroller = ed.view.dom.closest('.overflow-y-auto') as HTMLElement | null
   if (!scroller) return
+  const lh = bodyLineHeight(ed.view.dom)
   const line = () => {
     const c = ed.view.coordsAtPos(ed.state.selection.head)
-    const top = c.top - (24 - (c.bottom - c.top)) / 2
+    const top = c.top - (lh - (c.bottom - c.top)) / 2
     caretTop = c.top
-    return { top: top - 24, bottom: top + 24 }
+    return { top: top - lh, bottom: top + lh }
   }
   const box = scroller.getBoundingClientRect()
   const first = line()
@@ -670,7 +719,6 @@ function settle() {
 }
 
 onBeforeUnmount(() => {
-  clearTimeout(settleTimer)
   finish()
 })
 

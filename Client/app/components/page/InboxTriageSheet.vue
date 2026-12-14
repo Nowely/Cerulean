@@ -13,6 +13,7 @@ import { classify } from '~/domain/rules'
 import { onlyCollects } from '~/domain/collect'
 import { count, RECORD_FORMS } from '~/domain/text'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
+import CheckBox from '../common/CheckBox.vue'
 
 interface TriageRow {
   rec: Rec
@@ -183,25 +184,17 @@ function applyAll() {
           class="flex flex-col gap-1.5 rounded-card border border-line bg-card/55 px-2.5 py-2 sm:flex-row sm:items-center sm:gap-2"
         >
           <div class="flex min-w-0 flex-1 items-center gap-2.5">
-            <button
-              type="button"
-              role="checkbox"
-              :aria-checked="row.checked && row.pageId !== 'skip'"
-              :aria-label="`Выбрать «${row.rec.text}»`"
+            <CheckBox
+              :checked="row.checked && row.pageId !== 'skip'"
+              :label="`Выбрать «${row.rec.text}»`"
               :disabled="row.pageId === 'skip'"
-              class="hit-44 relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border transition-colors disabled:cursor-default disabled:opacity-40"
-              :class="row.checked && row.pageId !== 'skip' ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-              @click="toggleRow(row)"
-            >
-              <UIcon
-                v-if="row.checked && row.pageId !== 'skip'"
-                name="i-lucide-check"
-                class="size-3.25 stroke-[2.5]"
-              />
-            </button>
+              hit="none"
+              class="hit-44 relative"
+              @toggle="toggleRow(row)"
+            />
             <button
               type="button"
-              class="min-w-0 flex-1 truncate text-left text-15 text-highlighted"
+              class="min-w-0 flex-1 truncate text-left text-record text-highlighted"
               :class="row.pageId === 'skip' ? 'cursor-default text-toned' : 'cursor-pointer'"
               @click="toggleRow(row)"
             >

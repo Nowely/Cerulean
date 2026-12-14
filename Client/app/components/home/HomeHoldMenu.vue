@@ -17,7 +17,7 @@ const router = useRouter()
 const data = useDataStore()
 const ui = useUiStore()
 const notify = useNotify()
-const itemClass = 'flex h-11 w-full items-center gap-3 rounded-item px-2.5 text-left text-15 outline-none focus-visible:bg-hover active:bg-pressed disabled:cursor-not-allowed'
+const itemClass = 'flex h-10.5 w-full items-center gap-3 rounded-item px-2.5 text-left text-sm outline-none focus-visible:bg-hover active:bg-pressed disabled:cursor-not-allowed'
 const own = computed(() => props.page.kind === 'page')
 const above = computed(() => props.rect.top + props.rect.height / 2 > window.innerHeight / 2)
 const cardStyle = computed(() => ({ left: `${props.rect.left}px`, top: `${props.rect.top}px`, width: `${props.rect.width}px`, transform: props.offset ? `translate(${props.offset.x}px, ${props.offset.y}px) scale(1.04)` : undefined }))

@@ -3,13 +3,13 @@
 // clean type switcher, record-card visibility («Всегда / Если заполнено / Скрывать»), unit presets, and inline options.
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType } from '~/domain/types'
-import { COLOR_NAMES, PAGE_COLORS } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { canCreate, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
+import ColorSwatches from '../common/ColorSwatches.vue'
 import PropTypePicker from './PropTypePicker.vue'
 
 /** `footer`: the dialog's footer has «Удалить свойство» (desktop) */
@@ -444,25 +444,13 @@ defineExpose({ tidy, removeProp })
           <div
             v-if="colorFor === o.id"
             class="border-b border-default pt-0.5 pb-2"
-            role="group"
-            :aria-label="`Цвет варианта «${o.name || 'Новый вариант'}»`"
           >
-            <div class="-mx-1.5 flex">
-              <button
-                v-for="c in PAGE_COLORS"
-                :key="c"
-                type="button"
-                class="flex size-10 shrink-0 cursor-pointer items-center justify-center"
-                :aria-label="COLOR_NAMES[c]"
-                :aria-pressed="dot(o) === c"
-                @click="setColor(o, c)"
-              >
-                <span
-                  class="size-5.5 rounded-full"
-                  :style="{ background: `var(--c-${c})`, boxShadow: dot(o) === c ? `0 0 0 2px var(--elev), 0 0 0 4px var(--c-${c})` : undefined }"
-                />
-              </button>
-            </div>
+            <ColorSwatches
+              :model-value="dot(o)"
+              :label="`Цвет варианта «${o.name || 'Новый вариант'}»`"
+              class="-mx-1.5"
+              @update:model-value="c => c && setColor(o, c)"
+            />
           </div>
           <button
             type="button"

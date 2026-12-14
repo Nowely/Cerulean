@@ -41,15 +41,17 @@ export function isEmptyDoc(doc: BodyDoc | null | undefined): boolean {
   return !full(doc)
 }
 
-export type LineKind = 'p' | 'h' | 'ul' | 'ol' | 'q' | 'hr' | 'callout' | 'code' | 'toggle'
+export type LineKind = 'p' | 'h' | 'ul' | 'ol' | 'todo' | 'q' | 'hr' | 'callout' | 'code' | 'toggle'
 
-/** A body read as lines: each paragraph, heading, list item, callout, code block, toggle header or quoted paragraph */
+/** A body read as lines: each paragraph, heading, list item, checklist item, callout, code block, toggle header or quoted paragraph */
 export interface Line {
   kind: LineKind
   /** Nesting of lists (0 at the top) */
   depth: number
   /** The number of a numbered list item */
   n?: number
+  /** Checked state of a checklist item (`kind === 'todo'`) */
+  checked?: boolean
   /** Optional language tag on a code block */
   lang?: string
   inline: BodyNode[]
@@ -57,11 +59,11 @@ export interface Line {
 
 export function linesOf(doc: BodyDoc | null | undefined): Line[] {
   const out: Line[] = []
-  const walk = (nodes: BodyNode[], ctx: { kind: LineKind, depth: number }) => {
+  const walk = (nodes: BodyNode[], ctx: { kind: LineKind, depth: number, checked?: boolean }) => {
     for (const node of nodes) {
       switch (node.type) {
         case 'paragraph':
-          out.push({ kind: ctx.kind, depth: ctx.depth, inline: node.content ?? [] })
+          out.push({ kind: ctx.kind, depth: ctx.depth, ...(ctx.kind === 'todo' ? { checked: !!ctx.checked } : {}), inline: node.content ?? [] })
           break
         case 'heading':
           out.push({ kind: 'h', depth: 0, inline: node.content ?? [] })
@@ -90,13 +92,15 @@ export function linesOf(doc: BodyDoc | null | undefined): Line[] {
           walk(node.content ?? [], { kind: 'p', depth: ctx.depth })
           break
         case 'bulletList':
-        case 'orderedList': {
-          const kind: LineKind = node.type === 'bulletList' ? 'ul' : 'ol'
-          const depth = ctx.kind === 'ul' || ctx.kind === 'ol' ? ctx.depth + 1 : 0
+        case 'orderedList':
+        case 'taskList': {
+          const kind: LineKind = node.type === 'bulletList' ? 'ul' : node.type === 'orderedList' ? 'ol' : 'todo'
+          const depth = ctx.kind === 'ul' || ctx.kind === 'ol' || ctx.kind === 'todo' ? ctx.depth + 1 : 0
           let n = Number(node.attrs?.start ?? 1) || 1
           for (const item of node.content ?? []) {
             const first = out.length
-            walk(item.content ?? [], { kind, depth })
+            const checked = kind === 'todo' ? item.attrs?.checked === true : undefined
+            walk(item.content ?? [], { kind, depth, checked })
             if (kind === 'ol' && out[first]) out[first]!.n = n
             n++
           }
@@ -273,13 +277,19 @@ export function bodyMarkdown(doc: BodyDoc | null | undefined, name: NameOf = pla
           : `<details>\n<summary>${summary}</summary>\n</details>`
       }
       case 'bulletList':
-      case 'orderedList': {
+      case 'orderedList':
+      case 'taskList': {
         const ordered = node.type === 'orderedList'
+        const task = node.type === 'taskList'
         let n = Number(node.attrs?.start ?? 1) || 1
         const pad = '  '.repeat(listDepth)
         const lines: string[] = []
         for (const item of node.content ?? []) {
-          const prefix = ordered ? `${pad}${n}. ` : `${pad}- `
+          const prefix = task
+            ? `${pad}- [${item.attrs?.checked === true ? 'x' : ' '}] `
+            : ordered
+              ? `${pad}${n}. `
+              : `${pad}- `
           const kids = item.content ?? []
           if (!kids.length) {
             lines.push(prefix.trimEnd())
@@ -288,7 +298,7 @@ export function bodyMarkdown(doc: BodyDoc | null | undefined, name: NameOf = pla
             if (first.type === 'paragraph') {
               lines.push(`${prefix}${inline(first.content ?? [])}`)
               for (const rest of kids.slice(1)) {
-                if (rest.type === 'bulletList' || rest.type === 'orderedList') {
+                if (rest.type === 'bulletList' || rest.type === 'orderedList' || rest.type === 'taskList') {
                   lines.push(renderNode(rest, listDepth + 1))
                 } else {
                   const sub = renderNode(rest, listDepth + 1)
@@ -431,4 +441,25 @@ export function mentionOptions(opts: {
   for (const id of opts.linked) push(opts.records.find(x => x.id === id) ?? opts.pages.find(x => x.id === id))
   ;[...opts.pages].sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0)).forEach(push)
   return out
+}
+
+/** Immutably flips `attrs.checked` on the `taskItem` located at a BodyView dot-path (e.g. "2.0"). */
+export function toggleTaskAt(doc: BodyDoc, path: string): BodyDoc {
+  const steps = path.split('.').map(Number)
+  if (!steps.length || steps.some(n => !Number.isInteger(n) || n < 0)) return doc
+  const walk = (node: BodyNode, depth: number): BodyNode => {
+    if (depth === steps.length) {
+      if (node.type !== 'taskItem') return node
+      return { ...node, attrs: { ...node.attrs, checked: !(node.attrs?.checked === true) } }
+    }
+    const idx = steps[depth]!
+    const children = node.content
+    if (!children || idx >= children.length) return node
+    const updated = walk(children[idx]!, depth + 1)
+    if (updated === children[idx]) return node
+    const next = children.slice()
+    next[idx] = updated
+    return { ...node, content: next }
+  }
+  return walk(doc, 0) as BodyDoc
 }

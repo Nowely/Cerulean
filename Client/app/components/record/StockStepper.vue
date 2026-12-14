@@ -84,7 +84,7 @@ onBeforeUnmount(close)
     <template v-if="open">
       <button
         type="button"
-        class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Уменьшить остаток: ${rec.text}`"
         @click="step(-1)"
       >
@@ -92,7 +92,7 @@ onBeforeUnmount(close)
       </button>
       <button
         type="button"
-        class="flex h-7.5 min-w-8 cursor-pointer items-center justify-center rounded-item px-1.5 text-center text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
+        class="flex h-7 min-w-8 cursor-pointer items-center justify-center rounded-item px-1.5 text-center text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
         :aria-label="`Настроить остаток и норму: ${rec.text}`"
         @click="openEditor"
       >
@@ -100,7 +100,7 @@ onBeforeUnmount(close)
       </button>
       <button
         type="button"
-        class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Увеличить остаток: ${rec.text}`"
         @click="step(1)"
       >
@@ -110,7 +110,7 @@ onBeforeUnmount(close)
     <button
       v-else
       type="button"
-      class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
       :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
       :aria-label="`Осталось ${text}: ${rec.text}`"
       :aria-expanded="false"

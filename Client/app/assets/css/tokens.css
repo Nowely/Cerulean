@@ -96,6 +96,10 @@
   --c-purple-ink: #644AA9;
   --c-gray-ink: #565F6B;
   --c-teal-ink: #006863;
+
+  /* QR codes require strict black-on-white contrast across both themes for phone camera scanners */
+  --qr-fg: #000000;
+  --qr-bg: #FFFFFF;
 }
 
 .dark {

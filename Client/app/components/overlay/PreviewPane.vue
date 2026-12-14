@@ -95,7 +95,7 @@ function openFull() {
           />
           <p
             v-else-if="target"
-            class="px-5 text-meta text-toned"
+            class="px-4 text-meta text-toned"
           >
             Этого больше нет: удалено или перемещено в корзину.
           </p>

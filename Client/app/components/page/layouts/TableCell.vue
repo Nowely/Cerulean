@@ -8,6 +8,7 @@ import { formatRecordProp, formatValue, hasValue, isSystemPropType, optionOf, re
 import { stockLow, stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
+import CheckBox from '../../common/CheckBox.vue'
 import OptionPicker from '../../record/OptionPicker.vue'
 import PropValue from '../../record/PropValue.vue'
 import StockEditor from '../../record/StockEditor.vue'
@@ -96,19 +97,13 @@ function save() {
       :aria-checked="checked"
       :aria-label="`${column.name} — ${rec.text}`"
       :disabled="readonly"
-      class="flex h-10 w-full cursor-pointer items-center disabled:cursor-default lg:h-11"
+      class="group/chk flex h-10 w-full cursor-pointer items-center disabled:cursor-default lg:h-11"
       @click="toggleCheckbox"
     >
-      <span
-        class="flex size-4.5 items-center justify-center rounded-[5px] border transition-colors"
-        :class="checked ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default hover:border-toned'"
-      >
-        <UIcon
-          v-if="checked"
-          name="i-lucide-check"
-          class="size-3.25 stroke-[2.5]"
-        />
-      </span>
+      <CheckBox
+        :checked="checked"
+        static
+      />
     </button>
     <button
       v-else-if="stock && stockConfig && !readonly"

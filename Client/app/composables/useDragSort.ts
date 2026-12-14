@@ -21,6 +21,7 @@
 //   into the next group. `lifted` is the id being carried, `joining` the other group it is over (its caption turns
 //   `accent-ink`), `LIFTED` the classes of its look.
 import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { swallowNextClick } from '~/utils/swallowClick'
 
 export type DragId = string
 
@@ -173,7 +174,7 @@ export function useDragSort(opts: DragSortOptions) {
   function onUp(e: PointerEvent) {
     if (!press || e.pointerId !== press.pointerId) return
     if (!lifted.value) return end()
-    swallowClick()
+    swallowNextClick(400)
     const id = press.id
     const moved = to.box !== from.box || to.index !== from.index
     if (moved) drop(id)
@@ -192,7 +193,7 @@ export function useDragSort(opts: DragSortOptions) {
     if (e.key !== 'Escape' || !lifted.value) return
     e.preventDefault()
     e.stopPropagation()
-    swallowClick()
+    swallowNextClick(400)
     settleBack()
   }
 
@@ -403,16 +404,6 @@ export function useDragSort(opts: DragSortOptions) {
     window.removeEventListener('touchmove', onTouchMove)
     window.removeEventListener('selectstart', onSelect)
     window.removeEventListener('keydown', onKey, true)
-  }
-
-  /** The click that follows letting go belongs to the drag, not to the row under the finger */
-  function swallowClick() {
-    const stop = (e: Event) => {
-      e.preventDefault()
-      e.stopPropagation()
-    }
-    window.addEventListener('click', stop, { capture: true, once: true })
-    setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 400)
   }
 
   // ---------- one step ----------

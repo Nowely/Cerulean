@@ -12,7 +12,7 @@ import { useRecordFrom } from '~/composables/useRightPage'
 import { useTitleCollapse } from '~/composables/useTitleCollapse'
 import { nb } from '~/domain/text'
 import AppScreen from '~/components/shell/AppScreen.vue'
-import BackLink from '~/components/shell/BackLink.vue'
+import ScreenHeader from '~/components/shell/ScreenHeader.vue'
 import RecordView from '~/components/record/RecordView.vue'
 import RecordMenu from '~/components/record/RecordMenu.vue'
 import EditingBar from '~/components/body/EditingBar.vue'
@@ -62,67 +62,23 @@ const changedElsewhere = computed(() => !!rec.value && rec.value.id in data.wait
       ref="screen"
     >
       <template #header>
-        <header
-          class="relative box-content flex h-12 shrink-0 items-center pt-[env(safe-area-inset-top)] pr-1.5 pl-1 transition-colors lg:hidden"
-          :class="collapsed ? 'border-b border-line' : ''"
+        <ScreenHeader
+          :back-to="back.to"
+          :back-label="back.label"
+          :collapsed="collapsed"
+          :collapsed-title="nb(rec.text)"
+          desktop-back
+          cap-back
         >
-          <BackLink
-            v-slot="{ label }"
-            :to="back.to"
-            :label="back.label"
-            class="flex h-11 min-w-0 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors active:bg-pressed"
-            :class="collapsed ? 'max-w-[118px]' : 'max-w-60'"
-          >
-            <UIcon
-              name="i-lucide-chevron-left"
-              class="size-5.5 shrink-0"
-            /><span class="truncate">{{ label }}</span>
-          </BackLink>
-          <span class="flex-1" />
-          <span
-            class="pointer-events-none absolute left-1/2 max-w-44 -translate-x-1/2 truncate text-15 font-semibold text-highlighted"
-            :class="{ invisible: !collapsed }"
-            aria-hidden="true"
-          >{{ nb(rec.text) }}</span>
-          <RecordMenu :rec="rec" />
-        </header>
-        <!-- Computer: «‹ <page>» at the column's top-left, «⋯» in the window's top-right corner; past the title the header
-             names the record -->
-        <header
-          class="relative hidden h-15 shrink-0 transition-colors lg:block lg:px-8"
-          :class="collapsed ? 'border-b border-line' : ''"
-          :data-slim="collapsed || undefined"
-        >
-          <div class="mx-auto flex h-full w-full max-w-188 items-center">
-            <BackLink
-              v-slot="{ label }"
-              :to="back.to"
-              :label="back.label"
-              class="flex h-10 min-w-0 max-w-60 items-center gap-0.5 rounded-card pr-2.5 pl-1 text-15 font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
-              data-record-back
-            >
-              <UIcon
-                name="i-lucide-chevron-left"
-                class="size-5 shrink-0"
-              /><span class="truncate">{{ label }}</span>
-            </BackLink>
-          </div>
-          <span
-            v-if="collapsed"
-            class="pointer-events-none absolute top-2 left-1/2 flex h-11 max-w-90 -translate-x-1/2 items-center text-15 font-semibold text-highlighted"
-            aria-hidden="true"
-          ><span class="truncate">{{ nb(rec.text) }}</span></span>
-          <span
-            class="absolute top-2.5 right-3 flex size-11 items-center justify-center"
-            data-page-dots
-          >
+          <template #actions>
             <RecordMenu :rec="rec" />
-          </span>
-        </header>
+          </template>
+        </ScreenHeader>
       </template>
 
       <div class="mx-auto w-full lg:max-w-204 lg:px-8">
         <RecordView
+          :key="rec.id"
           :rec="rec"
           :aside="aside"
         >

@@ -150,7 +150,7 @@ onBeforeUnmount(closeStepper)
     <template v-if="readonly">
       <span
         v-if="text"
-        class="inline-flex h-6.5 items-center rounded-item bg-card px-2 text-13 text-toned"
+        class="inline-flex h-7 items-center rounded-item bg-card px-2 text-13 text-toned"
         :class="{ 'line-through': rec.done }"
         data-row-qty
       >{{ text }}</span>
@@ -159,7 +159,7 @@ onBeforeUnmount(closeStepper)
     <template v-else-if="open && text">
       <button
         type="button"
-        class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Меньше: ${rec.text}`"
         @click="step(-1)"
       >
@@ -167,7 +167,7 @@ onBeforeUnmount(closeStepper)
       </button>
       <button
         type="button"
-        class="flex h-7.5 min-w-8 cursor-pointer items-center justify-center rounded-item px-1.5 text-center text-13 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+        class="flex h-7 min-w-8 cursor-pointer items-center justify-center rounded-item px-1.5 text-center text-13 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed"
         :aria-label="`Изменить количество: ${rec.text}`"
         data-row-qty
         @click="openEditor"
@@ -176,7 +176,7 @@ onBeforeUnmount(closeStepper)
       </button>
       <button
         type="button"
-        class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Больше: ${rec.text}`"
         @click="step(1)"
       >
@@ -187,7 +187,7 @@ onBeforeUnmount(closeStepper)
     <button
       v-else-if="text"
       type="button"
-      class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item bg-card px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item bg-card px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
       :class="{ 'line-through opacity-75': rec.done }"
       :aria-label="`Количество ${text}: ${rec.text}`"
       :aria-expanded="false"
@@ -201,7 +201,7 @@ onBeforeUnmount(closeStepper)
     <button
       v-else
       type="button"
-      class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center gap-0.5 rounded-item px-1.5 text-xs text-dimmed/75 transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center gap-0.5 rounded-item px-1.5 text-xs text-dimmed/75 transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100"
       :aria-label="`Задать количество: ${rec.text}`"
       data-row-count-start
       @click="startCount"
@@ -225,7 +225,7 @@ onBeforeUnmount(closeStepper)
       <div class="flex items-center gap-1.5">
         <button
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-base text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
           aria-label="Уменьшить"
           @click="draft = stepQuantity(draft, -1, prop.unit || 'шт')"
         >
@@ -240,7 +240,7 @@ onBeforeUnmount(closeStepper)
         >
         <button
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-base text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
           aria-label="Увеличить"
           @click="draft = stepQuantity(draft, 1, prop.unit || 'шт')"
         >

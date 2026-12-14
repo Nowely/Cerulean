@@ -21,6 +21,7 @@ export function useViewport() {
     update()
   })
   onBeforeUnmount(() => {
+    cancelAnimationFrame(frame)
     window.visualViewport?.removeEventListener('resize', update)
     window.visualViewport?.removeEventListener('scroll', update)
   })

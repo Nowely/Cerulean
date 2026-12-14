@@ -81,7 +81,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', key))
             :key="item.label"
             type="button"
             role="menuitem"
-            class="flex min-h-11 w-full items-center gap-3 rounded-item px-2.5 text-left text-15 focus-visible:bg-hover active:bg-pressed"
+            class="flex min-h-10.5 w-full items-center gap-3 rounded-item px-2.5 text-left text-sm focus-visible:bg-hover active:bg-pressed"
             :class="item.danger ? 'text-warn-ink' : 'text-highlighted'"
             @click="select(item)"
           >

@@ -11,6 +11,7 @@ import { computeViewSummary, filterRecords, sortRecords } from '~/domain/views'
 import { propList, TYPE_ICONS } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
+import CheckBox from '../../common/CheckBox.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import TableCell from './TableCell.vue'
 import TableNoteCell from './TableNoteCell.vue'
@@ -203,7 +204,7 @@ function width(col: ListedProp): number {
     data-phone-table
   >
     <table
-      class="w-full table-fixed border-separate border-spacing-0 text-sm tabular-nums lg:text-15"
+      class="w-full table-fixed border-separate border-spacing-0 text-record tabular-nums"
       :style="{ minWidth: `${164 + cols.reduce((sum, col) => sum + width(col), 0) + (showNote ? 176 : 0) + (readonly ? 0 : 44)}px` }"
     >
       <colgroup>
@@ -228,19 +229,13 @@ function width(col: ListedProp): number {
               role="checkbox"
               :aria-checked="allSelected"
               aria-label="Выбрать все строки"
-              class="flex h-full w-full cursor-pointer items-center gap-2 px-2.5 text-left transition-colors hover:bg-hover hover:text-highlighted"
+              class="group/chk flex h-full w-full cursor-pointer items-center gap-2 px-2.5 text-left transition-colors hover:bg-hover hover:text-highlighted"
               @click="emit('toggle-all')"
             >
-              <span
-                class="flex size-4.5 shrink-0 items-center justify-center rounded-[5px] border transition-colors"
-                :class="allSelected ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-              >
-                <UIcon
-                  v-if="allSelected"
-                  name="i-lucide-check"
-                  class="size-3 stroke-[2.5]"
-                />
-              </span>
+              <CheckBox
+                :checked="allSelected"
+                static
+              />
               <span class="truncate">Название</span>
             </button>
             <button
@@ -477,26 +472,13 @@ function width(col: ListedProp): number {
               class="flex w-full min-w-38 items-center lg:min-w-44"
               :style="{ paddingLeft: `${depth * 20}px` }"
             >
-              <button
+              <CheckBox
                 v-if="selecting"
-                type="button"
-                role="checkbox"
-                :aria-checked="Boolean(selectedIds?.has(r.id))"
-                :aria-label="`Выбрать «${r.text}»`"
-                class="flex size-9 shrink-0 cursor-pointer items-center justify-center"
-                @click="emit('toggle-select', r.id, $event.shiftKey)"
-              >
-                <span
-                  class="flex size-4.5 items-center justify-center rounded-[5px] border transition-colors"
-                  :class="selectedIds?.has(r.id) ? 'border-accent bg-accent text-on-accent' : 'border-line2 bg-default'"
-                >
-                  <UIcon
-                    v-if="selectedIds?.has(r.id)"
-                    name="i-lucide-check"
-                    class="size-3 stroke-[2.5]"
-                  />
-                </span>
-              </button>
+                :checked="Boolean(selectedIds?.has(r.id))"
+                :label="`Выбрать «${r.text}»`"
+                hit="tight"
+                @toggle="e => emit('toggle-select', r.id, e.shiftKey)"
+              />
               <RecordMark
                 v-else
                 :rec="r"

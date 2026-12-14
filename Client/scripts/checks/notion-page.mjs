@@ -6,8 +6,8 @@ const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: n
 export default [
   // 1. Single-view pages hide redundant tab chrome («Список» / «Сделано») and offer one compact «Настройки страницы» hub
   { id: 'np-1-single-view-clean', device: MOBILE, run: async (p) => {
-    await open(p, '/', false)
-    await p.locator('[data-home] [data-name]', { hasText: /^Быстрый старт$/ }).first().click()
+    await open(p, '/', true)
+    await p.locator('[data-home] [data-name]', { hasText: /^Идеи$/ }).first().click()
     await p.locator('[data-page-bar]').waitFor()
     expect(!(await p.locator('[data-page-bar] [role="tablist"]').count()), 'single-view page still renders forced tablist')
     const custBtn = p.locator('[data-page-customize]')
@@ -36,7 +36,7 @@ export default [
     await p.locator('[data-home] [data-name]', { hasText: /^Быстрый старт$/ }).first().click()
     await p.locator('[data-row-text]').first().waitFor()
     expect(!(await p.locator('[data-done-section]').count()), 'done section shown before any item is ticked')
-    const firstRow = rowOf(p, 'Запишите что-нибудь')
+    const firstRow = rowOf(p, 'Запишите мысль')
     await firstRow.getByRole('checkbox').first().click()
     await p.waitForTimeout(1750)
     const section = p.locator('[data-done-section]')
@@ -47,7 +47,7 @@ export default [
     await toggle.click()
     expect(await toggle.getAttribute('aria-expanded') === 'true', 'done section did not expand')
     expect(await section.getByRole('button', { name: 'Очистить' }).isVisible(), 'clear button missing when expanded')
-    expect(await section.locator('[data-row-text]', { hasText: 'Запишите что-нибудь' }).isVisible(), 'ticked record missing inside expanded done section')
+    expect(await section.locator('[data-row-text]', { hasText: 'Запишите мысль' }).isVisible(), 'ticked record missing inside expanded done section')
   } },
 
   // 3. Multi-view pages show clean tabs (without «Куплено» tab); adding/removing views toggles tab strip automatically
@@ -321,5 +321,52 @@ export default [
     await colMenu.getByRole('button', { name: 'Скрыть в таблице' }).click()
     await colMenu.waitFor({ state: 'hidden' })
     expect(!(await table.getByRole('columnheader', { name: 'Количество' }).count()), 'column menu hide did not remove column')
+  } },
+
+  // 14. Rich 3-view Quick Start, Variant B managed Subitems property, AddRow submit, and 1-tap [ ] note checklist
+  { id: 'np-14-quickstart-subitems-checklist', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    await p.locator('[data-home] [data-name]', { hasText: /^Быстрый старт$/ }).first().click()
+    const tabs = p.locator('[data-page-bar] [role="tab"]')
+    await tabs.first().waitFor()
+    const tabNames = await tabs.allInnerTexts()
+    expect(tabNames.join(',') === 'Шаги,Доска,Таблица', `expected 3 Quick Start tabs, got: ${tabNames.join(',')}`)
+
+    // Switch to Таблица and verify numeric summary «Итого: 10 мин»
+    await tabs.filter({ hasText: 'Таблица' }).click()
+    await p.locator('[data-phone-table]').waitFor()
+    expect((await p.locator('main').innerText()).includes('10 мин'), 'Quick Start Table missing «10 мин» sum footer')
+
+    // Return to Шаги and open Step 3 («Откройте эту запись — внутри мини-документ»)
+    await tabs.filter({ hasText: 'Шаги' }).click()
+    await rowOf(p, 'Откройте эту запись').locator('[data-row-text]').click()
+    const propsBlock = p.locator('[data-record-values]')
+    await propsBlock.waitFor()
+
+    // Variant B: Subitems live inside the 2-column properties block (expanded by default when non-empty)
+    const subRow = propsBlock.locator('[data-subitems-prop]')
+    await subRow.waitFor()
+    expect((await subRow.innerText()).includes('1 из 2'), `expected «1 из 2» subitems summary, got: ${await subRow.innerText()}`)
+    const subList = propsBlock.locator('[data-subitems-list]')
+    await subList.waitFor()
+    // Collapse and re-expand via the property value toggle
+    await subRow.locator('[data-subitems-toggle]').click()
+    await subList.waitFor({ state: 'hidden' })
+    await subRow.locator('[data-subitems-toggle]').click()
+    await subList.waitFor()
+
+    // Submit a new subitem via AddRow form Enter
+    await subList.locator('[data-add-row]').click()
+    const input = subList.locator('[data-add-line] input')
+    await input.fill('Проверить Enter с телефона')
+    await input.press('Enter')
+    await subList.getByText('Проверить Enter с телефона', { exact: true }).waitFor()
+    expect((await subRow.innerText()).includes('1 из 3'), `expected «1 из 3» after adding subitem, got: ${await subRow.innerText()}`)
+
+    // 1-tap toggle an unchecked [ ] checklist item inside the read-mode note body
+    const uncheckedItem = p.locator('[data-type="taskItem"][data-checked="false"]').first()
+    await uncheckedItem.waitFor()
+    await uncheckedItem.getByRole('checkbox').click()
+    await p.waitForFunction(() => document.querySelectorAll('[data-type="taskItem"][data-checked="true"]').length === 2)
   } }
 ]

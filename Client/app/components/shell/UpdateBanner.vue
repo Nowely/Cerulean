@@ -36,13 +36,13 @@ const swipe = useNoticeSwipe(box, () => BANNER_SWIPE && !bannerHidden.value, () 
       @touchcancel.passive="swipe.touchEnd"
     >
       <UIcon
-        name="i-lucide-rotate-cw"
+        name="i-lucide-refresh-cw"
         class="size-4.5 shrink-0 text-toned"
       />
       <span class="min-w-0 flex-1 py-1.5 leading-snug">Есть новая версия</span>
       <button
         type="button"
-        class="h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-item px-2.5 font-medium text-accent-ink lg:hover:bg-pressed"
+        class="h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-item px-2.5 font-medium text-accent-ink transition-colors active:bg-pressed lg:hover:bg-pressed"
         @mousedown.prevent
         @click="emit('update')"
       >

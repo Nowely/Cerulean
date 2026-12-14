@@ -7,15 +7,17 @@ import {
   formatValue,
   hasValue,
   isSystemPropType,
+  pageHasSubitems,
   propDisplayOf,
   safeHref,
   shortUrl,
+  subitemsDisplayOf,
   TYPE_CATALOG,
   uniquePropName
 } from '~/domain/props'
 import { sortRecords } from '~/domain/views'
 import { toMarkdown } from '~/domain/export'
-import { listView } from '~/domain/templates'
+import { applyTemplate, listView } from '~/domain/templates'
 import { useDataStore } from '~/stores/data'
 
 const NOW = new Date(2026, 9, 19, 12, 0).getTime()
@@ -229,5 +231,33 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     // After removing the existing created property, adding it again succeeds
     data.removeProp(page.id, cr!.id)
     expect(data.addProp(page.id, { name: 'Создано', type: 'created' })?.type).toBe('created')
+  })
+
+  it('treats subitems as opt-in per page while preserving legacy pages that already have subitems', () => {
+    const base: Page = {
+      id: 'p1',
+      title: 'Проекты',
+      kind: 'page',
+      description: '',
+      hasDone: true,
+      props: [],
+      views: [listView('Список')],
+      order: 0,
+      favorite: null
+    }
+    expect(pageHasSubitems(base, [])).toBe(false)
+    expect(pageHasSubitems({ ...base, hasSubitems: true }, [])).toBe(true)
+    // Legacy page without hasSubitems flag but with existing live subitem stays enabled losslessly
+    const sub = makeRec('s1', { pageId: 'p1', parentId: 'r1' })
+    expect(pageHasSubitems(base, [sub])).toBe(true)
+    // Deleted subitems do not turn subitems back on
+    expect(pageHasSubitems(base, [{ ...sub, deletedAt: NOW }])).toBe(false)
+    // Goal template enables subitems by default; todo leaves it opt-in
+    expect(applyTemplate(base, 'goal').hasSubitems).toBe(true)
+    expect(applyTemplate(base, 'todo').hasSubitems).toBeUndefined()
+    // subitemsDisplay defaults to nonEmpty and respects explicit overrides
+    expect(subitemsDisplayOf(base)).toBe('nonEmpty')
+    expect(subitemsDisplayOf({ ...base, subitemsDisplay: 'always' })).toBe('always')
+    expect(subitemsDisplayOf({ ...base, subitemsDisplay: 'never' })).toBe('never')
   })
 })

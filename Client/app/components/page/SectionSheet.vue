@@ -73,7 +73,7 @@ function openNow() {
         v-for="s in [null, ...data.sectionList]"
         :key="s?.id ?? 'none'"
         type="button"
-        class="flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-chip px-3 text-left text-base text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10 lg:text-15"
+        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted hover:bg-muted active:bg-pressed lg:min-h-10"
         @click="move(s?.id ?? null)"
       >
         <span class="min-w-0 flex-1 truncate">{{ s?.name ?? 'Мои страницы' }}</span>

@@ -62,7 +62,7 @@ function run() {
         <h2 class="text-sheet text-highlighted">
           {{ ui.confirming?.title }}
         </h2>
-        <p class="pb-3 text-base text-toned">
+        <p class="pb-3 text-body text-toned">
           {{ ui.confirming?.text }}
         </p>
         <UButton

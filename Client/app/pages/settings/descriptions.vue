@@ -42,7 +42,7 @@ const empty = computed(() => !data.livePages.some(p => p.kind === 'page' && !onl
       <h1 class="px-4 pt-2 text-title text-highlighted lg:px-0 lg:pt-0">
         Что класть на страницы
       </h1>
-      <p class="px-4 pt-1.5 pb-3 text-15 leading-snug text-toned lg:px-0 lg:pt-2 lg:pb-5 lg:text-sm">
+      <p class="px-4 pt-1.5 pb-3 text-sm leading-snug text-toned lg:px-0 lg:pt-2 lg:pb-5">
         По этим словам решается, куда положить запись. Пиши, что класть на страницу, можно с примерами.
       </p>
       <p

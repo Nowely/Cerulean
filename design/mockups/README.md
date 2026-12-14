@@ -1,4 +1,6 @@
-# Cerulean recovered mockups
+# Cerulean recovered mockups (historical archive, pre-PR #21)
+
+> **Archived:** preserved for historical reference only. From PR #21 onward, active UI/UX changes are developed and reviewed directly on the live client (`Client/` + Vercel Preview) and documented in [`docs/decisions.md`](../../docs/decisions.md). Do not update these `.dc.html` files retroactively.
 
 A static, runnable **reconstruction** of the unpublished iteration-3 mockups. Canvas and the prototype use the same 18 `.dc.html` components.
 

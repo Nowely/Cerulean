@@ -46,12 +46,17 @@ function measure() {
   if (r) at.value = { left: `${r.left}px`, width: `${r.width}px`, bottom: `${window.innerHeight - r.bottom}px` }
 }
 // Measured before the notice leaves: the slot's bottom is the composer's top either way
-watch(over, (on) => {
-  if (!on) return window.removeEventListener('resize', measure)
+watch(over, (on, _prev, onCleanup) => {
+  if (!on) return
   measure()
-  window.addEventListener('resize', measure)
-})
-onBeforeUnmount(() => window.removeEventListener('resize', measure))
+  window.addEventListener('resize', measure, { passive: true })
+  const ro = new ResizeObserver(measure)
+  if (box.value) ro.observe(box.value)
+  onCleanup(() => {
+    window.removeEventListener('resize', measure)
+    ro.disconnect()
+  })
+}, { immediate: true, flush: 'post' })
 
 const pad = {
   dock: 'pb-2',

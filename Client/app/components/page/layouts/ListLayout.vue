@@ -13,9 +13,10 @@ import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
 import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
+import { hasOpenSwipe } from '~/composables/useSwipe'
 import { useViewFolded } from '~/composables/useViewFolded'
 import { applyView, computeViewSummary, groupRecords, type Group } from '~/domain/views'
-import { optionOf } from '~/domain/props'
+import { optionOf, pageHasSubitems } from '~/domain/props'
 import { isListPage } from '~/domain/auto'
 import { count, RECORD_FORMS } from '~/domain/text'
 import RecordRow from '../../record/RecordRow.vue'
@@ -231,6 +232,7 @@ function treeDestination(drop: TreeDrop) {
   if (!rec || !target || !group || !from || rec.id === target.id || rec.pageId !== props.page.id || target.pageId !== props.page.id) return null
   const badDue = props.view.groupBy === 'due' && groupRecords([rec], 'due', props.page, now.value)[0]?.key !== group.key
   if (drop.zone === 'inside') {
+    if (!pageHasSubitems(props.page, data.liveRecords)) return null
     if (!data.canPlaceSubtree(rec.id, target.id)) return null
     if (from.key !== group.key && !groupProp.value && props.view.groupBy !== 'due') return null
     return { parentId: target.id, index: data.subitemsOf(target.id).filter(r => r.id !== rec.id).length, depth: 1, group, topLevel: false, badDue }
@@ -289,7 +291,7 @@ function dropTree(drop: TreeDrop) {
 }
 
 const tree = useListTreeHold({
-  disabled: id => !!props.readonly || !!props.selecting || isDesktop.value || stockSessions.value.has(id) || id in data.leaving,
+  disabled: id => !!props.readonly || !!props.selecting || isDesktop.value || hasOpenSwipe() || stockSessions.value.has(id) || id in data.leaving,
   target: drop => !!treeDestination(drop),
   drop: dropTree
 })
@@ -477,7 +479,7 @@ function clearInlineDone() {
     <button
       v-if="hidden > 0"
       type="button"
-      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5 lg:text-sm"
+      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
       @click="limit += STEP * 2"
     >
       Показать ещё {{ hidden }}
@@ -485,7 +487,7 @@ function clearInlineDone() {
     <button
       v-if="clears"
       type="button"
-      class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-15 text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:text-sm"
+      class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-sm text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9"
       @click="clearDone"
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}

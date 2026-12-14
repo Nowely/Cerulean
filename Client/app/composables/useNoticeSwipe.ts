@@ -11,7 +11,9 @@ export function useNoticeSwipe(
   let pointer: number | null = null
   let startX = 0
   let startY = 0
-  let started = 0
+  let lastX = 0
+  let lastT = 0
+  let velocity = 0
   let axis: 'x' | 'y' | null = null
   let pressedButton = false
   let suppressClick = false
@@ -28,6 +30,7 @@ export function useNoticeSwipe(
   function reset() {
     pointer = null
     axis = null
+    velocity = 0
     dragging.value = false
     offset.value = 0
   }
@@ -38,7 +41,9 @@ export function useNoticeSwipe(
     pointer = e.pointerId
     startX = e.clientX
     startY = e.clientY
-    started = performance.now()
+    lastX = e.clientX
+    lastT = performance.now()
+    velocity = 0
     current = identity()
     pressedButton = !!(e.target as Element).closest('button')
   }
@@ -47,26 +52,38 @@ export function useNoticeSwipe(
     if (e.pointerId !== pointer) return
     const x = e.clientX - startX
     const y = e.clientY - startY
-    if (pressedButton) {
-      if (Math.hypot(x, y) >= 6) suppressClick = true
-      return
-    }
     if (!axis) {
-      if (Math.abs(x) < 6 && Math.abs(y) < 6) return
+      const thresh = pressedButton ? 8 : 6
+      if (Math.abs(x) < thresh && Math.abs(y) < thresh) return
       axis = Math.abs(x) > Math.abs(y) ? 'x' : 'y'
-      if (axis === 'y') return
-      box.value?.setPointerCapture(e.pointerId)
+      if (axis === 'y') {
+        if (pressedButton) suppressClick = true
+        return
+      }
+      try {
+        box.value?.setPointerCapture(e.pointerId)
+      } catch { /* ignore detached pointer */ }
       dragging.value = true
       suppressClick = true
     }
-    if (axis === 'x') offset.value = x
+    if (axis === 'x') {
+      const now = performance.now()
+      const dt = now - lastT
+      if (dt > 0) {
+        velocity = (e.clientX - lastX) / dt
+        lastX = e.clientX
+        lastT = now
+      }
+      offset.value = x
+    }
   }
 
   function up(e: PointerEvent) {
     if (e.pointerId !== pointer) return
     const width = box.value?.offsetWidth || 1
-    const speed = Math.abs(offset.value) / Math.max(1, performance.now() - started)
-    const shouldDismiss = axis === 'x' && (Math.abs(offset.value) > width / 3 || speed > 0.5)
+    // Instantaneous release velocity (not averaged from pointerdown) so reading then flicking still dismisses
+    const flick = Math.abs(velocity) > 0.5 && Math.sign(velocity) === Math.sign(offset.value) && Math.abs(offset.value) > 20
+    const shouldDismiss = axis === 'x' && (Math.abs(offset.value) > width / 3 || flick)
     const target = current
     reset()
     if (shouldDismiss && target != null && identity() === target) dismiss(target)

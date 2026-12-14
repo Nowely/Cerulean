@@ -1,3 +1,6 @@
-One module per slice of an iteration (`v23-editor.mjs`, `v23-flow.mjs`, …). Each default-exports a function that takes
-the helpers of `../shots.mjs` (`MOBILE`, `DESKTOP`, `open`, `openPage`, `openRecord`, `settle`, `data`, …) and returns
-scenarios in the same shape as the list there: `{ name, device, run, clip? }`. `shots.mjs` loads every module here.
+// Milestone screenshot modules loaded by `../shots.mjs`.
+// Each module default-exports `(helpers) => scenarios` where each scenario has `{ name, device, run, clip? }`.
+// Current UI showcase lives in `current-ui.mjs`; regenerate `docs/ui-current-state.html` only at milestones
+// or when Josh explicitly asks:
+//   SHOTS_CHROMIUM=/usr/bin/google-chrome SHOTS_URL=http://127.0.0.1:3099 pnpm shots
+//   python3 ../docs/report/current-2026-12.py

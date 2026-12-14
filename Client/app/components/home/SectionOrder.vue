@@ -23,7 +23,7 @@ const data = useDataStore()
         class="flex min-h-12 items-center gap-1 rounded-chip pr-1 pl-3 lg:min-h-10"
         :class="s.id === current ? 'bg-sel' : ''"
       >
-        <span class="min-w-0 flex-1 truncate text-base text-highlighted lg:text-15">{{ s.name }}</span>
+        <span class="min-w-0 flex-1 truncate text-row text-highlighted">{{ s.name }}</span>
         <UButton
           icon="i-lucide-arrow-up"
           variant="ghost"
