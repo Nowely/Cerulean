@@ -98,17 +98,15 @@ describe('mf3 department memory', () => {
       : data.placeTreeRecord(shop.id, view.id, groups(), rec.id, null, other, 0, now)
     const first = move()!
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(other)
-    if ('ok' in first) {
-      expect(first.ok).toBe(true)
-      if (first.ok) first.undo()
-    } else first.undo()
+    if ('ok' in first) expect(first.ok).toBe(true)
+    expect('undo' in first).toBe(true)
+    if ('undo' in first && first.undo) first.undo()
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBeUndefined()
     const second = move()!
     const another = data.addRecord({ pageId: shop.id, text: 'Кофе свежий', values: { [prop.id]: other } })
     change(another.id, grocery)
-    if ('ok' in second) {
-      if (second.ok) second.undo()
-    } else second.undo()
+    if ('ok' in second) expect(second.ok).toBe(true)
+    if ('undo' in second && second.undo) second.undo()
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(grocery)
     expect(rec.values[prop.id]).toBe(other)
   })

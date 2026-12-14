@@ -4,7 +4,7 @@ import type { Id, Page } from './types'
 export type HomePosition = NonNullable<Page['homeOrder']>
 
 /** Versioned group ids share a batch prefix; older group ids remain independent. */
-export function homeImportBatch(group: string): string {
+function homeImportBatch(group: string): string {
   const match = /^home-import-v1:(\d{16}):([^:]+):/.exec(group)
   return match ? `1:${match[1]}:${match[2]}` : `0:${group}`
 }

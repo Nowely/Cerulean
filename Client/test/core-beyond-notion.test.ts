@@ -12,13 +12,14 @@ import { readModel } from '~/domain/auto'
 import { parseFile } from '~/domain/bucket'
 import { isPlainDoneView } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
+import { newPage, newRecord } from '~/domain/factory'
 import { useDataStore } from '~/stores/data'
 
 // Monday 2026-10-19 10:00 local
 const NOW = new Date(2026, 9, 19, 10, 0).getTime()
 
 function makePage(patch: Partial<Page> = {}): Page {
-  return {
+  return newPage({
     id: 'p1',
     title: 'Расходы',
     kind: 'page',
@@ -33,28 +34,19 @@ function makePage(patch: Partial<Page> = {}): Page {
       { id: 'noteProp', name: 'Комментарий', type: 'text' }
     ],
     views: [listView('Список')],
-    order: 0,
-    favorite: null,
     ...patch
-  }
+  }, NOW)
 }
 
 function makeRec(id: string, patch: Partial<Rec> = {}): Rec {
-  return {
+  return newRecord({
     id,
     pageId: 'p1',
-    parentId: null,
     text: `Rec ${id}`,
-    done: false,
     addedAt: NOW - 1000,
     updatedAt: NOW - 500,
-    due: null,
-    tags: [],
-    values: {},
-    order: 0,
-    favorite: null,
     ...patch
-  }
+  }, NOW)
 }
 
 describe('DatePicker helpers and native tick-to-reschedule (Due.repeat)', () => {

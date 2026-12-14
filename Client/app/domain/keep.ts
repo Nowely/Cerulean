@@ -3,7 +3,7 @@ import type { Rec, Settings } from './types'
 
 const MONTH = 30 * 86400000
 /** Before the first copy, this many records bring the reminder sooner than a month */
-export const COPY_AFTER = 20
+const COPY_AFTER = 20
 
 /**
  * The row under the sections of Главная. Never once the browser keeps the data for good (`persisted`), nor while sync

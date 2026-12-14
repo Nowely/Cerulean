@@ -169,7 +169,7 @@ describe('demo summaries match the spec', () => {
     expect(md).toContain('### Покупки')
     expect(md).toContain('- [ ] Молоко · Отдел: Молочное, Количество: 2 л')
     expect(md).toContain('  - [ ] Взять два десятка, если будет скидка')
-    const json = toJSON({ ...d, settings: { model: 'fast', rulesFirst: true, homeRows: 'summary', dismissed: [] }, learned: {} }, NOW)
+    const json = toJSON({ ...d, settings: { model: 'fast', rulesFirst: true, aiRoute: true, aiSplit: true, aiDepartment: true, aiIcon: true, homeRows: 'summary', dismissed: [], folded: [] }, learned: {} }, NOW)
     expect(json).not.toContain('apiKey')
     expect(parseSnapshot(json).pages).toHaveLength(d.pages.length)
     expect(() => parseSnapshot('{"a":1}')).toThrow('Это не файл экспорта Cerulean')

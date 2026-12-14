@@ -53,7 +53,7 @@ export function readPage(page: Page): Page {
   return { ...page, views: page.views.map(v => isOldDone(v) ? { ...v, name: DONE_VIEW } : v) }
 }
 
-export const DEPARTMENTS = ['Хлеб и выпечка', 'Молочное', 'Овощи и фрукты', 'Мясо и рыба', 'Бакалея', 'Бытовая химия', 'Прочее']
+const DEPARTMENTS = ['Хлеб и выпечка', 'Молочное', 'Овощи и фрукты', 'Мясо и рыба', 'Бакалея', 'Бытовая химия', 'Прочее']
 /** Option dots of the departments in the property editor, as the mockups colour them */
 const DEPARTMENT_COLORS: PageColor[] = ['yellow', 'blue', 'green', 'pink', 'brown', 'purple', 'gray']
 
@@ -138,7 +138,7 @@ export const WEEK_STARTER: Template = {
 /** «Начать с шаблона» on a new page: the four starters, then «На неделе» */
 export const STARTERS: Template[] = [...TEMPLATES, WEEK_STARTER]
 
-export function templateByKey(key: TemplateKey): Template {
+function templateByKey(key: TemplateKey): Template {
   return STARTERS.find(t => t.key === key)!
 }
 

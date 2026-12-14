@@ -186,7 +186,7 @@ describe('the «На неделе» starter (v24 item 11)', () => {
 
   it('makes the first view collect, and another starter makes it a page of its own records again', () => {
     const w = world()
-    const page = { ...w.page('Задачи'), title: 'Ремонт на кухне', template: null, description: '' }
+    const page = { ...w.page('Задачи'), title: 'Ремонт на кухне', template: undefined, description: '' }
     const week = applyTemplate(page, 'week')
     expect(week.views![0]!.from).toBe('all')
     expect(week.views![0]!.dues).toEqual(['late', 'week'])

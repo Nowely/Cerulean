@@ -1,9 +1,7 @@
 // One clock for relative dates («сегодня, 10:00», «только что»): ticks every 30 s and when the tab comes back
-import { computed, onScopeDispose, ref } from 'vue'
-import { dayKey } from '~/domain/dates'
+import { onScopeDispose, ref } from 'vue'
 
 const now = ref(Date.now())
-const todayKey = computed(() => dayKey(now.value))
 let users = 0
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -27,9 +25,4 @@ export function useNow() {
     }
   })
   return now
-}
-
-export function useTodayKey() {
-  useNow()
-  return todayKey
 }

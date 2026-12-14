@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
-import type { PropDef } from '~/domain/types'
+import type { BodyDoc, BodyNode, PropDef } from '~/domain/types'
 import { readLine } from '~/domain/auto'
 import { applyView } from '~/domain/views'
 import { bodyOf, docText } from '~/domain/body'
@@ -214,7 +214,7 @@ describe('bodies', () => {
     const find = (text: string) => data.liveRecords.find(r => r.text === text)!
     const dentist = find('Позвонить стоматологу')
     const milk = find('Молоко')
-    const doc = (...content: object[]) => ({ type: 'doc' as const, content: [{ type: 'paragraph', content }] })
+    const doc = (...content: BodyNode[]): BodyDoc => ({ type: 'doc', content: [{ type: 'paragraph', content }] })
     data.setBody({ kind: 'record', id: dentist.id }, doc({ type: 'text', text: 'Спросить про ' }, { type: 'mention', attrs: { id: milk.id, label: 'Молоко' } }, { type: 'text', text: '.' }))
     expect(data.records[dentist.id]!.mentions).toEqual([milk.id])
     expect(data.relatedOf(dentist.id)).toMatchObject([{ why: 'text' }])
@@ -487,7 +487,7 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     const status = data.addProp(p.id, {
       name: 'Статус',
       type: 'select',
-      options: [{ id: 'opt-a', name: 'В работе', color: 'sky' }, { id: 'opt-b', name: 'Готово', color: 'green' }]
+      options: [{ id: 'opt-a', name: 'В работе', color: 'blue' }, { id: 'opt-b', name: 'Готово', color: 'green' }]
     })!
     const score = data.addProp(p.id, { name: 'Оценка', type: 'text' })!
     const rec = data.addRecord({ pageId: p.id, text: 'Релиз', values: { [status.id]: 'opt-a', [score.id]: '42' } })

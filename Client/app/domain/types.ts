@@ -324,13 +324,14 @@ export interface Settings {
   modelId: string
   keyState: 'unknown' | 'ok' | 'bad'
   model: ModelChoice
+  /** Legacy FORMAT = 1 compatibility field (no active UI toggle) */
   rulesFirst: boolean
   aiRoute: boolean
   aiSplit: boolean
   aiDepartment: boolean
   aiIcon: boolean
   homeRows: HomeRows
-  /** One-time tips and cards that were closed */
+  /** Legacy FORMAT = 1 compatibility field for retired one-time tips (no active UI consumer) */
   dismissed: string[]
   /** Folded system sections on Главная: 'favorites', 'recent' (user sections keep their own flag) */
   folded: string[]
