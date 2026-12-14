@@ -18,7 +18,7 @@ export function pageColor(page: Pick<Page, 'kind' | 'color'> | null | undefined)
 }
 
 /** An icon's name for screen readers: the first of its words («Машина») */
-export const glyphName = (words: string) => words.split(' ')[0]!
+const glyphName = (words: string) => words.split(' ')[0]!
 
 /** The icons a word finds: any of their words starts with it («маш» → Машина); an empty query lists all 36 */
 export function findGlyphs(query: string): { glyph: Glyph, name: string }[] {

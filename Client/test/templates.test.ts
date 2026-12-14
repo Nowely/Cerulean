@@ -7,7 +7,7 @@ import { copyDoc, findTemplate, templateBrings } from '~/domain/recordTemplates'
 import type { BodyDoc } from '~/domain/types'
 
 const para = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
-const doc = (...content: BodyDoc['content']): BodyDoc => ({ type: 'doc', content })
+const doc = (...content: NonNullable<BodyDoc['content']>): BodyDoc => ({ type: 'doc', content })
 
 let n = 0
 async function fresh() {
@@ -47,7 +47,7 @@ describe('template helpers', () => {
     const body = doc(para('x'))
     const copy = copyDoc(body)!
     expect(copy).toEqual(body)
-    expect(copy.content[0]).not.toBe(body.content[0])
+    expect(copy.content?.[0]).not.toBe(body.content?.[0])
     expect(copyDoc(doc(para('')))).toBeNull()
     expect(findTemplate([], 't1')).toBeNull()
   })

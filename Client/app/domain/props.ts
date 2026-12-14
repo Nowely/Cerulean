@@ -17,7 +17,7 @@ export interface ListedProp {
   prop?: PropDef
 }
 
-export const BUILTINS: { key: BuiltinProp, name: string, type: PropType }[] = [
+const BUILTINS: { key: BuiltinProp, name: string, type: PropType }[] = [
   { key: 'due', name: 'Срок', type: 'date' },
   { key: 'note', name: 'Заметка', type: 'text' }
 ]

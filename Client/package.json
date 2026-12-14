@@ -9,7 +9,7 @@
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "lint": "eslint .",
-    "typecheck": "nuxt typecheck",
+    "typecheck": "nuxt typecheck && tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "eval": "vitest run --config vitest.eval.config.ts",
     "test:watch": "vitest",

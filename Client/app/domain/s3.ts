@@ -106,7 +106,7 @@ export function amzDateOf(t: Date): string {
 
 // ---------- requests ----------
 
-export function objectUrl(cfg: Pick<S3Config, 'endpoint' | 'bucket'>, key: string): URL {
+function objectUrl(cfg: Pick<S3Config, 'endpoint' | 'bucket'>, key: string): URL {
   const host = cfg.endpoint.replace(/^https?:\/\//, '').replace(/\/+$/, '')
   return new URL(`https://${host}/${encode(cfg.bucket)}/${encode(key, true)}`)
 }

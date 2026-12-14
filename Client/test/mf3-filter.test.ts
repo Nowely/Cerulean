@@ -135,7 +135,8 @@ describe('mf3 filter compatibility', () => {
     const view = source.views.find(v => v.id === 'buy')!
     const local = newPage({ id: 'page', title: 'Page', props: [{ id: 'local', name: 'Отдел', type: 'select', options: [{ id: 'a', name: 'A' }] }] }, now)
     const before = structuredClone(local)
-    for (const selectFilters of [{ missing: ['a'] }, { p1: ['deleted'] }, { p1: ['a'], p2: ['b'] }]) {
+    const cases: Record<string, string[]>[] = [{ missing: ['a'] }, { p1: ['deleted'] }, { p1: ['a'], p2: ['b'] }]
+    for (const selectFilters of cases) {
       view.selectFilters = selectFilters
       expect(() => mergeSnapshot({ pages: [local], records: [], sections: [], learned: {} }, snapshot(source))).toThrow(FilterImportConflict)
       expect(local).toEqual(before)

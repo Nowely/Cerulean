@@ -1,8 +1,8 @@
 # Design workflow
 
-> **Current workflow note (Dec 2026, PR #21–#27+):** `design/mockups/` is frozen as a **historical archive of iteration 3** and is not updated retroactively. Active iteration follows the fast loop in [AGENTS.md](../AGENTS.md#fast-iteration--verification-loop): live client changes + **Vercel Preview** on an early Draft PR, recorded in [decisions.md](decisions.md), with lightweight throwaway HTML prototypes used forward-only when exploring a genuinely new or uncertain interaction, and `docs/ui-current-state.html` refreshed only at major milestones (or on Josh's explicit request).
+> **Current workflow note (Dec 2026, PR #21+):** `design/mockups/` is frozen as a **historical archive of iteration 3** and is not updated retroactively. Active iteration follows the fast loop in [AGENTS.md](../AGENTS.md#fast-iteration--verification-loop): live client changes + **Vercel Preview** on an early Draft PR, recorded in [decisions.md](decisions.md), with lightweight throwaway HTML prototypes used forward-only when exploring a genuinely new or uncertain interaction, and `docs/ui-current-state.html` refreshed only at major milestones (or on Josh's explicit request).
 
-For major new features that need design exploration first, take an idea from a user story through a focused prototype, explicit approval, and acceptance on the live app. The full 10-stage process below documents the original iteration-3 handoff protocol and remains a reference for heavy exploratory rounds.
+Sections 1–4 below describe the standing product-framing and decision principles. Sections 5–10 are preserved as a **historical appendix** documenting the original iteration-3 Canvas/handoff protocol (superseded for day-to-day PRs by [AGENTS.md](../AGENTS.md#fast-iteration--verification-loop)).
 
 The coordinator, designer, client implementer, independent reviewer and Josh are roles, not required sessions or new infrastructure. People or agents may fill them; the independent reviewer must not review their own work. Josh makes product decisions. The coordinator keeps the artifacts, questions and acceptance results connected.
 
@@ -51,7 +51,7 @@ The coordinator, designer, client implementer, independent reviewer and Josh are
 ## 8. Implementation
 
 - **Owner:** client implementer. **Input:** approved delta and brief, relevant app code and `docs/decisions.md`.
-- **Output:** build only the delta, with the smallest necessary code and touched-data changes; reuse shared components and preserve the existing data and sync rules. Update `docs/decisions.md` in the same PR. Use one branch and PR; if the previous iteration's PR is still open, the new delta joins it as specified in [AGENTS.md](../AGENTS.md#the-loop), rather than automatically opening another.
+- **Output:** build only the delta, with the smallest necessary code and touched-data changes; reuse shared components and preserve the existing data and sync rules. Update `docs/decisions.md` in the same PR. Use one branch and PR; if the previous iteration's PR is still open, the new delta joins it as specified in [AGENTS.md](../AGENTS.md#fast-iteration--verification-loop), rather than automatically opening another.
 - **Gate:** resolve compatibility conflicts before choosing behaviour; request Josh's decision for changes outside the approved scope.
 
 ## 9. App checks and regressions
@@ -68,6 +68,6 @@ The coordinator, designer, client implementer, independent reviewer and Josh are
 
 ## Sources
 
-- Existing handoff, checks, acceptance, scope and merge rules: [AGENTS.md](../AGENTS.md#the-loop); implemented decision journal: [decisions.md](decisions.md).
+- Existing handoff, checks, acceptance, scope and merge rules: [AGENTS.md](../AGENTS.md#fast-iteration--verification-loop); implemented decision journal: [decisions.md](decisions.md).
 - Recovered project history and design principles: [project memory](../design/mockups/recovery/status/MEMORY.md); an example of observations, alternatives and questions: [iteration 3 plan](../design/mockups/recovery/plan/iteration-3.md).
 - Example reference collection and source labels: [iteration 3 references](../design/mockups/recovery/references/iteration-3/index.html). Recovery boundaries and shared local sources: [mockups README](../design/mockups/README.md).

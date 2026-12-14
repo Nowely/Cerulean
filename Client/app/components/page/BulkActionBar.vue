@@ -12,8 +12,7 @@ const props = withDefaults(defineProps<{
   canDone?: boolean
   allDone?: boolean
   shop?: boolean
-  canMove?: boolean
-}>(), { canDone: false, allDone: false, shop: false, canMove: true })
+}>(), { canDone: false, allDone: false, shop: false })
 
 const emit = defineEmits<{
   toggleAll: []
@@ -119,7 +118,6 @@ function onPickDue(due: Due | null) {
       </AdaptiveOverlay>
 
       <button
-        v-if="canMove"
         type="button"
         class="flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-11 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:min-h-9.5 lg:flex-row lg:gap-1.5 lg:rounded-chip lg:px-2.5 lg:text-13"
         :disabled="!count"

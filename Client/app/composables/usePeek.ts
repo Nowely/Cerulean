@@ -6,7 +6,7 @@ import type { Id } from '~/domain/types'
 
 export type Target = { kind: 'page', id: Id } | { kind: 'record', id: Id }
 
-export function decodeTarget(v: unknown): Target | null {
+function decodeTarget(v: unknown): Target | null {
   if (typeof v !== 'string') return null
   const [k, id] = v.split(':')
   if (!id) return null

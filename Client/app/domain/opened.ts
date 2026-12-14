@@ -10,7 +10,7 @@ export interface Opened {
 }
 
 /** How many are kept: more than shown, so a section filter or a deletion still leaves six */
-export const OPENED_KEPT = 12
+const OPENED_KEPT = 12
 
 /** Opened again: on top, without a repeat */
 export function touchOpened(list: Opened[], item: Opened, limit = OPENED_KEPT): Opened[] {

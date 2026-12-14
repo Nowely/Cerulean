@@ -82,7 +82,7 @@ export function parseFile(text: string): { side: Side, newer: boolean } {
 /** What the bucket's side brings to this one, and whether this one has anything the bucket lacks */
 export interface Merged {
   /** Versions from the bucket that win here */
-  take: Record<SyncKind, Obj[]>
+  take: Pick<Side, SyncKind>
   /** Things here that the bucket deleted for good */
   drop: Record<SyncKind, Id[]>
   /** The tombstones of both sides */
@@ -105,7 +105,7 @@ const sameWords = (a: Learned, b: Learned) => Object.keys(a).length === Object.k
  * kept, the later side's page winning for a word on both
  */
 export function mergeSides(here: Side, there: Side): Merged {
-  const take = { pages: [], records: [], sections: [], entries: [] } as Merged['take']
+  const take: Merged['take'] = { pages: [], records: [], sections: [], entries: [] }
   const drop: Merged['drop'] = { pages: [], records: [], sections: [], entries: [] }
   const gone = noneGone()
   let ahead = false
@@ -128,7 +128,7 @@ export function mergeSides(here: Side, there: Side): Merged {
         if (h) drop[kind].push(id)
         if (t || (gt[id] ?? -1) < g) ahead = true
       } else if (t && ut > uh) {
-        take[kind].push(t)
+        ;(take[kind] as Obj[]).push(t)
       } else if (h && uh > ut) {
         ahead = true
       }

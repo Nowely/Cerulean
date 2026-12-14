@@ -3,8 +3,8 @@
 // Keys never leave memory or go into the bucket, logs, or snapshots.
 import { YANDEX, type S3Config } from './s3'
 
-export const SYNC_TOKEN_PREFIX = 'cerulean-sync:'
-export const SYNC_HASH_PREFIX = '#sync='
+const SYNC_TOKEN_PREFIX = 'cerulean-sync:'
+const SYNC_HASH_PREFIX = '#sync='
 
 /** High-cost PBKDF2 work factor (OWASP 2023+ recommendation for SHA-256) */
 const PBKDF2_ITERATIONS = 600_000

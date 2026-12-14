@@ -20,8 +20,6 @@ withDefaults(defineProps<{
   value?: string
   /** Phone: an accent value is what a tap does («Включить», «Сейчас») */
   valueTone?: 'accent'
-  /** Phone: a value that doesn't fit beside a one-line hint goes whole under it, never cut («OpenRouter · sk-…9f2c») */
-  valueWraps?: boolean
   /** Phone: the whole line is a button */
   opens?: boolean
   /** Phone: a line that acts at once has no chevron */
@@ -80,29 +78,22 @@ const { isDesktop } = useScreen()
         class="mt-0.5 size-4 shrink-0"
         :class="tone === 'warn' ? '' : dimmed ? 'text-dimmed' : 'text-toned'"
       />
-      <span
-        class="min-w-0 flex-1"
-        :class="valueWraps ? 'flex flex-wrap items-center gap-x-3 gap-y-0.5' : ''"
-      >
-        <span :class="valueWraps ? 'min-w-0 flex-auto' : 'block'">
+      <span class="min-w-0 flex-1">
+        <span class="block">
           <span class="block text-sm font-medium">{{ label }}</span>
           <span
             v-if="hint"
             class="mt-0.5 block text-xs leading-snug"
-            :class="[hintTone === 'warn' ? 'text-warn-ink' : 'text-toned', valueWraps ? 'truncate' : '']"
+            :class="hintTone === 'warn' ? 'text-warn-ink' : 'text-toned'"
           ><span
             v-if="warnDot"
             class="mr-1.5 inline-block size-2 rounded-full bg-warn align-[1px]"
             aria-hidden="true"
           />{{ nb(hint) }}</span>
         </span>
-        <span
-          v-if="value && valueWraps"
-          class="text-13 whitespace-nowrap text-toned"
-        >{{ value }}</span>
       </span>
       <span
-        v-if="value && !valueWraps"
+        v-if="value"
         class="max-w-[45%] shrink-0 self-center truncate text-13"
         :class="valueTone === 'accent' ? 'font-medium text-accent-ink' : 'text-toned'"
       >{{ value }}</span>

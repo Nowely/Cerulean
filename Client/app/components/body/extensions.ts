@@ -37,12 +37,12 @@ declare module '@tiptap/core' {
 
 export const MENTION_KEY = new PluginKey('bodyMention')
 export const SLASH_KEY = new PluginKey('bodySlash')
-export const COMPOSER_MENTION_KEY = new PluginKey('composerMention')
+const COMPOSER_MENTION_KEY = new PluginKey('composerMention')
 const CODE_BLOCK_VIEW_KEY = new PluginKey('bodyCodeBlockView')
 const DETAILS_CARET_KEY = new PluginKey('bodyDetailsCaret')
 
 /** «/»: the caret face's tools, each with its Markdown shortcut and RU/EN search aliases */
-export const SLASH_ITEMS: SlashItem[] = [
+const SLASH_ITEMS: SlashItem[] = [
   { kind: 'heading', label: 'Заголовок', keys: '#', icon: 'i-cer-body-heading', aliases: ['h', 'h2', 'heading', 'title'] },
   { kind: 'todo', label: 'Чек-лист', keys: '[]', icon: 'i-lucide-square-check', aliases: ['todo', 'task', 'check', 'чек', 'чеклист', 'флажок', 'задача'] },
   { kind: 'bullet', label: 'Список', keys: '-', icon: 'i-cer-body-list', aliases: ['list', 'ul', 'bullet', 'пункты'] },

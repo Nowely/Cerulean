@@ -18,26 +18,29 @@ import {
 import { sortRecords } from '~/domain/views'
 import { toMarkdown } from '~/domain/export'
 import { applyTemplate, listView } from '~/domain/templates'
+import { newPage, newRecord } from '~/domain/factory'
 import { useDataStore } from '~/stores/data'
 
 const NOW = new Date(2026, 9, 19, 12, 0).getTime()
 
 function makeRec(id: string, patch: Partial<Rec> = {}): Rec {
-  return {
+  return newRecord({
     id,
     pageId: 'p1',
-    parentId: null,
     text: `Rec ${id}`,
-    done: false,
     addedAt: NOW - 1000,
     updatedAt: NOW - 500,
-    due: null,
-    tags: [],
-    values: {},
-    order: 0,
-    favorite: null,
     ...patch
-  }
+  }, NOW)
+}
+
+function makePage(patch: Partial<Page> = {}): Page {
+  return newPage({
+    id: 'p1',
+    title: 'Test',
+    views: [listView('Список')],
+    ...patch
+  }, NOW)
 }
 
 describe('Notion property system: system timestamps, checkbox, url, display modes, sorting', () => {
@@ -63,20 +66,12 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
   })
 
   it('generates unique property names on a page', () => {
-    const page: Page = {
-      id: 'p1',
-      title: 'Test',
-      kind: 'page',
-      description: '',
-      hasDone: true,
+    const page = makePage({
       props: [
         { id: '1', name: 'Создано', type: 'created' },
         { id: '2', name: 'Создано 2', type: 'created' }
-      ],
-      views: [listView('Список')],
-      order: 0,
-      favorite: null
-    }
+      ]
+    })
     expect(uniquePropName(page, 'Изменено')).toBe('Изменено')
     expect(uniquePropName(page, 'Создано')).toBe('Создано 3')
     expect(uniquePropName(page, 'создано')).toBe('создано 3')
@@ -150,21 +145,15 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
   })
 
   it('exports checkbox, url, created, and updated cleanly to Markdown', () => {
-    const page: Page = {
-      id: 'p1',
+    const page = makePage({
       title: 'Заметки',
-      kind: 'page',
-      description: '',
       hasDone: false,
       props: [
         { id: 'cb', name: 'Готово', type: 'checkbox' },
         { id: 'url', name: 'Ссылка', type: 'url' },
         { id: 'cr', name: 'Создано', type: 'created' }
-      ],
-      views: [listView('Список')],
-      order: 0,
-      favorite: null
-    }
+      ]
+    })
     const rec = makeRec('r1', {
       text: 'Статья',
       addedAt: NOW,
@@ -234,17 +223,7 @@ describe('Data store inline option creation and page hasDone toggle', () => {
   })
 
   it('treats subitems as opt-in per page while preserving legacy pages that already have subitems', () => {
-    const base: Page = {
-      id: 'p1',
-      title: 'Проекты',
-      kind: 'page',
-      description: '',
-      hasDone: true,
-      props: [],
-      views: [listView('Список')],
-      order: 0,
-      favorite: null
-    }
+    const base = makePage({ title: 'Проекты' })
     expect(pageHasSubitems(base, [])).toBe(false)
     expect(pageHasSubitems({ ...base, hasSubitems: true }, [])).toBe(true)
     // Legacy page without hasSubitems flag but with existing live subitem stays enabled losslessly
