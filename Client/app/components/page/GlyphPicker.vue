@@ -87,7 +87,7 @@ function openNow() {
     <template #content>
       <div class="max-h-[min(36rem,var(--reka-popover-content-available-height))] w-98 overflow-y-auto px-3 pt-3 pb-3.5">
         <div class="px-1 pb-2.5">
-          <h2 class="truncate text-15 font-semibold text-highlighted">
+          <h2 class="truncate text-sm font-semibold text-highlighted">
             Значок и цвет
           </h2>
           <p class="truncate text-sm text-toned">

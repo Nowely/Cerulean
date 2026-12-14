@@ -274,11 +274,6 @@ export function doneIn(records: Rec[], view: ViewDef, page?: Page): Rec[] {
   return filterRecords(records, view, undefined, Date.now(), page).filter(r => r.done)
 }
 
-/** A send on a calendar's selected day: a record without its own date lands on that day (v22, G6) */
-export function onDay<T extends { due: Due | null }>(drafts: T[], day: string | null | undefined): T[] {
-  return day ? drafts.map(d => d.due ? d : { ...d, due: { date: day } }) : drafts
-}
-
 /**
  * Where a row dropped at `index` of the group `to` goes (drag, Alt+↑/↓): the `order` between its new neighbours,
  * read from `orders`, and the group's value when it crosses into another group of a «Выбор» property. Null when

@@ -8,8 +8,7 @@ import { readLine } from '~/domain/auto'
 import { demo } from '~/domain/seed'
 import type { Rec, ViewDef } from '~/domain/types'
 import { collectLead, collected, collects, filterWords, firstCollects, firstDay, onlyCollects, rowEnd, togglePicked } from '~/domain/collect'
-import { fitNames, textW } from '~/domain/fit'
-import { dueThisWeek, dueToday, pageBadge, pageSubline, pageSummary } from '~/domain/summary'
+import { dueThisWeek, dueToday, pageSubline } from '~/domain/summary'
 import { filterRecords } from '~/domain/views'
 import { applyTemplate, STARTERS, TEMPLATES } from '~/domain/templates'
 import { choosable } from '~/domain/picker'
@@ -85,13 +84,8 @@ describe('На неделе (v24 items 9, 11, 18, 19)', () => {
     expect(byName).toEqual([...byName].sort((a, b) => a.localeCompare(b, 'ru')))
   })
 
-  it('sums itself up from what it collects, with no overdue signal of its own', () => {
+  it('sums itself up from what it collects', () => {
     expect(pageSubline(week, [], NOW, w.records)).toBe('7 записей со всех страниц · 1 просрочено')
-    const s = pageSummary(week, [], NOW, w.records)
-    expect(s.lead).toBe('7 записей')
-    expect(s.list?.[0]).toBe('Оплатить интернет')
-    expect(s.total).toBe(7)
-    expect(pageBadge(week, [], NOW, w.records)).toBeNull()
   })
 
   it('gives a default day only under «Сегодня», never silently stamping tomorrow under «На неделе»', () => {
@@ -137,33 +131,6 @@ describe('«Фильтр» (v24 items 8, 20, 27)', () => {
     expect(togglePicked(two, tasks.id)).toEqual([home.id])
     const rows = collected(two, w.records, NOW)
     expect(collectLead(w.page('На неделе'), two, rows.length)).toBe('5 записей с 2 страниц')
-  })
-})
-
-describe('summaries never cut a name (v24 item 17)', () => {
-  const w = world()
-  const fit = (title: string, width: number, k?: number) => {
-    const p = w.page(title)
-    const s = pageSummary(p, w.records.filter(r => r.pageId === p.id && !r.parentId), NOW, w.records)
-    return fitNames(s.lead, (s.list ?? []).slice(0, k), s.total ?? 0, line => textW(line, 14) <= width)
-  }
-
-  it('drops whole names at 330 on the phone', () => {
-    expect(fit('Сегодня', 330)).toBe('3 дела · Оплатить интернет +2')
-    expect(fit('Задачи', 330)).toBe('3 записи · Оплатить интернет +2')
-    expect(fit('На неделе', 330)).toBe('7 записей · Оплатить интернет +6')
-    expect(fit('Покупки', 330)).toBe('8 записей · Хлеб, Молоко, Сыр +5')
-    expect(fit('Дела по дому', 330)).toBe('2 записи · Поменять фильтр воды +1')
-  })
-
-  it('names three at most at 634 on desktop', () => {
-    expect(fit('Сегодня', 634)).toBe('3 дела · Оплатить интернет, Позвонить стоматологу, Пробежка 6 км')
-    expect(fit('На неделе', 634)).toBe('7 записей · Оплатить интернет, Позвонить стоматологу, Пробежка 6 км +4')
-    expect(fit('Задачи', 634)).toBe('3 записи · Оплатить интернет, Позвонить стоматологу, Вернуть книгу в библиотеку')
-  })
-
-  it('with no room for one name, the count alone', () => {
-    expect(fitNames('9 дел', ['очень длинное название записи'], 9, line => textW(line, 14) <= 60)).toBe('9 дел')
   })
 })
 

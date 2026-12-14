@@ -11,13 +11,13 @@ import DatePicker from './DatePicker.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
-  /** row/line: receipt or list row · prop: long record value · card: bare record value · table: Notion property row */
-  variant?: 'row' | 'line' | 'prop' | 'card' | 'table'
+  /** line: list row/card chip · card: bare record value · table: Notion property row */
+  variant?: 'line' | 'card' | 'table'
   /** Under a calendar's selected day: show only time when not overdue */
   day?: boolean
   /** Read, not changed (the preview in Поиск): the date as plain words */
   readonly?: boolean
-}>(), { variant: 'row', day: false, readonly: false })
+}>(), { variant: 'line', day: false, readonly: false })
 const emit = defineEmits<{ closed: [] }>()
 
 const data = useDataStore()
@@ -29,13 +29,13 @@ const repeatText = computed(() => formatRepeat(props.rec.due?.repeat))
 const text = computed(() => {
   const due = props.rec.due
   if (!due) return props.variant === 'table' ? 'Пусто' : 'Добавить срок'
-  if (props.variant === 'prop' || props.variant === 'table') return late.value ? `было ${formatDue(due, now.value)}` : formatDueLong(due, now.value).split(' · ')[0]!
+  if (props.variant === 'table') return late.value ? `было ${formatDue(due, now.value)}` : formatDueLong(due, now.value).split(' · ')[0]!
   if (props.day && !late.value) return due.time ?? formatDue(due, now.value)
   return late.value ? `было ${formatDue(due, now.value)}` : formatDue(due, now.value)
 })
 /** «· через 7 месяцев» or recurrence cadence after the date on the record page */
 const after = computed(() => {
-  if ((props.variant !== 'prop' && props.variant !== 'table') || !props.rec.due) return ''
+  if (props.variant !== 'table' || !props.rec.due) return ''
   const parts: string[] = []
   if (!late.value) {
     const rel = formatDueLong(props.rec.due, now.value).split(' · ')[1]
@@ -84,11 +84,9 @@ defineExpose({ show: () => open.value = true })
         :class="[
           late ? 'text-warn' : rec.due ? (variant === 'table' ? 'text-highlighted' : 'text-accent-ink') : 'text-toned',
           variant === 'card' ? '-mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : 'gap-1',
-          variant === 'table' ? '-ml-2 min-h-8 max-w-full rounded-item px-2 text-sm transition-colors hover:bg-hover active:bg-pressed lg:text-15' : '',
-          variant === 'row' ? 'hit-44 relative -mr-1.5 h-7 shrink-0 rounded-badge px-1.5 text-meta active:bg-pressed' : '',
+          variant === 'table' ? '-ml-2 min-h-8 max-w-full rounded-item px-2 text-record transition-colors hover:bg-hover active:bg-pressed' : '',
           variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-meta hover:bg-hover active:bg-pressed' : '',
-          variant === 'prop' ? '-mx-1.5 min-h-9.5 rounded-item px-1.5 text-record hover:bg-muted lg:min-h-10 lg:text-15' : '',
-          !rec.due || variant === 'card' || variant === 'table' ? '' : variant === 'prop' ? 'lg:font-medium' : 'font-medium'
+          rec.due && variant === 'line' ? 'font-medium' : ''
         ]"
         :aria-label="rec.due ? `Срок: ${text}${repeatText ? `, ${repeatText}` : ''}. Изменить` : 'Добавить срок'"
         :aria-expanded="open"
@@ -97,12 +95,12 @@ defineExpose({ show: () => open.value = true })
           v-if="(rec.due && variant !== 'table') || variant === 'card'"
           :name="variant === 'card' ? 'i-lucide-calendar' : 'i-lucide-clock-3'"
           class="shrink-0"
-          :class="variant === 'card' ? 'size-4' : variant === 'prop' ? 'hidden size-3.5 lg:block' : 'size-3'"
+          :class="variant === 'card' ? 'size-4' : 'size-3'"
         />
         <!-- On a narrow phone the date stays whole and «через 6 дней» gives way -->
         <span :class="variant === 'card' ? '' : after ? 'shrink-0' : 'truncate'">{{ text }}</span>
         <UIcon
-          v-if="rec.due?.repeat && variant !== 'prop' && variant !== 'table'"
+          v-if="rec.due?.repeat && variant !== 'table'"
           name="i-lucide-repeat"
           class="size-3 shrink-0 opacity-80"
           :title="repeatText"

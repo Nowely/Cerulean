@@ -27,9 +27,8 @@ const DistillSheet = defineAsyncComponent(() => import('../body/DistillSheet.vue
 
 const props = defineProps<{
   page: Page
-  /** On Главная: no view settings; the row's «⋯» on desktop, a long press on the phone (`bare`, opened through v-model) */
+  /** On Главная: no view settings; the row's «⋯» on desktop, a long press on the phone */
   home?: boolean
-  bare?: boolean
   /** Offers «Выбрать записи» on open pages with selectable rows */
   canSelect?: boolean
 }>()
@@ -163,7 +162,6 @@ const items = computed<MenuItem[][]>(() => {
     :items="items"
     :title="page.title || 'Без названия'"
     label="Действия со страницей"
-    :bare="bare"
   >
     <template
       v-if="$slots.default"

@@ -30,7 +30,7 @@ const live = computed(() => rec.value && !rec.value.deletedAt && page.value && !
 const from = computed(() => recordFrom(rec.value))
 const back = computed(() => parent.value ? { to: `/r/${parent.value.id}`, label: parent.value.text } : { to: `/p/${from.value?.id}`, label: from.value?.title || 'Без названия' })
 const body = useBodyEditing()
-const editing = computed(() => body.on('main'))
+const editing = computed(() => body.active.value)
 /**
  * The editing bar: on a phone while the text has focus; on a computer only for what the keys alone cannot do, a selection
  * (the ring), «@» and a link's address, never the caret's tools or «Готово» (computer delta, item 17)
@@ -39,8 +39,6 @@ const barUp = computed(() => editing.value && (!isDesktop.value || body.face.val
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
 // Once the title is under the header the header names the record, as pages do (v23, B2, M6)
 const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-title-block]', 'bottom', () => route.params.id)
-// «Связано» stays in the record: a computer has no third panel (computer delta, item 16)
-const aside = false
 
 useHead({ title: computed(() => `${rec.value?.text ?? 'Запись'} · Cerulean`) })
 
@@ -80,7 +78,6 @@ const changedElsewhere = computed(() => !!rec.value && rec.value.id in data.wait
         <RecordView
           :key="rec.id"
           :rec="rec"
-          :aside="aside"
         >
           <template #status>
             <div

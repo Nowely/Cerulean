@@ -24,24 +24,13 @@ export interface Summary {
 
 export interface Badge {
   text: string
-  /** `new` is not a word on screen but a 6px dot after the name; the text stays for screen readers */
-  tone: 'warn' | 'accent' | 'new'
+  tone: 'warn' | 'accent'
 }
 
 const DEAL: [string, string, string] = ['дело', 'дела', 'дел']
-const NEW: [string, string, string] = ['новая', 'новых', 'новых']
 const ENDING: [string, string, string] = ['заканчивается', 'заканчиваются', 'заканчиваются']
 
 const open = (records: Rec[]) => records.filter(r => !r.done)
-
-function nameOf(rec: Rec): string {
-  return rec.text
-}
-
-function names(records: Rec[], k = 3): Pick<Summary, 'names' | 'more' | 'list' | 'total'> {
-  const list = records.slice(0, k).map(r => nameOf(r))
-  return { names: list.join(', '), more: Math.max(0, records.length - k), list, total: records.length }
-}
 
 export function overdue(records: Rec[], now: number): Rec[] {
   const today = dayKey(now)
@@ -74,7 +63,7 @@ function firstView(page: Page, records: Rec[]): Rec[] {
  * What needs action comes first (v23, B1): overdue, then due today, then new since the page was last opened, then
  * the rest in the order given. Names only: the overdue word stays where «once per screen» puts it
  */
-export function byAction(records: Rec[], now: number, seenAt = Number.POSITIVE_INFINITY): Rec[] {
+function byAction(records: Rec[], now: number, seenAt = Number.POSITIVE_INFINITY): Rec[] {
   const today = dayKey(now)
   const rank = (r: Rec) => r.done ? 4 : r.due && r.due.date < today ? 0 : r.due?.date === today ? 1 : r.addedAt > seenAt ? 2 : 3
   return records.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k - b.k || a.i - b.i).map(x => x.r)
@@ -86,38 +75,6 @@ export function lowStock(page: Page, records: Rec[]): Rec[] {
   return records.filter(r => pairs.some(p => stockLow(r, { amountProp: p.id, normProp: p.normProp! })))
 }
 
-/**
- * Records of a page are its top-level, live records; `today` is every live record, for «Сегодня» and for a page whose
- * first view collects (v24: its summary is made of what it collects)
- */
-export function pageSummary(page: Page, records: Rec[], now: number, today: Rec[] = []): Summary {
-  if (page.kind === 'today') {
-    const due = dueToday(today, now)
-    if (!due.length) return { lead: 'Пока ничего на сегодня', names: '', more: 0 }
-    return { lead: count(due.length, DEAL), ...names(byAction(due, now)) }
-  }
-  if (firstCollects(page)) {
-    const rows = collected(page.views[0]!, today, now)
-    if (!rows.length) return { lead: 'Нет записей', names: '', more: 0 }
-    return { lead: count(rows.length, RECORD_FORMS), ...names(byAction(rows, now)) }
-  }
-  if (page.kind === 'inbox') {
-    const left = open(records)
-    if (!left.length) return { lead: 'Сюда попадает то, что не удалось разложить', names: '', more: 0 }
-    return { lead: '', ...names(byAction(sortRecords(left, 'manual'), now, page.seenAt)) }
-  }
-  if (!records.length) {
-    return { lead: page.title.trim() ? 'Нет записей' : 'Новая страница', names: '', more: 0 }
-  }
-  if (page.hasDone) {
-    const shown = firstView(page, records)
-    if (!open(records).length) return { lead: 'Всё сделано', names: '', more: 0 }
-    return { lead: count(shown.length, RECORD_FORMS), ...names(byAction(shown, now, page.seenAt)) }
-  }
-  const all = sortRecords(records, 'manual')
-  return { lead: count(all.length, RECORD_FORMS), ...names(byAction(all, now, page.seenAt)) }
-}
-
 /** A record shown as a page (Полумарафон к маю): «3 из 6 · дальше пробежка 6 км, 19:00» */
 export function recordSummary(subitems: Rec[], now: number): Summary {
   if (!subitems.length) return { lead: 'Нет подпунктов', names: '', more: 0 }
@@ -126,25 +83,6 @@ export function recordSummary(subitems: Rec[], now: number): Summary {
   if (!next) return { lead: `${done} из ${subitems.length}`, names: 'всё сделано', more: 0 }
   const when = next.due ? `, ${formatDueBrief(next.due, now)}` : ''
   return { lead: `${done} из ${subitems.length}`, names: `дальше ${lowerFirst(next.text)}${when}`, more: 0 }
-}
-
-export function summaryText(s: Summary): string {
-  const tail = s.names + (s.more ? ` +${s.more}` : '')
-  return [s.lead, tail].filter(Boolean).join(' · ')
-}
-
-/**
- * One badge at most, by priority: overdue, then new since the last visit.
- * `late: false`: Сегодня is on screen and says «просрочено» for every page, so this one leaves it out
- */
-export function pageBadge(page: Page, records: Rec[], now: number, today: Rec[] = [], opts: { late?: boolean } = {}): Badge | null {
-  if (firstCollects(page)) return null
-  const late = opts.late === false ? 0 : overdue(page.kind === 'today' ? today : records, now).length
-  if (late) return { text: `${late} просрочено`, tone: 'warn' }
-  if (page.kind === 'today') return null
-  const fresh = records.filter(r => !r.done && r.addedAt > page.seenAt).length
-  if (fresh) return { text: `${fresh} ${plural(fresh, NEW)}`, tone: 'new' }
-  return null
 }
 
 /** The line under a page title: «6 записей · 2 заканчиваются», «3 записи · 1 просрочено» */

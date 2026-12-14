@@ -17,8 +17,6 @@ export interface MenuItem {
   danger?: boolean
   /** The way back, in accent ink («Вернуть» in Корзина's row menu) */
   accent?: boolean
-  /** A switch row («Компактные строки»): the row toggles and shows its state */
-  checked?: boolean
   /** A second line under the label («Записи останутся на странице») */
   hint?: string
   /** Shown but not offered; the hint says why («Это единственный вид страницы») */
@@ -38,16 +36,10 @@ defineProps<{
   label: string
   /** Phone: no trigger of its own, opened through v-model:open from a line that already looks like a button */
   bare?: boolean
-  /** Phone: a sheet without the title row (the menu of Главная) */
-  headless?: boolean
   /** Desktop: the title (and caption) head the dropdown too, as on the phone's sheet */
   labelled?: boolean
   /** Desktop: which edge of the trigger the dropdown lines up with; «⋯» buttons sit at a row's end */
   align?: 'start' | 'end'
-  /** Phone: hairlines between the groups (Входящие's other guesses, «Удалить вид», Главная's menu); other sheets run on */
-  divided?: boolean
-  /** Desktop: 260 wide, for rows that are page names (Входящие's other guesses) */
-  wide?: boolean
   /** Desktop: a width of its own (the record «⋯» is 372, so «Переместить на другую страницу · Задачи» fits a line) */
   width?: string
 }>()
@@ -110,12 +102,10 @@ const afterClose = () => setTimeout(() => setTimeout(run))
     :items="items.map((g, gi) => [
       // The head belongs to the first group: no line between it and the first items (ListTabMenu)
       ...(labelled && !gi ? [{ type: 'label' as const, label: title ?? label, slot: 'head' as const }] : []),
-      ...g.map(i => i.checked === undefined
-        ? { label: i.label, icon: i.icon, color: i.danger ? 'error' as const : i.accent ? 'primary' as const : undefined, onSelect: () => select(i), value: i.value, opens: i.opens, description: i.hint, disabled: i.disabled, pill: i.pill, slot: i.pill ? 'pill' as const : undefined, ui: i.hint ? twoLines : undefined }
-        : { label: i.label, icon: i.icon, type: 'checkbox' as const, checked: i.checked, onSelect: () => select(i) })
+      ...g.map(i => ({ label: i.label, icon: i.icon, color: i.danger ? 'error' as const : i.accent ? 'primary' as const : undefined, onSelect: () => select(i), value: i.value, opens: i.opens, description: i.hint, disabled: i.disabled, pill: i.pill, slot: i.pill ? 'pill' as const : undefined, ui: i.hint ? twoLines : undefined }))
     ])"
     :content="{ align: align ?? 'end', onCloseAutoFocus: afterClose }"
-    :ui="width ? { content: width } : wide ? { content: 'w-65' } : undefined"
+    :ui="width ? { content: width } : undefined"
   >
     <slot :open="open">
       <DotsButton
@@ -176,16 +166,7 @@ const afterClose = () => setTimeout(() => setTimeout(run))
     >
       <template #content>
         <div class="flex flex-col">
-          <h2
-            v-if="headless"
-            class="sr-only"
-          >
-            {{ title ?? label }}
-          </h2>
-          <div
-            v-else
-            class="mx-2 flex items-center gap-2 px-3 pt-0.5 pb-1.5"
-          >
+          <div class="mx-2 flex items-center gap-2 px-3 pt-0.5 pb-1.5">
             <slot name="head">
               <span class="min-w-0 flex-1 truncate text-13 font-medium text-toned">{{ title ?? label }}</span>
             </slot>
@@ -195,10 +176,7 @@ const afterClose = () => setTimeout(() => setTimeout(run))
             >{{ caption }}</span>
           </div>
           <!-- Compact Antigravity-grade mobile menu: 44px touch targets, 14px text, 16px icons, discreet chevrons -->
-          <div
-            class="flex flex-col px-2 pb-1.5"
-            :class="{ 'pt-1': headless }"
-          >
+          <div class="flex flex-col px-2 pb-1.5">
             <template
               v-for="(group, gi) in items"
               :key="gi"
@@ -217,11 +195,9 @@ const afterClose = () => setTimeout(() => setTimeout(run))
                   item.disabled ? 'cursor-default' : 'cursor-pointer active:bg-pressed',
                   item.disabled ? 'text-dimmed' : item.danger ? 'text-warn-ink' : item.accent ? 'text-accent-ink' : 'text-highlighted'
                 ]"
-                :role="item.checked === undefined ? undefined : 'switch'"
-                :aria-checked="item.checked"
                 :aria-label="item.pill ? item.label : undefined"
                 :aria-disabled="item.disabled || undefined"
-                @click="item.disabled ? undefined : item.checked === undefined ? select(item) : item.onSelect()"
+                @click="item.disabled ? undefined : select(item)"
               >
                 <UIcon
                   :name="item.icon"
@@ -252,21 +228,10 @@ const afterClose = () => setTimeout(() => setTimeout(run))
                   class="max-w-[45%] shrink-0 truncate text-right text-13 text-toned"
                 >{{ item.value }}</span>
                 <UIcon
-                  v-if="item.opens && item.checked === undefined && !item.disabled"
+                  v-if="item.opens && !item.disabled"
                   name="i-lucide-chevron-right"
                   class="size-4 shrink-0 text-dimmed"
                 />
-                <span
-                  v-if="item.checked !== undefined"
-                  class="flex h-5.5 w-9.5 shrink-0 items-center rounded-full p-0.5 transition-colors"
-                  :class="item.checked ? 'bg-accent' : 'bg-trk ring ring-line2 ring-inset'"
-                  aria-hidden="true"
-                >
-                  <span
-                    class="size-4.5 rounded-full bg-knob shadow-seg transition-transform"
-                    :class="item.checked ? 'translate-x-4' : 'shadow-none ring-[1.5px] ring-ring ring-inset'"
-                  />
-                </span>
               </button>
             </template>
           </div>

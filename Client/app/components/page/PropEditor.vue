@@ -12,8 +12,7 @@ import { uid } from '~/domain/ids'
 import ColorSwatches from '../common/ColorSwatches.vue'
 import PropTypePicker from './PropTypePicker.vue'
 
-/** `footer`: the dialog's footer has «Удалить свойство» (desktop) */
-const props = defineProps<{ page: Page, propId: Id | null, type?: PropType, footer?: boolean }>()
+const props = defineProps<{ page: Page, propId: Id | null, type?: PropType }>()
 const emit = defineEmits<{ back: [], created: [prop: PropDef] }>()
 /** «Удалить «Отдел»?» takes the sheet's place; the header hides «Готово» meanwhile */
 const confirming = defineModel<boolean>('confirming', { default: false })
@@ -261,7 +260,7 @@ function tidy() {
   if (prop) name.value = prop.name
 }
 onBeforeUnmount(tidy)
-defineExpose({ tidy, removeProp })
+defineExpose({ tidy })
 </script>
 
 <template>
@@ -275,7 +274,7 @@ defineExpose({ tidy, removeProp })
     <h3 class="text-sheet text-highlighted">
       Удалить «{{ saved.name }}»?
     </h3>
-    <p class="pb-3 text-15 text-toned">
+    <p class="pb-3 text-body text-toned">
       Значения пропадут у {{ usage }} {{ plural(usage, ['записи', 'записей', 'записей']) }}.
     </p>
     <UButton
@@ -508,7 +507,7 @@ defineExpose({ tidy, removeProp })
     </div>
 
     <button
-      v-if="!isNew && !footer && !stockProperty"
+      v-if="!isNew && !stockProperty"
       type="button"
       class="mt-2.5 flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-9.5"
       @click="removeProp"

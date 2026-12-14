@@ -64,7 +64,6 @@ Bare.inheritAttrs = false
         :menu="!readonly ? items : undefined"
         aside
         :note="!view.noteOff"
-        density="list"
         @open="emit('open')"
         @toggle-select="s => emit('toggle-select', s)"
       />

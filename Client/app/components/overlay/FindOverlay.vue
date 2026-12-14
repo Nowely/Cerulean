@@ -68,12 +68,11 @@ watch(open, async (v) => {
   const kept = route.query.find
   const inSection = route.query.in
   restored.value = typeof kept === 'string' && !!kept
-  const nextQ = typeof kept === 'string' && kept ? kept : ui.findQuery
+  const nextQ = typeof kept === 'string' ? kept : ''
   q.value = nextQ
   debouncedQ.value = nextQ
   sectionId.value = typeof inSection === 'string' && data.sections[inSection] ? inSection : null
   status.value = 'all'
-  ui.findQuery = ''
   active.value = 0
   activeKey.value = null
   await nextTick()

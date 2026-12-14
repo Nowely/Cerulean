@@ -100,7 +100,7 @@ watch([() => props.title, () => props.back], () => {
     v-if="isDesktop && dialog"
     v-model:open="open"
     :title="title"
-    :ui="{ content: windowed ? 'max-w-110 sm:max-w-110 top-40 translate-y-0 rounded-[16px] dark:ring-line2' : 'max-w-md dark:ring-line2' }"
+    :ui="{ content: windowed ? 'max-w-110 sm:max-w-110 top-40 translate-y-0 rounded-2xl dark:ring-line2' : 'max-w-md dark:ring-line2' }"
     :content="{ ...role, onCloseAutoFocus: () => emit('closed'), onPointerDownOutside: notice.keep, onFocusOutside: notice.keep, onEscapeKeyDown: onEscape }"
   >
     <template #content>
@@ -118,7 +118,7 @@ watch([() => props.title, () => props.back], () => {
       >
         <div
           class="flex min-h-11 shrink-0 items-center gap-2"
-          :class="windowed ? 'px-6 pt-5 pb-2' : ['pt-3.5', back ? 'pl-2.5' : 'pl-5', $slots.close ? 'pr-2' : 'pr-5']"
+          :class="windowed ? 'px-6 pt-5 pb-2' : ['pt-3.5 pr-5', back ? 'pl-2.5' : 'pl-5']"
         >
           <UButton
             v-if="back"
@@ -133,7 +133,7 @@ watch([() => props.title, () => props.back], () => {
           <div class="min-w-0 flex-1">
             <h2
               class="truncate font-semibold text-highlighted"
-              :class="windowed ? 'text-xl tracking-[-.015em]' : 'text-17'"
+              :class="windowed ? 'text-xl tracking-[-.015em]' : 'text-sheet'"
             >
               {{ title }}
             </h2>
@@ -144,21 +144,13 @@ watch([() => props.title, () => props.back], () => {
               {{ subtitle }}
             </p>
           </div>
-          <slot name="close" />
         </div>
         <div
           ref="modalBody"
           class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-          :class="windowed ? 'px-4 pb-4' : ['px-3', $slots.footer ? 'pb-2' : 'pb-3']"
+          :class="windowed ? 'px-4 pb-4' : 'px-3 pb-3'"
         >
           <slot />
-        </div>
-        <!-- Desktop only: what ends the dialog stays in view however long its content is (ListPropEdit) -->
-        <div
-          v-if="$slots.footer"
-          class="flex shrink-0 items-center justify-between gap-2 border-t border-line px-5 pt-3 pb-4"
-        >
-          <slot name="footer" />
         </div>
       </div>
     </template>
@@ -200,7 +192,6 @@ watch([() => props.title, () => props.back], () => {
               {{ subtitle }}
             </p>
           </div>
-          <slot name="close" />
         </div>
         <div
           ref="popoverBody"
@@ -228,8 +219,8 @@ watch([() => props.title, () => props.back], () => {
       <template #content>
         <div class="flex max-h-[85dvh] flex-col">
           <div
-            class="flex min-h-10 shrink-0 items-center gap-1.5 pt-0.5 pb-1"
-            :class="[back ? 'pl-1.5' : 'pl-4', $slots.close ? 'pr-2' : 'pr-4']"
+            class="flex min-h-10 shrink-0 items-center gap-1.5 pt-0.5 pr-4 pb-1"
+            :class="back ? 'pl-1.5' : 'pl-4'"
           >
             <UButton
               v-if="back"
@@ -266,7 +257,6 @@ watch([() => props.title, () => props.back], () => {
                 {{ subtitle }}
               </p>
             </template>
-            <slot name="close" />
           </div>
           <div
             ref="drawerBody"

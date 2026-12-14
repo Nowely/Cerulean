@@ -278,7 +278,6 @@ type SettingsScreen
     | { kind: 'stock-setup' }
 
 const settingsOpen = ref(false)
-const barSettings = settingsOpen
 const settingsStack = ref<SettingsScreen[]>([{ kind: 'main' }])
 const currentSettings = computed<SettingsScreen>(() => settingsStack.value.at(-1) ?? { kind: 'main' })
 const propConfirming = ref(false)
@@ -445,10 +444,9 @@ function resetAllFilters() {
   const nextDone = defaultDone.value === 'open' ? [{ field: 'done', op: 'is' as const, value: false }] : []
   data.updateView(page.id, current.id, { selectFilters: {}, dues: [], filter: [...nextDone, ...stockRules] })
 }
-/** Desktop: the page «⋯» it was opened from, where the 420px popover stands (D1); else the view bar's button */
+/** Desktop: the page «⋯» it was opened from, where the popover stands; else the view bar's button */
 const settingsAnchor = ref<HTMLElement | null>(null)
 const settingsAlign = ref<'start' | 'end'>('end')
-const menuSlot = useTemplateRef<HTMLElement>('menuSlot')
 const settingsButton = useTemplateRef<HTMLElement>('settingsButton')
 const customizeButton = useTemplateRef<HTMLElement>('customizeButton')
 
@@ -494,11 +492,10 @@ async function openSettingsFromMenu() {
   if (isDesktop.value) {
     await nextTick()
     const el = document.activeElement
-    const dots = el instanceof HTMLElement && el !== document.body && el.isConnected ? el.closest<HTMLElement>('button') : null
-    settingsAnchor.value = dots ?? menuSlot.value?.querySelector<HTMLElement>('button') ?? null
+    settingsAnchor.value = el instanceof HTMLElement && el !== document.body && el.isConnected ? el.closest<HTMLElement>('button') : null
   }
   await preloadSettingsChunks('main')
-  barSettings.value = true
+  settingsOpen.value = true
 }
 
 function onSettingsNavigate(screen: ViewSettingsScreen | 'filter' | 'new-view' | 'stock-setup') {
@@ -520,7 +517,6 @@ async function openFilterDirect(event: Event, field: FilterField | null = null) 
 }
 
 /** In-place drill-down inside the single ViewSettings overlay — zero close/reopen sheet flicker. */
-let afterSettings: (() => void) | null = null
 function newProp() {
   pushSettings({ kind: 'prop-create' })
 }
@@ -544,14 +540,8 @@ function onInlinePropCreated(prop: PropDef) {
   settingsBack()
 }
 function settingsClosed() {
-  const run = afterSettings
-  afterSettings = null
   propConfirming.value = false
   propPickingType.value = false
-  if (run) {
-    run()
-    return
-  }
   settingsStack.value = [{ kind: 'main' }]
   settingsAnchor.value = null
 }
@@ -659,14 +649,10 @@ function toggleWeek() {
 
 // Title: edited in place on the full page; a new page opens with it focused
 const titleInput = useTemplateRef<InstanceType<typeof TitleField>>('titleInput')
-const titleFocused = ref(false)
 const addRowOpen = ref(false)
 watch(addRowOpen, () => {
   emit('editing', Boolean(addRowOpen.value))
 })
-function onTitleFocus(v: boolean) {
-  titleFocused.value = v
-}
 /** Enter in the title focuses the note on a blank page, or starts adding a record on list pages */
 function titleEnter() {
   if (blank.value && !bodyText.value) note.value?.focus()
@@ -981,7 +967,6 @@ function startAdd() {
 defineExpose({
   openSettings: () => void openSettingsFromMenu(),
   toggleSearch: () => toggleSearch(),
-  startAdd,
   startSelect,
   exitSelection,
   toggleSelectAll,
@@ -993,8 +978,7 @@ defineExpose({
   canSelect,
   bulk,
   wide,
-  heading,
-  undecided
+  heading
 })
 </script>
 
@@ -1052,25 +1036,16 @@ defineExpose({
           placeholder="Без названия"
           enter-key="next"
           @save="t => data.updatePage(page.id, { title: t })"
-          @focus="onTitleFocus"
           @draft="t => titleDraft = t"
           @enter="titleEnter"
         />
         <h1
           v-else
           class="min-w-0 flex-1 text-title text-highlighted"
-          :class="!full ? 'lg:text-28' : ''"
+          :class="!full ? 'lg:text-xl' : ''"
         >
           {{ page.title || 'Без названия' }}
         </h1>
-        <!-- Desktop: «⋯» ends the title row (a phone has it in the header) -->
-        <span
-          v-if="full && $slots.menu"
-          ref="menuSlot"
-          class="hidden shrink-0 self-start lg:block"
-        >
-          <slot name="menu" />
-        </span>
       </div>
       <p
         v-if="taken"
@@ -1125,7 +1100,6 @@ defineExpose({
         <ViewTabs
           v-if="multiView"
           ref="tabs"
-          :page="page"
           :views="views"
           :current="view"
           :readonly="!full || today"
@@ -1208,7 +1182,7 @@ defineExpose({
         class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
         :class="hasFilterOrSortActive ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted'"
         aria-label="Фильтр и сортировка"
-        :aria-expanded="barSettings && currentSettings.kind === 'filter'"
+        :aria-expanded="settingsOpen && currentSettings.kind === 'filter'"
         @click="openFilterDirect($event)"
       >
         <UIcon
@@ -1222,7 +1196,7 @@ defineExpose({
         type="button"
         class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         aria-label="Настройки страницы"
-        :aria-expanded="barSettings && currentSettings.kind !== 'filter'"
+        :aria-expanded="settingsOpen && currentSettings.kind !== 'filter'"
         data-page-customize
         @click="openSettingsDirect($event, 'end')"
       >
@@ -1233,7 +1207,7 @@ defineExpose({
       </button>
       <AdaptiveOverlay
         v-if="!today && full"
-        v-model:open="barSettings"
+        v-model:open="settingsOpen"
         :title="settingsTitle"
         :subtitle="settingsSubtitle"
         width="w-88"
@@ -1248,7 +1222,6 @@ defineExpose({
           :view="view"
           :field="currentSettings.field"
           @open="setFilterField"
-          @close="settingsOpen = false"
         />
         <PropEditor
           v-else-if="currentSettings.kind === 'prop-create' || currentSettings.kind === 'prop-edit'"
@@ -1268,7 +1241,6 @@ defineExpose({
           v-else-if="currentSettings.kind === 'stock-setup'"
           :page-id="page.id"
           :view-id="view.id"
-          embedded
           @close="settingsBack"
         />
         <ViewSettings
@@ -1380,7 +1352,6 @@ defineExpose({
             brief
             :due-edit="full"
             :menu="full ? todayMenu(r) : undefined"
-            density="list"
             class="mx-1 lg:mx-0"
             @open="peek.peek({ kind: 'record', id: r.id })"
           />
@@ -1416,7 +1387,6 @@ defineExpose({
               :end="full ? '' : weekday(r.due!.date, now)"
               :due-edit="full"
               :menu="full ? todayMenu(r) : undefined"
-              density="list"
               class="mx-1 lg:mx-0"
               @open="peek.peek({ kind: 'record', id: r.id })"
             />
@@ -1460,7 +1430,6 @@ defineExpose({
               :key="r.id"
               :rec="r"
               :menu="full ? todayMenu(r) : undefined"
-              density="list"
               class="mx-1 opacity-75 lg:mx-0"
               @open="peek.peek({ kind: 'record', id: r.id })"
             />
@@ -1558,7 +1527,7 @@ defineExpose({
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
-        :can-add="full && !glance && !collecting && openView && !query.trim()"
+        :can-add="full && !collecting && openView && !query.trim()"
         :selecting="selecting"
         :selected-ids="selectedIds"
         @open="openRecord"
@@ -1573,7 +1542,7 @@ defineExpose({
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
-        :can-add="full && isDesktop && !glance && !collecting && openView && !query.trim()"
+        :can-add="full && isDesktop && !collecting && openView && !query.trim()"
         :selecting="selecting"
         :selected-ids="selectedIds"
         @open="openRecord"
@@ -1588,7 +1557,7 @@ defineExpose({
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
-        :can-add="full && !glance && !collecting && openView && !query.trim()"
+        :can-add="full && !collecting && openView && !query.trim()"
         @open="openRecord"
         @add="(text, due) => addHere(text, { due })"
       />
@@ -1625,7 +1594,6 @@ defineExpose({
         <RecordLinks
           v-if="backlinksOpen"
           :target-id="page.id"
-          readonly
           class="-mx-2 mt-0.5 lg:-ml-2.5"
         />
       </section>

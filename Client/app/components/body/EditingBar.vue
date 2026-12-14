@@ -117,7 +117,7 @@ function more(h: Hit) {
       >
         <button
           type="button"
-          class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-15 font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
+          class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-sm font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
           aria-haspopup="dialog"
         >
           Ещё…
@@ -161,7 +161,7 @@ function more(h: Hit) {
         </button>
       </BarTip>
 
-      <div class="flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex-initial lg:overflow-visible">
+      <div class="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain lg:flex-initial lg:overflow-visible">
         <!-- The caret: the kind of its line is pressed, a second tap makes it a paragraph again -->
         <template v-if="face === 'caret'">
           <BarTip
@@ -285,19 +285,14 @@ function more(h: Hit) {
     </template>
 
     <!-- No «Готово» on a computer: Esc ends the editing, Enter applies the address (computer delta, item 17) -->
-    <template v-if="face !== 'mention' && !isDesktop">
-      <BarTip
-        label="Esc"
-      >
-        <button
-          type="button"
-          class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-15 font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
-          @click="face === 'link' ? applyLink() : act?.done()"
-        >
-          Готово
-        </button>
-      </BarTip>
-    </template>
+    <button
+      v-if="face !== 'mention' && !isDesktop"
+      type="button"
+      class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-sm font-medium text-accent-ink active:bg-pressed"
+      @click="face === 'link' ? applyLink() : act?.done()"
+    >
+      Готово
+    </button>
   </div>
 </template>
 

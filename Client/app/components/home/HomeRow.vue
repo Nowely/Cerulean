@@ -223,7 +223,6 @@ onBeforeUnmount(() => {
         :card="card"
         :compact="compact"
         :system="system"
-        :active-ctx="activeCtx"
         :late="late"
         :side="side"
         :fresh-glyph="freshGlyph"
@@ -235,7 +234,7 @@ onBeforeUnmount(() => {
       v-if="page && isDesktop && (page.kind !== 'today' || canTarget)"
       class="absolute top-1/2 right-1 z-1 flex -translate-y-1/2 items-center gap-0.5 rounded-chip pl-1.5 transition-opacity duration-120"
       :class="[
-        !side ? 'bg-hover' : selected ? 'bg-side-sel' : 'bg-side-hover',
+        selected ? 'bg-side-sel' : 'bg-side-hover',
         menuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-focus-visible/row:pointer-events-auto group-has-focus-visible/row:opacity-100'
       ]"
     >
@@ -244,7 +243,6 @@ onBeforeUnmount(() => {
         v-model:open="menuOpen"
         :page="page"
         home
-        :bare="false"
       >
         <DotsButton
           label="Действия со страницей"
@@ -295,7 +293,6 @@ onBeforeUnmount(() => {
         :card="card"
         :compact="compact"
         :system="system"
-        :active-ctx="activeCtx"
         :late="late"
         :side="side"
         :fresh-glyph="freshGlyph"

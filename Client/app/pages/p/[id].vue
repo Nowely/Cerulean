@@ -29,7 +29,7 @@ const live = computed(() => page.value && !page.value.deletedAt)
 const editing = ref(false)
 /** The page note has focus: the editing bar takes the composer's slot (v23) */
 const body = useBodyEditing()
-const noting = computed(() => body.on('main'))
+const noting = computed(() => body.active.value)
 /** On a computer the bar comes only for a selection, «@» and a link's address (computer delta, item 17) */
 const barUp = computed(() => noting.value && (!isDesktop.value || body.face.value !== 'caret'))
 const view = useTemplateRef<InstanceType<typeof PageView>>('view')

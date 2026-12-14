@@ -54,7 +54,6 @@ export const useCloudStore = defineStore('cloud', () => {
   const meta = computed(() => data.cloud)
   const on = computed(() => !!meta.value)
   const online = ref(typeof navigator === 'undefined' || navigator.onLine !== false)
-  const running = ref(false)
 
   const pending = computed(() => meta.value ? data.pendingAfter(meta.value.synced) : { count: 0, first: null })
   const view = computed<SyncView & { waitingSince: number | null }>(() => ({
@@ -196,15 +195,12 @@ export const useCloudStore = defineStore('cloud', () => {
         again = false
         const m = data.cloud
         if (!m || waitsForKey() || !online.value) return
-        running.value = true
         const mine = session
         try {
           await once(m, mine)
           fails = { reason: null, n: 0 }
         } catch (e) {
           if (mine === session) failed(e)
-        } finally {
-          running.value = false
         }
       } while (again)
     }
@@ -345,5 +341,5 @@ export const useCloudStore = defineStore('cloud', () => {
     }
   }
 
-  return { meta, on, online, running, view, working, stopped, pending, state, sign, start, connect, now, disconnect, roundTrip }
+  return { meta, on, online, working, stopped, pending, state, sign, start, connect, now, disconnect, roundTrip }
 })

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { readLine, readModel, draftsFor, type LineContext } from '~/domain/auto'
+import { readLine, readModel, type LineContext } from '~/domain/auto'
 import { applyDepartment, departmentStem } from '~/domain/departmentMemory'
 import { mergeSnapshot, parseSnapshot, toJSON } from '~/domain/export'
 import { emptySide, fileOf, mergeSides, parseFile } from '~/domain/bucket'
@@ -43,7 +43,6 @@ describe('mf3 department memory', () => {
   it('overrides rules and model, including unsplit, while the switch is on', () => {
     const { shop, prop, other, grocery, change, rec, ctx } = setup()
     change(rec.id, other)
-    expect(draftsFor('кофе в зёрнах', shop, now)[0]!.values[prop.id]).toBe(other)
     expect(readLine('кофе в зёрнах', '', ctx({ department: true })).drafts[0]!.values[prop.id]).toBe(other)
     const result: ModelResult = { kind: 'record', items: [{ text: 'Кофе в зёрнах', pageId: shop.id, option: 'Бакалея', qty: null, date: null, time: null, note: '' }] }
     for (const split of [true, false]) {

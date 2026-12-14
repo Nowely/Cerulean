@@ -22,8 +22,8 @@ export interface Filed {
   pages: Id[]
 }
 
-/** A page, a new page (a starter's name makes it from that starter), a starter itself, or «Оставить там» */
-export type Choice = { pageId: Id } | { newPage: string } | { newList: string } | { template: TemplateKey } | { keep: true }
+/** A page, a new page (a starter's name makes it from that starter), or a starter itself */
+export type Choice = { pageId: Id } | { newPage: string } | { newList: string } | { template: TemplateKey }
 
 function isOnline() {
   return typeof navigator === 'undefined' || navigator.onLine !== false
@@ -58,7 +58,7 @@ export const useJournalStore = defineStore('journal', () => {
     return p && !p.deletedAt && p.kind === 'page' && !onlyCollects(p) ? p : undefined
   }
 
-  function planTarget(choice: Exclude<Choice, { keep: true }>): { page: Page, create: boolean } | undefined {
+  function planTarget(choice: Choice): { page: Page, create: boolean } | undefined {
     if ('pageId' in choice) {
       const page = data.pages[choice.pageId]
       return page ? { page, create: false } : undefined
@@ -92,17 +92,14 @@ export const useJournalStore = defineStore('journal', () => {
     return [...all]
   }
 
-  function planMove(ids: Id[], choice: Exclude<Choice, { keep: true }>, clarify = false) {
+  function planMove(_ids: Id[], choice: Choice) {
     const target = planTarget(choice)
     if (!target) return { ok: false as const, reason: 'missing-target' as const }
-    const checked = data.checkMoveRecords(clarify ? clarificationIds(ids, true) : ids, target.page)
-    return checked.ok ? { ok: true as const, target } : checked
+    return { ok: true as const, target }
   }
 
-  function moveRefused(reason: 'stock-conflict' | 'missing-target') {
-    notify(reason === 'stock-conflict'
-      ? 'Не удалось переместить: настройки запасов на страницах несовместимы.'
-      : 'Не удалось переместить: страница не найдена.', undefined, undefined, { keepCard: true })
+  function moveRefused() {
+    notify('Не удалось переместить: страница не найдена.')
   }
 
   /**
@@ -202,20 +199,15 @@ export const useJournalStore = defineStore('journal', () => {
     const entry = [...data.entries].reverse().find(e => (e.kind === 'ask' || e.kind === 'offline') && e.recordIds?.includes(recId))
     const ids = entry ? (entry.recordIds?.filter(id => data.records[id]) ?? []) : (data.records[recId] ? [recId] : [])
     if (!ids.length) return
-    if ('keep' in choice) {
-      for (const id of ids) data.updateRecord(id, { tags: [], guesses: undefined })
-      if (entry) data.updateEntry(entry.id, { kind: 'routed', pageId: data.inbox.id })
-      return data.inbox
-    }
     const plan = planMove(ids, choice)
     if (!plan.ok) {
-      moveRefused(plan.reason)
+      moveRefused()
       return
     }
     const page = commitTarget(plan.target)
     const moved = data.moveRecords(ids, page.id)
     if (!moved.ok) {
-      moveRefused(moved.reason)
+      moveRefused()
       return
     }
     if (entry) {
@@ -298,5 +290,5 @@ export const useJournalStore = defineStore('journal', () => {
     dropIfEmpty(made)
   }
 
-  return { hasModel, targets, write, refile, lateRead, linkWords, chooseForRecord, planMove, commitTarget, moveRefused, clarificationIds, undoable, guessesFor, undo }
+  return { hasModel, targets, write, refile, lateRead, chooseForRecord, planMove, commitTarget, moveRefused, clarificationIds, undoable, guessesFor, undo }
 })

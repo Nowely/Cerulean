@@ -78,10 +78,7 @@ export interface BodyHooks {
 
 const PUNCT = /^[,.;:!?…)»]$/
 
-type MentionHooks = Pick<BodyHooks, 'nameOf' | 'mentionItems' | 'onMention' | 'onMentionKey'> & {
-  /** Whether «@» opens the strip here at all (the composer's «Подпункт» has no links) */
-  allow?: () => boolean
-}
+type MentionHooks = Pick<BodyHooks, 'nameOf' | 'mentionItems' | 'onMention' | 'onMentionKey'>
 
 /** The one Mention both editors use: the chip (its glyph and live name) and a suggestion that feeds a strip, never a popup */
 function mentionExtension(key: PluginKey, hooks: MentionHooks) {
@@ -97,7 +94,6 @@ function mentionExtension(key: PluginKey, hooks: MentionHooks) {
       pluginKey: key,
       allowSpaces: true,
       allow: ({ state, range }) => {
-        if (hooks.allow && !hooks.allow()) return false
         const $from = state.doc.resolve(range.from)
         if ($from.parent.type.spec.code) return false
         const query = state.doc.textBetween(range.from + 1, range.to)

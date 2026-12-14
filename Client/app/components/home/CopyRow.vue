@@ -31,7 +31,7 @@ const last = computed(() => data.settings.copiedAt ? `Последняя коп�
       <button
         type="button"
         class="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left active:bg-pressed"
-        :class="compact ? 'min-h-10.5 py-1.5' : 'min-h-12.5 py-1.5'"
+        :class="compact ? 'min-h-9 py-1' : 'min-h-12 py-1.5'"
       >
         <UIcon
           name="i-lucide-download"

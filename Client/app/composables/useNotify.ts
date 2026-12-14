@@ -20,9 +20,11 @@ const held = computed(() => holds.hover || holds.focus || holds.touch)
 const lifts = ref(0)
 
 /** The clock of the notice on screen: one for the whole app, so it keeps running when the notice changes slot */
-let clock: { elapsed: () => number } | undefined
+let clockStarted = false
 
 function startClock() {
+  if (clockStarted) return
+  clockStarted = true
   const ui = useUiStore()
   let timer: ReturnType<typeof setTimeout> | undefined
   let left = 0
@@ -52,20 +54,18 @@ function startClock() {
     })
     watch(held, h => h ? pause() : run())
   })
-  return { elapsed: () => (ui.notice?.duration ?? 0) - (timer ? left - (Date.now() - started) : left) }
 }
 
 /** Shows a notice: `notify('Запись в корзине', { label: 'Отменить', run })` */
 export function useNotify() {
   const ui = useUiStore()
-  clock ??= startClock()
-  return (title: string, action?: { label: string, run: () => void }, duration?: number, opts: { keepCard?: boolean } = {}) => {
+  startClock()
+  return (title: string, action?: { label: string, run: () => void }, duration?: number) => {
     const id = ++seq
     ui.notice = {
       id,
       title,
       duration: duration ?? (action?.label === 'Отменить' ? UNDO_MS : PLAIN_MS),
-      keepCard: opts.keepCard,
       action: action && {
         label: action.label,
         // The action is done once tapped: the notice goes with it («Открыть» must not stay over the page it opened)
@@ -81,7 +81,7 @@ export function useNotify() {
 
 /** A place the notice can show: a screen's (`level` 0) or an open sheet's foot (1) */
 export function useNoticeSlot(level: number, active: () => boolean) {
-  clock ??= startClock()
+  startClock()
   const id = ++seq
   const off = () => {
     slots.value = slots.value.filter(s => s.id !== id)
@@ -104,8 +104,7 @@ export function useNoticeSlot(level: number, active: () => boolean) {
       holds.hover = false
       holds.focus = false
       holds.touch = false
-    },
-    elapsed: () => clock?.elapsed() ?? 0
+    }
   }
 }
 

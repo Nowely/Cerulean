@@ -116,7 +116,7 @@ async function move(i: number, by: -1 | 1, text: string) {
     <!-- Editable non-system page properties applied automatically to every record created from this template -->
     <div
       v-if="editableProps.length"
-      class="mt-2.5 flex flex-col px-4 text-record lg:mt-3.5 lg:px-0 lg:text-15"
+      class="mt-2.5 flex flex-col px-4 text-record lg:mt-3.5 lg:px-0"
       data-template-values
     >
       <div
@@ -124,7 +124,7 @@ async function move(i: number, by: -1 | 1, text: string) {
         :key="p.id"
         class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
       >
-        <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13">
+        <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2">
           <UIcon
             :name="TYPE_ICONS[p.type]"
             class="size-3.5 shrink-0 text-dimmed"

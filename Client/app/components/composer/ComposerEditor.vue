@@ -3,7 +3,7 @@
 // chip. Loaded after the first paint by ComposerField, which draws a plain field until then. Its words go up as text, a chip
 // read «@Name», and what the chips point at as `links`; text set from outside («Отменить», a dictation) comes back in with
 // each linked «@Name» as its chip. The «@» row itself is drawn by the composer (MentionRow), fed from here.
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { EditorContent, Extension, useEditor } from '@tiptap/vue-3'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -17,10 +17,6 @@ import { composerExtensions } from '../body/extensions'
 const props = defineProps<{
   label: string
   placeholder: string
-  /** Whether «@» opens the row (not with «Подпункт»: a subitem is one line with no links) */
-  mentions: boolean
-  /** A record's composer leaves the record itself out of the row */
-  ownerId?: Id
   fieldClass: string
   textClass: string
   /** Runs of the words to tint, in the field's text (a chip counts as its «@Name») */
@@ -28,17 +24,17 @@ const props = defineProps<{
 }>()
 const text = defineModel<string>({ required: true })
 const links = defineModel<Id[]>('links', { required: true })
-const emit = defineEmits<{ enter: [], focus: [boolean], multi: [boolean] }>()
+const emit = defineEmits<{ enter: [], focus: [boolean] }>()
 const data = useDataStore()
 
 // ---------- what «@» offers: names that start with the query, then names with a word that does; pages opened lately ----------
 
 const targets = computed(() => ({
   records: data.liveRecords
-    .filter(r => !r.parentId && r.id !== props.ownerId)
+    .filter(r => !r.parentId)
     .map(r => ({ id: r.id, kind: 'record' as const, name: r.text, done: r.done, pageId: r.pageId })),
   pages: data.livePages
-    .filter(p => p.kind === 'page' && p.title.trim() && p.id !== props.ownerId)
+    .filter(p => p.kind === 'page' && p.title.trim())
     .map(p => ({ id: p.id, kind: 'page' as const, name: p.title, openedAt: p.openedAt }))
 }))
 
@@ -135,7 +131,6 @@ const editor = useEditor({
     mentionItems: query => rank(query),
     onMention,
     onMentionKey,
-    allow: () => props.mentions,
     onEnter: () => {
       const m = mention.value
       if (m?.items.length) {
@@ -167,7 +162,6 @@ const editor = useEditor({
     text.value = said
     const ids = mentionIds(doc)
     if (ids.join() !== links.value.join()) links.value = ids
-    measure()
   },
   onFocus: () => emit('focus', true),
   onBlur: () => emit('focus', false)
@@ -179,7 +173,6 @@ watch([text, links, editor], ([t, ids]) => {
   if (!ed || t === said) return
   said = t
   ed.commands.setContent(fieldDoc(t, named(ids)), { emitUpdate: false })
-  measure()
 })
 // The runs change after the words do: redraw decorations only when the span tuples actually changed
 let lastMarksKey = ''
@@ -196,24 +189,7 @@ watch(() => [props.label, props.placeholder], () => {
   dom?.setAttribute('aria-placeholder', props.placeholder)
 })
 
-/** More than one line: the pill's corners follow (radius 20 instead of 22) */
-const lines = shallowRef(false)
-let measureRaf = 0
-function measure() {
-  if (measureRaf) return
-  measureRaf = requestAnimationFrame(() => {
-    measureRaf = 0
-    const dom = editor.value?.view.dom
-    if (!dom) return
-    const css = getComputedStyle(dom)
-    const line = parseFloat(css.lineHeight) || 22
-    const multi = dom.scrollHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) > line * 1.5
-    if (multi !== lines.value) emit('multi', lines.value = multi)
-  })
-}
-
 onBeforeUnmount(() => {
-  cancelAnimationFrame(measureRaf)
   editor.value?.destroy()
 })
 

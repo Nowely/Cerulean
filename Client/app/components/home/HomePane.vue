@@ -33,7 +33,7 @@ const side = useSide()
 // On a computer this field is the only one: a key or a click anywhere can put it away or target it
 const homeField = useHomeField()
 watch(field, (f) => {
-  if (side) homeField.value = f ? { close: () => f.close(), isOpen: () => !!f.isOpen, focus: () => f.focus(), target: id => f.target(id) } : null
+  if (side) homeField.value = f ? { close: () => f.close(), isOpen: () => !!f.isOpen } : null
 }, { immediate: true })
 onBeforeUnmount(() => {
   if (side) homeField.value = null
@@ -216,7 +216,6 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
 <template>
   <AppScreen
     ref="screen"
-    wide
     home
   >
     <template #header>
@@ -228,14 +227,12 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
 
     <div
       class="mx-auto min-h-[calc(100%-var(--header-h,0px))] w-full px-2.5 pt-0.5 pb-3 lg:pt-1 lg:pb-4"
-      :class="{ 'lg:max-w-196 lg:px-8': !side }"
       data-home
       @click="tapFree"
     >
       <StoreWarning
         v-if="data.storageError"
         class="mx-2 mt-0.5 mb-2"
-        :class="{ 'lg:mx-0 lg:mt-0 lg:mb-2': !side }"
       />
       <!-- Top shortcuts: Входящие, Сегодня -->
       <div
@@ -264,7 +261,6 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
           name="Избранное"
           :folded="folded('favorites')"
           :count="data.favorites.length"
-          :compact="compact"
           @toggle="data.toggleFolded('favorites')"
           @add="addFavorite"
         />
@@ -309,7 +305,6 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
           name="Мои страницы"
           :folded="folded('recent')"
           :count="recent.length"
-          :compact="compact"
           @toggle="data.toggleFolded('recent')"
           @add="create()"
         />
@@ -365,7 +360,6 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
           :name="s.name"
           :folded="s.collapsed"
           :count="pages.length"
-          :compact="compact"
           :section="s"
           :editing="ui.renameSection === s.id"
           @toggle="data.updateSection(s.id, { collapsed: !s.collapsed })"
@@ -402,7 +396,7 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
             >
               <button
                 type="button"
-                class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left text-row font-normal text-toned transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left text-row font-normal text-toned transition-colors hover:bg-hover active:bg-pressed"
                 @click="create({ sectionId: s.id })"
               >
                 <span class="flex size-5 shrink-0 items-center justify-center text-dimmed">

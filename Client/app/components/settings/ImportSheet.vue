@@ -66,7 +66,7 @@ async function replace() {
     alert
   >
     <div class="flex flex-col gap-2 px-3 pt-1 lg:gap-0 lg:px-2">
-      <p class="pb-2 text-15 leading-normal text-toned lg:pb-0 lg:text-default">
+      <p class="pb-2 text-body leading-normal text-toned lg:pb-0 lg:text-default">
         <template v-if="step === 'choose'">
           В файле {{ file?.name }} {{ there }}. Здесь сейчас {{ here }}.
         </template>
@@ -77,7 +77,7 @@ async function replace() {
       <p
         v-if="conflict && step === 'choose'"
         role="alert"
-        class="pb-2 text-15 text-warn-ink"
+        class="pb-2 text-body text-warn-ink"
       >
         {{ conflict }}
       </p>

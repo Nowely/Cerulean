@@ -166,7 +166,7 @@ function applyAll() {
 
       <p
         v-if="openCount > 25"
-        class="-mt-1.5 px-1 text-12 text-dimmed"
+        class="-mt-1.5 px-1 text-xs text-dimmed"
       >
         Показаны первые 25 из {{ openCount }} записей
       </p>

@@ -3,7 +3,7 @@
 // exactly like the text (BodyView draws it until the editor is ready); focused, the editing bar takes the composer's slot
 // of its surface (useBodyEditing) and drives it through `actions`. Every change saves, debounced; leaving the text saves
 // at once. Mentions feed «Связано» through the store.
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor, Range } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
@@ -17,7 +17,7 @@ import { useUiStore } from '~/stores/ui'
 import { useFind } from '~/composables/useFind'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
-import { BODY_SURFACE, useBodyEditing, type BodyActions, type BodyKind, type BodySession, type SlashItem } from '~/composables/useBodyEditing'
+import { useBodyEditing, type BodyActions, type BodyKind, type BodySession, type SlashItem } from '~/composables/useBodyEditing'
 import { bodyExtensions, INPUT_RULES, MENTION_KEY, SLASH_KEY } from './extensions'
 import { bodyLineHeight, settleEdges } from './settle'
 import BodyView from './BodyView'
@@ -34,7 +34,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ focus: [boolean] }>()
 
-const surface = inject(BODY_SURFACE, 'main')
 const data = useDataStore()
 const ui = useUiStore()
 const find = useFind()
@@ -525,7 +524,6 @@ const actions: BodyActions = {
 
 const session: BodySession = {
   owner: { ...props.owner },
-  surface,
   root: null as unknown as HTMLElement,
   canSub: props.owner.kind !== 'template' && (props.owner.kind !== 'record' || recordDepth(props.owner.id) < 2),
   subLabel: props.owner.kind === 'record' ? 'Сделать подпунктом' : 'Сделать записью',

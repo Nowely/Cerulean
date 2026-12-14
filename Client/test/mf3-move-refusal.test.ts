@@ -20,7 +20,7 @@ describe('move preflight and graceful stock stripping', () => {
     const root = data.addRecord({ pageId: source.id, text: 'Запас' })
     const child = data.addRecord({ pageId: source.id, parentId: root.id, text: 'Потомок', values: { left: 1, norm: 4 }, stockUnits: { left: 'уп' }, stockBuy: { left: true }, note: 'заметка' })
     const entry = data.addEntry({ id: 'clarification', at: 1, text: 'уточнить', kind: 'ask', pageId: source.id, recordIds: [safe.id, root.id], learned: true, note: 'slow', made: true })
-    data.learned = { example: { pageId: source.id } } as typeof data.learned
+    data.learned = { example: source.id }
     const journal = useJournalStore()
     const ui = useUiStore()
     const state = () => JSON.stringify({ records: data.records, entries: data.entries, pages: data.pages, learned: data.learned })

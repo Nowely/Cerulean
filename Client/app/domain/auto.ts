@@ -2,60 +2,11 @@
 import type { Due, Id, Page, Rec } from './types'
 import type { ModelItem, ModelResult } from './model'
 import { classify, guessOption, pageTopic, textTopics, type Learned, type RuleResult } from './rules'
-import { cleanRecordText, dropListVerb, dropPrefix, dueWords, isSearch, parseDue, parseQty, readDue, splitItems, splitParts, type Span } from './parse'
+import { cleanRecordText, dropListVerb, dropPrefix, dueWords, parseDue, parseQty, readDue, splitItems, splitParts, type Span } from './parse'
 import { dayKey } from './dates'
 import { capitalize, fold } from './text'
 import { applyDepartment, departmentProp } from './departmentMemory'
 import { isSystemPropType, readDate, readNumber, safeHref } from './props'
-
-/** What Журнал's guess line says while typing: where the send goes and how many records it makes there */
-export type Preview
-  = | { kind: 'idle' }
-    | { kind: 'search' }
-    | { kind: 'page', pageId: Id, count: number }
-    | { kind: 'inbox', count: number }
-    | { kind: 'split', parts: { to: Id | 'inbox', count: number }[] }
-
-export interface AutoContext {
-  pages: Page[]
-  learned: Learned
-  recent: Id[]
-  /** A model can still decide on send (key set, online, not «Сначала простые правила» with a clear rule) */
-  model: boolean
-  route?: boolean
-  split?: boolean
-}
-
-/** Журнал's composer (unchanged in the main flow round): Авто never makes a page, an unclear line goes to Входящие */
-export function preview(text: string, ctx: AutoContext): Preview {
-  const t = text.trim()
-  if (t.length < 2) return { kind: 'idle' }
-  if (isSearch(t)) return { kind: 'search' }
-  const now = Date.now()
-  if (ctx.route === false) {
-    const inbox = ctx.pages.find(p => p.kind === 'inbox')
-    return { kind: 'inbox', count: inbox ? draftsFor(t, inbox, now, { split: ctx.split }).length : 1 }
-  }
-  const split = ctx.split === false ? null : splitRoute(t, ctx.pages, ctx.learned, ctx.recent)
-  if (split) {
-    const parts: { to: Id | 'inbox', count: number }[] = []
-    for (const part of split) {
-      const to = part.pageId ?? 'inbox'
-      const page = ctx.pages.find(p => p.id === part.pageId)
-      const n = page ? draftsFor(part.text, page, now, { split: ctx.split }).length : 1
-      const had = parts.find(x => x.to === to)
-      if (had) had.count += n
-      else parts.push({ to, count: n })
-    }
-    return { kind: 'split', parts }
-  }
-  const r = classify(t, ctx.pages, ctx.learned, ctx.recent)
-  const page = ctx.pages.find(p => p.id === r.pageId)
-  if (page) return { kind: 'page', pageId: page.id, count: draftsFor(t, page, now, { split: ctx.split }).length }
-  // With a model the decision waits for send; the chip stays «Авто» instead of promising Входящие
-  if (ctx.model) return { kind: 'idle' }
-  return { kind: 'inbox', count: 1 }
-}
 
 /** A part of a send and where the rules put it; no page: the part goes to Входящие */
 export interface Part extends RuleResult {
@@ -68,7 +19,7 @@ export interface Part extends RuleResult {
  * stays with the list it is in; a part about something no page holds («подарок Лене») goes to Входящие.
  * Null when the send goes to one place as a whole.
  */
-export function splitRoute(text: string, pages: Page[], learned: Learned, recent: Id[], live = false): Part[] | null {
+function splitRoute(text: string, pages: Page[], learned: Learned, recent: Id[], live = false): Part[] | null {
   const texts = splitParts(text, live)
   if (texts.length < 2) return null
   const parts: Part[] = texts.map(t => ({ text: t, ...classify(t, pages, learned, recent) }))
@@ -120,12 +71,6 @@ function draftOf(line: string, page: Page, now: number, dates = true, department
   }
   const text = cleanRecordText(body || line)
   return text ? { text, due, values: applyDepartment(page, text, values, department) } : null
-}
-
-/** Records a line becomes on a page, by simple rules: dates, quantities, the department */
-export function draftsFor(text: string, page: Page, now: number, opts: { dates?: boolean, split?: boolean, department?: boolean } = {}): Draft[] {
-  const lines = opts.split === false ? [isListPage(page) ? dropListVerb(dropPrefix(text)) : text] : linesFor(text, page)
-  return lines.map(line => draftOf(line, page, now, opts.dates, opts.department)).filter((d): d is Draft => !!d)
 }
 
 // ---------- the field: one reading for the preview and the send (main flow, items 5–8, 23) ----------
@@ -193,11 +138,6 @@ function parseFieldDate(title: string, now: number, noDate?: string | null): { d
   const words = dueWords(title, found.spans)
   if (noDate && noDate === words) return { date: null, dropped: true }
   return { date: { spans: found.spans, words, due: found.due }, dropped: false }
-}
-
-/** The date of the field's title line; null without one or once its chip was tapped away */
-export function fieldDate(title: string, now: number, noDate?: string | null): FieldDate | null {
-  return parseFieldDate(title, now, noDate).date
 }
 
 /** Задачи, where a dated line goes when no page claims it (main flow, item 7) */

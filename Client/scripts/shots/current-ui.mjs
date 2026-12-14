@@ -156,11 +156,6 @@ export default ({ MOBILE, DESKTOP, open, openPage, settle, data }) => {
       await p.locator('[data-inbox-triage-btn]').click()
       await p.locator('[data-inbox-triage]').waitFor()
       await settle(p, 300)
-    } },
-    { name: 'CurrentDesktopJournal', device: DESKTOP, run: async (p) => {
-      await open(p, '/journal')
-      await ready(p)
-      await settle(p, 300)
     } }
   ]
 }

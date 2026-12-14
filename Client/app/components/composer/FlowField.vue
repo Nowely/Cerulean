@@ -19,7 +19,6 @@ import { applyUpdate, bannerHidden, keepDraft, takeDraft, updateStale, useUpdate
 import { useNow } from '~/composables/useNow'
 import { useSpeech } from '~/composables/useSpeech'
 import { useScreen } from '~/composables/useScreen'
-import { useTemplates } from '~/composables/useTemplates'
 import { useCreatePage } from '~/composables/useCreatePage'
 import { usePlaces } from '~/composables/usePlaces'
 import { useBackLayer } from '~/composables/useBackLayer'
@@ -53,8 +52,6 @@ const props = withDefaults(defineProps<{
   pageId?: Id
 }>(), { pageId: undefined })
 
-const emit = defineEmits<{ open: [boolean] }>()
-
 const route = useRoute()
 const data = useDataStore()
 const journal = useJournalStore()
@@ -62,7 +59,6 @@ const ui = useUiStore()
 const notify = useNotify()
 const now = useNow()
 const online = useOnline()
-const templates = useTemplates()
 const recordFrom = useRecordFrom()
 const { list: listPage } = useCreatePage()
 const { isDesktop } = useScreen()
@@ -159,7 +155,6 @@ useBackLayer(() => !isDesktop.value && addMenu.value, () => {
 // Only mobile pushes a history layer for field focus; desktop uses Escape directly without mutating browser history
 useBackLayer(() => !isDesktop.value && open.value, close, 0)
 
-watch(open, v => emit('open', v))
 watch(title, (t) => {
   if (t.trim()) return
   if (skippedProps.value.size) skippedProps.value = new Set()
@@ -215,23 +210,8 @@ const place = computed<LineContext['place']>(() => pickedLive.value ? { pageId: 
 /** The places on offer: Входящие, then the pages as Главная lists them */
 const places = usePlaces()
 
-/**
- * A page's template aimed by «+» on its «Шаблоны» row (v24): the next record is made by it. A computer's pages have no
- * field, so Главная's takes the aim, with that page picked as its place
- */
+/** Selected record template from the composer's «+» menu */
 const byTemplate = ref<Id | null>(null)
-watch(templates.aim, (a) => {
-  if (!a) return
-  if (props.mode === 'page' ? a.pageId !== props.pageId : props.mode !== 'home' || !isDesktop.value) return
-  templates.aim.value = null
-  if (props.mode === 'home') {
-    desktopToday.value = false
-    picked.value = a.pageId
-    manualPin.value = true
-  }
-  byTemplate.value = a.id
-  openField()
-}, { immediate: true })
 
 const modelOn = computed(() => journal.hasModel() && online.value)
 const effectiveToday = computed(() => props.mode === 'today' || desktopToday.value)
@@ -510,7 +490,6 @@ onBeforeUnmount(() => {
 
 defineExpose({
   close,
-  open: () => openField(),
   focus: () => openField(),
   target,
   isOpen: open,
@@ -1119,7 +1098,6 @@ function titleKey(e: KeyboardEvent) {
             v-model:links="links"
             label="Запись"
             :placeholder="placeholder"
-            mentions
             :class="expanded ? '' : 'min-w-0 flex-1'"
             field-class="px-0.5 py-0.5"
             text-class="text-input leading-5.5"
@@ -1138,8 +1116,7 @@ function titleKey(e: KeyboardEvent) {
               ref="noteEl"
               v-model="note"
               rows="1"
-              class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-input leading-5 text-toned outline-none placeholder:text-dimmed"
-              style="caret-color: var(--accent)"
+              class="no-scrollbar block max-h-27.5 min-h-6 flex-1 resize-none overflow-y-auto bg-transparent px-0.5 py-0.5 text-input leading-5 text-toned caret-accent outline-none placeholder:text-dimmed"
               placeholder="Подробности или заметка…"
               aria-label="Заметка"
               autocomplete="off"

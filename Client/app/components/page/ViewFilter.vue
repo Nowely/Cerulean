@@ -13,7 +13,7 @@ import OptionPill from '../common/OptionPill.vue'
 export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'sort' | 'due' | 'done' }
 
 const props = defineProps<{ page: Page, view: ViewDef, field: FilterField | null }>()
-const emit = defineEmits<{ open: [field: FilterField], close: [] }>()
+const emit = defineEmits<{ open: [field: FilterField] }>()
 const data = useDataStore()
 
 function patch(p: Partial<ViewDef>) {

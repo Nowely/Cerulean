@@ -7,11 +7,10 @@ import { useDataStore, type Related } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { usePeek } from '~/composables/usePeek'
 import { pageSubline } from '~/domain/summary'
-import { pageColor } from '~/domain/look'
 import PageTile from '../common/PageTile.vue'
 import RecordLine from './RecordLine.vue'
 
-const props = withDefaults(defineProps<{ rec?: Rec, targetId?: Id, readonly?: boolean }>(), { readonly: false })
+const props = defineProps<{ rec?: Rec, targetId?: Id }>()
 const data = useDataStore()
 const now = useNow()
 const peek = usePeek()
@@ -54,10 +53,7 @@ function pageLine(l: Related, page: Page) {
           class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left hover:bg-muted"
           @click="peek.peek({ kind: 'page', id: l.hit.page.id })"
         >
-          <PageTile
-            :glyph="l.hit.page.glyph"
-            :color="pageColor(l.hit.page)"
-          />
+          <PageTile :glyph="l.hit.page.glyph" />
           <span class="flex min-w-0 flex-1 flex-col py-1">
             <span class="truncate text-record text-highlighted">{{ l.hit.page.title || 'Без названия' }}</span>
             <span
@@ -69,7 +65,6 @@ function pageLine(l: Related, page: Page) {
         <RecordLine
           v-else
           :rec="l.hit.rec"
-          density="list"
           :reason="reason(l)"
           @open="peek.peek({ kind: 'record', id: l.hit.rec.id })"
         />

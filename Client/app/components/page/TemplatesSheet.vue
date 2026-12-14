@@ -70,7 +70,7 @@ const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 ro
         <div :class="isDesktop ? 'px-2.5 pb-2' : 'flex min-h-11 flex-col justify-center px-5 pt-0.5'">
           <h2
             class="truncate text-highlighted"
-            :class="isDesktop ? 'text-15 font-semibold' : 'text-sheet'"
+            :class="isDesktop ? 'text-sm font-semibold' : 'text-sheet'"
           >
             Шаблоны
           </h2>

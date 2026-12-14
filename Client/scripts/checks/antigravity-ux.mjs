@@ -151,7 +151,7 @@ export default [
     expect((await text(titleBox(p))).includes('завтра в 10'), 'dropping date erased typed words')
   } },
 
-  // 5. Density switcher in HomeHeader «⋯» & borderless Notion Settings (rulesFirst disabled without API key)
+  // 5. Density switcher in HomeHeader «⋯» & borderless Notion Settings (AI switches disabled without API key)
   { id: 'ag-5-density-and-settings', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     expect(await card(p, 'Быстрый старт').locator('[data-line]').isVisible(), 'summary line missing initially')
@@ -171,8 +171,9 @@ export default [
     const aiToggle = p.getByRole('button', { name: /Возможности ИИ/ })
     expect(await aiToggle.getAttribute('aria-expanded') === 'false', 'AI switches should start collapsed without cluttering Settings')
     await aiToggle.click()
-    const rulesSwitch = p.getByRole('switch', { name: 'Сначала простые правила' })
-    expect(await rulesSwitch.isDisabled(), 'rulesFirst switch enabled without API key')
+    const routeSwitch = p.getByRole('switch', { name: 'Раскладывать по страницам' })
+    expect(await routeSwitch.isDisabled(), 'aiRoute switch enabled without API key')
+    expect(!(await p.getByRole('switch', { name: 'Сначала простые правила' }).count()), 'removed rulesFirst switch still rendered')
   } },
 
   // 6. Desktop two-column: selected page hidden at rest, follows open page when active, hover-reveal target, draft protection, isolated Search outbox

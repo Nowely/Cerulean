@@ -52,8 +52,8 @@ function choose(id: Id | null) {
     aria-label="Поиск"
     @keydown.esc="e => { if (!e.defaultPrevented && !where) emit('close') }"
   >
-    <div class="flex h-14 shrink-0 items-center gap-1 pr-1 pl-4">
-      <label class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-chip border border-line bg-card pl-3 text-toned transition-colors focus-within:border-accent dark:border-line2 dark:focus-within:border-accent">
+    <div class="flex h-12 shrink-0 items-center gap-1 pr-1 pl-4">
+      <label class="flex h-9.5 min-w-0 flex-1 items-center gap-2 rounded-chip border border-line bg-card pl-3 text-toned transition-colors focus-within:border-accent dark:border-line2 dark:focus-within:border-accent">
         <UIcon
           name="i-lucide-search"
           class="size-4 shrink-0"
@@ -63,14 +63,14 @@ function choose(id: Id | null) {
           v-model="q"
           type="search"
           enterkeyhint="search"
-          class="h-10 min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
+          class="h-9.5 min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
           placeholder="Найти"
           aria-label="Найти"
         >
         <button
           v-if="q"
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center text-toned"
+          class="flex size-9.5 shrink-0 cursor-pointer items-center justify-center text-toned"
           aria-label="Очистить"
           @click="q = ''; input?.focus()"
         >
@@ -82,7 +82,7 @@ function choose(id: Id | null) {
       </label>
       <button
         type="button"
-        class="h-10 shrink-0 cursor-pointer px-2.5 text-sm font-medium text-accent-ink"
+        class="hit-44 relative h-9.5 shrink-0 cursor-pointer rounded-item px-2.5 text-sm font-medium text-toned transition-colors hover:text-highlighted active:bg-pressed"
         @click="emit('close')"
       >
         Отмена

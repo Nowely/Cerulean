@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Section } from '~/domain/types'
-import type { Badge } from '~/domain/summary'
 import { useDataStore } from '~/stores/data'
 import { useSide } from '~/composables/useSide'
 import SectionMenu from './SectionMenu.vue'
@@ -11,9 +10,6 @@ const props = defineProps<{
   name: string
   folded: boolean
   count: number
-  /** The strongest status of the folded pages */
-  status?: Badge | null
-  compact?: boolean
   /** A user section: «⋯», rename */
   section?: Section
   editing?: boolean
@@ -76,23 +72,10 @@ function cancel() {
         @click="emit('toggle')"
       >
         <span class="truncate">{{ name }}</span>
-        <template v-if="folded">
-          <span class="shrink-0 tabular-nums">· {{ count }}</span>
-          <template v-if="status">
-            <span
-              v-if="compact"
-              class="mx-0.5 size-1.5 shrink-0 rounded-full"
-              :class="status.tone === 'warn' ? 'bg-warn' : 'bg-accent'"
-              role="img"
-              :aria-label="status.text"
-            />
-            <span
-              v-else
-              class="shrink-0 whitespace-nowrap tabular-nums"
-              :class="status.tone === 'warn' ? 'text-warn' : 'text-accent-ink'"
-            >· {{ status.text }}</span>
-          </template>
-        </template>
+        <span
+          v-if="folded"
+          class="shrink-0 tabular-nums"
+        >· {{ count }}</span>
         <UIcon
           name="i-lucide-chevron-down"
           class="size-3.5 shrink-0 text-dimmed transition-transform duration-150"

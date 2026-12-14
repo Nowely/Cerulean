@@ -5,7 +5,7 @@ import { uid } from '~/domain/ids'
 import { adoptableBuyView, enableStock, uniqueStockName } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
 
-const props = defineProps<{ pageId: Id, viewId: Id, embedded?: boolean }>()
+const props = defineProps<{ pageId: Id, viewId: Id }>()
 const emit = defineEmits<{ close: [] }>()
 const data = useDataStore()
 const root = useTemplateRef<HTMLElement>('root')
@@ -55,12 +55,6 @@ function confirm() {
     class="flex flex-col gap-2.5 px-2 pt-1 pb-2 outline-none"
     @keydown.esc.stop="emit('close')"
   >
-    <h3
-      v-if="!embedded"
-      class="text-sheet text-highlighted"
-    >
-      Включить запасы?
-    </h3>
     <p class="text-sm leading-relaxed text-default">
       <template v-if="proposed.adopted">
         На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), вид «{{ proposed.buy }}» начнёт показывать заканчивающееся и добавится вид «{{ proposed.stock }}».

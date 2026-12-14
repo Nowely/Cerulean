@@ -6,12 +6,10 @@
 import { nextTick, ref, useTemplateRef } from 'vue'
 import { capitalize } from '~/domain/text'
 
-const props = withDefaults(defineProps<{
+defineProps<{
   label: string
-  /** A tap opens a line to type in; off, the row emits `start` (the property editor) */
-  line?: boolean
-}>(), { line: true })
-const emit = defineEmits<{ add: [text: string], start: [], open: [boolean] }>()
+}>()
+const emit = defineEmits<{ add: [text: string], open: [boolean] }>()
 
 const open = ref(false)
 const text = ref('')
@@ -20,10 +18,6 @@ const input = useTemplateRef<HTMLInputElement>('input')
 let submitting = false
 
 function start() {
-  if (!props.line) {
-    emit('start')
-    return
-  }
   open.value = true
   emit('open', true)
   input.value?.focus()
@@ -112,7 +106,6 @@ defineExpose({ start, isOpen: open })
       </span><span class="pl-0.5">{{ label }}</span>
     </button>
     <form
-      v-if="line"
       class="mx-1 flex min-h-10.5 items-center rounded-chip pr-1.5 lg:mx-0 lg:min-h-10"
       :class="open ? '' : 'pointer-events-none absolute inset-x-0 top-0 opacity-0'"
       :aria-hidden="open ? undefined : 'true'"

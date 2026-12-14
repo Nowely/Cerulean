@@ -217,9 +217,8 @@ function startNaming() {
       <input
         ref="nameEl"
         v-model="name"
-        class="h-10 min-w-0 flex-1 cursor-[inherit] bg-transparent text-input text-highlighted outline-none"
+        class="h-10 min-w-0 flex-1 cursor-[inherit] bg-transparent text-input text-highlighted caret-accent outline-none"
         :class="naming ? 'placeholder:text-dimmed' : 'placeholder:text-toned'"
-        style="caret-color: var(--accent)"
         :placeholder="naming ? 'Название' : 'Новая страница'"
         autocomplete="off"
         autocapitalize="sentences"

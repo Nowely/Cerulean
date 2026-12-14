@@ -6,10 +6,6 @@ import type { Id } from '~/domain/types'
 
 export type Target = { kind: 'page', id: Id } | { kind: 'record', id: Id }
 
-export function encodeTarget(t: Target): string {
-  return `${t.kind === 'page' ? 'p' : 'r'}:${t.id}`
-}
-
 export function decodeTarget(v: unknown): Target | null {
   if (typeof v !== 'string') return null
   const [k, id] = v.split(':')
@@ -36,9 +32,5 @@ export function usePeek() {
     void router.replace({ query })
   }
 
-  function open(t: Target) {
-    void router.replace(pathOf(t))
-  }
-
-  return { target, peek, close, open }
+  return { target, peek, close }
 }

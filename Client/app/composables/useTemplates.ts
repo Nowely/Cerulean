@@ -1,13 +1,9 @@
 // Record templates across screens: create, save from record, instantiate in 1 tap, and delete with undo.
-import { ref } from 'vue'
 import { useRouter } from '#imports'
 import type { Id, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from './useNotify'
-
-/** Optional composer template pick (when chosen directly inside FlowField's places popover) */
-const aim = ref<{ pageId: Id, id: Id } | null>(null)
 
 export function useTemplates() {
   const data = useDataStore()
@@ -47,7 +43,6 @@ export function useTemplates() {
   }
 
   return {
-    aim,
     make,
     create,
     instantiate,

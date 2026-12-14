@@ -94,10 +94,6 @@ const model = computed({
   get: () => data.settings.model,
   set: (v: ModelChoice) => data.setSettings({ model: v })
 })
-const rulesFirst = computed({
-  get: () => data.settings.rulesFirst,
-  set: (v: boolean) => data.setSettings({ rulesFirst: v })
-})
 type AiFeature = 'aiRoute' | 'aiSplit' | 'aiDepartment' | 'aiIcon'
 const aiFeatures: { id: AiFeature, label: string, icon: string, needsKey: boolean, hint: string }[] = [
   { id: 'aiRoute', label: 'Раскладывать по страницам', icon: 'i-lucide-git-branch', needsKey: true, hint: 'Куда положить запись, решает модель' },
@@ -108,7 +104,6 @@ const aiFeatures: { id: AiFeature, label: string, icon: string, needsKey: boolea
 const aiOptionsOpen = ref(false)
 const enabledAiCount = computed(() =>
   aiFeatures.filter(f => (!f.needsKey || !!key.value) && data.settings[f.id] !== false).length
-  + (key.value && rulesFirst.value ? 1 : 0)
 )
 // A page that only collects files nothing by words, so it has no «Что сюда класть» (v24 fixes, 16)
 const userPages = computed(() => data.livePages.filter(p => p.kind === 'page' && !onlyCollects(p)))
@@ -260,7 +255,7 @@ function runCacheReset() {
     </template>
 
     <!-- Calm Notion-style borderless settings sections aligned to one left axis -->
-    <div class="mx-auto w-full pb-8 lg:max-w-196 lg:px-8 lg:pb-16 lg:raised">
+    <div class="mx-auto w-full pb-8 lg:max-w-196 lg:px-8 lg:pt-6 lg:pb-16 lg:raised">
       <h1 class="px-4 pt-2 text-title text-highlighted lg:hidden">
         Настройки
       </h1>
@@ -496,7 +491,7 @@ function runCacheReset() {
                 </span>
               </span>
               <span class="shrink-0 text-13 text-toned tabular-nums">
-                {{ key ? `${enabledAiCount} из ${aiFeatures.length + 1}` : 'Нужен ключ' }}
+                {{ key ? `${enabledAiCount} из ${aiFeatures.length}` : 'Нужен ключ' }}
               </span>
               <UIcon
                 name="i-lucide-chevron-down"
@@ -567,18 +562,6 @@ function runCacheReset() {
                 @update:model-value="v => data.setSettings({ [feature.id]: v })"
               />
             </div>
-            <SettingRow
-              label="Сначала простые правила"
-              icon="i-lucide-text"
-              :hint="key ? 'Понятное разбирается на устройстве, в модель уходит только остальное' : 'Нужен ключ модели'"
-              :dimmed="!key"
-            >
-              <USwitch
-                v-model="rulesFirst"
-                :disabled="!key"
-                aria-label="Сначала простые правила"
-              />
-            </SettingRow>
           </div>
         </div>
       </section>

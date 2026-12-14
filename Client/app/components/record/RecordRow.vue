@@ -45,8 +45,6 @@ const props = withDefaults(defineProps<{
   selectable?: boolean
   /** Page multi-select mode is active */
   selecting?: boolean
-  /** Subitems under a record: a step is often a whole sentence, so it wraps instead of being cut */
-  wrap?: boolean
   /** Written while the page is open: the row comes into view when it appears */
   reveal?: boolean
   /** Under a calendar's selected day: the day goes without saying, so «Срок» shows only its time */
@@ -66,7 +64,7 @@ const props = withDefaults(defineProps<{
   stockStepper?: boolean
   purchase?: boolean
   dropTarget?: boolean
-}>(), { readonly: false, selected: false, selectable: false, selecting: false, wrap: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
+}>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
 
 const emit = defineEmits<{
   'open': []
@@ -553,7 +551,7 @@ function moveTo(to: Id | { name: string }) {
         >
           <button
             type="button"
-            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-[9px] border border-default bg-default text-highlighted active:bg-pressed"
+            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-default bg-default text-highlighted active:bg-pressed"
             :aria-label="`Меньше: ${rec.text}`"
             :disabled="selecting"
             @click="step(-1)"
@@ -569,7 +567,7 @@ function moveTo(to: Id | { name: string }) {
           >{{ stock.value }}</span>
           <button
             type="button"
-            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-[9px] border border-default bg-default text-highlighted active:bg-pressed"
+            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-default bg-default text-highlighted active:bg-pressed"
             :aria-label="`Больше: ${rec.text}`"
             :disabled="selecting"
             @click="step(1)"

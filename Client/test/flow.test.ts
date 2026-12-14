@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Page, Rec } from '~/domain/types'
 import { firstRun } from '~/domain/seed'
-import { fieldDate, readLine, readModel, type LineContext } from '~/domain/auto'
+import { readLine, readModel, type LineContext } from '~/domain/auto'
 import { readDue, splitParts } from '~/domain/parse'
 import { learnWord } from '~/domain/rules'
 import { cardLine } from '~/domain/summary'
@@ -83,12 +83,12 @@ describe('the field\'s rules with a model, before it answers (main flow, items 4
   it('tints a date where it was typed, files it to Задачи, and keeps the words once the chip is tapped (item 7)', () => {
     const { ctx } = day()
     const title = 'Позвонить маме завтра в 10'
-    const date = fieldDate(title, NOW)!
+    const date = readLine(title, '', ctx({ sort: true })).date!
     expect(date.words).toBe('завтра в 10')
     expect(date.spans.map(([a, b]) => title.slice(a, b + 1))).toEqual(['завтра в 10'])
     expect(date.due).toEqual({ date: TOMORROW, time: '10:00' })
     expect(read(title, ctx({ sort: true }))).toEqual([['Позвонить маме', 'Задачи', 'auto', { date: TOMORROW, time: '10:00' }]])
-    expect(fieldDate(title, NOW, 'завтра в 10')).toBeNull()
+    expect(readLine(title, '', ctx({ noDate: 'завтра в 10', sort: true })).date).toBeNull()
     expect(read(title, ctx({ noDate: 'завтра в 10', sort: true }))).toEqual([['Позвонить маме завтра в 10', 'Задачи', 'auto', null]])
   })
 

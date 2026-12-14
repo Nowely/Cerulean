@@ -1,19 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { dayAim, formatDue, formatDueLong, formatDay, formatAdded } from '~/domain/dates'
-import { cleanRecordText, dropPrefix, isQuestion, isSearch, parseDue, parseQty, splitItems, splitParts } from '~/domain/parse'
+import { dayAim, formatDue, formatDueLong, formatAdded } from '~/domain/dates'
+import { cleanRecordText, dropPrefix, parseDue, parseQty, splitItems, splitParts } from '~/domain/parse'
 import { plural, lowerFirst, genitive } from '~/domain/text'
 import { demo } from '~/domain/seed'
-import { pageBadge, pageSubline, pageSummary, recordSummary, summaryText } from '~/domain/summary'
-import { classify, guessOption, pageNamed, placeOptions } from '~/domain/rules'
-import { addQty, duplicateOf, duplicateWords } from '~/domain/merge'
-import { answer, recent } from '~/domain/search'
-import { applyView, noValueLabel, onDay } from '~/domain/views'
+import { pageSubline, recordSummary } from '~/domain/summary'
+import { classify, guessOption, pageNamed } from '~/domain/rules'
+import { recent } from '~/domain/search'
+import { applyView, noValueLabel } from '~/domain/views'
 import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber } from '~/domain/props'
 import { findGlyphs, pageColor } from '~/domain/look'
 import { applyTemplate, DONE_VIEW, listView, readPage, TEMPLATES } from '~/domain/templates'
 import { GLYPH_WORDS, GLYPHS, PAGE_COLORS } from '~/domain/types'
 import type { PropDef } from '~/domain/types'
-import { draftsFor } from '~/domain/auto'
 import { toMarkdown, parseSnapshot, toJSON } from '~/domain/export'
 
 // Sunday 19 October 2026, 9:14: the moment of the mockups
@@ -36,21 +34,13 @@ describe('dates', () => {
     expect(formatDue({ date: '2026-12-12' }, NOW)).toBe('12 дек')
     expect(formatDue({ date: '2027-05-18' }, NOW)).toBe('18 мая 2027')
     expect(formatDueLong({ date: '2027-05-18' }, NOW)).toBe('18 мая 2027 · через 7 месяцев')
-    expect(formatDay(NOW, NOW)).toBe('Сегодня, 19 октября')
     // «Добавлено» is when, never from where (main flow, item 13)
     expect(formatAdded(new Date(2026, 9, 19, 8, 40).getTime(), NOW)).toBe('сегодня, 8:40')
   })
 
-  it('names the calendar\'s selected day for the composer, and an undated send lands on it (v22, G6)', () => {
+  it('names the calendar\'s selected day for the composer (v22, G6)', () => {
     expect(['2026-10-19', '2026-10-20', '2026-10-25', '2026-11-05', '2027-01-04'].map(d => `Запись на ${dayAim(d, NOW)}`))
       .toEqual(['Запись на сегодня', 'Запись на завтра', 'Запись на вс, 25 окт', 'Запись на чт, 5 ноя', 'Запись на пн, 4 янв 2027'])
-    const tasks = liveDemo().pages.find(p => p.title === 'Задачи')!
-    const drafts = onDay(draftsFor('купить подарок; позвонить маме завтра в 10', tasks, NOW), '2026-10-25')
-    expect(drafts.map(d => [d.text, d.due])).toEqual([
-      ['Купить подарок', { date: '2026-10-25' }],
-      ['Позвонить маме', { date: '2026-10-20', time: '10:00' }]
-    ])
-    expect(onDay(drafts, null)).toBe(drafts)
   })
 })
 
@@ -70,13 +60,6 @@ describe('parse', () => {
     expect(splitItems('молоко, яйца и сыр')).toEqual(['Молоко', 'Яйца', 'Сыр'])
     expect(splitItems('купить молоко и хлеб')).toEqual(['Молоко', 'Хлеб'])
     expect(splitItems('надо взять сыр')).toEqual(['Сыр'])
-  })
-  it('knows a search and a question written down (v22, U10)', () => {
-    expect(isSearch('где ключи')).toBe(true)
-    expect(isSearch('найти паспорт')).toBe(true)
-    expect(isSearch('когда менять фильтр воды?')).toBe(false)
-    expect(isQuestion('когда менять фильтр воды?')).toBe(true)
-    expect(isQuestion('хлеб')).toBe(false)
   })
   it('splits a send on commas, semicolons and new lines, but not «2,5 л» (v22, U3)', () => {
     expect(splitParts('сыр, позвонить бабушке')).toEqual(['сыр', 'позвонить бабушке'])
@@ -101,26 +84,14 @@ describe('demo summaries match the spec', () => {
   const d = liveDemo()
   const page = (title: string) => d.pages.find(p => p.title === title)!
   const top = (title: string) => d.records.filter(r => r.pageId === page(title).id && !r.parentId)
-  const line = (title: string) => summaryText(pageSummary(page(title), top(title), NOW, d.records))
 
-  it('home rows', () => {
-    expect(line('Покупки')).toBe('8 записей · Хлеб, Молоко, Сыр +5')
-    expect(line('Задачи')).toBe('3 записи · Оплатить интернет, Позвонить стоматологу, Вернуть книгу в библиотеку') // v23 B1: overdue leads the summary; the list keeps manual order
-    expect(line('Цели')).toBe('2 записи · Полумарафон к маю, 24 книги за год')
-    expect(line('Книги')).toBe('1 запись · Атомные привычки')
-    expect(line('Входящие')).toBe('Подарок маме на др, Посмотреть тот сериал')
-    // v24 fixes, 10: Сегодня's row has the formula of every row; «со всех страниц» stays on the page's own line
-    expect(line('Сегодня')).toBe('3 дела · Оплатить интернет, Позвонить стоматологу, Пробежка 6 км')
-    expect(line('На неделе')).toBe('7 записей · Оплатить интернет, Позвонить стоматологу, Пробежка 6 км +4')
+  it('record summary', () => {
     const marathon = d.records.find(r => r.text === 'Полумарафон к маю')!
-    expect(summaryText(recordSummary(d.records.filter(r => r.parentId === marathon.id), NOW))).toBe('3 из 6 · дальше пробежка 6 км, 19:00')
-  })
-
-  it('badges', () => {
-    expect(pageBadge(page('Покупки'), top('Покупки'), NOW)?.text).toBe('1 новая')
-    expect(pageBadge(page('Задачи'), top('Задачи'), NOW)).toEqual({ text: '1 просрочено', tone: 'warn' })
-    expect(pageBadge(page('Входящие'), top('Входящие'), NOW)).toBeNull()
-    expect(pageBadge(page('Сегодня'), [], NOW, d.records)?.text).toBe('1 просрочено')
+    expect(recordSummary(d.records.filter(r => r.parentId === marathon.id), NOW)).toEqual({
+      lead: '3 из 6',
+      names: 'дальше пробежка 6 км, 19:00',
+      more: 0
+    })
   })
 
   it('page sub-lines', () => {
@@ -189,8 +160,7 @@ describe('demo summaries match the spec', () => {
     expect(shown(0, 0)).toHaveLength(0)
   })
 
-  it('search answers a question and groups recent things', () => {
-    expect(answer('когда менять фильтр воды?', d.records).map(r => r.text)).toEqual(['Поменять фильтр воды'])
+  it('search groups recent things', () => {
     expect(recent(d.pages, d.records, NOW).map(g => g.label)).toEqual(['Открыто сегодня', 'На этой неделе', 'Раньше'])
   })
 
@@ -227,89 +197,34 @@ describe('simple rules', () => {
     expect(classify('идея: сад на балконе', d.pages).pageId).toBe(id('Идеи'))
     expect(classify('цель: купить велосипед', d.pages).pageId).toBe(id('Цели'))
   })
-  it('leaves unclear lines to Уточнение, with a name for a new page', () => {
-    const r = classify('подарок маме на др', d.pages, {}, [id('Задачи'), id('Идеи')])
+  it('leaves unclear lines unfiled', () => {
+    const r = classify('подарок маме на др', d.pages, {})
     expect(r.pageId).toBeNull()
-    expect(r.newName).toBe('Подарки')
-    expect(r.guesses).toEqual([id('Задачи'), id('Идеи')])
-    expect(classify('посмотреть тот сериал', d.pages).newName).toBe('Фильмы')
   })
   it('files calls and payments to Задачи (U5)', () => {
     expect(classify('позвонить маме', d.pages).pageId).toBe(id('Задачи'))
     expect(classify('оплатить интернет', d.pages).pageId).toBe(id('Задачи'))
   })
-  it('offers the starter, not an unrelated recent page, when no page fits (U5)', () => {
+  it('returns null when no matching page exists (U5)', () => {
     const shop = d.pages.find(p => p.title === 'Покупки')!
-    const r = classify('позвонить маме', [shop], {}, [shop.id])
+    const r = classify('позвонить маме', [shop], {})
     expect(r.pageId).toBeNull()
-    expect(r.guesses).toEqual([])
   })
   it('learns from a move', () => {
     const r = classify('подарок маме на др', d.pages, { подар: id('Идеи'), маме: id('Идеи') })
     expect(r.pageId).toBe(id('Идеи'))
   })
-  it('splits a shopping line and fills Количество and Отдел', () => {
+  it('guesses shopping department option', () => {
     const p = d.pages.find(x => x.title === 'Покупки')!
     const dept = p.props.find(x => x.name === 'Отдел')!
-    const drafts = draftsFor('кефир 1 л, батон и сметана', p, NOW)
-    expect(drafts.map(x => x.text)).toEqual(['Кефир', 'Батон', 'Сметана'])
-    expect(drafts[0]!.values[p.props.find(x => x.name === 'Количество')!.id]).toBe('1 л')
     expect(dept.options!.find(o => o.id === guessOption('батон', dept))!.name).toBe('Хлеб и выпечка')
-    // A routing prefix is dropped on a list page too
-    expect(draftsFor('покупки: хлеб', p, NOW).map(x => x.text)).toEqual(['Хлеб'])
   })
-})
-
-describe('duplicates (v22, G3)', () => {
-  const d = liveDemo()
-  const shop = d.pages.find(p => p.title === 'Покупки')!
-  const milk = d.records.find(r => r.text === 'Молоко')!
-  const typed = { ...milk, id: 'new', values: { [shop.props.find(p => p.name === 'Количество')!.id]: '1 л' } }
-  it('finds the open record on the same page that says the same thing', () => {
-    expect(duplicateOf({ ...typed, text: 'молоко' }, d.records)?.id).toBe(milk.id)
-    // Not itself, not a record of the same send, not a ticked one, not on another page
-    expect(duplicateOf(milk, d.records)).toBeUndefined()
-    expect(duplicateOf(typed, d.records, new Set([milk.id]))).toBeUndefined()
-    expect(duplicateOf(typed, d.records.map(r => r.id === milk.id ? { ...r, done: true } : r))).toBeUndefined()
-    expect(duplicateOf({ ...typed, pageId: 'elsewhere' }, d.records)).toBeUndefined()
-    expect(duplicateOf({ ...typed, text: 'Молоко овсяное' }, d.records)).toBeUndefined()
-  })
-  it('names the duplicate with its quantity', () => {
-    expect(duplicateWords(milk, shop)).toEqual({ sub: 'уже есть в списке, 2 л', label: 'Объединить с «Молоко, 2 л»' })
-    const call = d.records.find(r => r.text === 'Позвонить стоматологу')!
-    expect(duplicateWords(call, d.pages.find(p => p.id === call.pageId))).toEqual({ sub: 'уже есть в списке', label: 'Объединить с «Позвонить стоматологу»' })
-  })
-  it('adds quantities in the same unit and keeps the first otherwise', () => {
-    expect(addQty('2 л', '1 л')).toBe('3 л')
-    expect(addQty('2,5 кг', '1 кг')).toBe('3,5 кг')
-    expect(addQty('0,1 кг', '0,2 кг')).toBe('0,3 кг')
-    expect(addQty('10 шт', '6 шт')).toBe('16 шт')
-    expect(addQty('2', '3')).toBe('5')
-    expect(addQty('2 л', '500 мл')).toBe('2 л')
-    expect(addQty(null, '1 л')).toBe('1 л')
-    expect(addQty('2 л', null)).toBe('2 л')
-    expect(addQty(undefined, '')).toBeNull()
-  })
-})
-
-describe('Уточнение offers an existing page, not «Новая страница» (v22, N23)', () => {
-  const d = liveDemo()
-  const id = (title: string) => d.pages.find(p => p.title === title)!.id
-  const gifts = { ...d.pages.find(p => p.title === 'Идеи')!, id: 'gifts', title: 'Подарки' }
-  const pages = [...d.pages, gifts]
   it('finds a page by its name in any case', () => {
+    const gifts = { ...d.pages.find(p => p.title === 'Идеи')!, id: 'gifts', title: 'Подарки' }
+    const pages = [...d.pages, gifts]
     expect(pageNamed(' подарки ', pages)?.id).toBe('gifts')
     expect(pageNamed('Подарки', d.pages)).toBeUndefined()
     expect(pageNamed('Входящие', d.pages)).toBeUndefined()
-  })
-  it('offers that page after the guesses and drops the new-page name', () => {
-    expect(placeOptions([id('Задачи')], 'Подарки', pages)).toEqual({ pageIds: [id('Задачи'), 'gifts'], newName: null })
-    expect(placeOptions(['gifts', id('Задачи')], 'подарки', pages)).toEqual({ pageIds: ['gifts', id('Задачи')], newName: null })
-    expect(placeOptions([id('Задачи')], 'Подарки', d.pages)).toEqual({ pageIds: [id('Задачи')], newName: 'Подарки' })
-  })
-  it('the rules name no new page that exists', () => {
-    expect(classify('подарок маме на др', d.pages).newName).toBe('Подарки')
-    expect(classify('подарок маме на др', [...d.pages, { ...gifts, id: 'gifts2', title: 'Подарки на НГ' }, gifts]).newName).toBeNull()
   })
 })
 

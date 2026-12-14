@@ -4,11 +4,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import ActionMenu from '../overlay/ActionMenu.vue'
 
-const props = withDefaults(defineProps<{
-  options: { value: T, label: string, icon?: string }[]
+const props = defineProps<{
+  options: { value: T, label: string }[]
   label: string
-  size?: 'md' | 'lg'
-}>(), { size: 'md' })
+}>()
 
 const model = defineModel<T>({ required: true })
 const box = useTemplateRef<HTMLElement>('box')
@@ -70,16 +69,10 @@ const sheet = computed(() => [props.options.map(o => ({
     >
       <button
         type="button"
-        class="hit-44 flex w-full cursor-pointer items-center gap-2 rounded-card bg-trk px-3 text-sm text-highlighted active:bg-pressed"
-        :class="size === 'lg' ? 'h-11' : 'h-10'"
+        class="hit-44 flex h-10 w-full cursor-pointer items-center gap-2 rounded-card bg-trk px-3 text-sm text-highlighted active:bg-pressed"
         :aria-label="`${label}: ${current.label}`"
         aria-haspopup="dialog"
       >
-        <UIcon
-          v-if="current.icon"
-          :name="current.icon"
-          class="size-4.5 shrink-0 text-accent"
-        />
         <span class="min-w-0 flex-1 truncate text-left font-medium">{{ current.label }}</span>
         <UIcon
           name="i-lucide-chevrons-up-down"
@@ -105,20 +98,13 @@ const sheet = computed(() => [props.options.map(o => ({
         role="radio"
         :aria-checked="o.value === model"
         :tabindex="o.value === model ? 0 : -1"
-        class="hit-44 relative flex min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-1.5 transition-colors"
+        class="hit-44 relative flex h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-chip px-1.5 transition-colors lg:h-8"
         :class="[
           options.length >= 4 ? 'flex-auto text-13 lg:text-sm' : 'flex-1 basis-0 text-sm',
-          size === 'lg' ? 'h-10' : 'h-9 lg:h-8',
           o.value === model ? 'bg-seg-on font-medium text-highlighted shadow-seg' : 'text-toned hover:text-highlighted active:bg-pressed'
         ]"
         @click="model = o.value"
       >
-        <UIcon
-          v-if="o.icon"
-          :name="o.icon"
-          class="size-4.5 shrink-0"
-          :class="o.value === model ? 'text-accent' : ''"
-        />
         <span
           data-seg-label
           class="truncate"

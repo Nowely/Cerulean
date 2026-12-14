@@ -169,7 +169,7 @@ function seedLocalViewFolds(pageId: Id, viewId: Id, keys: string[]) {
  * - upgrades pre-mf3 `template === 'shop'` pages that had `Осталось`+`Норма` and canonical `Купить`/`Запасы`
  *   views before `page.stocks` existed, without overriding user `shown` toggles or arbitrary `normProp` pages.
  */
-export function migratePage(raw: Page, opts: { resetDefaultShopGrouping?: boolean } = {}): { page: Page, changed: boolean } {
+export function migratePage(raw: Page): { page: Page, changed: boolean } {
   let page = readPage(raw)
   let changed = page !== raw
 
@@ -251,26 +251,6 @@ export function migratePage(raw: Page, opts: { resetDefaultShopGrouping?: boolea
           ...(stockView ? { stockViewId: stockView.id } : {})
         }
         page = { ...page, views, stocks: [config] }
-        changed = true
-      }
-    }
-  }
-
-  // One-time upgrade (schemaVersion < 3): remove legacy default «Отдел» grouping on shop «Купить» views
-  // so shopping lists stay flat and predictable; manual grouping enabled afterwards is preserved.
-  if (opts.resetDefaultShopGrouping && page.template === 'shop') {
-    const dept = page.props.find(p => p.type === 'select' && p.name === 'Отдел')
-    if (dept) {
-      let reset = false
-      const views = page.views.map((v) => {
-        if ((v.stock?.mode === 'buy' || v.name === 'Купить') && v.groupBy === dept.id) {
-          reset = true
-          return { ...v, groupBy: null }
-        }
-        return v
-      })
-      if (reset) {
-        page = { ...page, views }
         changed = true
       }
     }

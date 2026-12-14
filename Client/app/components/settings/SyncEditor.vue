@@ -593,7 +593,7 @@ defineExpose({ open: () => open.value = true })
       <button
         v-if="!other"
         type="button"
-        class="-mx-1 flex h-10 cursor-pointer items-center self-start rounded-item px-1 text-sm text-accent-ink hover:bg-muted"
+        class="-mx-1 flex h-9 cursor-pointer items-center self-start rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-muted hover:text-highlighted active:bg-pressed"
         :aria-expanded="false"
         @click="other = true"
       >

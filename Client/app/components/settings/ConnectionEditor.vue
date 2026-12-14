@@ -164,13 +164,13 @@ defineExpose({ open: () => open.value = true })
         <button
           v-if="!manual"
           type="button"
-          class="-mx-1 flex h-11 cursor-pointer items-center gap-0.5 self-start rounded-item px-1 text-15 text-accent-ink hover:bg-muted lg:h-8 lg:text-sm lg:text-toned lg:hover:text-highlighted"
+          class="-mx-1 flex h-10 cursor-pointer items-center gap-0.5 self-start rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-muted hover:text-highlighted active:bg-pressed lg:h-8"
           :aria-expanded="manual"
           @click="manual = true"
         >
           Вставить ключ вручную<UIcon
             name="i-lucide-chevron-right"
-            class="hidden size-4 lg:block"
+            class="size-4 text-dimmed"
           />
         </button>
       </template>

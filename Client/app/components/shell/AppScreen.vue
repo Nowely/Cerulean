@@ -54,8 +54,7 @@ function saveScroll(key: string, top: number) {
   }
 }
 
-/** The dock's column: Главная 720, Журнал 640, pages 680 */
-const props = withDefaults(defineProps<{ wide?: boolean, chat?: boolean, home?: boolean }>(), { wide: false, chat: false, home: false })
+const props = withDefaults(defineProps<{ home?: boolean }>(), { home: false })
 const slots = useSlots()
 const route = useRoute()
 const scroller = useTemplateRef<HTMLElement>('scroller')
@@ -67,7 +66,7 @@ bindPopstate()
 
 // ---------- mobile auto-hiding overlay header (Approach 1B) ----------
 
-const overlayHeader = computed(() => !side && !isDesktop.value && Boolean(slots.header) && !props.chat)
+const overlayHeader = computed(() => !side && !isDesktop.value && Boolean(slots.header))
 const headerHeight = ref(props.home ? 44 : 40)
 const headerHidden = ref(false)
 const headerScrolled = ref(false)
@@ -177,24 +176,19 @@ const screenStyle = computed(() => overlayHeader.value
     }
   : undefined)
 
-let atEnd = true
-const endOf = (el: HTMLElement) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2
 let currentKey = historyKey(route.path)
 
 watch([scroller, overlayHeader], ([el], _prev, onCleanup) => {
   if (!el) return
-  atEnd = endOf(el)
   headerState = resetScrollHeader(el.scrollTop, el.clientHeight)
   headerHidden.value = false
   headerScrolled.value = headerState.scrolled
   const onScroll = () => {
-    atEnd = endOf(el)
-    if (!side && !props.chat) saveScroll(currentKey, el.scrollTop)
+    if (!side) saveScroll(currentKey, el.scrollTop)
     syncHeaderState()
   }
   el.addEventListener('scroll', onScroll, { passive: true })
   const resized = new ResizeObserver(() => {
-    if (props.chat && atEnd) el.scrollTop = el.scrollHeight
     measureEnds()
     syncHeaderState()
   })
@@ -208,7 +202,7 @@ watch([scroller, overlayHeader], ([el], _prev, onCleanup) => {
 
 // Restore scroll position on Back/Forward and reset to top on forward navigation
 watch(() => route.path, (nextPath, prevPath) => {
-  if (side || props.chat) return
+  if (side) return
   const el = scroller.value
   if (prevPath !== undefined && el) saveScroll(currentKey, el.scrollTop)
   const key = historyKey(nextPath)
@@ -241,10 +235,10 @@ watch(() => route.path, (nextPath, prevPath) => {
 }, { immediate: true })
 
 const body = useBodyEditing()
-const hard = computed(() => body.on('main'))
+const hard = computed(() => body.active.value)
 watch(hard, active => pinHeader('body-edit', active), { immediate: true })
 const fadeTop = computed(() => !arrivedState.top && !hard.value && (!overlayHeader.value || headerHidden.value))
-const column = computed(() => props.wide ? 'lg:max-w-180' : props.chat ? 'lg:max-w-160' : 'lg:max-w-170')
+const column = 'lg:max-w-170'
 
 // ---------- the dock's hard edge (v24, item 14) ----------
 
@@ -282,7 +276,7 @@ watch([covering, scroller], ([on, el], _prev, onCleanup) => {
   })
 })
 onBeforeUnmount(() => {
-  if (!side && !props.chat && scroller.value) saveScroll(currentKey, scroller.value.scrollTop)
+  if (!side && scroller.value) saveScroll(currentKey, scroller.value.scrollTop)
   cancelAnimationFrame(frame)
   cancelAnimationFrame(restoreFrame)
 })

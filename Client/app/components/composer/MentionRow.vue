@@ -16,8 +16,6 @@ import LinkPicker from '../record/LinkPicker.vue'
 
 defineProps<{
   mention: FieldMention
-  /** A record's composer: the record itself is not offered */
-  ownerId?: Id
 }>()
 const emit = defineEmits<{ pick: [{ id: Id, name: string }], closed: [] }>()
 const data = useDataStore()
@@ -63,7 +61,6 @@ function fromMore(h: Hit) {
     </div>
     <LinkPicker
       v-model:open="more"
-      :owner-id="ownerId"
       :query="mention.query"
       mention
       heading="Связать"

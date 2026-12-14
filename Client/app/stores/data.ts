@@ -1,7 +1,7 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import type { BodyDoc, BodyNode, Due, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, TemplateKey, ViewDef } from '~/domain/types'
+import type { BodyDoc, Due, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, TemplateKey, ViewDef } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
 import { bodyOf, isEmptyDoc, mentionIds, mentionReason, unmention, type BodyOwner } from '~/domain/body'
@@ -15,12 +15,12 @@ import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
 import { learn, learnWord } from '~/domain/rules'
 import { addLeaving, doneIn, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
 import { purchaseStock } from '~/domain/stock'
-import { applyTemplate, TEMPLATES } from '~/domain/templates'
+import { applyTemplate } from '~/domain/templates'
 import { buildQuickStart } from '~/domain/quickStart'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
 import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList } from '~/domain/props'
 import { uid } from '~/domain/ids'
-import { copyDoc, findTemplate, withParagraph } from '~/domain/recordTemplates'
+import { copyDoc, findTemplate } from '~/domain/recordTemplates'
 import { retitle } from '~/domain/mention'
 import { homeOrder } from '~/domain/homeOrder'
 import { departmentProp, departmentStem } from '~/domain/departmentMemory'
@@ -240,7 +240,6 @@ export const useDataStore = defineStore('data', () => {
   }
 
   const inbox = computed(() => livePages.value.find(p => p.kind === 'inbox')!)
-  const clarify = computed(() => liveRecords.value.filter(r => r.tags.includes('clarify') && !r.done))
   const sectionList = computed(() => Object.values(sections.value).sort((a, b) => a.order - b.order))
   /** «Мои страницы»: pages without a section and outside Избранное, newest first by creation (a list you aim at must not reorder) */
   const recentlyMade = computed(() => livePages.value
@@ -599,13 +598,6 @@ export const useDataStore = defineStore('data', () => {
     return page
   }
 
-  /** «Новая страница «Покупки»»: a starter's name makes the page from that starter while there is none yet */
-  function createNamed(title: string): Page {
-    const t = TEMPLATES.find(x => x.name.toLowerCase() === title.trim().toLowerCase())
-    if (t && !livePages.value.some(p => p.template === t.key)) return createFromTemplate(t.key)
-    return createPage({ title })
-  }
-
   /** Opening a page is not a change to sync: it rides along with the page's next change */
   const QUIET_PAGE = new Set(['seenAt', 'openedAt'])
 
@@ -958,19 +950,6 @@ export const useDataStore = defineStore('data', () => {
     if (rec.text !== was) follow(id, was, rec.text)
   }
 
-  /** Unified record property write API (with optional manual department learning). */
-  function setRecordValue(id: Id, propId: Id, value: Rec['values'][string], opts: { teach?: boolean } = {}) {
-    const rec = records.value[id]
-    if (!rec) return
-    const before = rec.values[propId]
-    const { [propId]: _old, ...rest } = rec.values
-    updateRecord(id, { values: hasValue(value) ? { ...rest, [propId]: value } : rest })
-    if (opts.teach) {
-      const prop = pages.value[rec.pageId]?.props.find(p => p.id === propId)
-      if (prop?.type === 'select') teachDepartment(id, propId, before, value)
-    }
-  }
-
   /** Only explicit manual choices call this; undo is guarded against later page edits. */
   function teachDepartment(id: Id, propId: Id, before: Rec['values'][string] | undefined, after: Rec['values'][string] | undefined) {
     const rec = records.value[id]
@@ -1191,12 +1170,6 @@ export const useDataStore = defineStore('data', () => {
     else updatePage(owner.id, { body, mentions })
   }
 
-  /** «В заметку» (v24, И3): a paragraph at the end of a record's or a template's body, as typed but for a capital */
-  function appendParagraph(owner: BodyOwner, words: string | BodyNode[]) {
-    const holder = owner.kind === 'template' ? templateOf(owner.id)?.tpl : owner.kind === 'record' ? records.value[owner.id] : pages.value[owner.id]
-    if (holder) setBody(owner, withParagraph(bodyOf(holder), words))
-  }
-
   /** The mentions of `targetId` in the body of `holderId` become plain words */
   function unmentionIn(holderId: Id, targetId: Id) {
     const rec = records.value[holderId]
@@ -1350,13 +1323,8 @@ export const useDataStore = defineStore('data', () => {
     } else updateRecord(id, rec.done ? { done: false, doneAt: undefined, tickedAt: now } : { done: true, doneAt: now, tickedAt: now })
   }
 
-  /** Check the entire selection against a real or not-yet-created destination. */
-  function checkMoveRecords(_ids: Id[], _target: Page): { ok: true } | { ok: false, reason: 'stock-conflict' } {
-    return { ok: true }
-  }
-
   /** Moves records to another page, preserving matching properties and cleanly dropping incompatible stock bindings. */
-  function moveRecords(ids: Id[], pageId: Id, opts: { teach?: boolean } = {}): { ok: true } | { ok: false, reason: 'stock-conflict' | 'missing-target' } {
+  function moveRecords(ids: Id[], pageId: Id, opts: { teach?: boolean } = {}): { ok: true } | { ok: false, reason: 'missing-target' } {
     const target = pages.value[pageId]
     if (!target) return { ok: false, reason: 'missing-target' }
     const order = topOrder(recordsOf(pageId))
@@ -2099,13 +2067,13 @@ export const useDataStore = defineStore('data', () => {
 
   return {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
-    livePages, liveRecords, inbox, clarify, sectionList, recentlyMade, homePages, favorites, trash, recent,
+    livePages, liveRecords, inbox, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
-    createPage, createFromTemplate, applyQuickStart, createNamed, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
+    createPage, createFromTemplate, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
-    addRecord, updateRecord, setRecordValue, toggleLink, toggleDone, leaving, checkMoveRecords, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
-    appendParagraph, templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
+    addRecord, updateRecord, toggleLink, toggleDone, leaving, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
+    templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,
     snapshot, importSnapshot, addSnapshot, takeBack, wipe,

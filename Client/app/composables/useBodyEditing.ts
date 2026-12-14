@@ -1,14 +1,8 @@
 // The body being edited (v23): one at a time in the whole app. While a body has focus the editing bar takes the
-// composer's slot of the surface that holds it: the screen (`main`: a record page, a page's note) or the preview
-// (`peek`: the phone's sheet, the desktop's right panel, where the page's composer stays). The editor fills `actions`;
-// the bar reads `state` and calls them. Nothing here imports Tiptap, so the bar and the screens stay light.
-import { computed, ref, shallowRef, type InjectionKey } from 'vue'
+// composer's slot. The editor fills `actions`; the bar reads `state` and calls them.
+// Nothing here imports Tiptap, so the bar and the screens stay light.
+import { computed, ref, shallowRef } from 'vue'
 import type { BodyOwner, MentionTarget } from '~/domain/body'
-
-export type BodySurface = 'main' | 'peek'
-
-/** Which surface a body belongs to; screens provide 'main' (keeping 'peek' for isolated modal/sheet editors if needed) */
-export const BODY_SURFACE: InjectionKey<BodySurface> = Symbol('body-surface')
 
 export type BodyKind = 'heading' | 'todo' | 'bullet' | 'ordered' | 'quote' | 'callout' | 'code' | 'toggle'
 
@@ -69,7 +63,6 @@ export interface BodyActions {
 
 export interface BodySession {
   owner: BodyOwner
-  surface: BodySurface
   /** The editor's root element: a tap there keeps editing */
   root: HTMLElement
   /** The ring of the selection face: a record's body or a page's note */
@@ -94,8 +87,7 @@ export function useBodyEditing() {
   const face = computed<'caret' | 'select' | 'mention' | 'link'>(() =>
     linking.value ? 'link' : mention.value ? 'mention' : state.value.selected ? 'select' : 'caret')
 
-  /** Whether the bar shows on this surface */
-  const on = (surface: BodySurface) => session.value?.surface === surface
+  const active = computed(() => Boolean(session.value))
 
   function begin(s: BodySession) {
     session.value = s
@@ -120,5 +112,5 @@ export function useBodyEditing() {
     return !!el.closest('[data-body-keep]')
   }
 
-  return { session, state, mention, linking, slash, barEl, moreOpen, face, on, begin, end, keeps }
+  return { session, state, mention, linking, slash, barEl, moreOpen, face, active, begin, end, keeps }
 }

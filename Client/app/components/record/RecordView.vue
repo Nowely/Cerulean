@@ -18,7 +18,6 @@ import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { nb, plural, RECORD_FORMS } from '~/domain/text'
 import { hasValue, isNorm, isStockProperty, isSystemPropType, pageHasSubitems, propDisplayOf, propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp } from '~/domain/props'
-import { pageColor } from '~/domain/look'
 import RecordMark from '../common/RecordMark.vue'
 import TitleField from '../common/TitleField.vue'
 import PageTile from '../common/PageTile.vue'
@@ -34,11 +33,7 @@ import { bodyOf } from '~/domain/body'
 const props = withDefaults(defineProps<{
   rec: Rec
   container?: 'full' | 'glance'
-  /** The body can be changed inline */
-  edit?: boolean
-  /** The screen shows «Связано» in a column of its own on wide screens */
-  aside?: boolean
-}>(), { container: 'full', edit: false, aside: false })
+}>(), { container: 'full' })
 const data = useDataStore()
 const notify = useNotify()
 const router = useRouter()
@@ -48,7 +43,6 @@ const { isDesktop } = useScreen()
 
 const full = computed(() => props.container === 'full')
 const glance = computed(() => props.container === 'glance')
-const editable = computed(() => full.value || props.edit)
 const page = computed(() => data.pages[props.rec.pageId])
 const parent = computed(() => props.rec.parentId ? data.records[props.rec.parentId] : undefined)
 const depth = computed(() => {
@@ -255,12 +249,6 @@ function openPlace() {
         >
           {{ nb(rec.text) }}
         </h1>
-        <span
-          v-if="full && $slots.menu"
-          class="hidden shrink-0 lg:block"
-        >
-          <slot name="menu" />
-        </span>
       </div>
       <!-- Glance (search preview) renders parent breadcrumb directly under the title -->
       <button
@@ -272,7 +260,6 @@ function openPlace() {
         <PageTile
           v-if="!parent"
           :glyph="page?.glyph"
-          :color="page ? pageColor(page) : undefined"
           :size="16"
         />
         <span class="text-default">{{ parent?.text ?? page?.title }}</span>
@@ -285,7 +272,7 @@ function openPlace() {
 
     <!-- Structured Notion 2-column properties table flush on the document left axis -->
     <div
-      class="mt-2.5 px-4 text-record lg:mt-3.5 lg:px-0 lg:text-15"
+      class="mt-2.5 px-4 text-record lg:mt-3.5 lg:px-0"
       :class="!full ? 'lg:px-4' : ''"
       data-record-values
     >
@@ -299,7 +286,7 @@ function openPlace() {
           class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
           data-parent-prop
         >
-          <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13">
+          <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2">
             <UIcon
               name="i-lucide-corner-left-up"
               class="size-3.5 shrink-0 text-dimmed"
@@ -334,7 +321,7 @@ function openPlace() {
             <template #trigger>
               <button
                 type="button"
-                class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2 lg:text-13"
+                class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
                 :aria-label="`Свойство «${p.name}»`"
                 :aria-expanded="labelMenuKey === p.key"
                 data-prop-label
@@ -395,7 +382,7 @@ function openPlace() {
           </AdaptiveOverlay>
           <span
             v-else
-            class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13"
+            class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2"
           >
             <UIcon
               :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
@@ -434,7 +421,7 @@ function openPlace() {
               <template #trigger>
                 <button
                   type="button"
-                  class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2 lg:text-13"
+                  class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
                   aria-label="Свойство «Подпункты»"
                   :aria-expanded="labelMenuKey === SUBITEMS_KEY"
                   data-subitems-label
@@ -483,7 +470,7 @@ function openPlace() {
             </AdaptiveOverlay>
             <span
               v-else
-              class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2 lg:text-13"
+              class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2"
             >
               <UIcon
                 name="i-lucide-list-tree"
@@ -556,7 +543,6 @@ function openPlace() {
                   :page="page"
                   :view="undefined"
                   :readonly="!full"
-                  wrap
                   reveal
                   @open="openSub(s)"
                 />
@@ -616,7 +602,7 @@ function openPlace() {
     <!-- Document canvas: separated cleanly from properties by a subtle hairline -->
     <div
       class="relative isolate mt-2 border-t border-line pt-2.5 pb-1 lg:mt-3.5 lg:pt-3.5"
-      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': editable }]"
+      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': full }]"
     >
       <BodyField
         :key="rec.id"
@@ -625,7 +611,7 @@ function openPlace() {
         placeholder="Нажмите, чтобы написать заметку…"
         label="Заметка"
         :context="rec.text"
-        :editable="editable"
+        :editable="full"
       />
     </div>
 
@@ -633,7 +619,6 @@ function openPlace() {
     <section
       v-if="links.length"
       class="mt-2"
-      :class="aside ? 'xl:hidden' : ''"
       :aria-labelledby="linksTitle"
     >
       <div
@@ -664,7 +649,6 @@ function openPlace() {
       </div>
       <RecordLinks
         :rec="rec"
-        :readonly="!full"
         class="px-2 lg:px-0"
         :class="!full ? 'lg:px-2' : '-ml-1 lg:-ml-2.5'"
       />

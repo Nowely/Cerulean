@@ -12,7 +12,6 @@ import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/prop
 import { collects, doneChoice, filterWords, onlyCollects, SOURCES, togglePicked } from '~/domain/collect'
 import { fold } from '~/domain/text'
 import { uid } from '~/domain/ids'
-import { pageColor } from '~/domain/look'
 import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
 import CheckBox from '../common/CheckBox.vue'
 import PageTile from '../common/PageTile.vue'
@@ -970,7 +969,6 @@ function turnOffStocks() {
           />
           <PageTile
             :glyph="p.glyph"
-            :color="pageColor(p)"
             :size="16"
           />
           <span class="min-w-0 flex-1 truncate text-highlighted">{{ p.title || 'Без названия' }}</span>

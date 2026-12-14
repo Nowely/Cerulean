@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Notion-style 1-tap property type catalog: grouped into Basic and System (auto-computed) types, with search.
-import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, ref } from 'vue'
 import type { PropType } from '~/domain/types'
 import { TYPE_CATALOG, type PropTypeMeta } from '~/domain/props'
 
@@ -9,13 +9,10 @@ const props = withDefaults(defineProps<{
   current?: PropType
   /** Singleton types already present on the page (shown as «уже есть» and disabled) */
   disabledTypes?: PropType[]
-  /** Focus the search field on mount (desktop) */
-  autofocus?: boolean
-}>(), { current: undefined, disabledTypes: () => [], autofocus: false })
+}>(), { current: undefined, disabledTypes: () => [] })
 
 const emit = defineEmits<{ pick: [meta: PropTypeMeta] }>()
 const query = ref('')
-const input = useTemplateRef<HTMLInputElement>('input')
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -29,12 +26,6 @@ const filtered = computed(() => {
 const basic = computed(() => filtered.value.filter(t => t.group === 'basic'))
 const system = computed(() => filtered.value.filter(t => t.group === 'system'))
 const isDisabled = (type: PropType) => props.disabledTypes.includes(type)
-
-onMounted(async () => {
-  if (!props.autofocus) return
-  await nextTick()
-  input.value?.focus()
-})
 </script>
 
 <template>
@@ -45,7 +36,6 @@ onMounted(async () => {
         class="size-4 shrink-0 text-dimmed"
       />
       <input
-        ref="input"
         v-model="query"
         type="search"
         class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"

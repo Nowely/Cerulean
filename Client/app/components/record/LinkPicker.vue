@@ -8,7 +8,6 @@ import { computed, ref, watch } from 'vue'
 import type { Id, Rec } from '~/domain/types'
 import type { Hit } from '~/domain/search'
 import { recent, search } from '~/domain/search'
-import { pageColor } from '~/domain/look'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
@@ -144,7 +143,6 @@ const groups = computed(() => {
             <PageTile
               v-if="h.kind === 'page' || h.rec.glyph"
               :glyph="h.kind === 'page' ? h.page.glyph : h.rec.glyph"
-              :color="h.kind === 'page' ? pageColor(h.page) : h.rec.color"
             />
             <span
               v-else

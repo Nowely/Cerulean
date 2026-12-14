@@ -32,11 +32,6 @@ export function store(page, fn, arg) {
   }, [fn.toString(), arg])
 }
 
-export const pageOf = (page, text) => store(page, (data, t) => {
-  const r = Object.values(data.records).find(x => x.text.toLowerCase() === t && !x.deletedAt)
-  return r ? data.pages[r.pageId]?.title : null
-}, text)
-
 /** Waits up to 5 s for something to be on screen */
 export const shows = locator => locator.first().waitFor({ timeout: 5000 }).then(() => true, () => false)
 

@@ -12,7 +12,6 @@ defineProps<{
   card: CardLine
   compact?: boolean
   system?: boolean
-  activeCtx?: boolean
   late: { text: string, tone: 'warn' } | null
   side: boolean
   freshGlyph: boolean

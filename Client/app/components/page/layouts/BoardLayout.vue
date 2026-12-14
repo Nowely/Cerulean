@@ -342,7 +342,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     .map(c => ({ label: `В «${c.name}»`, icon: 'i-lucide-arrow-right', pill: c.color ? { name: c.name, color: c.color } : undefined, onSelect: () => moveTo(rec, c.id) }))
   return [
     [
-      { label: 'Открыть', icon: 'i-lucide-panel-right-open', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) },
+      { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => peek.peek({ kind: 'record', id: rec.id }) },
       ...(props.readonly ? [] : [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('start-select', rec.id) }])
     ],
     ...(moves.length ? [moves] : []),
@@ -431,7 +431,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
 
     <div
       ref="scrollerEl"
-      class="flex flex-col gap-2 px-4 pt-2 lg:flex-row lg:items-start lg:gap-3 lg:overflow-x-auto lg:px-0 lg:pt-3.5 lg:pb-2"
+      class="flex flex-col gap-2 px-4 pt-2 lg:flex-row lg:items-start lg:gap-3 lg:overflow-x-auto lg:overflow-y-hidden lg:overscroll-x-contain lg:px-0 lg:pt-3.5 lg:pb-2"
     >
       <section
         v-for="c in shown"
@@ -519,13 +519,13 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                 >{{ nb(r.text) }}</span>
                 <span
                   v-if="subsOf(r)"
-                  class="text-meta text-toned lg:text-13"
+                  class="text-meta text-toned"
                 >{{ subsOf(r) }}</span>
               </button>
               <div
                 v-if="r.due || shownProps.length"
                 data-board-no-drag
-                class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-meta text-toned lg:pt-1 lg:text-13"
+                class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-meta text-toned lg:pt-1"
                 :class="{ 'pointer-events-none': selecting }"
               >
                 <DueButton
@@ -596,7 +596,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
 
         <p
           v-if="!c.records.length && !dropLineAtEnd(c)"
-          class="px-2 pt-2.5 pb-3 text-meta text-toned lg:text-13"
+          class="px-2 pt-2.5 pb-3 text-meta text-toned"
         >
           Нет записей
         </p>
