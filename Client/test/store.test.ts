@@ -138,7 +138,8 @@ describe('data store', () => {
     const books = data.livePages.find(p => p.title === 'Книги')!
     data.removePage(books.id)
     expect(data.trash[0]).toMatchObject({ kind: 'page' })
-    data.emptyTrash()
+    const empty = data.preparePurge('all')
+    expect(await empty()).toBe(true)
     expect(data.pages[books.id]).toBeUndefined()
   })
 
@@ -530,7 +531,7 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     expect(ids.sort()).toEqual(visible.map(r => r.id).sort())
     const cleared = data.clearDone(page.id, view.id)
     expect(data.trash.flatMap(t => t.kind === 'record' ? [t.rec.id] : []).sort()).toEqual(ids)
-    cleared.undo()
+    expect(await cleared.undo()).toBe(true)
     expect(data.trash).toEqual([])
   })
 
@@ -544,7 +545,7 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     expect(data.trash.flatMap(t => t.kind === 'record' ? [t.rec.text] : [])).toEqual(expect.arrayContaining(['Кофе в зёрнах', 'Помидоры']))
     // What is still to buy stays
     expect(rec('Молоко').deletedAt).toBeNull()
-    done.undo()
+    expect(await done.undo()).toBe(true)
     expect(ids.every(id => !data.records[id]!.deletedAt)).toBe(true)
     expect(data.recordsOf(page().id).filter(r => r.done).map(r => r.text).sort()).toEqual(['Кофе в зёрнах', 'Помидоры'])
   })

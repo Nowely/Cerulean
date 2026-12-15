@@ -114,7 +114,7 @@ describe('DatePicker helpers and native tick-to-reschedule (Due.repeat)', () => 
     })
     const res = data.toggleDone(rec.id)
     expect(typeof res === 'object' && res?.kind === 'repeated').toBe(true)
-    const nextDate = typeof res === 'object' ? res.next.date : ''
+    const nextDate = typeof res === 'object' && res.kind === 'repeated' ? res.next.date : ''
     expect(nextDate > '2026-10-19').toBe(true)
     expect(data.records[rec.id]!.done).toBe(false)
     expect(data.records[rec.id]!.due?.date).toBe(nextDate)

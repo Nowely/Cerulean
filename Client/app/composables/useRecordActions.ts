@@ -13,15 +13,16 @@ export function useRecordActions() {
   const journal = useJournalStore()
   const notify = useNotify()
 
-  function undoNotice(title: string, undo: () => Promise<boolean>) {
-    const run = async () => {
-      try {
-        if (!await undo() && !ui.notice) notify('Не всё удалось отменить. Есть новые правки')
-      } catch {
-        if (!ui.notice) notify('Не удалось отменить', { label: 'Повторить', run })
-      }
+  async function runUndo(undo: () => Promise<boolean>, attempted?: Promise<boolean>) {
+    try {
+      if (!await (attempted ?? undo()) && !ui.notice) notify('Не всё удалось отменить. Есть новые правки')
+    } catch {
+      if (!ui.notice) notify('Не удалось отменить', { label: 'Повторить', run: () => runUndo(undo) })
     }
-    notify(title, { label: 'Отменить', run })
+  }
+
+  function undoNotice(title: string, undo: () => Promise<boolean>) {
+    return notify(title, { label: 'Отменить', run: () => runUndo(undo) })
   }
 
   function remove(ids: Id[]) {
@@ -116,5 +117,5 @@ export function useRecordActions() {
     notify(rec.favorite === null ? 'Убрано из избранного' : 'Добавлено в избранное', undefined, 3000)
   }
 
-  return { remove, move, prepareInboxMove, prepareTriage, copy, copyAsText, favorite, undoNotice }
+  return { remove, move, prepareInboxMove, prepareTriage, copy, copyAsText, favorite, undoNotice, runUndo }
 }

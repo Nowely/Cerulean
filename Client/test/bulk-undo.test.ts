@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useRecordActions } from '~/composables/useRecordActions'
+import { useToggleDone } from '~/composables/useToggleDone'
 import { Storage } from '~/db/idb'
 import { TabSync } from '~/db/sync'
 import { enableStock } from '~/domain/stock'
@@ -16,11 +17,11 @@ async function tab(dbName = `bulk-${++n}`) {
   return { data, dbName, actions: useRecordActions(), ui: useUiStore() }
 }
 
-function refusePut(store: 'records' | 'entries', id: string) {
+function refusePut(store: 'records' | 'entries' | 'meta', id: string) {
   const put = IDBObjectStore.prototype.put
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
-    if (this.name === store && value.id === id) throw new DOMException('Refused', 'QuotaExceededError')
+    if (this.name === store && (store === 'meta' ? key : value.id) === id) throw new DOMException('Refused', 'QuotaExceededError')
     return put.call(this, value, key)
   })
 }
@@ -34,6 +35,172 @@ describe('page selection undo before a peer notification arrives', () => {
   })
 
   const due = { date: '2099-12-16', time: '10:00', repeat: { every: 1, unit: 'week' as const } }
+
+  it.each(['page', 'record', 'all'])('keeps restored items when confirming %s deletion before a peer notification', async (scope) => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Список' })
+    const root = data.addRecord({ text: 'Чай', pageId: page.id })
+    if (scope === 'page') data.removePage(page.id)
+    else data.removeRecords([root.id])
+    await data.flush()
+    const purge = data.preparePurge(scope === 'all' ? 'all' : data.trash[0]!)
+    const { data: peer } = await tab(dbName)
+    if (scope === 'page') peer.restorePage(page.id)
+    else peer.restoreRecords([root.id])
+    await peer.flush()
+    expect(data.trash).toHaveLength(1)
+    expect(await purge()).toBe(false)
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    expect(saved.records[root.id]).toMatchObject({ deletedAt: null })
+    expect(saved.pages[page.id]).toMatchObject({ deletedAt: null })
+    expect(saved.side().gone.records[root.id]).toBeUndefined()
+    expect(data.trash).toHaveLength(0)
+  })
+
+  it.each(['local', 'peer'])('stops emptying trash after another %s deletion', async (source) => {
+    const { data, dbName } = await tab()
+    const pageId = data.inbox.id
+    const a = data.addRecord({ text: 'Чай', pageId })
+    const b = data.addRecord({ text: 'Сок', pageId })
+    data.removeRecords([a.id])
+    const purge = data.preparePurge('all')
+    await data.flush()
+    const writer = source === 'local' ? data : (await tab(dbName)).data
+    writer.removeRecords([b.id])
+    await writer.flush()
+    expect(await purge()).toBe(false)
+    expect(data.trash).toHaveLength(2)
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    expect(saved.trash).toHaveLength(2)
+  })
+
+  it('keeps the parent of an unannounced child out of permanent deletion', async () => {
+    const { data, dbName } = await tab()
+    const pageId = data.inbox.id
+    const root = data.addRecord({ text: 'Чай', pageId })
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    const child = peer.addRecord({ text: 'Чёрный', pageId, parentId: root.id })
+    await peer.flush()
+    data.removeRecords([root.id])
+    await data.flush()
+    const purge = data.preparePurge(data.trash[0]!)
+    expect(await purge()).toBe(false)
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    expect(saved.records[root.id]?.deletedAt).toBeTruthy()
+    expect(saved.records[child.id]).toMatchObject({ parentId: root.id, deletedAt: null })
+    expect(data.records[child.id]?.text).toBe('Чёрный')
+  })
+
+  it('purges only the confirmed branch and preserves a peer tombstone', async () => {
+    const { data, dbName } = await tab()
+    const pageId = data.inbox.id
+    const root = data.addRecord({ text: 'Чай', pageId })
+    const child = data.addRecord({ text: 'Чёрный', pageId, parentId: root.id })
+    const other = data.addRecord({ text: 'Сок', pageId })
+    data.removeRecords([root.id])
+    await data.flush()
+    const purge = data.preparePurge(data.trash[0]!)
+    const { data: peer } = await tab(dbName)
+    peer.purgeRecords([other.id])
+    await peer.flush()
+    expect(await purge()).toBe(true)
+    const { data: saved } = await tab(dbName)
+    for (const id of [root.id, child.id, other.id]) {
+      expect(saved.records[id]).toBeUndefined()
+      expect(saved.side().gone.records[id]).toBeTruthy()
+    }
+    expect(data.trash).toEqual([])
+  })
+
+  it('rolls back both the page and its contents if the browser refuses the final tombstone write', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Список' })
+    const rec = data.addRecord({ text: 'Чай', pageId: page.id })
+    data.removePage(page.id)
+    await data.flush()
+    const purge = data.preparePurge(data.trash[0]!)
+    refusePut('meta', 'gone')
+    await expect(purge()).rejects.toThrow('Refused')
+    const { data: saved } = await tab(dbName)
+    for (const store of [data, saved]) {
+      expect(store.pages[page.id]?.deletedAt).toBeTruthy()
+      expect(store.records[rec.id]?.text).toBe('Чай')
+      expect(store.side().gone.records[rec.id]).toBeUndefined()
+    }
+  })
+
+  it('undoes clearing only matching rows and keeps a peer edit on a completed task', async () => {
+    const { data, dbName } = await tab()
+    const pageId = data.inbox.id
+    const a = data.addRecord({ text: 'Чай', pageId, done: true })
+    const b = data.addRecord({ text: 'Сок', pageId, done: true })
+    const { undo } = data.clearDoneIds([a.id, b.id])
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    peer.purgeRecords([a.id])
+    peer.updateRecord(b.id, { note: 'С мякотью' })
+    await peer.flush()
+    expect(await undo()).toBe(false)
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    expect(saved.records[a.id]).toBeUndefined()
+    expect(saved.records[b.id]).toMatchObject({ note: 'С мякотью', deletedAt: null })
+  })
+
+  it.each(['notice', 'second tap'])('preserves a later deadline when undoing one recurring tick via %s', async (action) => {
+    const { data, dbName, ui } = await tab()
+    const rec = data.addRecord({ text: 'Чай', pageId: data.inbox.id, due })
+    const toggle = useToggleDone()
+    toggle(rec)
+    expect(rec.due?.date).not.toBe(due.date)
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    const later = { ...due, date: '2100-01-02' }
+    peer.updateRecord(rec.id, { due: later })
+    await peer.flush()
+    if (action === 'notice') ui.notice!.action!.run()
+    else toggle(rec)
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    expect(saved.records[rec.id]?.due).toEqual(later)
+  })
+
+  it.each([true, false])('unticks a recurring task and clears only its own notice (new notice: %s)', async (other) => {
+    const { data, ui } = await tab()
+    const rec = data.addRecord({ text: 'Чай', pageId: data.inbox.id, due })
+    useToggleDone()(rec)
+    expect(ui.notice?.title).toContain('Перенесено')
+    if (other) ui.notice = { id: -1, title: 'Другая запись', duration: 3000 }
+    useToggleDone()(rec)
+    await data.flush()
+    expect(rec.due).toEqual(due)
+    expect(data.leaving).toEqual({})
+    expect(ui.notice?.title).toBe(other ? 'Другая запись' : undefined)
+  })
+
+  it('can retry a refused second tap twice without creating another recurrence or undo action', async () => {
+    const { data, ui } = await tab()
+    const rec = data.addRecord({ text: 'Чай', pageId: data.inbox.id, due })
+    const toggle = useToggleDone()
+    toggle(rec)
+    await data.flush()
+    const advanced = rec.due?.date
+    const batch = vi.spyOn(Storage.prototype, 'batch')
+    batch.mockRejectedValueOnce(new Error('Refused')).mockRejectedValueOnce(new Error('Refused'))
+    toggle(rec)
+    for (let i = 0; i < 2; i++) {
+      await vi.waitFor(() => expect(ui.notice?.action?.label).toBe('Повторить'))
+      expect(rec.due?.date).toBe(advanced)
+      ui.notice!.action!.run()
+    }
+    await data.flush()
+    expect(rec.due).toEqual(due)
+    expect(ui.notice).toBeNull()
+  })
 
   it('counts hidden descendants once and leaves existing trash out of the deletion and its undo', async () => {
     const { data, actions, ui } = await tab()

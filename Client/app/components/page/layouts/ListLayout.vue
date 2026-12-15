@@ -10,6 +10,7 @@ import type { Id, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { useScreen } from '~/composables/useScreen'
 import { useStockSessions } from '~/composables/useStockSessions'
 import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
@@ -56,6 +57,7 @@ const emit = defineEmits<{
 }>()
 const data = useDataStore()
 const notify = useNotify()
+const { undoNotice } = useRecordActions()
 const now = useNow()
 const { isDesktop } = useScreen()
 const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions(props)
@@ -329,13 +331,9 @@ watch(visibleIds, ids => emit('visible-ids', ids), { immediate: true })
 const clears = computed(() => props.clearable && !props.readonly && !props.selecting && props.page.hasDone
   && props.view.filter.some(r => r.field === 'done' && r.value === true) && groups.value.some(g => g.records.some(r => r.done)))
 /** Instant, to Корзина, with «Отменить» (medium weight: several records at once, nothing lost) */
-function clearDone() {
-  const done = data.clearDone(props.page.id, props.view.id)
-  if (done.count) notify(`${count(done.count, RECORD_FORMS)} в Корзине`, { label: 'Отменить', run: done.undo }, UNDO_MS)
-}
-function clearInlineDone() {
-  const done = data.clearDoneIds(inlineDone.value.map(r => r.id))
-  if (done.count) notify(`${count(done.count, RECORD_FORMS)} в Корзине`, { label: 'Отменить', run: done.undo }, UNDO_MS)
+function clearDone(ids?: Id[]) {
+  const done = ids ? data.clearDoneIds(ids) : data.clearDone(props.page.id, props.view.id)
+  if (done.count) undoNotice(`${count(done.count, RECORD_FORMS)} в Корзине`, done.undo)
 }
 </script>
 
@@ -471,7 +469,7 @@ function clearInlineDone() {
       v-if="clears"
       type="button"
       class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-sm text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9"
-      @click="clearDone"
+      @click="clearDone()"
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}
     </button>
@@ -509,7 +507,7 @@ function clearInlineDone() {
           v-if="showDoneRows && clearable && !readonly && !selecting"
           type="button"
           class="hit-44 relative cursor-pointer rounded-item px-2 py-1 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          @click="clearInlineDone"
+          @click="clearDone(inlineDone.map(r => r.id))"
         >
           Очистить
         </button>

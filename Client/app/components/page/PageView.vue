@@ -639,20 +639,8 @@ const todayDone = computed(() => {
 function rescueOverdue() {
   const lateGroup = todayGroups.value.find(g => g.key === 'late')
   if (!lateGroup?.records.length) return
-  const key = dayKey(now.value)
-  const snapshot = lateGroup.records.map(r => ({ id: r.id, due: r.due ? { ...r.due } : null }))
-  for (const item of snapshot) {
-    if (!item.due) continue
-    data.updateRecord(item.id, { due: { ...item.due, date: key } })
-  }
-  notify(`Перенесено на сегодня: ${snapshot.length}`, {
-    label: 'Отменить',
-    run: () => {
-      for (const item of snapshot) {
-        if (data.records[item.id]) data.updateRecord(item.id, { due: item.due })
-      }
-    }
-  }, 8000)
+  const undo = data.bulkSetDue(lateGroup.records, { date: dayKey(now.value) })
+  recordActions.undoNotice(`Перенесено на сегодня: ${lateGroup.records.length}`, undo)
 }
 /**
  * Сегодня (v23, B4, M15): after today the folding «На неделе», the six days after it. It starts folded, or open when

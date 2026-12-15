@@ -1,5 +1,5 @@
 // Core polish, unified DatePicker/repeat, universal filters/sort/summary, search/hub, capture/triage/distill & /journal.
-import { DESKTOP, MOBILE, expect, open, send, store } from './lib.mjs'
+import { DESKTOP, MOBILE, expect, open, send, shows, store } from './lib.mjs'
 
 async function flush(p) {
   await store(p, data => data.flush())
@@ -450,28 +450,62 @@ export default [
     expect(!await row('Будущая задача').isVisible() && !await row('Завершённая задача').isVisible(), 'clearing search left folded rows visible')
   } },
 
-  // 4. Сегодня: 1-tap DueButton and batch «Перенести на сегодня» overdue rescue with undo
-  { id: 'cbn-today-rescue', device: DESKTOP, run: async (p) => {
-    await open(p, '/', false)
-    await store(p, (data) => {
-      const p1 = data.createPage({ title: 'Дела', template: 'todo', hasDone: true })
-      data.addRecord({ pageId: p1.id, text: 'Просроченная 1', due: { date: '2026-01-10' } })
-      data.addRecord({ pageId: p1.id, text: 'Просроченная 2', due: { date: '2026-01-11' } })
-    })
-    await flush(p)
-    await p.locator('[data-home] [data-name]', { hasText: /^Сегодня$/ }).first().click()
-    const rescue = p.getByRole('button', { name: 'Перенести на сегодня' })
-    await rescue.waitFor()
-    await rescue.click()
-    await p.waitForTimeout(250)
-    expect(!(await rescue.count()), 'overdue group should vanish after rescue')
-    const notice = p.locator('[data-notice]')
-    await notice.waitFor()
-    expect((await notice.innerText()).includes('Перенесено на сегодня: 2'), `unexpected rescue toast: ${await notice.innerText()}`)
-    await notice.getByRole('button', { name: 'Отменить' }).click()
-    await p.waitForTimeout(250)
-    expect(await rescue.isVisible(), 'undo did not restore overdue items')
-  } },
+  // 4. Сегодня: undo only deadlines that still match, even before a tab notification arrives.
+  ...['notified', 'delayed', 'solo'].map(mode => ({
+    id: mode === 'solo' ? 'cbn-today-rescue' : `cbn-today-rescue-phone-${mode}`,
+    device: mode === 'solo' ? DESKTOP : MOBILE,
+    run: async (p) => {
+      await open(p, '/', false)
+      const ids = await store(p, (data) => {
+        const pageId = data.createPage({ title: 'Дела', template: 'todo', hasDone: true }).id
+        const first = data.addRecord({ pageId, text: 'Счёт', due: { date: '2026-01-10' } })
+        const second = data.addRecord({ pageId, text: 'Урок', due: { date: '2026-01-11', time: '10:00', repeat: { every: 1, unit: 'week' } } })
+        return [first.id, second.id]
+      })
+      await flush(p)
+      const press = locator => mode === 'solo' ? locator.click() : locator.tap()
+      await press(p.locator('[data-home] [data-name]', { hasText: /^Сегодня$/ }).first())
+      const rescue = p.getByRole('button', { name: 'Перенести на сегодня' })
+      await press(rescue)
+      await rescue.waitFor({ state: 'detached' })
+      const notice = p.locator('[data-notice]')
+      await notice.waitFor()
+      expect((await notice.innerText()).includes('Перенесено на сегодня: 2'), `unexpected rescue toast: ${await notice.innerText()}`)
+      const undo = notice.getByRole('button', { name: 'Отменить' })
+      if (mode === 'solo') {
+        await press(undo)
+        await rescue.waitFor()
+        const [first, second] = await store(p, (data, ids) => ids.map(id => data.records[id].due.date), ids)
+        expect(first === '2026-01-10' && second === '2026-01-11', 'undo did not restore both overdue items')
+        return
+      }
+
+      const delayed = mode === 'delayed'
+      await flush(p)
+      const peer = await p.context().newPage()
+      await open(peer, '/', false)
+      await store(peer, async (data, { ids, delayed }) => {
+        const [bill, lesson] = ids.map(id => data.records[id].due)
+        const today = new Date().toLocaleDateString('sv-SE')
+        if (bill.date !== today || lesson.date !== today || lesson.time !== '10:00' || lesson.repeat?.unit !== 'week')
+          throw new Error('rescue did not move both records to today with their schedules')
+        if (delayed) BroadcastChannel.prototype.postMessage = () => {}
+        data.updateRecord(ids[0], { due: { date: '2099-01-07' } })
+        await data.flush()
+      }, { ids, delayed })
+      const bill = p.locator('[data-rows]').getByText('Счёт', { exact: true })
+      await bill.waitFor({ state: delayed ? 'visible' : 'hidden' })
+      await press(undo)
+      await rescue.waitFor()
+      const warned = await shows(notice.filter({ hasText: 'Не всё удалось отменить' }))
+      await flush(p)
+      await open(p, '/', false)
+      const [saved, restored] = await store(p, (data, ids) => ids.map(id => data.records[id].due), ids)
+      expect(saved.date === '2099-01-07', `rescue undo overwrote the peer deadline with ${saved.date}`)
+      expect(restored.date === '2026-01-11' && restored.time === '10:00' && restored.repeat?.unit === 'week', 'undo did not restore the unchanged lesson')
+      expect(warned, 'partial rescue undo did not report the conflict')
+    }
+  })),
 
   // 5. Universal filters (checkbox), Table column sort, and opt-in Итого metric strip
   { id: 'cbn-filter-sort-summary', device: DESKTOP, run: async (p) => {

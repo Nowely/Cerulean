@@ -1701,10 +1701,10 @@ export const useDataStore = defineStore('data', () => {
     }, 'fields')
   }
 
-  function changeDue(r: Rec, due: Due | null): UndoField {
+  function changeDue(r: Rec, due: Due | null, tick?: Tick): UndoField {
     const before = plain(r.due)
     const after = plain(due)
-    updateRecord(r.id, { due: plain(due) })
+    updateRecord(r.id, { ...tick, due: plain(due) })
     return current => same(current.due, after) ? { due: before } : undefined
   }
 
@@ -1754,19 +1754,16 @@ export const useDataStore = defineStore('data', () => {
     before: Purchase
     after: Purchase
   }>()
-  const repeats = new Map<Id, Due>()
-  function toggleDone(id: Id, context?: { pageId: Id, viewId: Id }): 'invalid-norm' | 'conflict' | { kind: 'repeated', before: Due, next: Due } | undefined {
+  type RepeatUndo = () => Promise<boolean>
+  const repeats = new Map<Id, RepeatUndo>()
+  function toggleDone(id: Id, context?: { pageId: Id, viewId: Id }):
+    | 'invalid-norm' | 'conflict' | undefined
+    | { kind: 'repeated', next: Due, undo: RepeatUndo }
+    | { kind: 'undoRepeat', result: Promise<boolean>, undo: RepeatUndo } {
     const rec = records.value[id]
     if (!rec) return
     const pendingRepeat = repeats.get(id)
-    if (pendingRepeat && id in leaving.value) {
-      clearTimeout(leaveTimers.get(id))
-      leaveTimers.delete(id)
-      repeats.delete(id)
-      leaving.value = withoutLeaving(leaving.value, id)
-      updateRecord(id, { due: pendingRepeat })
-      return
-    }
+    if (pendingRepeat) return { kind: 'undoRepeat', result: pendingRepeat(), undo: pendingRepeat }
     const pending = purchases.get(id)
     if (pending && context?.pageId === pending.pageId && context.viewId === pending.viewId) {
       const { before, after, amountProp } = pending
@@ -1811,17 +1808,23 @@ export const useDataStore = defineStore('data', () => {
     purchases.delete(id)
     repeats.delete(id)
     if (recurring && rec.due) {
-      const beforeDue: Due = { ...rec.due, ...(rec.due.repeat ? { repeat: { ...rec.due.repeat } } : {}) }
-      const nextDue: Due = { ...beforeDue, date: nextRepeatDate(rec.due, now) }
-      repeats.set(id, beforeDue)
-      leaving.value = addLeaving(leaving.value, id, false)
-      leaveTimers.set(id, setTimeout(() => {
+      const next = { ...rec.due, date: nextRepeatDate(rec.due, now) }
+      const restore = undoFields(new Map([[id, changeDue(rec, next, { done: false, doneAt: undefined, tickedAt: now })]]))
+      const finish = () => {
+        if (repeats.get(id) !== undo) return
+        clearTimeout(leaveTimers.get(id))
         leaveTimers.delete(id)
         repeats.delete(id)
         leaving.value = withoutLeaving(leaving.value, id)
-      }, LEAVE_MS))
-      updateRecord(id, { done: false, doneAt: undefined, tickedAt: now, due: nextDue })
-      return { kind: 'repeated', before: beforeDue, next: nextDue }
+      }
+      const undo = () => {
+        finish()
+        return restore()
+      }
+      repeats.set(id, undo)
+      leaving.value = addLeaving(leaving.value, id, false)
+      leaveTimers.set(id, setTimeout(finish, LEAVE_MS))
+      return { kind: 'repeated', next, undo }
     }
     if (id in leaving.value) {
       leaving.value = withoutLeaving(leaving.value, id)
@@ -2367,7 +2370,7 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** «Очистить купленное» (v22, N9): the ticked records a view shows go to Корзина at once, and «Отменить» brings them back */
-  function clearDone(pageId: Id, viewId: Id): { count: number, undo: () => void } {
+  function clearDone(pageId: Id, viewId: Id) {
     const page = pages.value[pageId]
     const view = page?.views.find(v => v.id === viewId)
     const ids = page && view ? doneIn(recordsOf(pageId), view, page, leaving.value).map(r => r.id) : []
@@ -2375,13 +2378,12 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** Clears a specific list of ticked records (used by the inline collapsible «Сделано» / «Куплено» section). */
-  function clearDoneIds(ids: Id[]): { count: number, undo: () => void } {
+  function clearDoneIds(ids: Id[]) {
     const valid = ids.filter(id => records.value[id]?.done && !records.value[id]?.deletedAt)
-    if (valid.length) removeRecords(valid)
-    return { count: valid.length, undo: () => restoreRecords(valid) }
+    return { count: valid.length, undo: removeRecords(valid) }
   }
 
-  /** Gone for good: used by «Отменить» in a receipt and by emptying the trash */
+  /** Gone for good: used by «Отменить» in a receipt and by automatic expiry */
   function purgeRecords(ids: Id[], writer?: SyncWriter) {
     if (!ids.length) return
     const all = new Set([...ids, ...descendants(ids, storedRecords.value).map(r => r.id)])
@@ -2397,9 +2399,51 @@ export const useDataStore = defineStore('data', () => {
     purgeRecords(recs, writer)
   }
 
-  function emptyTrash() {
-    purgePages(Object.values(pages.value).filter(p => p.deletedAt).map(p => p.id))
-    purgeRecords(Object.values(records.value).filter(r => r.deletedAt).map(r => r.id))
+  /** The question covers only this snapshot, including nested and separately deleted children. */
+  function preparePurge(item: typeof trash.value[number] | 'all') {
+    const dataset = datasetId
+    function scope(hosts: Record<Id, Page>, rows: Record<Id, Rec>) {
+      const removed = Object.values(hosts).filter(p => p.deletedAt && (item === 'all'
+        || (item.kind === 'page' && p.id === item.page.id && p.deletedAt === item.at)))
+      const pageIds = new Set(removed.map(p => p.id))
+      const roots = Object.values(rows).filter(r => pageIds.has(r.pageId) || (r.deletedAt && (item === 'all'
+        || (item.kind === 'record' && r.id === item.rec.id && r.deletedAt === item.at
+          && hosts[r.pageId] && !hosts[r.pageId]?.deletedAt))))
+      return {
+        pages: Object.fromEntries(removed.map(p => [p.id, p])),
+        records: Object.fromEntries(descendants(roots.map(r => r.id), rows).map(r => [r.id, r]))
+      }
+    }
+    const expected = plain(scope(pages.value, records.value))
+    const pageIds = Object.keys(expected.pages)
+    const recordIds = Object.keys(expected.records)
+    return async () => {
+      if ((!pageIds.length && !recordIds.length) || dataset !== datasetId || !same(expected, scope(pages.value, records.value))) return false
+      if (!storage.value) {
+        purgePages(pageIds)
+        purgeRecords(recordIds.filter(id => records.value[id]))
+        return true
+      }
+      return datasetBatch(dataset, (here, batch) => {
+        const hosts = Object.fromEntries(here.pages.map(p => [p.id, p]))
+        const rows = Object.fromEntries(here.records.map(r => [r.id, r]))
+        const current = scope(hosts, rows)
+        if (!same(expected, current)) {
+          // A delayed tab signal should not leave the next confirmation looking at stale rows.
+          const affected = new Set([...pageIds, ...Object.keys(current.pages)])
+          for (const id of new Set([...recordIds, ...Object.keys(current.records)])) {
+            const row = rows[id]
+            if (row) affected.add(row.pageId)
+            if (!(id in waiting.value) && !same(records.value[id], row)) take('records', id, row)
+          }
+          for (const id of affected) if (!same(pages.value[id], hosts[id])) take('pages', id, hosts[id])
+          return { result: false, learned: here.learned }
+        }
+        drop('pages', pageIds, batch.writer, batch)
+        drop('records', recordIds, batch.writer, batch)
+        return { result: true, learned: here.learned }
+      })
+    }
   }
 
   /** One startup cleanup, deferred for connected browsers until the first successful bucket read. */
@@ -2690,7 +2734,7 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** Read the merge base under the write lock: a peer may have committed before its notification arrives. */
-  async function importBatch<T>(expected: string | undefined, apply: (here: ImportData, batch: Staged) => { result: T, learned: Learned }) {
+  async function datasetBatch<T>(expected: string | undefined, apply: (here: ImportData, batch: Staged) => { result: T, learned: Learned }) {
     if (!storage.value || storageError.value) throw new Error('Storage unavailable')
     const start = seq
     const current = () => !replacing && datasetId === expected && seq === start
@@ -2700,7 +2744,7 @@ export const useDataStore = defineStore('data', () => {
         getMeta('datasetId'), getAll('pages'), getAll('records'), getAll('sections'),
         getMeta('learned'), getMeta('gone'), getMeta('stamps'), getMeta('importUndo')
       ])
-      if (!current() || id !== expected || unsaved.value) throw new Error('Data changed during import')
+      if (!current() || id !== expected || unsaved.value) throw new Error('Data changed during transaction')
       const here = { pages, records, sections, learned: (words as Learned | undefined) ?? {} }
       const saved = { ...noneGone(), ...deleted as Gone }
       const savedStamps = { settings: 0, learned: 0, ...times as Partial<Stamps> }
@@ -2727,7 +2771,7 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function addSnapshot(s: Snapshot): Promise<Added> {
-    const result = await importBatch<Added | StockImportConflict>(datasetId, (here, batch) => {
+    const result = await datasetBatch<Added | StockImportConflict>(datasetId, (here, batch) => {
       let m
       try {
         m = mergeSnapshot(here, s)
@@ -2745,7 +2789,7 @@ export const useDataStore = defineStore('data', () => {
   }
 
   function takeBack(added: Added) {
-    return importBatch(added.datasetId, (here, batch) => {
+    return datasetBatch(added.datasetId, (here, batch) => {
       const undo = undoImport(here, added)
       for (const kind of ['records', 'pages', 'sections'] as const) {
         const ids = undo.remove[kind]
@@ -3002,7 +3046,7 @@ export const useDataStore = defineStore('data', () => {
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, createFromTemplate, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
-    addRecord, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
+    addRecord, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, preparePurge,
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,
