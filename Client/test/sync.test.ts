@@ -521,6 +521,38 @@ describe('two devices on one bucket', () => {
     expect(leader.data.records[x.id]?.updatedAt).toBe(x.updatedAt)
   })
 
+  it('a clean 304 picks up an existing row saved without a tab message or metadata write', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    const held = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
+    const visited = data.addRecord({ pageId: data.inbox.id, text: 'Visited' })
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    await cloud.roundTrip()
+    const { etag, synced } = data.cloud!
+    data.hold(held.id)
+    const db = await Storage.open(dbName)
+    const before = await db.load()
+    const edit = { ...held, text: 'Peer', updatedAt: synced + 1 }
+    // A previous client can write the same IDs and even leave a quiet visit's stamp untouched.
+    await db.putMany('records', [edit, { ...visited, openedAt: synced + 2 }])
+    const saved = await db.load()
+    expect(saved.meta).toEqual(before.meta)
+    expect(saved.records.map(r => r.id)).toEqual(before.records.map(r => r.id))
+    expect(cloud.pending.count).toBe(0)
+    s3.log.length = 0
+    await cloud.roundTrip()
+    expect(s3.log[0]?.headers['if-none-match']).toBe(etag)
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT'])
+    expect(data.records[held.id]?.text).toBe('Before')
+    expect(data.waiting[held.id]).toMatchObject({ text: 'Peer', updatedAt: edit.updatedAt })
+    expect(data.records[visited.id]?.openedAt).toBe(synced + 2)
+    expect(bucketFile().records.find(r => r.id === held.id)).toMatchObject({ text: 'Peer', updatedAt: edit.updatedAt })
+    expect(cloud.pending.count).toBe(0)
+    await cloud.roundTrip()
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT', 'GET'])
+    data.release(held.id)
+    expect(data.records[held.id]?.text).toBe('Peer')
+  })
+
   it('checks old trash against the bucket before purging after a month offline', async () => {
     const a = await device()
     const page = a.data.createPage({ title: 'Plans' })
@@ -850,6 +882,34 @@ describe('two devices on one bucket', () => {
     await a.cloud.roundTrip()
     expect(s3.log.map(r => r.method)).toEqual(['GET'])
     expect(s3.log[0]!.headers['if-none-match']).toBeTruthy()
+  })
+
+  it('keeps the pending summary stable across clean 304s and updates it on edits', async () => {
+    const { data, cloud } = await device({ manual: true })
+    const record = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
+    await cloud.connect(FORM)
+    await cloud.roundTrip()
+    const pending = cloud.pending
+    expect(pending.count).toBe(0)
+    await cloud.roundTrip()
+    expect(cloud.pending).toBe(pending)
+    data.updateRecord(record.id, { text: 'After' })
+    expect(cloud.pending).toEqual({ count: 1, first: record.updatedAt })
+    await cloud.roundTrip()
+    expect(cloud.pending.count).toBe(0)
+  })
+
+  it('uploads a journal-only change on a 304 without counting it in Settings', async () => {
+    const { data, cloud } = await device({ manual: true })
+    await cloud.connect(FORM)
+    const entry = data.addEntry({ id: 'ask', at: 1, text: 'Tea', kind: 'ask' })
+    await data.flush()
+    expect(cloud.pending.count).toBe(0)
+    s3.log.length = 0
+    await cloud.roundTrip()
+    await cloud.roundTrip()
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT', 'GET'])
+    expect(bucketFile().entries).toContainEqual(entry)
   })
 
   it.each(SYNC_KINDS)('uploads imported %s once when connecting without a reload', async (kind) => {

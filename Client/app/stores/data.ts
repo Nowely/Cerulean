@@ -1,6 +1,6 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
-import { computed, ref, shallowReactive, shallowRef } from 'vue'
+import { computed, ref, shallowReactive, shallowRef, toRaw } from 'vue'
 import type { BodyDoc, Due, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, StockConfig, ViewDef } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
@@ -2773,7 +2773,7 @@ export const useDataStore = defineStore('data', () => {
   /** Read the latest local side under the merge lock, even on a 304 before expiring trash. */
   function mergeBatch<T>(
     accept: (saved: CloudMeta | undefined) => boolean,
-    merge: (writer: SyncWriter) => T,
+    merge: (writer: SyncWriter, latest: number) => T,
     connecting?: { dataset: string | undefined }
   ) {
     if (!storage.value || storageError.value) return null
@@ -2792,18 +2792,19 @@ export const useDataStore = defineStore('data', () => {
       if (!current() || id !== initial || !accept(saved as CloudMeta | undefined)) return null
       const data = { pages, records, sections, entries }
       // A refused startup migration left the old shape on disk and the upgraded one in memory.
-      catchUpForSync(version === MIGRATION_VERSION ? data : migrateDataset(data, Number(version ?? 0)).data, new Map(meta))
-      return merge(writer)
+      const local = version === MIGRATION_VERSION ? data : migrateDataset(data, Number(version ?? 0)).data
+      const latest = catchUpForSync(local, new Map(meta))
+      return merge(writer, latest)
     }, beforeCommit)
   }
 
-  async function syncIfCurrent(expected: CloudMeta, write: (writer: SyncWriter) => void) {
+  async function syncIfCurrent(expected: CloudMeta, write: (writer: SyncWriter, latest: number) => void) {
     let change: Change | null = null
     let end = seq
     try {
-      const applied = await mergeBatch(saved => cloud.value === expected && same(saved, expected), (writer) => {
+      const applied = await mergeBatch(saved => cloud.value === expected && same(saved, expected), (writer, latest) => {
         try {
-          write(writer)
+          write(writer, latest)
           return true
         } finally {
           // The pull updates memory immediately. Keep its change list until the transaction commits.
@@ -2855,10 +2856,9 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /**
-   * Changes stamped after `since` (not in the bucket yet) and when the first of them was made. Журнал's lines ride
-   * along with the records they made, so they are counted only with `journal` (whether anything at all is to send)
+   * Changes to show in Settings. Journal lines ride along with the records they made and do not count twice.
    */
-  function pendingAfter(since: number, journal = false): { count: number, first: number | null } {
+  function pendingAfter(since: number): { count: number, first: number | null } {
     let count = 0
     let first: number | null = null
     const add = (at: number) => {
@@ -2869,7 +2869,6 @@ export const useDataStore = defineStore('data', () => {
     for (const x of Object.values(pages.value)) add(stampOf(x))
     for (const x of Object.values(storedRecords.value)) add(stampOf(x))
     for (const x of Object.values(sections.value)) add(stampOf(x))
-    if (journal) for (const x of entries.value) add(stampOf(x))
     for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) add(at)
     add(stamps.value.settings)
     add(stamps.value.learned)
@@ -2938,24 +2937,38 @@ export const useDataStore = defineStore('data', () => {
     return writeRemote(m, writer)()
   }
 
-  /** A peer may have committed before its notification arrived. Catch up under the merge lock,
-   * keeping live references and the editor's held version just as for a tab notification. */
+  /** A peer may have committed before its notification arrived. Compare plain data under the merge
+   * lock, applying differences through the same reactive path as a tab notification. The latest
+   * saved stamp includes journal lines so a 304 needs no second scan to decide whether to upload. */
   function catchUpForSync(saved: Dataset, meta: Map<string, unknown>) {
-    const here = side()
+    const here = {
+      pages: toRaw(pages.value),
+      records: toRaw(storedRecords.value),
+      sections: toRaw(sections.value),
+      entries: Object.fromEntries(toRaw(entries.value).map(e => [e.id, e]))
+    }
+    let latest = 0
     for (const kind of SYNC_KINDS) {
-      const local = new Map<Id, Page | Rec | Section | Entry>(here[kind].map(x => [x.id, x]))
+      const missing = new Set(Object.keys(here[kind]))
       for (const value of saved[kind]) {
-        if (!same(local.get(value.id), value)) take(kind, value.id, value)
-        local.delete(value.id)
+        latest = Math.max(latest, stampOf(value))
+        if (!same(toRaw(here[kind][value.id]), value)) take(kind, value.id, value)
+        missing.delete(value.id)
       }
-      for (const id of local.keys()) take(kind, id, undefined)
+      for (const id of missing) take(kind, id, undefined)
     }
     const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value }
     for (const [key, value] of Object.entries(localMeta)) {
       if (meta.get(key) === undefined || same(meta.get(key), value)) meta.delete(key)
     }
     readMeta(meta)
-    for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) see(at)
+    for (const kind of SYNC_KINDS) {
+      for (const at of Object.values(gone.value[kind])) {
+        see(at)
+        latest = Math.max(latest, at)
+      }
+    }
+    return Math.max(latest, stamps.value.settings, stamps.value.learned)
   }
 
   /** Capture the dataset before the network probe. A wipe changes it even if sync was already off. */

@@ -439,6 +439,14 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Connect after replacing data.** Every tab accounts for imported object timestamps as soon as the replacement takes effect. After the first successful upload the imported rows leave the pending count without a reload. An unchanged bucket then needs only a conditional read. The next local edit still triggers an upload.
 
+- **2026-12-16 · Clear the current Inbox selection.** For lists over 25 entries, «Снять выбор» clears the checked rows already on screen and keeps their proposed pages for easy reselection. It also cancels a pending suggestion so a late reply cannot check the rows again. «Показать ещё» adds the next group with its own suggestions. Applying still affects only the checked rows, with one undo.
+
+- **2026-12-16 · Undo a property change safely.** Undo for a removed option, removed property or changed type checks the original effect against current data, including templates, views and trash. A new choice in a cell survives. An incompatible newer dependency prevents a type rollback. Partial undo and failed writes use the same notices as other page actions.
+
+- **2026-12-16 · View names and numeric input.** When changing a source requires a list, generic view names follow the layout, including on undo. Explicit names stay as written. Template numbers follow the decimal input rules used by record properties. Stepping a stock value checks it with the same rules as saving it. Overflow cannot persist a non-finite value.
+
+- **2026-12-16 · Reconcile once on an unchanged bucket.** Even on HTTP 304, another tab can have a committed edit whose notification is still pending. The client reads saved data under the existing transaction, compares plain values and derives the latest stamp during that pass, including journal items and deletions. A check that only changes the last check time leaves the displayed pending count cached. The bucket format stays at version 1.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

@@ -55,7 +55,9 @@ export const useCloudStore = defineStore('cloud', () => {
   const on = computed(() => !!meta.value)
   const online = ref(typeof navigator === 'undefined' || navigator.onLine !== false)
 
-  const pending = computed(() => meta.value ? data.pendingAfter(meta.value.synced) : { count: 0, first: null })
+  // Refreshing the last check time alone must not rescan all rows in Settings.
+  const syncedThrough = computed(() => meta.value?.synced)
+  const pending = computed(() => syncedThrough.value === undefined ? { count: 0, first: null } : data.pendingAfter(syncedThrough.value))
   const view = computed<SyncView & { waitingSince: number | null }>(() => ({
     on: on.value,
     at: meta.value?.at ?? 0,
@@ -130,7 +132,7 @@ export const useCloudStore = defineStore('cloud', () => {
     let etag = got.etag
     let synced = mark
     let ahead = false
-    const applied = await data.syncIfCurrent(m, (writer) => {
+    const applied = await data.syncIfCurrent(m, (writer, latest) => {
       if (there) {
         const quiet = data.clockNow() === mark
         const merged = mergeSides(here(), there.side)
@@ -138,7 +140,7 @@ export const useCloudStore = defineStore('cloud', () => {
         if (quiet) synced = data.clockNow()
         ahead = merged.ahead
       } else {
-        ahead = data.pendingAfter(m.synced, true).count > 0
+        ahead = latest > m.synced
       }
       // A device returning after a month offline must see restorations before expiring trash.
       if (!newer && data.purgeOld(writer)) ahead = true
