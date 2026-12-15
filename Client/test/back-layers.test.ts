@@ -1,3 +1,4 @@
+import { setImmediate as nextTask } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { createRouter, type Router, type RouterHistory, type HistoryState } from 'vue-router'
@@ -14,13 +15,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const tick = () => new Promise(resolve => setTimeout(resolve, 10))
-
 async function setup() {
   type Listener = Parameters<RouterHistory['listen']>[0]
   const listeners = new Set<Listener>()
   const entries: { path: string, state: HistoryState }[] = [{ path: '/', state: { position: 0 } }]
   let position = 0
+  let pendingPops = 0
+  async function tick() {
+    // Let router microtasks settle, including any follow-up traversal queued by a pop.
+    do {
+      await nextTask()
+    } while (pendingPops)
+  }
   const history = withBackLayers({
     base: '',
     createHref: path => path,
@@ -44,7 +50,9 @@ async function setup() {
     },
     go(delta: number, trigger = true) {
       // Native traversals deliver separate tasks, with microtasks between pops.
-      setTimeout(() => {
+      pendingPops++
+      setImmediate(() => {
+        pendingPops--
         const next = Math.max(0, Math.min(entries.length - 1, position + delta))
         if (next === position) return
         const actual = next - position
@@ -54,7 +62,7 @@ async function setup() {
           const info = { type: 'pop', delta: actual, direction: actual < 0 ? 'back' : 'forward' } as Parameters<Listener>[2]
           for (const listener of listeners) listener(entries[position]!.path, from, info)
         }
-      }, 0)
+      })
     }
   })
   const router = createRouter({ history, routes: ['/', '/page', '/record'].map(path => ({ path, component: {} })) })
@@ -78,12 +86,12 @@ async function setup() {
     scopes.push(scope)
     scope.run(useBackHistory)
   }
-  return { router, history, layer, reload }
+  return { router, history, layer, reload, tick }
 }
 
 describe('system Back layers', () => {
   it('closes places before the field, then returns to the previous route', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const navigate = vi.fn(() => undefined)
     router.beforeEach(navigate)
     const places = layer()
@@ -109,7 +117,7 @@ describe('system Back layers', () => {
   })
 
   it('removes the layer entry on outside close', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const menu = layer()
     menu.active.value = true
     await tick()
@@ -121,7 +129,7 @@ describe('system Back layers', () => {
   })
 
   it('serializes close followed immediately by navigation', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const menu = layer()
     menu.active.value = true
     await tick()
@@ -137,7 +145,7 @@ describe('system Back layers', () => {
   })
 
   it('replaces a closed picker with its editor without a dead picker entry', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const picker = layer()
     const editor = layer()
     picker.active.value = true
@@ -155,7 +163,7 @@ describe('system Back layers', () => {
   })
 
   it('does not replay a closed action on Forward', async () => {
-    const { history, layer } = await setup()
+    const { history, layer, tick } = await setup()
     const menu = layer()
     menu.active.value = true
     await tick()
@@ -170,7 +178,7 @@ describe('system Back layers', () => {
   })
 
   it('handles two consecutive Back events without undoing the route traversal', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const menu = layer()
     menu.active.value = true
     await tick()
@@ -183,7 +191,7 @@ describe('system Back layers', () => {
   })
 
   it('cleans up all nested levels when their parent closes', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const parent = layer()
     const child = layer(2)
     const grandchild = layer(3)
@@ -201,7 +209,7 @@ describe('system Back layers', () => {
   })
 
   it('cleans up an open layer before route replace', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const menu = layer()
     menu.active.value = true
     await tick()
@@ -213,7 +221,7 @@ describe('system Back layers', () => {
   })
 
   it('keeps a reopen requested while explicit close is traversing history', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const menu = layer()
     menu.active.value = true
     await tick()
@@ -232,7 +240,7 @@ describe('system Back layers', () => {
   })
 
   it.each([1, 3])('unwinds %i stale layers on reload without navigating or losing the route below', async (depth) => {
-    const { router, history, layer, reload } = await setup()
+    const { router, history, layer, reload, tick } = await setup()
     const base = history.state.position
     const navigate = vi.fn(() => undefined)
     router.beforeEach(navigate)
@@ -253,7 +261,7 @@ describe('system Back layers', () => {
   })
 
   it('unwinds stale generations stacked by older versions and ignores them on Forward', async () => {
-    const { router, history, reload } = await setup()
+    const { router, history, reload, tick } = await setup()
     const base = history.state.position
     history.push('/page', { ceruleanLayers: { owner: 'old', ids: [1] } })
     history.push('/page', { ceruleanLayers: { owner: 'old', ids: [1, 2] } })
@@ -275,7 +283,7 @@ describe('system Back layers', () => {
   })
 
   it('keeps the desktop field across route push, then closes it before route Back', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const field = layer(0, true)
     field.active.value = true
     await tick()
@@ -296,7 +304,7 @@ describe('system Back layers', () => {
   })
 
   it('keeps the desktop field if a route guard cancels the navigation', async () => {
-    const { router, history, layer } = await setup()
+    const { router, history, layer, tick } = await setup()
     const field = layer(0, true)
     field.active.value = true
     await tick()

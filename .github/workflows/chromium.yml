@@ -1,0 +1,51 @@
+name: Mobile Chromium
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: Client
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: Client/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: Client/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Check moves, Inbox triage and sync across tabs
+        env:
+          SHOTS_BASE: http://127.0.0.1:3000
+          CHECKS: move-picker-branch,inbox-triage-more-51,s3-16-tabs
+        run: |
+          setsid pnpm dev --host 127.0.0.1 --port 3000 &
+          server=$!
+          trap 'kill -- "-$server" 2>/dev/null || true' EXIT
+          until curl -fs --max-time 5 "$SHOTS_BASE/" -o /dev/null; do
+            if ! kill -0 "$server" || (( SECONDS >= 90 )); then
+              echo "::error::Nuxt failed to start at $SHOTS_BASE"
+              exit 1
+            fi
+            sleep 1
+          done
+
+          node scripts/checks.mjs "$CHECKS" | tee "$RUNNER_TEMP/checks.log"
+          # The runner uses substring filters and succeeds even when nothing matches.
+          diff -u <(tr , '\n' <<< "$CHECKS" | sort) \
+                  <(awk '$1 == "pass" {print $2}' "$RUNNER_TEMP/checks.log" | sort)
