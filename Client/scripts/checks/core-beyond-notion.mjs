@@ -287,6 +287,46 @@ export default [
     expect(added === day, `expected Событие 5 due on ${day}, got ${added}`)
   } },
 
+  { id: 'cbn-today-search', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
+    await open(p, '/', false)
+    await store(p, (data) => {
+      const projectPage = id => data.createPage({
+        title: `Проекты ${id}`, hasDone: true,
+        props: [{ id, name: 'Проект', type: 'select', options: [{ id: `north-${id}`, name: 'Север' }, { id: 'south', name: 'Юг' }] }]
+      })
+      const a = projectPage('a')
+      const b = projectPage('b')
+      data.addRecord({ pageId: a.id, text: 'Текущая задача', values: { a: 'north-a' }, due: { date: '2026-12-15' } })
+      data.addRecord({ pageId: b.id, text: 'Просроченная задача', values: { b: 'north-b' }, due: { date: '2026-12-14' } })
+      data.addRecord({ pageId: b.id, text: 'Будущая задача', values: { b: 'north-b' }, due: { date: '2026-12-17' } })
+      data.addRecord({ pageId: a.id, text: 'Завершённая задача', values: { a: 'north-a' }, done: true, doneAt: Date.now() })
+      data.addRecord({ pageId: b.id, text: 'Другая задача', values: { b: 'south' }, due: { date: '2026-12-15' } })
+      data.setSettings({ folded: [...data.settings.folded, 'today-week:folded'] })
+    })
+    await flush(p)
+    await p.locator('[data-home] [data-name]', { hasText: /^Сегодня$/ }).first().tap()
+    const week = p.getByRole('button', { name: /На неделе/ })
+    const done = p.getByRole('button', { name: /Выполнено сегодня/ })
+    const row = text => p.locator('[data-rows]').getByText(text, { exact: true })
+    expect(await week.getAttribute('aria-expanded') === 'false', 'week should start folded')
+    await p.getByRole('button', { name: 'Найти на странице' }).tap()
+    const search = p.getByRole('textbox', { name: 'Найти на странице' })
+    await search.fill('Север')
+    await row('Другая задача').waitFor({ state: 'hidden' })
+    for (const text of ['Текущая задача', 'Просроченная задача', 'Будущая задача', 'Завершённая задача']) {
+      expect(await row(text).isVisible(), `owner property search missed ${text}`)
+    }
+    expect(!await week.isVisible() && !await done.isVisible(), 'search results should have static headings')
+    await search.fill('Будущая')
+    await row('Текущая задача').waitFor({ state: 'hidden' })
+    expect(await row('Будущая задача').isVisible(), 'folded week hid a title match')
+    await search.fill('')
+    await row('Другая задача').waitFor()
+    expect(await week.getAttribute('aria-expanded') === 'false' && await done.getAttribute('aria-expanded') === 'false', 'search changed the folds')
+    expect(!await row('Будущая задача').isVisible() && !await row('Завершённая задача').isVisible(), 'clearing search left folded rows visible')
+  } },
+
   // 4. Сегодня: 1-tap DueButton and batch «Перенести на сегодня» overdue rescue with undo
   { id: 'cbn-today-rescue', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)

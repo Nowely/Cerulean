@@ -316,6 +316,13 @@ export function topOrder(records: Rec[]): number {
   return records.reduce((m, r) => Math.min(m, r.order), 1) - 1
 }
 
+/** A board falls back to the first «Выбор» unless it explicitly uses due dates. */
+export function boardProp(page: Page, groupBy: GroupBy): PropDef | undefined {
+  if (groupBy === 'due') return undefined
+  return page.props.find(p => p.type === 'select' && p.id === groupBy)
+    ?? page.props.find(p => p.type === 'select')
+}
+
 /** What a view can be grouped by: «Выбор» properties and «Срок» */
 export function groupOptions(page: Page): { value: GroupBy, label: string }[] {
   return [

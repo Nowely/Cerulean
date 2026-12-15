@@ -6,7 +6,7 @@ import { demo } from '~/domain/seed'
 import { pageSubline, recordSummary } from '~/domain/summary'
 import { classify, guessOption, pageNamed } from '~/domain/rules'
 import { recent } from '~/domain/search'
-import { applyView, noValueLabel } from '~/domain/views'
+import { applyView, boardProp, noValueLabel } from '~/domain/views'
 import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber } from '~/domain/props'
 import { findGlyphs, pageColor } from '~/domain/look'
 import { applyTemplate, DONE_VIEW, listView, readPage, TEMPLATES } from '~/domain/templates'
@@ -125,6 +125,20 @@ describe('demo summaries match the spec', () => {
     expect(groups[0]!.records.map(r => r.text)).toEqual(expect.arrayContaining(['Яблоки', 'Туалетная бумага']))
     expect(groups[0]!.records).toHaveLength(2)
     expect(groups[2]!.records.map(r => r.text)).toEqual(['Молоко', 'Сыр', 'Яйца'])
+  })
+
+  it('uses the first select only as a board fallback, including after a field changes type', () => {
+    const text: PropDef = { id: 'text', type: 'text', name: 'Адрес' }
+    const first: PropDef = { id: 'first', type: 'select', name: 'Этап', options: [] }
+    const second: PropDef = { ...first, id: 'second', name: 'Отдел' }
+    const p = { ...page('Входящие'), props: [text, first, second] }
+    expect(boardProp(p, null)).toBe(first)
+    expect(boardProp(p, 'removed')).toBe(first)
+    expect(boardProp(p, text.id)).toBe(first)
+    expect(boardProp(p, second.id)).toBe(second)
+    expect(boardProp(p, 'due')).toBeUndefined()
+    expect(boardProp({ ...p, props: [text] }, null)).toBeUndefined()
+    expect(applyView(p, top('Входящие'), listView('Список'), NOW).map(g => g.key)).toEqual(['all'])
   })
 
   it('includes only the low demo stocks in «Купить»', () => {

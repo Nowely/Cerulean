@@ -4,6 +4,67 @@ import { BASE, DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
 export default [
+  { id: 'np-board-start', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const inboxId = await store(p, async (data) => {
+      const { id, views } = data.inbox
+      data.addRecord({ pageId: id, text: 'Подготовить отчёт', due: { date: '2099-01-01' } })
+      data.updateView(id, views[0].id, { layout: 'board' })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${inboxId}`, false)
+    const add = p.getByRole('button', { name: 'Добавить свойство', exact: true })
+    await add.tap()
+    const editor = p.getByRole('dialog', { name: 'Новое свойство', exact: true })
+    await editor.waitFor()
+    await p.keyboard.press('Escape')
+    await editor.waitFor({ state: 'hidden' })
+    expect(await store(p, data => !data.inbox.props.length && data.inbox.views[0].groupBy === null), 'opening the board or editor changed the schema or grouping')
+    await p.getByRole('button', { name: 'По сроку', exact: true }).tap()
+    const card = p.locator('[data-board-col="later"] [data-board-card]', { hasText: 'Подготовить отчёт' })
+    await card.waitFor()
+    await store(p, data => data.flush())
+    await p.reload()
+    await card.waitFor()
+    expect(await store(p, data => !data.inbox.props.length && data.inbox.views[0].groupBy === 'due'), 'due board did not persist without a new property')
+  } },
+
+  { id: 'np-board-grouping', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const ids = await store(p, async (data) => {
+      const { id, views } = data.createPage({ title: 'Планы' })
+      const stage = data.addProp(id, { type: 'select', name: 'Этап', options: [{ id: 'draft', name: 'Черновик' }] })
+      const team = data.addProp(id, { type: 'select', name: 'Отдел', options: [{ id: 'design', name: 'Дизайн' }, { id: 'dev', name: 'Разработка' }] })
+      const rec = data.addRecord({ pageId: id, text: 'Макет', values: { [stage.id]: 'draft', [team.id]: 'design' } })
+      data.updateView(id, views[0].id, { layout: 'board' })
+      await data.flush()
+      return { id, rec: rec.id, stage: stage.id, team: team.id }
+    })
+    await open(p, `/p/${ids.id}`, false)
+    await p.locator('[data-board-col="draft"] [data-board-card]').waitFor()
+    await p.locator('[data-page-customize]').tap()
+    const group = p.getByRole('button', { name: /^Группировка:/ })
+    expect(await group.getAttribute('aria-label') === 'Группировка: Этап', 'settings missed the first select used by the board')
+    await group.tap()
+    const choices = p.getByRole('radiogroup', { name: 'Группировка' })
+    expect(await choices.getByRole('radio', { name: 'Этап', checked: true }).count() === 1, 'fallback field is not checked')
+    expect(await choices.getByRole('radio', { name: 'Без групп' }).count() === 0, 'board offers a grouping it cannot show')
+    expect(await store(p, (data, id) => data.pages[id].views[0].groupBy === null, ids.id), 'fallback was written on open')
+    await choices.getByRole('radio', { name: 'Отдел' }).tap()
+    await p.keyboard.press('Escape')
+    await group.waitFor()
+    await p.keyboard.press('Escape')
+    await p.locator('[data-board-col="design"]').getByRole('button', { name: 'В «Разработка»' }).tap()
+    await store(p, data => data.flush())
+    await p.reload()
+    await p.locator('[data-board-col="dev"] [data-board-card]').waitFor()
+    expect(await store(p, (data, { id, rec, team, stage }) => {
+      const { values } = data.records[rec]
+      return data.pages[id].views[0].groupBy === team && values[stage] === 'draft' && values[team] === 'dev'
+    }, ids), 'move did not persist on the displayed field alone')
+  } },
+
   { id: 'np-open-matching-title', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)
     const { target, source, titleOnly } = await store(p, async (data) => {

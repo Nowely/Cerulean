@@ -264,7 +264,7 @@ watch(() => props.page.id, () => {
  */
 const collecting = computed(() => !today.value && collects(view.value))
 const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, now.value, data.leaving) : [])
-const collectedRows = computed(() => query.value.trim() ? collectedAll.value.filter(r => matchesQuery(r, query.value, data.pages[r.pageId], now.value)) : collectedAll.value)
+const collectedRows = computed(() => hasQuery.value ? collectedAll.value.filter(matchesOwnerQuery) : collectedAll.value)
 const collectingNow = useCollecting()
 watch([() => props.page.id, () => view.value.id, collecting, full], ([pageId, id, on, isFull]) => {
   if (!isFull) return
@@ -598,6 +598,10 @@ const searching = ref(false)
 const bar = computed(() => !glance.value && (!today.value || searching.value))
 const toolSize = computed(() => multiView.value && !searching.value ? 'size-11 lg:size-8' : 'hit-44 size-8')
 const query = ref('')
+const hasQuery = computed(() => Boolean(query.value.trim()))
+function matchesOwnerQuery(r: Rec) {
+  return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], now.value)
+}
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 async function toggleSearch() {
   searching.value = !searching.value
@@ -621,16 +625,15 @@ const inlineDoneRecords = computed(() => {
   return [...list].sort((a, b) => (b.doneAt ?? b.tickedAt ?? b.addedAt) - (a.doneAt ?? a.tickedAt ?? a.addedAt))
 })
 const inlineDoneLabel = computed(() => doneView.value?.name || (props.page.template === 'shop' ? 'Куплено' : 'Сделано'))
-const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, now.value, data.leaving).filter(r => matchesQuery(r, query.value)), now.value))
+const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, now.value, data.leaving).filter(matchesOwnerQuery), now.value))
 const todayDoneOpen = ref(false)
 const todayDone = computed(() => {
   if (!today.value) return []
   const key = dayKey(now.value)
   return data.liveRecords
-    .filter(r => !r.parentId && r.done && !(r.id in data.leaving) && r.doneAt && dayKey(r.doneAt) === key && matchesQuery(r, query.value))
+    .filter(r => !r.parentId && r.done && !(r.id in data.leaving) && r.doneAt && dayKey(r.doneAt) === key && matchesOwnerQuery(r))
     .sort((a, b) => (b.doneAt ?? b.addedAt) - (a.doneAt ?? a.addedAt))
 })
-const todayDoneVisible = computed(() => todayDoneOpen.value || Boolean(query.value.trim()))
 function rescueOverdue() {
   const lateGroup = todayGroups.value.find(g => g.key === 'late')
   if (!lateGroup?.records.length) return
@@ -653,7 +656,7 @@ function rescueOverdue() {
  * Сегодня (v23, B4, M15): after today the folding «На неделе», the six days after it. It starts folded, or open when
  * nothing is due today, and then stays as it was left (kept with the other folds in settings)
  */
-const week = computed(() => today.value ? dueThisWeek(data.liveRecords, now.value, data.leaving).filter(r => matchesQuery(r, query.value)) : [])
+const week = computed(() => today.value ? dueThisWeek(data.liveRecords, now.value, data.leaving).filter(matchesOwnerQuery) : [])
 const WEEK = 'today-week:'
 const weekOpen = computed(() => {
   const left = data.settings.folded.find(k => k.startsWith(WEEK))
@@ -1329,7 +1332,12 @@ defineExpose({
           aria-label="На неделе"
         >
           <h3 class="px-4 pt-3 text-cap leading-6 lg:px-0 lg:pt-4 lg:pb-1 lg:leading-5">
+            <span
+              v-if="hasQuery"
+              class="text-toned"
+            >На неделе</span>
             <button
+              v-else
               type="button"
               class="hit-44 flex cursor-pointer items-center gap-1 text-toned hover:text-highlighted"
               :aria-expanded="weekOpen"
@@ -1347,7 +1355,7 @@ defineExpose({
               />
             </button>
           </h3>
-          <template v-if="weekOpen">
+          <template v-if="hasQuery || weekOpen">
             <RecordLine
               v-for="r in week"
               :key="r.id"
@@ -1377,10 +1385,18 @@ defineExpose({
           aria-label="Выполнено сегодня"
         >
           <h3 class="px-4 pt-3 text-cap leading-6 lg:px-0 lg:pt-4 lg:pb-1 lg:leading-5">
+            <span
+              v-if="hasQuery"
+              class="flex items-center gap-1 text-toned"
+            >
+              Выполнено сегодня
+              <span class="font-normal text-dimmed tabular-nums">· {{ todayDone.length }}</span>
+            </span>
             <button
+              v-else
               type="button"
               class="hit-44 flex cursor-pointer items-center gap-1 text-toned hover:text-highlighted"
-              :aria-expanded="todayDoneVisible"
+              :aria-expanded="todayDoneOpen"
               @click="todayDoneOpen = !todayDoneOpen"
             >
               Выполнено сегодня
@@ -1388,11 +1404,11 @@ defineExpose({
               <UIcon
                 name="i-lucide-chevron-down"
                 class="size-3 shrink-0 text-dimmed transition-transform duration-150"
-                :class="todayDoneVisible ? '' : '-rotate-90'"
+                :class="todayDoneOpen ? '' : '-rotate-90'"
               />
             </button>
           </h3>
-          <template v-if="todayDoneVisible">
+          <template v-if="hasQuery || todayDoneOpen">
             <RecordLine
               v-for="r in todayDone"
               :key="r.id"

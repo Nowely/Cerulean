@@ -19,7 +19,7 @@ import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useBoardDrag } from '~/composables/useBoardDrag'
 import { useStockSessions } from '~/composables/useStockSessions'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
-import { filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
+import { boardProp, filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
 import { DUE_COLUMNS, dueBucketOf, dueForBoardColumn, type DueBucket } from '~/domain/boardDrag'
 import { nb } from '~/domain/text'
 import { recordSummary } from '~/domain/summary'
@@ -78,11 +78,7 @@ function toggle(rec: Rec) {
 }
 
 const byDue = computed(() => props.view.groupBy === 'due')
-const prop = computed<PropDef | undefined>(() => {
-  if (byDue.value) return undefined
-  const chosen = props.page.props.find(p => p.id === props.view.groupBy && p.type === 'select')
-  return chosen ?? props.page.props.find(p => p.type === 'select')
-})
+const prop = computed(() => boardProp(props.page, props.view.groupBy))
 
 /** The column a phone shows */
 const stage = ref<string | null>(null)
@@ -367,31 +363,36 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
 
 <template>
   <div
-    v-if="!byDue && !prop"
+    v-if="!columns.length"
     class="mx-4 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
   >
-    Для доски нужно свойство «Выбор»: его варианты станут колонками, например «Надо», «В процессе», «Сделано».
-    <UButton
-      class="mt-3 flex"
-      aria-haspopup="dialog"
-      @click="addProp"
+    <template v-if="readonly">
+      На доске пока нет колонок.
+    </template>
+    <template v-else-if="prop">
+      У свойства «{{ prop.name }}» пока нет вариантов для колонок.
+    </template>
+    <template v-else>
+      Разделите записи на колонки по сроку или по вариантам свойства «Выбор».
+    </template>
+    <div
+      v-if="!readonly"
+      class="mt-3 flex flex-wrap gap-2"
     >
-      Добавить свойство
-    </UButton>
-  </div>
-  <div
-    v-else-if="!columns.length"
-    class="mx-4 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
-  >
-    У свойства «{{ prop?.name }}» пока нет вариантов — добавьте хотя бы один, чтобы появились колонки доски.
-    <UButton
-      v-if="!readonly && prop"
-      class="mt-3 flex"
-      aria-haspopup="dialog"
-      @click="propSheets.edit(page.id, prop.id, { from: 'view' })"
-    >
-      Добавить варианты
-    </UButton>
+      <UButton
+        class="h-11 lg:h-9"
+        @click="data.updateView(page.id, view.id, { groupBy: 'due' })"
+      >
+        По сроку
+      </UButton>
+      <UButton
+        class="h-11 lg:h-9"
+        aria-haspopup="dialog"
+        @click="prop ? propSheets.edit(page.id, prop.id, { from: 'view' }) : addProp()"
+      >
+        {{ prop ? 'Добавить варианты' : 'Добавить свойство' }}
+      </UButton>
+    </div>
   </div>
   <div
     v-else

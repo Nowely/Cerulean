@@ -2,11 +2,11 @@
 // Compact Notion/Antigravity-style page & view settings hub: ordered from daily slicing to rare setup,
 // with focused in-place drill-down sub-sheets (Layout, Grouping, Properties, Summary, Source, Page options).
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import type { GroupBy, Id, Layout, Page, ViewDef, ViewSource } from '~/domain/types'
+import type { Id, Layout, Page, ViewDef, ViewSource } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { groupOptions } from '~/domain/views'
+import { boardProp, groupOptions } from '~/domain/views'
 import { LAYOUT_NAMES, nameForLayout } from '~/domain/templates'
 import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
 import { collects, doneChoice, filterWords, onlyCollects, SOURCES, togglePicked } from '~/domain/collect'
@@ -93,12 +93,12 @@ const collecting = computed(() => collects(props.view))
 // ---------- Grouping ----------
 
 const supportsGrouping = computed(() => !collecting.value && (props.view.layout === 'list' || props.view.layout === 'board'))
-const groups = computed(() => groupOptions(props.page).map(o => ({ label: o.label, value: o.value ?? 'none' })))
-const groupBy = computed(() => props.view.groupBy ?? 'none')
-const groupLabel = computed(() => groups.value.find(g => g.value === groupBy.value)?.label ?? 'Без групп')
-function setGroupBy(v: string) {
-  patch({ groupBy: (v === 'none' ? null : v) as GroupBy })
-}
+const groups = computed(() => groupOptions(props.page).filter(g => props.view.layout !== 'board' || g.value !== null))
+const groupBy = computed(() => {
+  const { layout, groupBy } = props.view
+  return layout === 'board' && groupBy !== 'due' ? boardProp(props.page, groupBy)?.id ?? null : groupBy
+})
+const groupLabel = computed(() => groups.value.find(g => g.value === groupBy.value)?.label ?? (props.view.layout === 'board' ? 'Не выбрано' : 'Без групп'))
 
 // ---------- Filter & sort summary ----------
 
@@ -354,12 +354,12 @@ function turnOffStocks() {
         <UIcon
           name="i-lucide-layers"
           class="size-4 shrink-0"
-          :class="groupBy !== 'none' ? 'text-accent-ink' : 'text-toned'"
+          :class="groupBy ? 'text-accent-ink' : 'text-toned'"
         />
         <span class="flex-1 text-highlighted">Группировка</span>
         <span
           class="max-w-[45%] truncate text-right text-13"
-          :class="groupBy !== 'none' ? 'font-medium text-accent-ink' : 'text-toned'"
+          :class="groupBy ? 'font-medium text-accent-ink' : 'text-toned'"
         >{{ groupLabel }}</span>
         <UIcon
           name="i-lucide-chevron-right"
@@ -595,12 +595,12 @@ function turnOffStocks() {
   >
     <button
       v-for="g in groups"
-      :key="g.value"
+      :key="g.value ?? 'none'"
       type="button"
       role="radio"
       :aria-checked="groupBy === g.value"
       class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-      @click="setGroupBy(g.value)"
+      @click="patch({ groupBy: g.value })"
     >
       <span
         class="min-w-0 flex-1 truncate"
