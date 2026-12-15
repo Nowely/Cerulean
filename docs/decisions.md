@@ -11,6 +11,16 @@ Sources:
 - **QA**: `design/app-qa/report.md`, which lists bugs as B… and fresh-eyes findings as U….
 - **Josh**: Josh's message in the project, with its date and time.
 
+## Product principle
+
+**2026-12-15 · «Компактное инженерное чудо».** Josh chose this as the guiding principle for Cerulean. Use it when designing a feature, reviewing its implementation and deciding what to keep.
+
+- **A simple to-do list is the baseline.** A person can write down a thought, find it and mark it done without setting up a page, a model or sync.
+- **Take restraint from Notion.** Keep content and the next action easy to see. Reveal richer tools where they are useful. When a view is empty, make the next step clear.
+- **Compactness comes from precision.** Remove unnecessary steps, keep text readable and preserve touch targets. Controls should stay in place as their state changes. The same action on the same data should give the same result across views and devices.
+
+For review, walk through one ordinary task on phone and desktop. Check what the person typed, what the interface promised and what was saved after reopening.
+
 ## Product and stack
 
 - **2026-10-19 · The app is a browser-only SPA, offline first, with no backend.** Data lives in IndexedDB on the device. Source: Josh, 19 Oct. Code: `nuxt.config.ts` (`ssr: false`), `app/db/`.

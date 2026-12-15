@@ -2,6 +2,10 @@
 
 Read this first. The product is the client in `Client/`, a Notion-like browser app that runs offline. `Server/` is the earlier C# backend, which the client does not use now. See `Client/README.md` for the stack and commands, and `Client/.agents/skills/cerulean-craft/SKILL.md` for Cerulean's UI craft rules (which override conflicting defaults in the vendored `nuxt-ui` skill).
 
+## Product principle
+
+Build a [«компактное инженерное чудо»](docs/decisions.md#product-principle). Keep everyday tasks as simple as a to-do list, reveal tools in context, and make the same action on the same data predictable across views and devices.
+
 ## Where the design lives
 
 - **Decisions journal (current source of truth):** [`docs/decisions.md`](docs/decisions.md). Read the entries for an area before changing how it behaves, and record behavioural changes in the same PR.
