@@ -5,6 +5,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef } fr
 import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { canCreate, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
@@ -19,8 +20,8 @@ const confirming = defineModel<boolean>('confirming', { default: false })
 const pickingType = defineModel<boolean>('pickingType', { default: false })
 const data = useDataStore()
 const notify = useNotify()
+const { undoNotice } = useRecordActions()
 
-const UNDO_MS = 8000
 const UNIT_PRESETS = ['шт', 'кг', 'г', 'л', 'уп', 'мин', '₽'] as const
 const DISPLAY_MODES: { value: PropDisplay, label: string }[] = [
   { value: 'always', label: 'Всегда' },
@@ -180,7 +181,7 @@ function removeOption(o: PropOption) {
   const done = data.removeOption(props.page.id, prop.id, o.id)
   if (!done) return
   const what = done.count ? `, ${done.count} ${plural(done.count, RECORD_FORMS)} без ${ofProp(prop.name)}` : ''
-  notify(`Вариант «${o.name.trim()}» удалён${what}`, { label: 'Отменить', run: done.undo }, UNDO_MS)
+  undoNotice(`Вариант «${o.name.trim()}» удалён${what}`, done.undo)
 }
 
 const drag = useDragSort({
@@ -211,7 +212,7 @@ function retype(t: PropType) {
     const n = done.dropped
     const dropped = n ? `${n} ${plural(n, ['значение не подошло и удалено', 'значения не подошли и удалены', 'значений не подошли и удалены'])}` : ''
     const filter = done.filtersRemoved ? 'фильтр свойства снят' : ''
-    notify(`Тип изменён: ${[dropped, filter].filter(Boolean).join('; ')}`, { label: 'Отменить', run: done.undo }, UNDO_MS)
+    undoNotice(`Тип изменён: ${[dropped, filter].filter(Boolean).join('; ')}`, done.undo)
   }
 }
 
@@ -235,7 +236,7 @@ function removeProp() {
   }
   const done = data.removeProp(props.page.id, prop.id)
   confirming.value = false
-  if (done) notify(`Свойство «${prop.name}» удалено`, { label: 'Отменить', run: done.undo }, UNDO_MS)
+  if (done) undoNotice(`Свойство «${prop.name}» удалено`, done.undo)
   emit('back')
 }
 

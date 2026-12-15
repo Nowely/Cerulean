@@ -71,7 +71,7 @@ describe('mf3 department memory', () => {
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(other)
   })
 
-  it('survives renames, ignores removed IDs and comes back on undo', () => {
+  it('survives renames, ignores removed IDs and comes back on undo', async () => {
     const { data, shop, prop, rec, other, change } = setup()
     change(rec.id, other)
     data.updatePage(shop.id, { title: 'Продукты' })
@@ -79,11 +79,11 @@ describe('mf3 department memory', () => {
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)
     const removed = data.removeOption(shop.id, prop.id, other)!
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBeUndefined()
-    removed.undo()
+    await removed.undo()
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)
     const retyped = data.retypeProp(shop.id, prop.id, 'text')!
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBeUndefined()
-    retyped.undo()
+    await retyped.undo()
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)
   })
 

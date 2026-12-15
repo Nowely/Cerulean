@@ -708,6 +708,27 @@ describe('page selection undo before a peer notification arrives', () => {
     expect(saved.records[changed.id]?.stockBuy?.a).toBeUndefined()
   })
 
+  it('rolls back property and value together on a refused undo, then retries on the open card', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Список', props: [{ id: 'price', name: 'Цена', type: 'number' }] })
+    const rec = data.addRecord({ text: 'Чай', pageId: page.id, values: { price: 42 } })
+    data.hold(rec.id)
+    const { undo } = data.removeProp(page.id, 'price')!
+    await data.flush()
+    refusePut('records', rec.id)
+    await expect(undo()).rejects.toThrow('Refused')
+    const { data: saved } = await tab(dbName)
+    for (const store of [data, saved]) {
+      expect(store.pages[page.id]!.props).toEqual([])
+      expect(store.records[rec.id]!.values).toEqual({})
+    }
+    vi.restoreAllMocks()
+    expect(await undo()).toBe(true)
+    expect(page.props[0]?.id).toBe('price')
+    expect(rec.values.price).toBe(42)
+    expect(data.waiting).not.toHaveProperty(rec.id)
+  })
+
   it('publishes only after commit, allows retry and does not undo in a replacement dataset', async () => {
     const { data, dbName, actions, ui } = await tab()
     const rec = data.addRecord({ text: 'Чай', pageId: data.inbox.id })

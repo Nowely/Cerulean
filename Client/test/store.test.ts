@@ -408,7 +408,7 @@ describe('properties (v22 item 30)', () => {
     expect(done.count).toBe(1)
     expect(page().props.find(p => p.id === dept.id)!.options!.map(o => o.name)).not.toContain('Бытовая химия')
     expect(dept.id in rec('Порошок').values).toBe(false)
-    done.undo()
+    await done.undo()
     expect(page().props.find(p => p.id === dept.id)!.options).toEqual(dept.options)
     expect(rec('Порошок').values[dept.id]).toBe(chem.id)
   })
@@ -418,7 +418,7 @@ describe('properties (v22 item 30)', () => {
     const done = data.retypeProp(id, qty.id, 'number')!
     expect(done.dropped).toBe(4)
     expect(qty.id in rec('Молоко').values).toBe(false)
-    done.undo()
+    await done.undo()
     expect(page().props.find(p => p.id === qty.id)!.type).toBe('text')
     expect(rec('Молоко').values[qty.id]).toBe('2 л')
     // When «Купить» is grouped by Отдел: as text it loses the groups, as «Выбор» again it finds the same options
@@ -430,7 +430,7 @@ describe('properties (v22 item 30)', () => {
     data.retypeProp(id, dept.id, 'select')
     expect(page().props.find(p => p.id === dept.id)!.options).toEqual(dept.options)
     expect(rec('Молоко').values[dept.id]).toBe(dept.options!.find(o => o.name === 'Молочное')!.id)
-    t.undo()
+    await t.undo()
     expect(page().views[0]!.groupBy).toBe(dept.id)
   })
 
@@ -454,7 +454,7 @@ describe('properties (v22 item 30)', () => {
     expect(page().props.map(p => p.name)).toEqual(['Отдел', 'Количество'])
     expect(page().views.some(v => v.shown.includes(left.id) || v.filter.some(f => f.field === left.id))).toBe(false)
     expect(Object.values(data.records).some(r => left.id in r.values || norm.id in r.values)).toBe(false)
-    done.undo()
+    await done.undo()
     expect(content()).toEqual(before)
     expect(values()).toEqual(beforeValues)
     expect(data.propUsage(id, [left.id, norm.id])).toBe(n)
@@ -566,19 +566,19 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     // Deleting an option removes it from templates too, and undo brings it back
     const rmOpt = data.removeOption(p.id, status.id, 'opt-a')!
     expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBeUndefined()
-    rmOpt.undo()
+    await rmOpt.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBe('opt-a')
 
     // Retyping text -> number converts template values, and undo restores the string
     const retyped = data.retypeProp(p.id, score.id, 'number')!
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe(42)
-    retyped.undo()
+    await retyped.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
 
     // Removing a property scrubs it from templates and restores on undo
     const rmProp = data.removeProp(p.id, score.id)!
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBeUndefined()
-    rmProp.undo()
+    await rmProp.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
 
     // Instantiating a template with stale/corrupted property values skips invalid entries safely

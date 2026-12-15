@@ -4,7 +4,7 @@
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropOption } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { nextColor, optionColor } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
@@ -18,11 +18,12 @@ const props = defineProps<{
 const emit = defineEmits<{ pick: [optionId: Id | null] }>()
 
 const data = useDataStore()
-const notify = useNotify()
+const { undoNotice } = useRecordActions()
 const query = ref('')
 const editingId = ref<Id | null>(null)
 const editName = ref('')
-const editInput = useTemplateRef<HTMLInputElement>('editInput')
+// The editor is inside v-for, with just the active option rendering an input.
+const editInput = useTemplateRef<HTMLInputElement[]>('editInput')
 
 const liveProp = computed(() => data.pages[props.page.id]?.props.find(p => p.id === props.prop.id) ?? props.prop)
 const options = computed(() => liveProp.value.options ?? [])
@@ -88,7 +89,7 @@ async function openEdit(option: PropOption) {
   editingId.value = option.id
   editName.value = option.name
   await nextTick()
-  editInput.value?.focus()
+  editInput.value?.[0]?.focus()
 }
 
 function cancelEdit() {
@@ -120,7 +121,7 @@ function deleteOption(option: PropOption) {
   const done = data.removeOption(props.page.id, liveProp.value.id, option.id)
   if (!done) return
   const what = done.count ? `, ${done.count} ${plural(done.count, RECORD_FORMS)} без ${ofProp(liveProp.value.name)}` : ''
-  notify(`Вариант «${option.name}» удалён${what}`, { label: 'Отменить', run: done.undo }, 8000)
+  undoNotice(`Вариант «${option.name}» удалён${what}`, done.undo)
 }
 </script>
 

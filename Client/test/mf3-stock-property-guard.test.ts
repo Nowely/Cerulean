@@ -60,7 +60,7 @@ describe('stock property guard', () => {
     expect(data.pages[page]!.views).toEqual(views)
   })
 
-  it('keeps an unrelated same-named property editable, deletable and undoable', () => {
+  it('keeps an unrelated same-named property editable, deletable and undoable', async () => {
     const { data, page, filled } = world()
     const before = snapOrdinary()
     function snapOrdinary() {
@@ -68,11 +68,11 @@ describe('stock property guard', () => {
     }
     const changed = data.retypeProp(page, 'ordinary', 'text')!
     expect(data.pages[page]!.props.find(p => p.id === 'ordinary')!.type).toBe('text')
-    changed.undo()
+    await changed.undo()
     expect(snapOrdinary()).toEqual(before)
     const removed = data.removeProp(page, 'ordinary')!
     expect(data.pages[page]!.props.some(p => p.id === 'ordinary')).toBe(false)
-    removed.undo()
+    await removed.undo()
     expect(snapOrdinary()).toEqual(before)
   })
 })
