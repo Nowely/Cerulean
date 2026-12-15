@@ -328,6 +328,16 @@ export default [
     await p.getByRole('button', { name: 'Параметры варианта' }).first().tap()
     const name = p.getByRole('textbox', { name: 'Название варианта' })
     expect(await name.evaluate(el => document.activeElement === el), 'the active option did not receive focus')
+    // A rename can arrive while the editor is focused but untouched.
+    await store(p, (data, id) => {
+      const { pageId } = data.records[id]
+      const options = data.pages[pageId].props[0].options
+      data.updateProp(pageId, 'shelf', { options: options.map(o => o.id === 'a' ? { ...o, name: 'Романы' } : o) })
+    }, id)
+    await name.blur()
+    expect(await name.inputValue() === 'Романы', 'leaving an untouched field reverted a rename')
+    await name.fill('Проза')
+    await name.blur()
     await p.getByRole('button', { name: 'Удалить вариант «Проза»' }).tap()
     await p.getByText('Эссе', { exact: true }).tap()
     const notice = p.locator('[data-notice]')

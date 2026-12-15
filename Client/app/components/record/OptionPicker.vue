@@ -21,7 +21,7 @@ const data = useDataStore()
 const { undoNotice } = useRecordActions()
 const query = ref('')
 const editingId = ref<Id | null>(null)
-const editName = ref('')
+const editName = ref<string>()
 // The editor is inside v-for, with just the active option rendering an input.
 const editInput = useTemplateRef<HTMLInputElement[]>('editInput')
 
@@ -70,8 +70,6 @@ function onSearchEnter() {
   createAndPick()
 }
 
-let cancelling = false
-
 function onSearchEsc(e: KeyboardEvent) {
   if (query.value) {
     e.preventDefault()
@@ -85,24 +83,20 @@ async function openEdit(option: PropOption) {
     editingId.value = null
     return
   }
-  cancelling = false
   editingId.value = option.id
-  editName.value = option.name
+  editName.value = undefined
   await nextTick()
   editInput.value?.[0]?.focus()
 }
 
 function cancelEdit() {
-  cancelling = true
+  editName.value = undefined
   editingId.value = null
 }
 
 function saveEdit(option: PropOption) {
-  if (cancelling) {
-    cancelling = false
-    return
-  }
-  const clean = editName.value.trim()
+  const clean = editName.value?.trim()
+  editName.value = undefined
   if (clean && clean !== option.name) {
     data.updateProp(props.page.id, liveProp.value.id, {
       options: options.value.map(o => o.id === option.id ? { ...o, name: clean } : o)
@@ -203,11 +197,12 @@ function deleteOption(option: PropOption) {
       >
         <input
           ref="editInput"
-          v-model="editName"
+          :value="editName ?? o.name"
           type="text"
           autocomplete="off"
           class="h-8.5 w-full rounded-opt bg-default px-2 text-input text-highlighted ring-1 ring-inset ring-line outline-none focus:ring-accent"
           aria-label="Название варианта"
+          @input="e => editName = (e.target as HTMLInputElement).value"
           @blur="saveEdit(o)"
           @keydown.enter.prevent="saveEdit(o); editingId = null"
           @keydown.esc.prevent.stop="cancelEdit"
