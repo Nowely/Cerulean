@@ -399,6 +399,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Board columns.** A board without columns offers «По сроку» or the property editor. The board and its settings use the chosen «Выбор» or the first available one unless grouped by due date. Opening a board leaves the saved grouping untouched. Lists still support «Без групп».
 - **2026-12-15 · Search on «Сегодня».** In-page search on «Сегодня» uses each record’s own property definitions and temporarily reveals matching week and completed rows without changing collapse preferences.
+- **2026-12-15 · View settings follow the layout.** A «Выбор» used for groups or columns stays editable and reorderable. Its visibility switch and count return when it stops grouping rows. Calendar rows use date order and can show that field. «Фильтр» leaves the saved list sort and grouping intact.
+- **2026-12-15 · Board card fields.** Cards always show an assigned deadline for quick editing, including in date columns. Notes stay inside records. «Показывать на карточке» counts only optional fields and leaves list preferences intact.
 
 ## Not built on purpose
 

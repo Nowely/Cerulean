@@ -246,6 +246,7 @@ const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
   updated: 'По изменению'
 }
 const activeSortLabel = computed(() => {
+  if (view.value.layout === 'calendar') return ''
   const dirArrow = view.value.sortDir === 'desc' ? ' ↓' : view.value.sortDir === 'asc' ? ' ↑' : ''
   if (view.value.sortProp) {
     const p = props.page.props.find(x => x.id === view.value.sortProp)
@@ -349,15 +350,16 @@ const settingsSubOpen = computed(() => {
 useBackLayer(() => settingsOpen.value && settingsStack.value.length > 1, settingsBack, 2)
 useBackLayer(() => settingsOpen.value && settingsSubOpen.value, settingsBack, 3)
 
+const filterLabel = computed(() => view.value.layout === 'calendar' ? 'Фильтр' : 'Фильтр и сортировка')
 const filterTitle = computed(() => {
   const cur = currentSettings.value
-  if (cur.kind !== 'filter' || !cur.field) return 'Фильтр и сортировка'
+  if (cur.kind !== 'filter' || !cur.field) return filterLabel.value
   const field = cur.field
   if (field.kind === 'sort') return 'Сортировка'
   if (field.kind === 'due') return 'Срок'
   if (field.kind === 'done') return props.page.template === 'shop' ? 'Куплено' : 'Сделано'
   if (field.kind === 'select' || field.kind === 'prop') return props.page.props.find(p => p.id === field.id)?.name ?? `Удалённое свойство: ${field.id}`
-  return 'Фильтр и сортировка'
+  return filterLabel.value
 })
 
 const SETTINGS_TITLES: Record<ViewSettingsScreen, string> = {
@@ -1151,7 +1153,7 @@ defineExpose({
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
         :class="[toolSize, hasFilterOrSortActive ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted']"
-        aria-label="Фильтр и сортировка"
+        :aria-label="filterLabel"
         :aria-expanded="settingsOpen && currentSettings.kind === 'filter'"
         @click="openFilterDirect($event)"
       >
@@ -1218,6 +1220,7 @@ defineExpose({
           v-else
           :page="page"
           :view="view"
+          :filter-label="filterLabel"
           :multi-view="multiView"
           :screen="currentSettings.kind"
           @navigate="onSettingsNavigate"

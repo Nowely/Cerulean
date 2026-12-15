@@ -65,6 +65,100 @@ export default [
     }, ids), 'move did not persist on the displayed field alone')
   } },
 
+  { id: 'np-board-fields', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id, views } = data.createPage({ title: 'Переезд' })
+      const stage = data.addProp(id, { type: 'select', name: 'Этап', options: [{ id: 'plan', name: 'Планы' }] })
+      const owner = data.addProp(id, { type: 'text', name: 'Ответственный' })
+      data.updatePage(id, { propOrder: ['due', stage.id, 'note', owner.id] })
+      data.addRecord({
+        pageId: id, text: 'Заказать машину', values: { [stage.id]: 'plan', [owner.id]: 'Иван' },
+        due: { date: '2026-12-15', time: '14:00' }, note: 'Уточнить адрес'
+      })
+      data.updateView(id, views[0].id, { layout: 'board', shown: [stage.id] })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${id}`, false)
+    const card = p.locator('[data-board-card]')
+    await card.getByRole('button', { name: /^Срок:.*14:00/ }).tap()
+    await p.locator('[data-date-picker]').waitFor()
+    await p.keyboard.press('Escape')
+    expect(!await card.getByText('Уточнить адрес').count(), 'board shows the list note')
+    const settings = p.locator('[data-page-customize]')
+    await settings.tap()
+    const fields = p.getByRole('button', { name: /^Поля и свойства/ })
+    await fields.tap()
+    const stage = p.getByRole('button', { name: 'Изменить свойство «Этап»' })
+    await stage.waitFor()
+    expect(await p.getByRole('switch').count() === 1, 'board offers switches for fixed fields or the grouping column')
+    await p.getByRole('switch', { name: 'Ответственный' }).tap()
+    await stage.press('Alt+ArrowDown')
+    expect(await store(p, (data, id) => {
+      const page = data.pages[id]
+      return page.props[0].name === 'Ответственный' && page.propOrder[0] === 'due'
+    }, id), 'board reorder used a filtered index in the full property list')
+    await p.getByText('1 из 1', { exact: true }).waitFor()
+    await store(p, data => data.flush())
+    await p.reload()
+    await card.getByText('Иван').waitFor()
+    await settings.tap()
+    await p.getByRole('button', { name: 'Макет: Доска' }).tap()
+    await p.getByRole('radio', { name: 'Список' }).tap()
+    await p.keyboard.press('Escape')
+    await fields.waitFor()
+    await p.keyboard.press('Escape')
+    const row = rowOf(p, 'Заказать машину')
+    await row.getByText('Уточнить адрес').waitFor()
+    expect(!await row.getByRole('button', { name: /^Срок:/ }).count() && await row.getByText('Планы').isVisible(), 'list lost its field preferences')
+  } },
+
+  { id: 'np-calendar-list-settings', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id, views } = data.createPage({ title: 'Встречи' })
+      const room = data.addProp(id, { type: 'select', name: 'Зал', options: [{ id: 'blue', name: 'Синий' }] })
+      const size = data.addProp(id, { type: 'number', name: 'Участники' })
+      const date = '2026-12-15'
+      data.addRecord({ pageId: id, text: 'Обзор', values: { [room.id]: 'blue', [size.id]: 5 }, due: { date, time: '16:00' } })
+      data.addRecord({ pageId: id, text: 'План', values: { [room.id]: 'blue', [size.id]: 2 }, due: { date, time: '10:00' } })
+      data.updateView(id, views[0].id, { groupBy: room.id, shown: [room.id, 'due'], sortProp: size.id, sortDir: 'desc' })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${id}`, false)
+    const layout = async (name, count) => {
+      await p.locator('[data-page-customize]').tap()
+      await p.getByRole('button', { name: `Поля и свойства: ${count}` }).waitFor()
+      if (name === 'Список') await p.getByRole('button', { name: 'Фильтр: Не сделано' }).waitFor()
+      await p.getByRole('button', { name: /^Макет:/ }).tap()
+      await p.getByRole('radio', { name }).tap()
+      await p.keyboard.press('Escape')
+      await p.getByRole('button', { name: `Макет: ${name}` }).waitFor()
+      await p.keyboard.press('Escape')
+    }
+    const sort = p.getByRole('button', { name: 'Участники ↓' })
+    const room = rowOf(p, 'Обзор').getByText('Синий')
+    const first = p.locator('main [data-row-text]').first()
+    await sort.waitFor()
+    expect(await first.innerText() === 'Обзор' && !await room.count(), 'list is not sorted and grouped')
+    await layout('Календарь', '2 из 3')
+    await p.getByRole('button', { name: 'Свернуть до недели' }).waitFor()
+    expect(!await sort.count() && await room.isVisible(), 'calendar retained the list sort button or hid the room')
+    expect(await first.innerText() === 'План', 'calendar lost time order')
+    await p.getByRole('button', { name: 'Фильтр', exact: true }).tap()
+    const filter = p.getByRole('dialog', { name: 'Фильтр', exact: true })
+    await filter.waitFor()
+    expect(!await filter.getByText('Сортировка').count(), 'calendar offers custom sorting')
+    await p.keyboard.press('Escape')
+    await layout('Список', '3 из 4')
+    await sort.waitFor()
+    expect(await first.innerText() === 'Обзор' && !await room.count(), 'returning to list lost the property sort or grouping')
+  } },
+
   { id: 'np-open-matching-title', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)
     const { target, source, titleOnly } = await store(p, async (data) => {

@@ -49,6 +49,8 @@ onBeforeUnmount(() => {
 })
 
 const { stockOpen, stockRecords, liveRecords } = useStockSessions(props)
+// Calendar rows can show the field that labels groups in the list.
+const rowView = computed(() => props.view.groupBy ? { ...props.view, groupBy: null } : props.view)
 const list = computed(() => {
   const filtered = filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page)
   return liveRecords(sortRecords(filtered, 'due'))
@@ -188,7 +190,7 @@ const dayLabel = (d: string) => {
         :key="r.id"
         :rec="r"
         :page="data.pages[r.pageId] ?? page"
-        :view="view"
+        :view="rowView"
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
         :leaving="r.id in data.leaving"
@@ -292,7 +294,7 @@ const dayLabel = (d: string) => {
           :key="r.id"
           :rec="r"
           :page="data.pages[r.pageId] ?? page"
-          :view="view"
+          :view="rowView"
           :readonly="readonly"
           :purchase="!readonly && (!view.from || view.from === 'self')"
           :leaving="r.id in data.leaving"
@@ -325,7 +327,7 @@ const dayLabel = (d: string) => {
         :key="r.id"
         :rec="r"
         :page="data.pages[r.pageId] ?? page"
-        :view="view"
+        :view="rowView"
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
         :leaving="r.id in data.leaving"

@@ -21,6 +21,7 @@ export type ViewSettingsScreen = 'main' | 'group' | 'props' | 'summary' | 'layou
 const props = withDefaults(defineProps<{
   page: Page
   view: ViewDef
+  filterLabel: string
   multiView?: boolean
   screen?: ViewSettingsScreen
 }>(), { multiView: false, screen: 'main' })
@@ -126,10 +127,8 @@ const defaultDone = computed<'open' | 'all'>(() =>
   props.view.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collecting.value) ? 'open' : 'all'
 )
 const hasActiveFilterOrSort = computed(() => {
-  const nonDefaultSort = collecting.value
-    ? (props.view.sort !== 'manual' && props.view.sort !== 'due') || !!props.view.sortDir
-    : !!sortSummary.value
-  if (nonDefaultSort) return true
+  const defaultCollectSort = collecting.value && (props.view.sort === 'manual' || props.view.sort === 'due') && !props.view.sortDir
+  if (sortSummary.value && !defaultCollectSort) return true
   if (Object.values(props.view.selectFilters ?? {}).some(v => v.length)) return true
   if (props.view.dues?.length) return true
   if ((props.page.hasDone || collecting.value) && doneChoice(props.view) !== defaultDone.value) return true
@@ -210,13 +209,19 @@ function setFrom(v: ViewSource) {
 
 // ---------- Properties visibility & order ----------
 
-const shownRows = computed(() => propList(props.page).map(p => ({
+const isBoard = computed(() => props.view.layout === 'board')
+const isTable = computed(() => props.view.layout === 'table')
+const fieldsTitle = computed(() => isTable.value ? 'Колонки таблицы' : isBoard.value ? 'Показывать на карточке' : 'Показывать в строке')
+const shownRows = computed(() => propList(props.page).map((p, index) => ({
+  index,
   key: p.key,
   name: p.name,
   type: TYPE_NAMES[p.type],
   icon: p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type],
-  builtin: p.builtin
-})))
+  builtin: p.builtin,
+  // Keep the grouping property in the editor and drag order, but its value already labels the group.
+  canToggle: !supportsGrouping.value || p.type !== 'select' || p.key !== groupBy.value
+})).filter(r => !isBoard.value || !r.builtin))
 
 const propQuery = ref('')
 watch(() => props.page.id, () => {
@@ -231,15 +236,16 @@ const filteredShownRows = computed(() => {
   return shownRows.value.filter(r => fold(r.name).includes(q) || fold(r.type).includes(q))
 })
 
+const canReorder = computed(() => props.page.kind === 'page' && !isPropFiltered.value && shownRows.value.length > 1)
 const propDrag = useDragSort({
-  onDrop: (id, _group, index) => data.moveProp(props.page.id, id, index),
-  disabled: () => props.page.kind !== 'page' || isPropFiltered.value
+  // The board omits built-ins, but moveProp addresses the full property list.
+  onDrop: (id, _group, index) => data.moveProp(props.page.id, id, shownRows.value[index]!.index),
+  disabled: () => !canReorder.value
 })
-watch(isPropFiltered, (on) => {
-  if (on) propDrag.cancel()
+watch(canReorder, (on) => {
+  if (!on) propDrag.cancel()
 })
 
-const isTable = computed(() => props.view.layout === 'table')
 function isShown(key: string): boolean {
   if (key === 'note') return !props.view.noteOff
   if (isTable.value && key !== 'due') return !(props.view.hiddenCols ?? []).includes(key)
@@ -257,9 +263,10 @@ function toggleShown(key: string, on: boolean) {
 }
 
 const propsSummary = computed(() => {
-  const total = shownRows.value.length
-  const visible = shownRows.value.filter(r => isShown(r.key)).length
-  return `${visible} из ${total}`
+  const fields = shownRows.value.filter(r => r.canToggle)
+  if (!fields.length) return ''
+  const visible = fields.filter(r => isShown(r.key)).length
+  return `${visible} из ${fields.length}`
 })
 
 // ---------- Page capabilities (hasDone, hasSubitems, stocks) ----------
@@ -324,7 +331,7 @@ function turnOffStocks() {
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"
-        :aria-label="`Фильтр и сортировка: ${filterText}`"
+        :aria-label="`${filterLabel}: ${filterText}`"
         @click="emit('navigate', 'filter')"
       >
         <UIcon
@@ -332,7 +339,7 @@ function turnOffStocks() {
           class="size-4 shrink-0"
           :class="hasActiveFilterOrSort ? 'text-accent-ink' : 'text-toned'"
         />
-        <span class="shrink-0 text-highlighted">Фильтр и сортировка</span>
+        <span class="shrink-0 text-highlighted">{{ filterLabel }}</span>
         <span
           class="min-w-0 flex-1 truncate text-right text-13"
           :class="hasActiveFilterOrSort ? 'font-medium text-accent-ink' : 'text-toned'"
@@ -368,11 +375,11 @@ function turnOffStocks() {
       </button>
 
       <button
-        v-if="!collecting"
+        v-if="!collecting && (page.kind === 'page' || propsSummary)"
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"
-        :aria-label="`Поля и свойства: ${propsSummary}`"
+        :aria-label="propsSummary ? `Поля и свойства: ${propsSummary}` : 'Поля и свойства'"
         @click="emit('navigate', 'props')"
       >
         <UIcon
@@ -380,7 +387,10 @@ function turnOffStocks() {
           class="size-4 shrink-0 text-toned"
         />
         <span class="flex-1 text-highlighted">Поля и свойства</span>
-        <span class="shrink-0 text-13 text-toned tabular-nums">{{ propsSummary }}</span>
+        <span
+          v-if="propsSummary"
+          class="shrink-0 text-13 text-toned tabular-nums"
+        >{{ propsSummary }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -674,8 +684,11 @@ function turnOffStocks() {
     v-else-if="screen === 'props'"
     class="flex flex-col px-2 pb-1 text-sm"
   >
-    <div class="flex items-center justify-between px-0.5 pb-1.5">
-      <span class="text-xs text-toned">{{ isTable ? 'Колонки таблицы' : 'Показывать в строке' }}</span>
+    <div
+      v-if="propsSummary"
+      class="flex items-center justify-between px-0.5 pb-1.5"
+    >
+      <span class="text-xs text-toned">{{ fieldsTitle }}</span>
       <span class="text-xs text-dimmed tabular-nums">{{ propsSummary }}</span>
     </div>
     <div
@@ -758,11 +771,12 @@ function turnOffStocks() {
           />
         </div>
         <USwitch
+          v-if="r.canToggle"
           :model-value="isShown(r.key)"
           :aria-label="r.name"
           @update:model-value="v => toggleShown(r.key, v)"
         />
-        <template v-if="page.kind === 'page' && !isPropFiltered">
+        <template v-if="canReorder">
           <button
             type="button"
             class="sr-only"
@@ -783,7 +797,7 @@ function turnOffStocks() {
       </li>
     </ul>
     <div
-      v-else
+      v-else-if="isPropFiltered"
       class="flex items-center justify-between gap-2 py-2.5 text-sm text-toned"
     >
       <span>Свойств не найдено</span>
