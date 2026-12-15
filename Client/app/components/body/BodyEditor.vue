@@ -439,9 +439,7 @@ function toSub() {
   if ((!rec && !page) || (rec && recordDepth(rec.id) >= 2)) return
   const cut = cutSelection()
   if (!cut) return
-  const made = rec
-    ? data.addRecord({ pageId: rec.pageId, parentId: rec.id, text: cut.text })
-    : data.addRecord({ pageId: owner.id, text: cut.text })
+  const made = data.addRecord({ pageId: rec?.pageId ?? owner.id, parentId: rec?.id ?? null, text: cut.text }, 'inline')
   if (rec) {
     const host = data.pages[rec.pageId]
     if (host && host.kind === 'page' && !host.hasSubitems) data.updatePage(host.id, { hasSubitems: true })
@@ -469,6 +467,10 @@ function toSub() {
     data.setBody(owner, cut.before)
   }
   const id = notify(rec ? 'Строка стала подпунктом' : 'Строка стала записью', { label: 'Отменить', run: undo })
+  // Keep immediate undo, but yield its slot to «Повторить» if either half of the cut was refused.
+  void data.flush().then(() => {
+    if (ui.notice?.id === id && data.unsaved && data.writeFailed?.ids.some(key => key === made.id || key === owner.id)) ui.notice = null
+  })
   lastCut = {
     doc: expectedDoc,
     notice: id,

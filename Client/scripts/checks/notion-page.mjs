@@ -1,9 +1,13 @@
 // Unified Notion-like flexible page, collapsible «Сделано», inline row editors, 1-tap counter, and Notion record view.
-import { BASE, DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
+import { fillStorage } from './data.mjs'
+import { BASE, DESKTOP, MOBILE, expect, open, shows, store } from './lib.mjs'
 
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
 export default [
+  { id: 'np-cut-child', device: MOBILE, run: p => cutNote(p, true) },
+  { id: 'np-cut-page', device: MOBILE, run: p => cutNote(p, false) },
+  { id: 'np-cut-full', device: MOBILE, run: p => cutNote(p, false, true) },
   { id: 'np-board-start', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     const inboxId = await store(p, async (data) => {
@@ -718,3 +722,65 @@ export default [
     await p.waitForFunction(() => document.querySelectorAll('[data-type="taskItem"][data-checked="true"]').length === 2)
   } }
 ]
+
+async function cutNote(p, child, full = false) {
+  await fillStorage(p)
+  await open(p, '/', false)
+  const { pageId, parentId } = await store(p, async (data, child) => {
+    const page = data.createPage({ title: 'Поездка' })
+    const parent = child ? data.addRecord({ pageId: page.id, text: 'Собрать вещи' }) : null
+    data.setBody(parent ? { kind: 'record', id: parent.id } : { kind: 'page', id: page.id }, {
+      type: 'doc',
+      content: ['Взять билеты.', 'Маршрут'].map(text => ({ type: 'paragraph', content: [{ type: 'text', text }] }))
+    })
+    await data.flush()
+    return { pageId: page.id, parentId: parent?.id ?? null }
+  }, child)
+  const path = child ? `/r/${parentId}` : `/p/${pageId}`
+  await open(p, path, false)
+  const note = p.getByRole('textbox', { name: child ? 'Заметка' : 'Заметка к странице', exact: true })
+  const cut = async () => {
+    await note.locator('p').first().tap()
+    await note.press('Home')
+    await note.press('Shift+End')
+    await p.getByRole('button', { name: child ? 'Сделать подпунктом' : 'Сделать записью' }).tap()
+    await store(p, data => data.flush())
+    expect(await note.textContent() === 'Маршрут', 'cut did not remove the selected line')
+  }
+  await cut()
+  const undo = p.locator('[data-notice]').getByRole('button', { name: 'Отменить' })
+  await undo.waitFor()
+  if (full) await undo.tap()
+  else if (child) await p.getByRole('button', { name: 'Отменить ввод' }).tap()
+  else await note.press('ControlOrMeta+z')
+  expect(await note.textContent() === 'Взять билеты.Маршрут', 'editor undo did not restore the original note')
+  expect(await store(p, data => !data.liveRecords.some(r => r.text === 'Взять билеты')), 'undo left the new row')
+
+  // Refuse just the new row, or both the note and row when the disk is full.
+  await p.evaluate((full) => {
+    if (full) window.__storageFull = true
+    else window.__rejectTitle = 'Взять билеты'
+  }, full)
+  await cut()
+  const warning = p.locator('[data-notice]', { hasText: 'Изменения не сохранены' })
+  const retry = warning.getByRole('button', { name: 'Повторить' })
+  expect(await shows(retry), 'refused cut did not offer retry')
+  expect(await shows(p.getByText('Взять билеты', { exact: true })), 'refused row is missing')
+  await note.press('End')
+  await p.keyboard.insertText(' готов')
+  await note.blur()
+  await retry.tap()
+  expect(!await store(p, data => data.canReload()) && await warning.isVisible(), 'failed retry lost the warning')
+  await p.evaluate(() => {
+    delete window.__rejectTitle
+    delete window.__storageFull
+  })
+  await retry.tap()
+  await warning.waitFor({ state: 'hidden' })
+  await open(p, path, false)
+  expect(await note.textContent() === 'Маршрут готов', 'retry lost later edits or repeated the cut text')
+  expect(await store(p, (data, { pageId, parentId }) => {
+    const rows = data.liveRecords.filter(r => r.text === 'Взять билеты')
+    return rows.length === 1 && rows[0].pageId === pageId && rows[0].parentId === parentId
+  }, { pageId, parentId }), 'retry lost, duplicated or misplaced the cut words')
+}

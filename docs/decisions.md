@@ -413,6 +413,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Retry new rows and subitems.** A refused «Новая запись» or «Подпункт» stays in memory with a persistent warning. «Повторить» saves the same entry with its current text, leaving the next input alone. The app waits for unsaved entries before reloading for an update. Even after receiving another tab’s import undo, retry can recover the entry’s original parents and fields using the existing undo markers. An incompatible change offers a local copy.
 
+- **2026-12-15 · Moving words out of a note.** «Сделать записью» and «Сделать подпунктом» use the same retry path. A refused save keeps the extracted words and later edits to the note available. A successful conversion still has a single undo that puts the words back and removes the new row.
+
 - **2026-12-15 · Keep the draft and its destination together.** On desktop a nonempty Home draft keeps its manually chosen page visible when focus moves to the right pane. The choice lasts for one send. When the browser refuses to carry a draft across an update, keep the field intact, explain why the reload is on hold and allow another attempt.
 
 - **2026-12-15 · Describe what survived import undo.** Count pages from the copy separately from changes on existing pages. Name the remaining fields or choices for a short, single-page result. In a tab that saved a new entry after undo, confirm its destination and distinguish restored parents from the new entry. The rules for keeping data stay the same.
