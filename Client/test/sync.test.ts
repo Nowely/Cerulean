@@ -912,6 +912,26 @@ describe('two devices on one bucket', () => {
     expect(bucketFile().entries).toContainEqual(entry)
   })
 
+  it('uploads a valid edit on a 304 despite a malformed imported journal stamp', async () => {
+    const { data, cloud } = await device({ manual: true })
+    const { id } = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
+    const copy = JSON.parse(toJSON(data.snapshot()))
+    copy.entries.push({ id: 'ask', at: 1, text: 'Tea', kind: 'ask', updatedAt: 'bad' })
+    await data.importSnapshot(parseSnapshot(JSON.stringify(copy)))
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    const etag = data.cloud!.etag
+    data.updateRecord(id, { text: 'Edited' })
+    await data.flush()
+    expect(cloud.pending.count).toBe(1)
+    s3.log.length = 0
+    await cloud.roundTrip()
+    await cloud.roundTrip()
+    expect(s3.log[0]?.headers['if-none-match']).toBe(etag)
+    expect.soft(bucketFile().records.find(r => r.id === id)?.text).toBe('Edited')
+    expect(cloud.pending.count).toBe(0)
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT', 'GET'])
+  })
+
   it.each(SYNC_KINDS)('uploads imported %s once when connecting without a reload', async (kind) => {
     const { data, cloud, dbName } = await device({ demo: true, manual: true })
     const peer = await device({ dbName, manual: true })

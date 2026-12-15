@@ -2951,7 +2951,9 @@ export const useDataStore = defineStore('data', () => {
     for (const kind of SYNC_KINDS) {
       const missing = new Set(Object.keys(here[kind]))
       for (const value of saved[kind]) {
-        latest = Math.max(latest, stampOf(value))
+        // A nonnumeric stamp in an imported copy must not turn the whole maximum into NaN.
+        const at = stampOf(value)
+        if (at > latest) latest = at
         if (!same(toRaw(here[kind][value.id]), value)) take(kind, value.id, value)
         missing.delete(value.id)
       }
