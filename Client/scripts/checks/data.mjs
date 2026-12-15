@@ -118,13 +118,15 @@ export default [
     expect(bill.values.amount === 77, `undo overwrote the new amount 77 with ${bill.values.amount}`)
   } },
   { id: 'bulk-change-day', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-31T12:00:00+03:00'))
     const ids = await selectBulkRecords(p)
     await p.locator('[data-bulk-due]').click()
     await p.locator('[data-date-picker]').getByRole('button', { name: 'Завтра', exact: true }).click()
     await store(p, data => data.flush())
     await open(p, `/p/${ids.pageId}`, false)
     const [bill, other] = await store(p, (data, ids) => [data.records[ids.bill].due, data.records[ids.other].due], ids)
-    expect(bill.date === other.date && bill.time === '10:30' && bill.repeat?.unit === 'day', `changed schedule: ${JSON.stringify(bill)}`)
+    expect(bill.date === '2027-01-01' && other.date === bill.date, 'both records should move to tomorrow')
+    expect(bill.time === '10:30' && bill.repeat?.unit === 'day', `changed schedule: ${JSON.stringify(bill)}`)
     expect(!other.time && !other.repeat, `unexpected schedule: ${JSON.stringify(other)}`)
   } },
   { id: 'bulk-undo-due-tabs', device: MOBILE, run: async (p) => {
