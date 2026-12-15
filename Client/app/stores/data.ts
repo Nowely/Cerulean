@@ -294,8 +294,9 @@ export const useDataStore = defineStore('data', () => {
 
   // A failed edit keeps its last committed stamp for a conditional retry. The actual text stays in the editor's
   // object, also used for JSON export. Subsequent failed edits keep the original base.
-  // An inline addition has no committed version yet. Retry it through the same parent and import checks.
-  type Edit = { kind: 'records' | 'pages', id: Id, base: number | null, conflict?: boolean }
+  // An inline addition has no committed stamp. Keep its original path in case another tab undoes an import.
+  type Edit = { kind: 'records' | 'pages', id: Id, conflict?: boolean }
+    & ({ base: number, path?: never } | { base?: never, path: RecordPath })
   const edits = shallowReactive(new Map<string, Edit>())
   const unsaved = computed(() => edits.size > 0)
   const editConflict = computed(() => unsaved.value && [...edits.values()].every(e => e.conflict))
@@ -309,16 +310,16 @@ export const useDataStore = defineStore('data', () => {
     const start = seq
     try {
       for (const edit of edits.values()) {
-        if (edit.base !== null || edit.conflict) continue
+        if (!edit.path || edit.conflict) continue
         const row = records.value[edit.id]
         if (row && datasetId === dataset) await writeInline(db, row)
       }
-      if (![...edits.values()].some(e => e.base !== null && !e.conflict)) return
+      if (![...edits.values()].some(e => !e.path && !e.conflict)) return
       const saved = await db.batch(async (writer, getMeta, getAll) => {
         if (await getMeta('datasetId') !== dataset) return null
         const written: [string, Edit][] = []
         for (const [key, edit] of edits) {
-          if (edit.conflict || edit.base === null) continue
+          if (edit.conflict || edit.path) continue
           const { kind, id } = edit
           const [stored] = await getAll(kind, id)
           // A newer edit or deletion is queued behind this retry and owns its own result.
@@ -374,13 +375,13 @@ export const useDataStore = defineStore('data', () => {
   }
 
   const restoredImport = shallowRef<Retained>()
-  const creating = new Map<Id, Creation>()
+  type RecordPath = ReturnType<typeof recordPath>
+  const creating = new Map<Id, RecordPath | null>()
+  class DestinationConflict extends Error {}
 
   /** An undo in another tab can commit while this new record waits. Capture only the path still
    * visible here. Its contents never go into the undo markers or the bucket's tombstones. */
-  async function writeNewRecord(db: Storage, rec: Rec, retry = false) {
-    const dataset = datasetId
-    const start = seq
+  function recordPath(rec: Rec) {
     const page = pages.value[rec.pageId]
     const section = page?.sectionId && sections.value[page.sectionId]
     const parents = new Map<Id, Rec>()
@@ -393,24 +394,29 @@ export const useDataStore = defineStore('data', () => {
     }
     const host = page && plain(page)
     const group = section && plain(section)
+    return { dataset: datasetId, pageId: rec.pageId, parentId: rec.parentId, host, group, parents }
+  }
+
+  async function writeNewRecord(db: Storage, rec: Rec, path = recordPath(rec), retry = false) {
+    const start = seq
+    const { dataset, host, group, parents } = path
     const publish: (() => void)[] = []
     const kept: Retained = { pages: 0, records: 0, sections: 0, words: 0, edits: [] }
     const child = plain(rec)
-    const written = await db.batch(async (writer, getMeta, getAll) => {
+    await db.batch(async (writer, getMeta, getAll) => {
       const [id, [savedPage], rows, [savedSection], [existing]] = await Promise.all([
         getMeta('datasetId'), getAll('pages', child.pageId),
         Promise.all([...parents.keys()].map(key => getAll('records', key))),
         host?.sectionId ? getAll('sections', host.sectionId) : [],
         retry ? getAll('records', child.id) : []
       ])
-      if (retry && (existing || id !== dataset)) return false
-      if (id !== dataset) throw new Error('Data replaced before creation')
+      if (existing || id !== dataset) throw new DestinationConflict('Data replaced before creation')
       const missing: { kind: 'pages' | 'records' | 'sections', value: Page | Rec | Section }[] = []
       const current = savedPage ?? host
-      if (!current) throw new Error('Missing destination')
+      if (!current || (retry && current.deletedAt)) throw new DestinationConflict('Missing destination')
       if (!savedPage) missing.push({ kind: 'pages', value: current })
       if (current.sectionId && current.sectionId === host?.sectionId && !savedSection) {
-        if (!group) throw new Error('Missing section')
+        if (!group) throw new DestinationConflict('Missing section')
         missing.push({ kind: 'sections', value: group })
       }
       // A surviving parent already has its own path, possibly moved since the snapshot.
@@ -418,6 +424,7 @@ export const useDataStore = defineStore('data', () => {
       let ancestor = child.parentId
       for (const [saved] of rows) {
         if (saved) {
+          if (retry && (saved.deletedAt || saved.pageId !== child.pageId)) throw new DestinationConflict('Parent removed or moved')
           ancestor = null
           break
         }
@@ -426,7 +433,7 @@ export const useDataStore = defineStore('data', () => {
         restored.push(value)
         ancestor = value.parentId
       }
-      if (ancestor) throw new Error('Missing parent')
+      if (ancestor) throw new DestinationConflict('Missing parent')
       const schema = savedPage && host && savedPage.updatedAt !== host.updatedAt && neededSchema(savedPage, host, restored)
       if (missing.length || schema) {
         kept.destination = (rows[0]?.[0] ?? restored[1])?.text || current.title
@@ -435,9 +442,10 @@ export const useDataStore = defineStore('data', () => {
         for (const { kind, value } of missing) {
           const key = `${kind}:${value.id}`
           const mark = marks[key]
-          if (!mark || mark[0] !== value.updatedAt || mark[1] !== deleted?.[kind][value.id]) throw new Error('Destination was removed')
+          if (!mark || mark[0] !== value.updatedAt || mark[1] !== deleted?.[kind][value.id]) throw new DestinationConflict('Destination was removed')
           see(mark[1])
-          saveMany(kind, [value], { writer, publish, start })
+          // Stamping the original would invalidate its undo marker if this transaction later fails.
+          saveMany(kind, [{ ...value }], { writer, publish, start })
           kept[kind]++
           delete marks[key]
         }
@@ -448,38 +456,34 @@ export const useDataStore = defineStore('data', () => {
           saveMany('pages', [schema], { writer, publish, start })
           mark[1] = schema.updatedAt!
           kept.edits.push(pageEdit(savedPage, schema))
-        }
+        } else if (retry && schema) throw new DestinationConflict('Page properties changed')
         if (publish.length) writer.setMeta('importUndo', marks)
       }
       writer.putMany('records', [child])
-      return true
     }, undefined, { kinds: ['records'], ids: [child.id] })
     if (publish.length && datasetId === dataset) {
       for (const update of publish) update()
       restoredImport.value = kept
       changed()
     }
-    return written
   }
 
   async function writeInline(db: Storage, row: Rec) {
     const key = `records:${row.id}`
     const edit = edits.get(key)
     const base = stampOf(row)
-    creating.set(row.id, 'inline')
+    const old = edit?.path
+    const path = old && old.pageId === row.pageId && old.parentId === row.parentId ? old : recordPath(row)
+    creating.set(row.id, path)
     try {
-      const written = await writeNewRecord(db, row, !!edit)
+      await writeNewRecord(db, row, path, !!edit)
       if (edits.get(key) !== edit || !records.value[row.id]) return
-      if (!written) {
-        if (edit) edits.set(key, { ...edit, conflict: true })
-        return
-      }
-      if (edit && stampOf(row) !== base) edits.set(key, { ...edit, base })
+      if (edit && stampOf(row) !== base) edits.set(key, { kind: 'records', id: row.id, base })
       else edits.delete(key)
       tell('records', [row.id])
       changed()
-    } catch {
-      // Storage reports the refusal before releasing its queue.
+    } catch (e) {
+      if (e instanceof DestinationConflict && edit && edits.get(key) === edit) edits.set(key, { ...edit, conflict: true })
     } finally {
       creating.delete(row.id)
     }
@@ -490,7 +494,7 @@ export const useDataStore = defineStore('data', () => {
     if (kind === 'records' && mode === 'edit' && edits.size) {
       values = values.filter((row) => {
         const key = `records:${row.id}`
-        if (edits.get(key)?.base !== null) return true
+        if (!edits.get(key)?.path) return true
         row.updatedAt = stamp()
         touched.set(key, ++seq)
         return false
@@ -545,7 +549,7 @@ export const useDataStore = defineStore('data', () => {
       return
     } else if (db && kind === 'records' && mode === 'create' && values.length === 1) {
       const rec = values[0] as Rec
-      creating.set(rec.id, 'create')
+      creating.set(rec.id, null)
       const done = () => creating.delete(rec.id)
       void writeNewRecord(db, rec).then(done, done)
     } else if (db && kind === 'records' && ids.some(id => creating.has(id))) {
@@ -595,8 +599,9 @@ export const useDataStore = defineStore('data', () => {
     // Register the refusal before flush() can let an app update or sync proceed.
     if (what.kinds.includes('records')) for (const id of what.ids) {
       const key = `records:${id}`
-      if (creating.get(id) === 'inline' && records.value[id] && !edits.has(key)) {
-        edits.set(key, { kind: 'records', id, base: null })
+      const path = creating.get(id)
+      if (path && records.value[id] && !edits.has(key)) {
+        edits.set(key, { kind: 'records', id, path })
       }
     }
     const was = writeFailed.value

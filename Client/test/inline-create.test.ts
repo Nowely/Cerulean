@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { TabSync } from '~/db/sync'
 import { parseSnapshot, toJSON } from '~/domain/export'
-import { newPage, newRecord } from '~/domain/factory'
+import { newPage, newRecord, newSection } from '~/domain/factory'
 import { useDataStore } from '~/stores/data'
 
 async function tab(dbName: string) {
@@ -110,5 +110,90 @@ it.each(['undo', 'wipe'])('rechecks the destination after a peer %s before retry
     expect(next.records[row.id]).toBeUndefined()
     expect(next.pages[page.id]).toBeUndefined()
     expect(peer.editConflict).toBe(true)
+  }
+})
+
+it.each(['undo', 'purge', 'move'])('retries after TabSync removes the original path (%s)', async (action) => {
+  const name = 'inline-notified-' + action
+  const data = await tab(name)
+  const section = newSection('Travel', 0)
+  const page = newPage({ title: 'Packing', sectionId: section.id })
+  const parent = newRecord({ pageId: page.id, text: 'Bag' })
+  const unused = newRecord({ pageId: page.id, text: 'Spare bag' })
+  const added = await data.addSnapshot(parseSnapshot(toJSON({
+    ...data.snapshot(), sections: [section], pages: [page], records: [parent, unused]
+  })))
+  const peer = await tab(name)
+  peer.hold(parent.id)
+  const disk = refuse()
+  const row = peer.addRecord({ pageId: page.id, parentId: parent.id, text: 'Book' }, 'inline')
+  expect(await peer.canReload()).toBe(false)
+  disk.mockRestore()
+  if (action === 'purge') data.purgePages([page.id])
+  else await data.takeBack(added)
+  await vi.waitFor(() => {
+    expect(peer.pages[page.id]).toBeUndefined()
+    expect(peer.waiting[parent.id]).toBeNull()
+    if (action !== 'purge') expect(peer.sections[section.id]).toBeUndefined()
+  })
+  peer.release(parent.id)
+  expect(peer.records[parent.id]).toBeUndefined()
+  if (action === 'move') peer.updateRecord(row.id, { pageId: peer.inbox.id, parentId: null })
+  if (action === 'undo') {
+    const stillFull = refuse()
+    await peer.retryEdits()
+    expect(peer.editConflict).toBe(false)
+    expect(peer.pages[page.id]).toBeUndefined()
+    stillFull.mockRestore()
+  }
+  await peer.retryEdits()
+  const next = await tab(name)
+  expect(next.records[unused.id]).toBeUndefined()
+  if (action === 'undo') {
+    expect(next.subitemsOf(parent.id)).toEqual([row])
+    expect(peer.restoredImport).toMatchObject({ pages: 1, records: 1, sections: 1 })
+    expect(peer.unsaved).toBe(false)
+  } else {
+    expect(next.pages[page.id]).toBeUndefined()
+    expect(next.records[parent.id]).toBeUndefined()
+    if (action === 'purge') {
+      expect(next.records[row.id]).toBeUndefined()
+      expect(peer.editConflict).toBe(true)
+      expect(peer.snapshot().records).toContainEqual(row)
+    } else {
+      expect(next.records[row.id]).toMatchObject({ pageId: peer.inbox.id, parentId: null })
+      expect(peer.unsaved).toBe(false)
+    }
+  }
+})
+
+it.each([false, true])('uses the original field after TabSync delivers schema undo (page later edited: %s)', async (edited) => {
+  const name = 'inline-schema-' + edited
+  const data = await tab(name)
+  const page = data.createPage({ title: 'Packing' })
+  const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+  file.pages[0]!.props.push({ id: 'size', type: 'number', name: 'Size' }, { id: 'other', type: 'text', name: 'Other' })
+  const added = await data.addSnapshot(file)
+  const peer = await tab(name)
+  const disk = refuse()
+  const row = peer.addRecord({ pageId: page.id, text: 'Bag', values: { size: 0 } }, 'inline')
+  expect(await peer.canReload()).toBe(false)
+  disk.mockRestore()
+  await data.takeBack(added)
+  await vi.waitFor(() => expect(peer.pages[page.id]!.props).toEqual([]))
+  if (edited) {
+    data.updatePage(page.id, { title: 'Renamed' })
+    await data.flush()
+  }
+  await peer.retryEdits()
+  const next = await tab(name)
+  expect(next.pages[page.id]!.props.map(p => p.id)).toEqual(edited ? [] : ['size'])
+  if (edited) {
+    expect(next.pages[page.id]!.title).toBe('Renamed')
+    expect(peer.editConflict).toBe(true)
+    expect(next.records[row.id]).toBeUndefined()
+  } else {
+    expect(next.records[row.id]!.values).toEqual({ size: 0 })
+    expect(peer.unsaved).toBe(false)
   }
 })
