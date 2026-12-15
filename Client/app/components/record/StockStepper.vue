@@ -19,6 +19,7 @@ let session: { pageId: string, recId: string, stock: StockConfig } | undefined
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const page = computed(() => data.pages[props.page.id] ?? props.page)
 const text = computed(() => stepperText(current.value, page.value, props.stock, open.value))
+const amountName = computed(() => page.value.props.find(p => p.id === props.stock.amountProp)?.name)
 const low = computed(() => stockLow(current.value, props.stock))
 
 function close() {
@@ -92,11 +93,15 @@ onBeforeUnmount(close)
       </button>
       <button
         type="button"
-        class="flex h-7 min-w-8 cursor-pointer items-center justify-center rounded-item px-1.5 text-center text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
+        class="flex h-7 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium transition-colors hover:bg-hover active:bg-pressed"
         :aria-label="`Настроить остаток и норму: ${rec.text}`"
         @click="openEditor"
       >
-        {{ text }}
+        <span
+          class="max-w-20 truncate text-11 text-accent-ink"
+          :title="amountName"
+        >{{ amountName }}</span>
+        <span>{{ text }}</span>
       </button>
       <button
         type="button"

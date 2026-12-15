@@ -346,7 +346,7 @@ const visibleIds = computed<Id[]>(() => {
 watch(visibleIds, ids => emit('visible-ids', ids), { immediate: true })
 
 const clears = computed(() => props.clearable && !props.readonly && !props.selecting && props.page.hasDone
-  && props.view.filter.some(r => r.field === 'done' && r.value === true) && props.records.some(r => r.done))
+  && props.view.filter.some(r => r.field === 'done' && r.value === true) && groups.value.some(g => g.records.some(r => r.done)))
 /** Instant, to Корзина, with «Отменить» (medium weight: several records at once, nothing lost) */
 function clearDone() {
   const done = data.clearDone(props.page.id, props.view.id)

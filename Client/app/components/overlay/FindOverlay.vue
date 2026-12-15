@@ -36,6 +36,7 @@ const debouncedQ = ref('')
 let qTimer: ReturnType<typeof setTimeout> | undefined
 watch(q, (v) => {
   clearTimeout(qTimer)
+  if (v === debouncedQ.value) return
   if (!v.trim()) {
     debouncedQ.value = ''
     return
@@ -115,6 +116,7 @@ const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
   ].filter(g => g.hits.length)
 })
 
+const optionId = (key: string) => 'find-' + encodeURIComponent(key)
 const indexedGroups = computed(() => {
   let idx = 0
   return groups.value.map(g => ({
@@ -192,16 +194,22 @@ function clearOrClose() {
   }
 }
 
-function onKey(e: KeyboardEvent) {
+async function onKey(e: KeyboardEvent) {
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     selectIdx(Math.min(Math.max(0, flat.value.length - 1), active.value + 1))
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
     selectIdx(Math.max(0, active.value - 1))
-  } else if (e.key === 'Enter' && current.value && e.target === input.value) {
+  } else if (e.key === 'Enter' && e.target === input.value) {
     e.preventDefault()
-    void go(current.value)
+    if (q.value !== debouncedQ.value) {
+      clearTimeout(qTimer)
+      debouncedQ.value = q.value
+      // Let the results watcher restore the selected key or choose the new first hit.
+      await nextTick()
+    }
+    if (current.value) void go(current.value)
   }
 }
 </script>
@@ -228,11 +236,12 @@ function onKey(e: KeyboardEvent) {
               ref="input"
               v-model="q"
               class="h-11 min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
-              placeholder="Найти"
+              :placeholder="section ? 'Найти' : 'Поиск по всем страницам'"
               aria-label="Найти"
               role="combobox"
               aria-expanded="true"
               aria-controls="find-list"
+              :aria-activedescendant="current ? optionId(findHitKey(current)) : undefined"
             >
             <button
               type="button"
@@ -293,6 +302,7 @@ function onKey(e: KeyboardEvent) {
               </li>
               <li
                 v-for="item in g.items"
+                :id="optionId(item.key)"
                 :key="item.key"
                 role="option"
                 :data-find-idx="item.idx"

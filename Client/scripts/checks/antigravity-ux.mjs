@@ -331,6 +331,50 @@ export default [
     }
   } },
 
+  { id: 'ag-desktop-find-enter', device: DESKTOP, run: async (p) => {
+    await open(p, '/', true)
+    await p.getByRole('button', { name: 'Найти', exact: true }).first().click()
+    const input = p.getByRole('combobox', { name: 'Найти' })
+    const active = p.locator('#find-list [aria-selected=true]')
+    const linked = () => input.evaluate(el => document.getElementById(el.getAttribute('aria-activedescendant'))?.getAttribute('aria-selected') === 'true')
+    expect(await input.getAttribute('placeholder') === 'Поиск по всем страницам', 'global search scope missing')
+    const openedAt = () => store(p, data => data.livePages.find(page => page.title === 'Покупки').openedAt)
+    const before = await openedAt()
+    await input.fill('Покупки')
+    await active.filter({ hasText: 'Покупки' }).waitFor()
+    expect(await openedAt() === before, 'preview marked the page as visited')
+    expect(await linked(), 'selected result is not linked to input')
+    // Paste and press Enter in one task, before the 80 ms search delay can elapse.
+    await input.evaluate((el) => {
+      el.value = 'Задачи'
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    await p.waitForFunction(() => document.title.startsWith('Задачи ·'))
+    await p.goBack()
+    await active.filter({ hasText: 'Задачи' }).waitFor()
+    expect(await input.inputValue() === 'Задачи' && await linked(), 'back did not restore query and selection')
+    await input.fill('п')
+    await p.locator('#find-list [data-find-idx="1"]').waitFor()
+    const first = await active.getAttribute('id')
+    await input.press('ArrowDown')
+    expect(await linked() && await active.getAttribute('id') !== first, 'ArrowDown lost selection')
+    await input.press('ArrowUp')
+    expect(await linked() && await active.getAttribute('id') === first, 'ArrowUp did not restore selection')
+    await input.fill('несуществующееслово')
+    await p.getByText('Ничего не нашлось', { exact: true }).waitFor()
+    expect(await input.getAttribute('aria-activedescendant') === null, 'empty result retains active id')
+    await input.fill('Покупки')
+    await active.filter({ hasText: 'Покупки' }).waitFor()
+    await input.press('Enter')
+    await p.waitForFunction(() => document.title.startsWith('Покупки ·'))
+    expect(await openedAt() !== before, 'opening a result no longer marks the page as visited')
+    await p.goBack()
+    await active.filter({ hasText: 'Покупки' }).waitFor()
+    await input.press('Escape')
+    await input.waitFor({ state: 'hidden' })
+  } },
+
   // 7. Mobile browser-style scroll-hiding header (40px/44px, zero-jump scroller, aligned collapsed title on 360px, tap-to-top, table scroll-through & compact Home rows)
   { id: 'ag-7-mobile-scroll-header', device: { ...MOBILE, viewport: { width: 360, height: 640 } }, run: async (p) => {
     await open(p, '/', false)

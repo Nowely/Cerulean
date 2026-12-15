@@ -270,8 +270,8 @@ export function applyView(page: Page, records: Rec[], view: ViewDef, now: number
 }
 
 /** «Очистить купленное»: the ticked records a view shows (v22, N9) */
-export function doneIn(records: Rec[], view: ViewDef, page?: Page): Rec[] {
-  return filterRecords(records, view, undefined, Date.now(), page).filter(r => r.done)
+export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leaving): Rec[] {
+  return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
 }
 
 /**

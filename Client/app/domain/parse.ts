@@ -31,6 +31,11 @@ function monthIndex(word: string): number {
   return MONTH_STEMS.findIndex((s, i) => i !== 4 && w.startsWith(s))
 }
 
+// Skip «1.5 л» and keep looking for a date without shifting the preview spans.
+const QUANTITY_UNIT = /(?:л|литр[аов]*|мл|г|гр|грамм[аов]*|кг|кило|килограмм[аов]*|шт|штук[аи]?|уп|упаков[а-я]*|пач[а-я]*|бут[а-я]*|бан[а-я]*)/.source
+const QUANTITY = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(${QUANTITY_UNIT})\.?(?=[\s,]|$)`, 'i')
+const DAY_MONTH = new RegExp(String.raw`\s(до\s+|к\s+)?(?!\d+\.\d+\s*${QUANTITY_UNIT}\.?(?=[\s,]|$))(\d{1,2})[.\s](\d{1,2}|январ[яь]|феврал[яь]|марта?|апрел[яь]|ма[йя]|июн[яь]|июл[яь]|августа?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь]|янв|фев|мар|апр|июн|июл|авг|сен|окт|ноя|дек)\.?(?:[.\s](\d{4}))?(?=[\s,.!]|$)`, 'i')
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 /** A run of the typed text the date was read from, as [start, end) in that text */
@@ -131,7 +136,7 @@ export function readDue(text: string, now: number): { due: Due | null, rest: str
   }
 
   if (!date) {
-    ;[rest, m] = strip(rest, /\s(до\s+|к\s+)?(\d{1,2})[.\s](\d{1,2}|январ[яь]|феврал[яь]|марта?|апрел[яь]|ма[йя]|июн[яь]|июл[яь]|августа?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь]|янв|фев|мар|апр|июн|июл|авг|сен|окт|ноя|дек)\.?(?:[.\s](\d{4}))?(?=[\s,.!]|$)/i, spans)
+    ;[rest, m] = strip(rest, DAY_MONTH, spans)
     if (m) {
       const day = Number(m[2])
       const mon = /^\d+$/.test(m[3]!) ? Number(m[3]) - 1 : monthIndex(m[3]!)
@@ -232,7 +237,7 @@ const UNITS: [RegExp, string][] = [
 
 /** «молоко 2 л» → «Молоко», «2 л» */
 export function parseQty(text: string): { qty: string | null, rest: string } {
-  const m = text.match(/(\d+(?:[.,]\d+)?)\s*(л|литр[аов]*|мл|г|гр|грамм[аов]*|кг|кило|килограмм[аов]*|шт|штук[аи]?|уп|упаков[а-я]*|пач[а-я]*|бут[а-я]*|бан[а-я]*)\.?(?=[\s,]|$)/i)
+  const m = text.match(QUANTITY)
   if (!m) return { qty: null, rest: text }
   const unit = UNITS.find(([re]) => re.test(m[2]!.toLowerCase()))?.[1] ?? m[2]!
   const rest = (text.slice(0, m.index) + text.slice(m.index! + m[0].length)).replace(/\s+/g, ' ').trim()

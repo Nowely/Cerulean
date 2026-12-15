@@ -183,17 +183,34 @@ export function cardLine(page: Page, records: Rec[], now: number, all: Rec[] = [
     }
   }
   const own = records.filter(r => !r.parentId && !r.deletedAt)
-  const list = firstCollects(page) ? collected(page.views[0]!, all, now) : own
+  const collecting = firstCollects(page)
+  const list = collecting ? collected(page.views[0]!, all, now) : own
   const open = list.filter(r => !r.done)
   const isNew = own.some(r => isNewRecord(r, page))
-  if (!own.length && !firstCollects(page)) {
+  if (!own.length && !collecting) {
     const text = compact ? '' : (docText(bodyOf(page)).split('\n').find(l => l.trim())?.trim() ?? '')
     return { line: text, open: null, isNew, late: 0 }
   }
-  return {
-    line: compact ? '' : cardOrder(open).slice(0, 10).map(r => cardName(r, now)).join(', '),
-    open: open.length || null,
-    isNew,
-    late: 0
+  let line = ''
+  if (!compact && open.length) {
+    if (collecting) {
+      const today = dayKey(now)
+      const late = overdue(open, now).length
+      const due = open.filter(r => r.due?.date === today).length
+      const undated = open.filter(r => !r.due).length
+      const later = open.length - late - due - undated
+      line = [
+        late && `${late} просрочено`,
+        due && `${due} сегодня`,
+        later && `${later} позже`,
+        undated && `${undated} без срока`
+      ].filter(Boolean).join(' · ')
+    } else if (page.updatedAt === undefined && own.every(r => r.seed && r.updatedAt === undefined)
+      && new Set(page.views.map(v => v.layout)).size === 3) {
+      line = 'Запишите мысль и попробуйте три вида'
+    } else {
+      line = cardOrder(open).slice(0, 10).map(r => cardName(r, now)).join(', ')
+    }
   }
+  return { line, open: open.length || null, isNew, late: 0 }
 }

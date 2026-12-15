@@ -56,6 +56,7 @@ describe('data store', () => {
     // Step 3 carries two showcase subitems (1 done, 1 open)
     const subs = data.subitemsOf(steps[2]!.id)
     expect(subs).toHaveLength(2)
+    expect(data.settings.folded).toContain(`record:${steps[2]!.id}`)
     expect(subs.filter(r => r.done)).toHaveLength(1)
     expect(subs.every(r => r.seed)).toBe(true)
     // Step 5 cross-links live Покупки and Задачи via @mentions
@@ -83,6 +84,7 @@ describe('data store', () => {
     expect(steps).toHaveLength(7)
     expect(steps.every(r => !r.seed)).toBe(true)
     expect(data.subitemsOf(steps[2]!.id)).toHaveLength(2)
+    expect(data.settings.folded).toContain(`record:${steps[2]!.id}`)
     // Custom title typed before picking the starter is preserved
     const named = data.createPage({ title: 'Мой песочный лист' })
     data.applyQuickStart(named.id)
@@ -464,6 +466,25 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     const groups = applyView(tasks, data.recordsOf(tasks.id), view, Date.now())
     expect(groups.length).toBeGreaterThan(1)
     expect(data.placeRecord(tasks.id, view.id, groups, groups[0]!.records[0]!.id, groups[1]!.key, 0)).toBeNull()
+  })
+
+  it('clears exactly the done view including unset checkboxes, excluding pending ticks', async () => {
+    const { data } = await fresh()
+    const page = data.createPage({ title: 'Планы', props: [{ id: 'flag', type: 'checkbox', name: 'Флаг' }] })
+    const archive = page.views[1]!
+    data.updateView(page.id, archive.id, { filter: [...archive.filter, { field: 'flag', op: 'is', value: false }] })
+    const view = page.views[1]!
+    const add = (text: string, values = {}, done = true) => data.addRecord({ text, pageId: page.id, values, done })
+    const visible = [add('Unset'), add('False', { flag: false })]
+    add('True', { flag: true })
+    const pending = add('Pending', {}, false)
+    data.toggleDone(pending.id)
+    const ids = applyView(page, data.recordsOf(page.id), view, Date.now(), data.leaving).flatMap(g => g.records.map(r => r.id))
+    expect(ids.sort()).toEqual(visible.map(r => r.id).sort())
+    const cleared = data.clearDone(page.id, view.id)
+    expect(data.trash.flatMap(t => t.kind === 'record' ? [t.rec.id] : []).sort()).toEqual(ids)
+    cleared.undo()
+    expect(data.trash).toEqual([])
   })
 
   it('«Очистить купленное» sends the bought records to Корзина, and «Отменить» brings them back', async () => {

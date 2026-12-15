@@ -95,7 +95,12 @@ interface Stamps {
 /** How long a ticked row stays in its list before it leaves (Josh 28 Oct, 12) */
 export const LEAVE_MS = 1500
 
-/** The first run happens on a computer's two columns (computer delta, items 23, 24): «Быстрый старт» names the left field */
+/** Only fold the sample branches at creation. Reopening respects the user’s choice. */
+function quickStartFolds(records: Rec[]): string[] {
+  return [...new Set(records.flatMap(r => r.parentId ? ['record:' + r.parentId] : []))]
+}
+
+/** On a computer «Быстрый старт» points to the list on the right. */
 const madeOnDesk = () => typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 56.25rem)').matches
 
 export const useDataStore = defineStore('data', () => {
@@ -509,7 +514,7 @@ export const useDataStore = defineStore('data', () => {
         const data = opts.demo ? demo() : firstRun(Date.now(), madeOnDesk())
         apply(data)
         // The copy reminder counts records from here
-        settings.value = { ...settings.value, startedAt: Date.now() }
+        settings.value = { ...settings.value, startedAt: Date.now(), folded: opts.demo ? [] : quickStartFolds(data.records) }
         await storage.value.replaceAll(data, new Map<string, unknown>([['settings', settings.value], ['schemaVersion', MIGRATION_VERSION]]))
       }
       sync = new TabSync(name, change => void receive(change))
@@ -607,6 +612,7 @@ export const useDataStore = defineStore('data', () => {
     for (const r of built.records) records.value[r.id] = r
     save('pages', page)
     saveMany('records', built.records)
+    setSettings({ folded: [...settings.value.folded, ...quickStartFolds(built.records)] })
     if (page.title !== was) follow(id, was, page.title)
     return page
   }
@@ -1608,10 +1614,10 @@ export const useDataStore = defineStore('data', () => {
 
   /** «Очистить купленное» (v22, N9): the ticked records a view shows go to Корзина at once, and «Отменить» brings them back */
   function clearDone(pageId: Id, viewId: Id): { count: number, undo: () => void } {
-    const view = pages.value[pageId]?.views.find(v => v.id === viewId)
-    const ids = view ? doneIn(recordsOf(pageId), view).map(r => r.id) : []
-    if (ids.length) removeRecords(ids)
-    return { count: ids.length, undo: () => restoreRecords(ids) }
+    const page = pages.value[pageId]
+    const view = page?.views.find(v => v.id === viewId)
+    const ids = page && view ? doneIn(recordsOf(pageId), view, page, leaving.value).map(r => r.id) : []
+    return clearDoneIds(ids)
   }
 
   /** Clears a specific list of ticked records (used by the inline collapsible «Сделано» / «Куплено» section). */
@@ -1964,7 +1970,8 @@ export const useDataStore = defineStore('data', () => {
 
   /** «Удалить всё»: back to the first run, the key goes too, and sync's key with it; the bucket is left as it is */
   async function wipe() {
-    await replaceAll(firstRun(Date.now(), madeOnDesk()), { ...keeping(), startedAt: Date.now() })
+    const data = firstRun(Date.now(), madeOnDesk())
+    await replaceAll(data, { ...keeping(), startedAt: Date.now(), folded: quickStartFolds(data.records) })
   }
 
   // ---------- sync through a bucket (stores/cloud.ts runs it) ----------

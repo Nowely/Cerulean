@@ -20,7 +20,7 @@ import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects } from '~/doma
 import { useCollecting } from '~/composables/useCollecting'
 import { dayKey, formatDue, nextRepeatDate, weekday } from '~/domain/dates'
 import { bodyOf, docText, isEmptyDoc } from '~/domain/body'
-import { asListed, filterRecords, groupByDue, matchesChips, matchesQuery } from '~/domain/views'
+import { filterRecords, groupByDue, matchesQuery } from '~/domain/views'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
 import { purchaseStock, removePageView, undoPageView } from '~/domain/stock'
@@ -213,10 +213,11 @@ async function openTaken() {
 const openedAt = ref(Date.now())
 const seen = ref(props.page.seenAt)
 onMounted(() => {
-  seen.value = data.visitPage(props.page.id) || seen.value
+  // Search orders page hits by openedAt. Previewing a hit must not move it under the cursor.
+  if (full.value) seen.value = data.visitPage(props.page.id) || seen.value
 })
 watch(() => props.page.id, (id, old) => {
-  if (id === old) return
+  if (!full.value || id === old) return
   openedAt.value = Date.now()
   seen.value = data.visitPage(id)
 })
@@ -594,6 +595,7 @@ const searching = ref(false)
  * The view bar (tabs or unified customize control, search, filter); Сегодня shows it only while searching; a collecting page always.
  */
 const bar = computed(() => !glance.value && (!today.value || searching.value))
+const toolSize = computed(() => multiView.value && !searching.value ? 'size-11 lg:size-8' : 'hit-44 size-8')
 const query = ref('')
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 async function toggleSearch() {
@@ -609,18 +611,12 @@ const shown = computed(() => query.value.trim() ? records.value.filter(r => matc
 const inlineDoneRecords = computed(() => {
   if (!showsInlineDone(props.page, view.value)) return []
   const archive = doneView.value
-  const stockAmountProp = view.value.stock?.mode === 'buy' ? view.value.stock.amountProp : undefined
-  const notTrackedStock = (r: Rec) => {
-    if (!stockAmountProp) return true
-    const val = asListed(r, data.leaving).values[stockAmountProp]
-    return val === null || val === undefined || val === ''
-  }
-  const list = archive
-    ? filterRecords(shown.value, archive, data.leaving, now.value).filter(r => notTrackedStock(r) && matchesChips(asListed(r, data.leaving), view.value, now.value))
-    : shown.value.filter((r) => {
-        const listed = asListed(r, data.leaving)
-        return listed.done && notTrackedStock(r) && matchesChips(listed, view.value, now.value)
-      })
+  // The footer inherits the active filters, replacing only the open rule and the buy predicate.
+  const filter = view.value.filter.filter(rule => rule.field !== 'done')
+  filter.push(...(archive?.filter ?? [{ field: 'done', op: 'is' as const, value: true }]))
+  const stock = view.value.stock
+  if (stock?.mode === 'buy') filter.push({ field: stock.amountProp, op: 'empty' })
+  const list = filterRecords(shown.value, { ...view.value, filter, stock: undefined }, data.leaving, now.value, props.page)
   return [...list].sort((a, b) => (b.doneAt ?? b.tickedAt ?? b.addedAt) - (a.doneAt ?? a.tickedAt ?? a.addedAt))
 })
 const inlineDoneLabel = computed(() => doneView.value?.name || (props.page.template === 'shop' ? 'Куплено' : 'Сделано'))
@@ -1171,7 +1167,8 @@ defineExpose({
       </button>
       <button
         type="button"
-        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        :class="toolSize"
         :aria-label="searching ? 'Закрыть поиск' : 'Найти на странице'"
         @click="toggleSearch"
       >
@@ -1184,8 +1181,8 @@ defineExpose({
         v-if="!today && full"
         ref="settingsButton"
         type="button"
-        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
-        :class="hasFilterOrSortActive ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted'"
+        class="flex shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
+        :class="[toolSize, hasFilterOrSortActive ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted']"
         aria-label="Фильтр и сортировка"
         :aria-expanded="settingsOpen && currentSettings.kind === 'filter'"
         @click="openFilterDirect($event)"
@@ -1199,7 +1196,8 @@ defineExpose({
         v-if="!today && full"
         ref="customizeButton"
         type="button"
-        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        :class="toolSize"
         aria-label="Настройки страницы"
         :aria-expanded="settingsOpen && currentSettings.kind !== 'filter'"
         data-page-customize

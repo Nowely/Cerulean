@@ -167,12 +167,15 @@ onBeforeUnmount(closeStepper)
       </button>
       <button
         type="button"
-        class="flex h-7 min-w-8 cursor-pointer items-center justify-center rounded-item px-1.5 text-center text-13 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+        class="flex h-7 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed"
         :aria-label="`Изменить количество: ${rec.text}`"
-        data-row-qty
         @click="openEditor"
       >
-        {{ text }}
+        <span
+          class="max-w-20 truncate text-11 text-accent-ink"
+          :title="prop?.name"
+        >{{ prop?.name }}</span>
+        <span data-row-qty>{{ text }}</span>
       </button>
       <button
         type="button"

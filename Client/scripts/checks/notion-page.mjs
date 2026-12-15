@@ -162,8 +162,12 @@ export default [
     await p.locator('[data-home] [data-name]', { hasText: /^Покупки$/ }).first().click()
     const milkRow = rowOf(p, 'Молоко')
     await milkRow.waitFor()
+    const milkHeight = (await milkRow.boundingBox()).height
+    expect(!(await milkRow.getByText('Количество', { exact: true }).count()), 'property name visible at rest')
     // Tap existing «2 л» chip → inline stepper → tap + → «3 л»
     await milkRow.locator('[data-row-qty]').click()
+    expect(await milkRow.getByText('Количество', { exact: true }).isVisible(), 'quantity property label missing')
+    expect((await milkRow.boundingBox()).height === milkHeight, 'quantity stepper changed row height')
     await milkRow.getByRole('button', { name: /Больше: Молоко/ }).click()
     await p.waitForTimeout(150)
     expect((await milkRow.locator('[data-row-qty]').innerText()).trim() === '3 л', `expected 3 л, got ${await milkRow.locator('[data-row-qty]').innerText()}`)
@@ -177,7 +181,11 @@ export default [
     // Tap tracked stock «Яблоки» (0/3) → expand → tap center value → opens StockEditor right from list
     const applesRow = rowOf(p, 'Яблоки')
     await applesRow.getByRole('button', { name: /Осталось.*Яблоки/ }).click()
-    await applesRow.getByRole('button', { name: /Настроить остаток и норму: Яблоки/ }).click()
+    const center = applesRow.getByRole('button', { name: /Настроить остаток и норму: Яблоки/ })
+    expect(await center.getByText('Осталось', { exact: true }).isVisible(), 'stock property label missing')
+    await applesRow.getByRole('button', { name: /Увеличить остаток: Яблоки/ }).click()
+    expect((await center.innerText()).includes('1/3'), 'stock step changed the norm or missed the amount')
+    await center.click()
     const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
     await editor.waitFor()
     expect(await editor.getByRole('button', { name: 'кг', exact: true }).isVisible(), 'quick unit chips missing in StockEditor')
@@ -392,6 +400,12 @@ export default [
     await tabs.first().waitFor()
     const tabNames = await tabs.allInnerTexts()
     expect(tabNames.join(',') === 'Шаги,Доска,Таблица', `expected 3 Quick Start tabs, got: ${tabNames.join(',')}`)
+
+    const first = rowOf(p, 'Запишите мысль').locator('[data-row-text]')
+    expect((await first.boundingBox()).y < 314, 'first task still pushed down by introduction')
+    expect(!(await p.locator('.page-note').getByRole('button', { name: 'Ещё' }).count()), 'short note unnecessarily folded')
+    expect(await first.locator('[data-row-note]').evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1), 'first instruction clipped')
+    expect(await p.getByRole('button', { name: /^Подпункты Откройте/ }).getAttribute('aria-expanded') === 'false', 'sample children already expanded')
 
     // Switch to Таблица and verify numeric summary «Итого: 10 мин»
     await tabs.filter({ hasText: 'Таблица' }).click()
