@@ -126,7 +126,7 @@ export class Storage {
   }
 
   /** Serialize local work with full replacements here and in other tabs. No network calls inside. */
-  private async atomic<T>(write: (raw: IDBTransaction, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>): Promise<T> {
+  private async atomic<T>(write: (raw: IDBTransaction, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>, what?: Touched): Promise<T> {
     let result!: T
     await this.run(async () => {
       const tx = this.db.transaction([...KINDS, 'meta'], 'readwrite')
@@ -139,12 +139,12 @@ export class Storage {
         throw e
       }
       await tx.done
-    }, { kinds: [...KINDS, 'meta'], ids: [] }, true)
+    }, what ?? { kinds: [...KINDS, 'meta'], ids: [] }, true)
     return result
   }
 
   /** Only await reads from this transaction. Return the result once all writes have committed. */
-  batch<T>(write: (writer: SyncWriter, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>, current?: () => boolean): Promise<T> {
+  batch<T>(write: (writer: SyncWriter, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>, current?: () => boolean, what?: Touched): Promise<T> {
     return this.atomic(async (tx, readMeta, readAll) => {
       let last: EventTarget | undefined
       const result = await write({
@@ -163,7 +163,7 @@ export class Storage {
         if (!current()) tx.abort()
       })
       return result
-    })
+    }, what)
   }
 
   /** Replaces everything (import, «Удалить всё») in one transaction */

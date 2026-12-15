@@ -200,6 +200,55 @@ export default [
     await p.waitForSelector('main')
     expect(await store(p, data => data.subitemsOf('r-dune').some(x => x.text === 'Посмотреть фильм') && !data.records['r-kefir']), 'partial undo did not persist')
   } },
+  { id: 'v22-28-dismiss', device: MOBILE, run: async (p) => {
+    await fillStorage(p)
+    await open(p, '/settings')
+    const before = await fingerprint(p)
+    await pickFile(p, await copyFile(p, true))
+    await store(p, (data) => {
+      const add = data.addSnapshot
+      data.addSnapshot = async (file) => {
+        await new Promise((resolve) => {
+          window.__resumeImport = resolve
+        })
+        return add(file)
+      }
+      window.__rejectTitle = 'Дюна'
+    })
+    const sheet = p.getByRole('alertdialog')
+    await sheet.getByRole('button', { name: 'Добавить к текущим' }).click()
+    await p.keyboard.press('Escape')
+    await sheet.waitFor({ state: 'hidden' })
+    await p.evaluate(() => window.__resumeImport())
+    expect(await shows(p.locator('[data-notice]').filter({ hasText: 'Не удалось добавить копию' })), 'the failure disappeared with the sheet')
+    expect(await fingerprint(p) === before, 'failed import changed the data')
+  } },
+  { id: 'v22-28-chain', device: MOBILE, run: async (p) => {
+    await open(p, '/settings')
+    const file = JSON.parse(await copyFile(p, true))
+    file.sections.push({ id: 'catalog', name: 'Каталог', order: 0, collapsed: false })
+    Object.assign(file.pages.find(x => x.id === 'p-films'), { sectionId: 'catalog', hasSubitems: true, subitemsDisplay: 'always' })
+    await pickFile(p, JSON.stringify(file))
+    await p.getByRole('button', { name: 'Добавить к текущим' }).click()
+    expect(await shows(p.getByText('Добавлена 1 страница и 2 записи')), 'the file did not load')
+    const peer = await p.context().newPage()
+    await open(peer, '/r/r-dune')
+    await peer.locator('[data-subitems-add]').click()
+    const input = peer.getByRole('textbox', { name: 'Подпункт', exact: true })
+    await input.fill('Посмотреть фильм')
+    // Keep the sender on its pre-undo copy while IndexedDB already has the deletion.
+    await p.evaluate(() => {
+      BroadcastChannel.prototype.postMessage = () => {}
+    })
+    await p.getByRole('button', { name: 'Отменить' }).click()
+    await store(p, data => data.flush())
+    expect(await store(p, data => !data.pages['p-films']), 'undo did not remove the page')
+    await input.press('Enter')
+    expect(await shows(peer.locator('[data-notice]').filter({ hasText: 'Оставили из копии 1 страницу, 1 запись, 1 секцию' })), 'sender did not see the restored path')
+    await peer.reload()
+    expect(await shows(peer.getByText('Посмотреть фильм', { exact: true })), 'new child is unreachable after reload')
+    expect(await store(peer, data => data.sections.catalog && !data.records['r-kefir']), 'section missing or unrelated sibling restored')
+  } },
   // 28: «Заменить всё» asks with both numbers and saves a copy first
   { id: 'v22-28-replace', device: MOBILE, run: async (p) => {
     await open(p, '/settings')

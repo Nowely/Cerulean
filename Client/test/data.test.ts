@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/facto
 import { TabSync } from '~/db/sync'
 import { noteDoc } from '~/domain/body'
 import { listView } from '~/domain/templates'
+import { emptySide, mergeSides } from '~/domain/bucket'
 
 const DAY = 86400000
 let n = 0
@@ -226,6 +227,116 @@ describe('«Загрузить копию»', () => {
     expect(again.subitemsOf(rec.id).map(r => r.text)).toEqual(['Часть 2'])
     expect(again.records[rec.id]).toBeDefined()
     expect(await data.takeBack(added)).toMatchObject({ pages: 1, records: 1 })
+  })
+
+  it.each(['new page', 'existing page', 'top level', 'existing section'])('restores just the path for a queued peer creation on %s', async (kind) => {
+    const { data, dbName } = await tab()
+    const section = kind === 'existing section' ? data.createSection('Каталог') : newSection('Каталог', 0)
+    const page = kind === 'existing page' ? data.inbox : newPage({ title: 'Кино', sectionId: section.id })
+    const root = newRecord({ pageId: page.id, text: 'Список' })
+    const parent = newRecord({ pageId: page.id, parentId: root.id, text: 'Дюна' })
+    const unused = newRecord({ pageId: page.id, text: 'Другое' })
+    const added = await data.addSnapshot(parseSnapshot(toJSON({
+      ...data.snapshot(), sections: [section], pages: [page], records: [root, parent, unused]
+    })))
+    const peer = (await tab(dbName)).data
+    const nested = kind !== 'top level'
+    let child = ''
+    const remove = IDBObjectStore.prototype.delete
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(function (this: IDBObjectStore, key) {
+      const request = remove.call(this, key)
+      request.onsuccess = () => {
+        peer.visitPage(page.id)
+        child = peer.addRecord({ pageId: page.id, parentId: nested ? parent.id : null, text: 'Часть 2' }).id
+        peer.updateRecord(child, { text: 'Новое название' })
+        peer.visitPage(page.id)
+      }
+      return request
+    })
+    await data.takeBack(added)
+    await Promise.all([data.flush(), peer.flush()])
+    const again = (await tab(dbName)).data
+    expect(again.records[child]?.text).toBe('Новое название')
+    expect(again.pages[page.id]).toBeDefined()
+    expect(peer.pages[page.id]?.updatedAt).toBe(again.pages[page.id]?.updatedAt)
+    if (kind !== 'existing page') {
+      expect(again.pages[page.id]!.sectionId).toBe(section.id)
+      expect(again.sections[section.id]).toBeDefined()
+    }
+    expect(again.recordsOf(page.id).map(r => r.id)).toContain(nested ? root.id : child)
+    if (nested) {
+      expect(again.subitemsOf(root.id).map(r => r.id)).toContain(parent.id)
+      expect(again.subitemsOf(parent.id).map(r => r.id)).toContain(child)
+    } else expect(again.records[root.id]).toBeUndefined()
+    expect(again.records[unused.id]).toBeUndefined()
+    expect(again.side().gone.records[unused.id]).toBeGreaterThan(0)
+    const merged = mergeSides(again.side(), { ...emptySide(), gone: again.side().gone })
+    expect(merged.drop.pages).not.toContain(page.id)
+    expect(merged.drop.sections).not.toContain(section.id)
+    expect(merged.drop.records).toEqual([])
+    expect(peer.restoredImport).toMatchObject({
+      pages: kind === 'existing page' ? 0 : 1,
+      records: nested ? 2 : 0,
+      sections: kind === 'existing page' || kind === 'existing section' ? 0 : 1
+    })
+  })
+
+  it('publishes the recovery only after the new record commits and preserves the newer page', async () => {
+    const { data, dbName } = await tab()
+    const page = newPage({ title: 'Кино' })
+    const parent = newRecord({ pageId: page.id, text: 'Фильм' })
+    const added = await data.addSnapshot(parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [parent] })))
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    data.updatePage(page.id, { title: 'Фильмы' })
+    data.visitPage(page.id)
+    await data.takeBack(added)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const abort = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      if (this.name === 'records' && value.text === 'Часть 2') request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    const init = { pageId: page.id, parentId: parent.id, text: 'Часть 2' }
+    const failed = peer.addRecord(init)
+    await peer.flush()
+    expect(peer.writeFailed?.ids).toContain(failed.id)
+    expect(peer.restoredImport).toBeUndefined()
+    expect((await tab(dbName)).data.records[parent.id]).toBeUndefined()
+    abort.mockRestore()
+    const retry = peer.addRecord(init)
+    await peer.flush()
+    expect(peer.restoredImport).toMatchObject({ pages: 0, records: 1, sections: 0 })
+    const again = (await tab(dbName)).data
+    expect(again.pages[page.id]?.title).toBe('Фильмы')
+    expect(again.subitemsOf(parent.id).map(r => r.id)).toEqual([retry.id])
+  })
+
+  it.each(['purge', 'wipe', 'replace'])('does not restore a stale chain after %s, even with a queued edit', async (action) => {
+    const { data, dbName } = await tab()
+    const page = newPage({ title: 'Кино' })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    const added = await data.addSnapshot(file)
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await data.takeBack(added)
+    if (action === 'purge') {
+      await data.addSnapshot(file)
+      data.purgePages([page.id])
+    } else if (action === 'wipe') await data.wipe()
+    else await data.importSnapshot(parseSnapshot(toJSON(data.snapshot())))
+    await data.flush()
+    peer.visitPage(page.id)
+    const child = peer.addRecord({ pageId: page.id, text: 'Часть 2' })
+    peer.updateRecord(child.id, { text: 'Новое название' })
+    await peer.flush()
+    const again = (await tab(dbName)).data
+    expect(again.pages[page.id]).toBeUndefined()
+    expect(again.records[child.id]).toBeUndefined()
+    expect(peer.writeFailed?.ids).toContain(child.id)
+    expect(peer.restoredImport).toBeUndefined()
   })
 
   it('merges with a peer edit before notification and cannot undo across full replacement', async () => {

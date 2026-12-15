@@ -381,6 +381,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Add a copy and undo safely.** «Добавить к текущим» merges against the latest saved data and commits the entire addition before showing success. A failed save can be retried. Undo removes only unchanged additions, keeping later edits, their containers, references and any page properties now in use. The notice counts what remains. Learned words are undone locally only while their destination still matches the import. Source: Josh’s choice to undo the safe part and report the rest.
 
+- **2026-12-15 · Keep the destination of a new record during import undo.** If another tab sends a record before hearing about undo, it restores only the missing imported parents, page and section needed for that record. The sending tab reports what stayed. Local undo markers contain only IDs and stamps. An explicit purge, replacement or wipe cannot restore that path. An import failure remains visible even after the sheet closes. Source: Josh’s choice to restore just the parent chain.
+
 - **2026-12-15 · Recover refused edits.** A failed record or page edit stays in memory with «Изменения не сохранены» and «Повторить». The warning returns after temporary notices. Retry checks the saved version first. If another tab changed it, «Скачать копию» exports the local edits as JSON without overwriting the other tab or dismissing the warning. Additive import, sync and app-initiated reloads wait for recovery. Closing the tab or manually reloading can still lose unsaved changes.
 
 ## Not built on purpose

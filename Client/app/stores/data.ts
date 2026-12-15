@@ -9,7 +9,7 @@ import { nextRepeatDate } from '~/domain/dates'
 import { KINDS, plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
 import { TabSync, type Change } from '~/db/sync'
 import { mergeSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
-import { receipt, undoImport, type Added, type ImportData } from '~/domain/importUndo'
+import { receipt, undoImport, type Added, type ImportData, type Retained } from '~/domain/importUndo'
 import { firstMerge, mergeSides, noneGone, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings } from '~/domain/bucket'
 import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
 import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
@@ -350,14 +350,96 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** An import publishes its changes together, only after the transaction succeeds. */
-  interface Staged {
+  interface Publication {
     writer: SyncWriter
-    gone: Gone
-    meta: Map<string, unknown>
     publish: (() => void)[]
+    start?: number
   }
 
-  function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[], mode: Save | Staged = 'edit') {
+  type UndoMarks = Record<string, [version: number, removed: number]>
+
+  interface Staged extends Publication {
+    gone: Gone
+    meta: Map<string, unknown>
+    marks: UndoMarks
+  }
+
+  const restoredImport = shallowRef<Retained>()
+  const creating = new Set<Id>()
+
+  /** An undo in another tab can commit while this new record waits. Capture only the path still
+   * visible here. Its contents never go into the undo markers or the bucket's tombstones. */
+  async function writeNewRecord(db: Storage, rec: Rec) {
+    const dataset = datasetId
+    const start = seq
+    const page = pages.value[rec.pageId]
+    const section = page?.sectionId && sections.value[page.sectionId]
+    const parents = new Map<Id, Rec>()
+    let parent = rec.parentId
+    while (parent && !parents.has(parent)) {
+      const row = records.value[parent]
+      if (!row) break
+      parents.set(parent, plain(row))
+      parent = row.parentId
+    }
+    const host = page && plain(page)
+    const group = section && plain(section)
+    const publish: (() => void)[] = []
+    const kept = { pages: 0, records: 0, sections: 0 }
+    const child = plain(rec)
+    await db.batch(async (writer, getMeta, getAll) => {
+      const [id, [savedPage], rows, [savedSection]] = await Promise.all([
+        getMeta('datasetId'), getAll('pages', child.pageId),
+        Promise.all([...parents.keys()].map(key => getAll('records', key))),
+        host?.sectionId ? getAll('sections', host.sectionId) : []
+      ])
+      if (id !== dataset) throw new Error('Data replaced before creation')
+      const missing: { kind: 'pages' | 'records' | 'sections', value: Page | Rec | Section }[] = []
+      const current = savedPage ?? host
+      if (!current) throw new Error('Missing destination')
+      if (!savedPage) missing.push({ kind: 'pages', value: current })
+      if (current.sectionId && current.sectionId === host?.sectionId && !savedSection) {
+        if (!group) throw new Error('Missing section')
+        missing.push({ kind: 'sections', value: group })
+      }
+      // A surviving parent already has its own path, possibly moved since the snapshot.
+      let ancestor = child.parentId
+      for (const [saved] of rows) {
+        if (saved) {
+          ancestor = null
+          break
+        }
+        const value = parents.get(ancestor!)!
+        missing.push({ kind: 'records', value })
+        ancestor = value.parentId
+      }
+      if (ancestor) throw new Error('Missing parent')
+      if (missing.length) {
+        const [marks, deleted] = await Promise.all([
+          getMeta('importUndo') as Promise<UndoMarks | undefined>, getMeta('gone') as Promise<Gone | undefined>
+        ])
+        if (!marks || !deleted) throw new Error('Destination was removed')
+        for (const { kind, value } of missing) {
+          const key = `${kind}:${value.id}`
+          const mark = marks[key]
+          if (!mark || mark[0] !== value.updatedAt || mark[1] !== deleted[kind][value.id]) throw new Error('Destination was removed')
+          see(mark[1])
+          saveMany(kind, [value], { writer, publish, start })
+          kept[kind]++
+          delete marks[key]
+        }
+        writer.setMeta('importUndo', marks)
+      }
+      writer.putMany('records', [child])
+    }, undefined, { kinds: ['records'], ids: [child.id] })
+    if (publish.length && datasetId === dataset) {
+      for (const update of publish) update()
+      restoredImport.value = kept
+      changed()
+    }
+  }
+
+  function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[], mode: Save | Publication = 'edit') {
     if (!values.length) return
     const bases = values.map(stampOf)
     if (mode !== 'visit') for (const v of values) v.updatedAt = stamp()
@@ -365,22 +447,55 @@ export const useDataStore = defineStore('data', () => {
     if (typeof mode !== 'string') {
       mode.writer.putMany(kind, values)
       mode.publish.push(() => {
-        for (const v of values) take(kind, v.id, v)
+        for (const v of values) {
+          if (mode.start === undefined || (touched.get(`${kind}:${v.id}`) ?? 0) <= mode.start) take(kind, v.id, v)
+        }
         tell(kind, ids)
       })
       return
     }
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
-    void storage.value?.putMany(kind, values, (ok) => {
-      if (mode === 'create' || (kind !== 'pages' && kind !== 'records')) return
+    const settled = (ok: boolean) => {
+      if (mode !== 'edit' || (kind !== 'pages' && kind !== 'records')) return
       ids.forEach((id, i) => {
         const key = `${kind}:${id}`
         if (ok) edits.delete(key)
-        else if (mode === 'edit' && (kind === 'pages' ? pages.value : records.value)[id] && !edits.has(key)) {
+        else if ((kind === 'pages' ? pages.value : records.value)[id] && !edits.has(key)) {
           edits.set(key, { kind, id, base: bases[i]! })
         }
       })
-    })
+    }
+    const db = storage.value
+    if (db && mode === 'visit') {
+      // A stale visit must neither recreate a removed page nor overwrite a restored version.
+      const { id, seenAt, openedAt } = values[0] as Page
+      const dataset = datasetId
+      void db.batch(async (writer, getMeta, getAll) => {
+        const [saved, [page]] = await Promise.all([getMeta('datasetId'), getAll('pages', id)])
+        if (saved !== dataset || !page) return false
+        writer.putMany('pages', [{ ...page, seenAt, openedAt }])
+        return true
+      }, undefined, { kinds: ['pages'], ids }).then((written) => {
+        // Only dates changed. Do not invalidate an import or restoration queued after this visit.
+        if (written) sync?.post({ pages: ids })
+      }, () => {})
+      return
+    } else if (db && kind === 'records' && mode === 'create' && values.length === 1) {
+      const rec = values[0] as Rec
+      creating.add(rec.id)
+      const done = () => creating.delete(rec.id)
+      void writeNewRecord(db, rec).then(done, done)
+    } else if (db && kind === 'records' && ids.some(id => creating.has(id))) {
+      // Filling a template or linking words can queue more writes before the initial put settles.
+      const pending = ids.filter(id => creating.has(id))
+      const copy = plain(values)
+      const dataset = datasetId
+      void db.batch(async (writer, getMeta, getAll) => {
+        if (await getMeta('datasetId') !== dataset) throw new Error('Data replaced before edit')
+        for (const id of pending) if (!(await getAll('records', id)).length) throw new Error('Creation was refused')
+        writer.putMany(kind, copy)
+      }, undefined, { kinds: [kind], ids }).then(() => settled(true), () => settled(false))
+    } else void db?.putMany(kind, values, settled)
     tell(kind, ids)
     if (mode !== 'visit') changed()
   }
@@ -2040,9 +2155,9 @@ export const useDataStore = defineStore('data', () => {
     const current = () => !replacing && datasetId === expected && seq === start
     const publish: (() => void)[] = []
     const result = await storage.value.batch(async (writer, getMeta, getAll) => {
-      const [id, pages, records, sections, words, deleted, times] = await Promise.all([
+      const [id, pages, records, sections, words, deleted, times, marks] = await Promise.all([
         getMeta('datasetId'), getAll('pages'), getAll('records'), getAll('sections'),
-        getMeta('learned'), getMeta('gone'), getMeta('stamps')
+        getMeta('learned'), getMeta('gone'), getMeta('stamps'), getMeta('importUndo')
       ])
       if (!current() || id !== expected || unsaved.value) throw new Error('Data changed during import')
       const here = { pages, records, sections, learned: (words as Learned | undefined) ?? {} }
@@ -2053,7 +2168,7 @@ export const useDataStore = defineStore('data', () => {
       see(savedStamps.learned)
 
       const meta = new Map<string, unknown>()
-      const changes = apply(here, { writer, gone: saved, meta, publish })
+      const changes = apply(here, { writer, gone: saved, meta, publish, marks: (marks as UndoMarks | undefined) ?? {} })
       if (!same(changes.learned, here.learned)) {
         meta.set('learned', changes.learned)
         meta.set('stamps', { ...savedStamps, learned: stamp() })
@@ -2091,7 +2206,13 @@ export const useDataStore = defineStore('data', () => {
   function takeBack(added: Added) {
     return importBatch(added.datasetId, (here, batch) => {
       const undo = undoImport(here, added)
-      for (const kind of ['records', 'pages', 'sections'] as const) drop(kind, undo.remove[kind], batch.writer, batch)
+      for (const kind of ['records', 'pages', 'sections'] as const) {
+        const ids = undo.remove[kind]
+        if (!ids.length) continue
+        drop(kind, ids, batch.writer, batch)
+        for (const id of ids) batch.marks[`${kind}:${id}`] = [added.versions.get(id)!, batch.gone[kind][id]!]
+      }
+      if (batch.meta.has('gone')) batch.writer.setMeta('importUndo', batch.marks)
       saveMany('pages', undo.changed, batch)
       return { result: undo.kept, learned: undo.learned }
     })
@@ -2307,7 +2428,7 @@ export const useDataStore = defineStore('data', () => {
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,
-    snapshot, importSnapshot, addSnapshot, takeBack, wipe,
+    snapshot, importSnapshot, addSnapshot, takeBack, restoredImport, wipe,
     cloud, setCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, beginConnect, onChange, touchSettings, purgeOld,
     flush: () => storage.value?.flush() ?? Promise.resolve()
   }

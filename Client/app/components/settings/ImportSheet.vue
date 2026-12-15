@@ -8,7 +8,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
 import { useCopy } from '~/composables/useCopy'
 import { addedText, measure, sizeText, StockImportConflict, type Snapshot } from '~/domain/export'
-import { count, RECORD_FORMS } from '~/domain/text'
+import { retainedText } from '~/domain/importUndo'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 
 const props = defineProps<{ file: { name: string, snap: Snapshot } | null }>()
@@ -38,18 +38,21 @@ const MERGE = 'Страницы с тем же названием объедин
 
 async function add() {
   if (!props.file || busy.value) return
+  const file = props.file
   busy.value = true
   conflict.value = ''
   let added: Awaited<ReturnType<typeof data.addSnapshot>>
   try {
-    added = await data.addSnapshot(props.file.snap)
+    added = await data.addSnapshot(file.snap)
   } catch (error) {
-    conflict.value = error instanceof StockImportConflict ? error.message : 'Не удалось добавить копию. Попробуйте ещё раз'
+    const message = error instanceof StockImportConflict ? error.message : 'Не удалось добавить копию. Попробуйте ещё раз'
+    if (open.value && props.file === file) conflict.value = message
+    else notify(message)
     return
   } finally {
     busy.value = false
   }
-  open.value = false
+  if (props.file === file) open.value = false
   const n = { pages: added.pages.length, records: added.records.length }
   if (!added.changed) {
     notify('Всё из файла уже есть здесь', undefined, 4000)
@@ -58,14 +61,8 @@ async function add() {
   const text = n.pages || n.records ? addedText(n) : 'Изменения из копии применены'
   const undo = async () => {
     try {
-      const kept = await data.takeBack(added)
-      const parts = [
-        kept.pages && count(kept.pages, ['страницу', 'страницы', 'страниц']),
-        kept.records && count(kept.records, RECORD_FORMS),
-        kept.sections && count(kept.sections, ['секцию', 'секции', 'секций']),
-        kept.words && count(kept.words, ['слово', 'слова', 'слов'])
-      ].filter(Boolean)
-      if (parts.length) notify(`Оставили из копии ${parts.join(', ').replace(/(\d) /g, '$1\u00a0')}`)
+      const message = retainedText(await data.takeBack(added))
+      if (message) notify(message)
     } catch {
       notify('Не удалось отменить добавление', { label: 'Повторить', run: undo })
     }

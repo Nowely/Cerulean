@@ -3,6 +3,24 @@ import type { Id, Page, Rec } from './types'
 import type { Merge, Snapshot } from './export'
 import type { Learned } from './rules'
 import { mentionIds } from './body'
+import { count, RECORD_FORMS } from './text'
+
+export interface Retained {
+  pages: number
+  records: number
+  sections: number
+  words?: number
+}
+
+export function retainedText(kept: Retained) {
+  const parts = [
+    kept.pages && count(kept.pages, ['страницу', 'страницы', 'страниц']),
+    kept.records && count(kept.records, RECORD_FORMS),
+    kept.sections && count(kept.sections, ['секцию', 'секции', 'секций']),
+    kept.words && count(kept.words, ['слово', 'слова', 'слов'])
+  ].filter(Boolean)
+  return parts.length ? `Оставили из копии ${parts.join(', ').replace(/(\d) /g, '$1\u00a0')}` : ''
+}
 
 export type ImportData = Pick<Snapshot, 'pages' | 'records' | 'sections' | 'learned'>
 
