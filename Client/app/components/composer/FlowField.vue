@@ -789,7 +789,7 @@ function reset() {
 function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, templateId?: Id, column?: BoardOption): Filed {
   data.clearWriteFailed()
   const filed = journal.write(text, drafts, { here, links: typed?.links, column })
-  if (templateId) for (const id of filed.ids) data.fillFromTemplate(id, templateId)
+  const children = templateId ? filed.ids.flatMap(id => data.fillFromTemplate(id, templateId)) : []
   if (modelOn.value) for (const d of drafts) if (d.by === 'user') data.teach(d.text, d.pageId)
   landed(filed, drafts, typed)
   const stop = watch(() => data.writeFailed, (failure) => {
@@ -806,7 +806,12 @@ function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, temp
     }
     notify(failure.reason === 'quota' ? 'Не сохранилось: в браузере нет места' : 'Не сохранилось', { label: 'Повторить', run: retry }, UNDO_MS)
   }, { flush: 'sync' })
-  void data.flush().then(() => stop())
+  void data.flush().then(() => {
+    stop()
+    // A missing subitem retries in place. Only a failed root gets the whole draft back.
+    if (children.length && sendNotice?.entryId === filed.entryId && ui.notice?.id === sendNotice.id
+      && data.hasUnsaved([...children, ...filed.pages])) ui.notice = null
+  })
   return filed
 }
 

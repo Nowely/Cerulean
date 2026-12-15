@@ -6,6 +6,7 @@ import { useOnline } from '@vueuse/core'
 import type { BodyDoc, Due, Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
+import { useUiStore } from '~/stores/ui'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { docText } from '~/domain/body'
@@ -31,6 +32,7 @@ const open = defineModel<boolean>('open', { default: false })
 
 const data = useDataStore()
 const journal = useJournalStore()
+const ui = useUiStore()
 const now = useNow()
 const notify = useNotify()
 const online = useOnline()
@@ -103,41 +105,20 @@ async function refineWithAi() {
 
 const picked = computed(() => rows.value.filter(r => r.checked && r.text.trim()))
 
-function apply() {
+async function apply() {
   const list = picked.value
   if (!list.length) {
     open.value = false
     return
   }
-  const created: Id[] = []
-  if (props.target.kind === 'record') {
-    const host = data.pages[props.target.pageId]
-    if (host && host.kind === 'page' && !host.hasSubitems) data.updatePage(host.id, { hasSubitems: true })
-    let order = data.subitemsOf(props.target.recId).reduce((m, r) => Math.max(m, r.order), -1) + 1
-    for (const item of list) {
-      const made = data.addRecord({
-        pageId: props.target.pageId,
-        parentId: props.target.recId,
-        text: item.text.trim(),
-        due: item.due,
-        order: order++
-      })
-      created.push(made.id)
-    }
-  } else {
-    let order = data.recordsOf(props.target.pageId).reduce((m, r) => Math.max(m, r.order), -1) + 1
-    for (const item of list) {
-      const made = data.addRecord({
-        pageId: props.target.pageId,
-        text: item.text.trim(),
-        due: item.due,
-        order: order++
-      })
-      created.push(made.id)
-    }
-  }
+  const { pageId } = props.target
+  const parentId = props.target.kind === 'record' ? props.target.recId : null
+  const created = data.addGeneratedRows(pageId, parentId, list.map(item => ({ text: item.text.trim(), due: item.due })))
+  const previous = ui.notice
   open.value = false
-  const label = isRecord.value
+  await data.flush()
+  if (ui.notice !== previous || data.hasUnsaved([...created, pageId])) return
+  const label = parentId
     ? `Добавлено подпунктов: ${created.length}`
     : `Добавлено: ${count(created.length, RECORD_FORMS)}`
   notify(label, { label: 'Отменить', run: () => data.purgeRecords(created) }, 8000)

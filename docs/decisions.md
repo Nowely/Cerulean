@@ -435,6 +435,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Consistent counters.** Editing a number reveals its property name. The stock editor uses the actual amount and norm names. Showing stock on an ordinary list or calendar preserves its completion checkbox. On a desktop board an empty counter appears on hover or focus within that card. Offline, the chosen shopping column takes precedence over remembered departments.
 
+- **2026-12-16 · Retry rows made from templates and notes.** When «Шаблоны» or «Разложить заметку» creates several rows and a write fails, keep the missing rows in memory with «Повторить». Save them under the original IDs with their latest text and placement. If the template parent also failed, save it before its children. A refused composer send keeps its existing draft recovery. A successful note breakdown still offers one undo and leaves the source note intact.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

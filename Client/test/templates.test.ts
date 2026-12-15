@@ -1,10 +1,12 @@
 // Record templates (v24, И9, И7) and «В заметку» (v24, И3): the helpers and the store
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { TabSync } from '~/db/sync'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import { readLine } from '~/domain/auto'
 import { bodyOf, docText } from '~/domain/body'
+import { distillOffline } from '~/domain/distill'
 import { copyDoc, findTemplate, templateBrings } from '~/domain/recordTemplates'
 import type { BodyDoc } from '~/domain/types'
 
@@ -35,6 +37,130 @@ function meeting(data: ReturnType<typeof useDataStore>) {
   data.updateRecord(subs[0]!.id, { done: true })
   return { page, rec }
 }
+
+describe('refused template and note rows', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function refuse(text: string, store = 'records') {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.name === store && (store === 'pages' ? value.title : value.text) === text) throw new DOMException('Full', 'QuotaExceededError')
+      return put.call(this, value, key)
+    })
+  }
+
+  async function setup() {
+    const { data, dbName } = await fresh()
+    const page = data.createPage({ title: 'Packing', props: [{ id: 'bags', name: 'Bags', type: 'number' }] })
+    const tpl = data.createTemplate(page.id, 'Travel')!
+    data.updateTemplate(tpl.id, { body: doc(para('List')), values: { bags: 2 }, subs: ['Tickets', 'Cash'] })
+    await data.flush()
+    return { data, dbName, page, tpl }
+  }
+
+  it('retries the whole one-tap template after the first parent write fails', async () => {
+    const { data, dbName, page, tpl } = await setup()
+    const disk = refuse('Travel')
+    const root = data.createFromRecordTemplate(page.id, tpl.id)!
+    const children = data.subitemsOf(root.id)
+    expect(await data.canReload()).toBe(false)
+    await data.retryEdits()
+    const partial = await reload(dbName)
+    expect(partial.records[root.id]).toBeUndefined()
+    expect(partial.subitemsOf(root.id)).toEqual([])
+    expect(data.editConflict).toBe(false)
+    disk.mockRestore()
+    data.updateRecord(root.id, { text: 'Weekend' })
+    await data.retryEdits()
+    expect(await data.canReload()).toBe(true)
+    const again = await reload(dbName)
+    expect(again.recordsOf(page.id)).toEqual([root])
+    expect(root).toMatchObject({ text: 'Weekend', values: { bags: 2 }, body: doc(para('List')) })
+    expect(again.subitemsOf(root.id)).toEqual(children)
+  })
+
+  it.each(['one tap', 'composer'])('retries only the missing template child (%s)', async (mode) => {
+    const { data, dbName, page, tpl } = await setup()
+    const disk = refuse('Tickets')
+    const root = mode === 'one tap' ? data.createFromRecordTemplate(page.id, tpl.id)! : compose()
+    function compose() {
+      const { ids } = useJournalStore().write('Weekend', [{
+        pageId: page.id, text: 'Weekend', note: 'Plans', values: {}, due: null, by: 'user'
+      }], { here: () => false })
+      data.fillFromTemplate(ids[0]!, tpl.id)
+      return data.records[ids[0]!]!
+    }
+    const [tickets, cash] = data.subitemsOf(root.id)
+    expect(await data.canReload()).toBe(false)
+    const partial = await reload(dbName)
+    expect(partial.subitemsOf(root.id)).toEqual([cash])
+    disk.mockRestore()
+    data.updateRecord(tickets!.id, { text: 'Train tickets' })
+    const writes = vi.spyOn(IDBObjectStore.prototype, 'put')
+    await Promise.all([data.retryEdits(), data.retryEdits()])
+    expect(writes.mock.calls.map(([value]) => value.id)).toEqual([tickets!.id])
+    expect(await data.canReload()).toBe(true)
+    const again = await reload(dbName)
+    expect(again.records[root.id]).toEqual(root)
+    expect(again.subitemsOf(root.id)).toEqual([tickets, cash])
+  })
+
+  it('does not re-enable subitems over a page trashed in a different tab', async () => {
+    const { data, dbName, page, tpl } = await setup()
+    const peer = await reload(dbName)
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    peer.removePage(page.id)
+    await peer.flush()
+    const root = data.createFromRecordTemplate(page.id, tpl.id)!
+    await data.flush()
+    await data.retryEdits()
+    const again = await reload(dbName)
+    expect(again.pages[page.id]?.deletedAt).toBe(peer.pages[page.id]?.deletedAt)
+    expect(again.records[root.id]).toBeUndefined()
+    expect(Object.values(again.records).filter(row => row.parentId === root.id)).toEqual([])
+    expect(data.editConflict).toBe(true)
+  })
+
+  it('retries the subitems switch alone when all rows were saved', async () => {
+    const { data, dbName, page, tpl } = await setup()
+    const disk = refuse(page.title, 'pages')
+    const root = data.createFromRecordTemplate(page.id, tpl.id)!
+    expect(await data.canReload()).toBe(false)
+    const partial = await reload(dbName)
+    expect(partial.pages[page.id]?.hasSubitems).toBeFalsy()
+    expect(partial.subitemsOf(root.id)).toHaveLength(2)
+    disk.mockRestore()
+    await data.retryEdits()
+    expect(await data.canReload()).toBe(true)
+    const again = await reload(dbName)
+    expect(again.pages[page.id]?.hasSubitems).toBe(true)
+    expect(again.subitemsOf(root.id)).toEqual(partial.subitemsOf(root.id))
+  })
+
+  it.each(['page', 'record'] as const)('keeps the %s note and retries edited items in place', async (kind) => {
+    const { data, dbName, page } = await setup()
+    const parentId = kind === 'record' ? data.addRecord({ pageId: page.id, text: 'Trip' }).id : null
+    const body = doc(para('Tickets'), para('Cash'))
+    data.setBody({ kind, id: parentId ?? page.id }, body)
+    await data.flush()
+    const disk = refuse('Tickets')
+    const ids = data.addGeneratedRows(page.id, parentId, distillOffline(body))
+    expect(await data.canReload()).toBe(false)
+    expect((await reload(dbName)).records[ids[0]!]).toBeUndefined()
+    disk.mockRestore()
+    data.updateRecord(ids[0]!, { text: 'Train tickets' })
+    await data.retryEdits()
+    expect(await data.canReload()).toBe(true)
+    const again = await reload(dbName)
+    expect((parentId ? again.records[parentId] : again.pages[page.id])?.body).toEqual(body)
+    const rows = parentId ? again.subitemsOf(parentId) : [...again.recordsOf(page.id)].sort((a, b) => a.order - b.order)
+    expect(rows.map(r => [r.id, r.text])).toEqual([[ids[0], 'Train tickets'], [ids[1], 'Cash']])
+  })
+})
 
 describe('template helpers', () => {
   it('says what a template brings', () => {

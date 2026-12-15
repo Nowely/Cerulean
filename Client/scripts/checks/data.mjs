@@ -697,6 +697,10 @@ export default [
   { id: 'v22-29-record-desk', device: DESKTOP, run: p => recordWaits(p) },
   { id: 'v22-9-create-child', device: MOBILE, run: p => refusedAddition(p, true) },
   { id: 'v22-9-create-inline', device: DESKTOP, run: p => refusedAddition(p, false) },
+  { id: 'template-retry-create', device: MOBILE, run: p => refusedBatch(p, 'template') },
+  { id: 'template-retry-send', device: MOBILE, run: p => refusedBatch(p, 'composer') },
+  { id: 'distill-retry-child', device: MOBILE, run: p => refusedBatch(p, 'record') },
+  { id: 'distill-retry-row', device: DESKTOP, run: p => refusedBatch(p, 'page') },
   { id: 'v22-9-late-edit', device: MOBILE, run: async (p) => {
     await fillStorage(p)
     await open(p, '/')
@@ -842,6 +846,70 @@ export default [
     expect(await store(p, data => data.liveRecords.some(r => r.text === 'Отказ') && !data.liveRecords.some(r => r.text === 'Следующая мысль')), 'retry submitted the newer draft')
   } }
 ]
+
+// Reject just the second generated row. A retry must keep its edited text and the first row's identity.
+async function refusedBatch(p, source) {
+  await fillStorage(p)
+  await open(p, '/', false)
+  const { pageId, host } = await store(p, async (data, source) => {
+    const body = { type: 'doc', content: ['Забронировать отель', 'Купить билет'].map(text =>
+      ({ type: 'paragraph', content: [{ type: 'text', text }] })) }
+    const page = data.createPage({ title: 'Планы', hasSubitems: true, subitemsDisplay: 'always' })
+    let host = null
+    if (source === 'record') host = data.addRecord({ pageId: page.id, text: 'Поездка', body }).id
+    else if (source === 'page') data.setBody({ kind: 'page', id: page.id }, body)
+    else {
+      const tpl = data.createTemplate(page.id, 'Поездка')
+      data.updateTemplate(tpl.id, { subs: ['Забронировать отель', 'Купить билет на поезд'] })
+    }
+    await data.flush()
+    return { pageId: page.id, host }
+  }, source)
+  const path = host ? `/r/${host}` : `/p/${pageId}`
+  await open(p, path, false)
+  await p.evaluate(() => {
+    window.__rejectTitle = 'Купить билет на поезд'
+  })
+  const title = p.getByRole('textbox', { name: 'Запись', exact: true })
+  if (source === 'composer') {
+    await title.fill('Отпуск')
+    await p.locator('[data-composer-add]').click()
+    await p.getByRole('menuitem', { name: 'Поездка', exact: true }).click()
+    await title.press('Enter')
+    await title.fill('Следующая мысль')
+  } else {
+    await p.locator('main header').getByRole('button', { name: host ? 'Действия с записью' : 'Действия со страницей' }).click()
+    if (source === 'template') {
+      await p.getByText('Шаблоны', { exact: true }).click()
+      await p.getByRole('button', { name: 'Запись по шаблону «Поездка»' }).click()
+      await p.waitForURL(/\/r\//)
+    } else {
+      await p.getByText(host ? 'Разложить заметку на подпункты' : 'Разложить заметку на записи', { exact: true }).click()
+      await p.getByRole('textbox', { name: 'Текст пункта' }).nth(1).fill('Купить билет на поезд')
+      await p.locator('[data-distill-apply]').click()
+    }
+  }
+  const retry = p.locator('[data-notice]').getByRole('button', { name: 'Повторить' })
+  expect(await shows(retry), 'no recovery action for the refused row')
+  const read = () => store(p, (data, id) => data.liveRecords.filter(r => r.pageId === id)
+    .map(r => [r.id, r.parentId, r.text]).sort(), pageId)
+  const before = await read()
+  const parent = source === 'page' ? null : before.find(([, parentId]) => !parentId)?.[0]
+  expect(before.length === (parent ? 3 : 2) && (source === 'page' || parent), 'missing or duplicated rows')
+  for (const text of ['Забронировать отель', 'Купить билет на поезд']) {
+    expect(before.some(([, id, name]) => id === parent && name === text), 'wrong parent or words')
+  }
+  await retry.click()
+  expect(!await store(p, data => data.canReload()), 'failed retry released the reload guard')
+  await p.evaluate(() => {
+    delete window.__rejectTitle
+  })
+  await retry.click()
+  await retry.waitFor({ state: 'hidden' })
+  if (source === 'composer') expect(await title.innerText() === 'Следующая мысль', 'retry replaced the next draft')
+  await open(p, path, false)
+  expect(JSON.stringify(await read()) === JSON.stringify(before), 'retry lost or recreated a row')
+}
 
 async function refusedAddition(p, child) {
   await fillStorage(p)

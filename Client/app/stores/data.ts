@@ -306,6 +306,10 @@ export const useDataStore = defineStore('data', () => {
   const editConflict = computed(() => unsaved.value && [...edits.values()].every(e => e.conflict))
   let retrying = false
 
+  function hasUnsaved(ids: Id[]) {
+    return ids.some(id => edits.has(`records:${id}`) || edits.has(`pages:${id}`))
+  }
+
   async function retryEdits() {
     const db = storage.value
     if (!db || !unsaved.value || retrying || replacing) return
@@ -367,7 +371,7 @@ export const useDataStore = defineStore('data', () => {
   }
 
   type Creation = 'create' | 'inline'
-  type Save = 'edit' | Creation | 'visit'
+  type Save = 'edit' | Creation | 'visit' | 'enableSubitems'
 
   function save(kind: Kind, value: Page | Rec | Section | Entry, mode: Save = 'edit') {
     saveMany(kind, [value], mode)
@@ -513,7 +517,8 @@ export const useDataStore = defineStore('data', () => {
   function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[], mode: Save | Publication = 'edit') {
     const db = storage.value
     // A plain put would bypass the checks for refused edits and inline additions.
-    if (db && mode === 'edit' && edits.size && (kind === 'records' || kind === 'pages')) {
+    const editing = mode === 'edit' || mode === 'enableSubitems'
+    if (db && editing && edits.size && (kind === 'records' || kind === 'pages')) {
       const retry: string[] = []
       values = values.filter((row) => {
         const key = `${kind}:${row.id}`
@@ -543,29 +548,38 @@ export const useDataStore = defineStore('data', () => {
       return
     }
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
-    const settled = (ok: boolean) => {
-      if (mode !== 'edit' || (kind !== 'pages' && kind !== 'records')) return
+    const settled = (ok: boolean, conflict = false) => {
+      if (!editing || (kind !== 'pages' && kind !== 'records')) return
       ids.forEach((id, i) => {
         const key = `${kind}:${id}`
         if (ok) edits.delete(key)
         else if ((kind === 'pages' ? pages.value : records.value)[id] && !edits.has(key)) {
-          edits.set(key, { kind, id, base: bases[i]! })
+          edits.set(key, { kind, id, base: bases[i]!, conflict })
         }
       })
     }
-    if (db && mode === 'visit') {
-      // A stale visit must neither recreate a removed page nor overwrite a restored version.
-      const { id, seenAt, openedAt } = values[0] as Page
+    if (db && (mode === 'visit' || mode === 'enableSubitems')) {
+      // Neither a visit nor automatically enabling subitems can revive or overwrite a stale page.
+      const { id, seenAt, openedAt, updatedAt } = values[0] as Page
       const dataset = datasetId
       void db.batch(async (writer, getMeta, getAll) => {
         const [saved, [page]] = await Promise.all([getMeta('datasetId'), getAll('pages', id)])
         if (saved !== dataset || !page) return false
-        writer.putMany('pages', [{ ...page, seenAt, openedAt }])
+        if (mode === 'enableSubitems' && (page.deletedAt || stampOf(page) !== bases[0])) return false
+        writer.putMany('pages', [mode === 'visit' ? { ...page, seenAt, openedAt } : { ...page, hasSubitems: true, updatedAt }])
         return true
       }, undefined, { kinds: ['pages'], ids }).then((written) => {
+        if (mode === 'enableSubitems') {
+          settled(written, !written)
+          if (written) {
+            tell('pages', ids)
+            changed()
+          }
+          return
+        }
         // Only dates changed. Do not invalidate an import or restoration queued after this visit.
         if (written) sync?.post({ pages: ids })
-      }, () => {})
+      }, () => settled(false))
       return
     } else if (db && kind === 'records' && mode === 'inline') {
       const row = values[0] as Rec
@@ -626,10 +640,11 @@ export const useDataStore = defineStore('data', () => {
       const key = `records:${id}`
       const row = records.value[id]
       if (!row || edits.has(key)) continue
-      // Templates also create children, without an inline field to restore on conflict.
       const path = creating.get(id) ?? (e instanceof DestinationConflict && row.parentId ? recordPath(row) : undefined)
       if (path) {
-        edits.set(key, { kind: 'records', id, path, conflict: e instanceof DestinationConflict })
+        // A child queued before the parent's first put failed can retry once the parent is saved.
+        const parent = path.parentId ? edits.get(`records:${path.parentId}`) : undefined
+        edits.set(key, { kind: 'records', id, path, conflict: parent?.path ? parent.conflict : e instanceof DestinationConflict })
       }
     }
     const was = writeFailed.value
@@ -1271,6 +1286,19 @@ export const useDataStore = defineStore('data', () => {
       void persist()
     }
     return records.value[rec.id]!
+  }
+
+  /** Templates and selected lines from a note append rows in the order shown. */
+  function addGeneratedRows(pageId: Id, parentId: Id | null, items: Pick<Rec, 'text' | 'due'>[], via: Rec['via'] = 'manual') {
+    if (!items.length) return []
+    const host = pages.value[pageId]
+    if (parentId && host?.kind === 'page' && !host.hasSubitems) {
+      host.hasSubitems = true
+      save('pages', host, 'enableSubitems')
+    }
+    const siblings = parentId ? subitemsOf(parentId) : recordsOf(pageId)
+    let order = siblings.reduce((m, r) => Math.max(m, r.order), -1) + 1
+    return items.map(({ text, due }) => addRecord({ pageId, parentId, text, due, via, order: order++ }, 'inline').id)
   }
 
   function updateRecord(id: Id, patch: Partial<Rec>) {
@@ -2529,7 +2557,7 @@ export const useDataStore = defineStore('data', () => {
   function fillFromTemplate(recId: Id, tplId: Id) {
     const found = templateOf(tplId)
     const rec = records.value[recId]
-    if (!found || !rec) return
+    if (!found || !rec) return []
     const host = pages.value[rec.pageId]
     if (found.tpl.values && Object.keys(found.tpl.values).length && host) {
       const valid: Rec['values'] = {}
@@ -2551,10 +2579,7 @@ export const useDataStore = defineStore('data', () => {
       if (note?.content) body.content = [...note.content, ...body.content ?? []]
       setBody({ kind: 'record', id: rec.id }, body)
     }
-    if (found.tpl.subs.length && host && host.kind === 'page' && !host.hasSubitems) {
-      updatePage(host.id, { hasSubitems: true })
-    }
-    for (const text of found.tpl.subs) addRecord({ pageId: rec.pageId, parentId: rec.id, text, via: rec.via })
+    return addGeneratedRows(rec.pageId, rec.id, found.tpl.subs.map(text => ({ text, due: null })), rec.via)
   }
 
   /** 1-tap Notion template instantiation: creates a record immediately with the template's name, properties, body, and subitems. */
@@ -2562,7 +2587,7 @@ export const useDataStore = defineStore('data', () => {
     const page = pages.value[pageId]
     const tpl = page?.templates?.find(t => t.id === tplId)
     if (!page || page.deletedAt || !tpl) return null
-    const rec = addRecord({ pageId: page.id, text: tpl.name || 'Новая запись', via: 'manual' })
+    const rec = addRecord({ pageId: page.id, text: tpl.name || 'Новая запись', via: 'manual' }, 'inline')
     fillFromTemplate(rec.id, tpl.id)
     return records.value[rec.id] ?? rec
   }
@@ -3040,13 +3065,13 @@ export const useDataStore = defineStore('data', () => {
 
   return {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
-    unsaved, editConflict, retryEdits, canReload,
+    unsaved, hasUnsaved, editConflict, retryEdits, canReload,
     livePages, liveRecords, inbox, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, createFromTemplate, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
-    addRecord, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, preparePurge,
+    addRecord, addGeneratedRows, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, preparePurge,
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,
