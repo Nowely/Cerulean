@@ -112,10 +112,17 @@ export function useRecordActions() {
     return copyText(text, 'Текст записи скопирован')
   }
 
-  function favorite(rec: Rec) {
-    data.toggleFavorite({ kind: 'record', id: rec.id })
-    notify(rec.favorite === null ? 'Убрано из избранного' : 'Добавлено в избранное', undefined, 3000)
+  function favoriteItem(getRecord: () => Rec) {
+    return {
+      label: getRecord().favorite === null ? 'Добавить в избранное' : 'Убрать из избранного',
+      icon: 'i-lucide-star',
+      onSelect() {
+        const rec = getRecord()
+        data.toggleFavorite({ kind: 'record', id: rec.id })
+        notify(rec.favorite === null ? 'Убрано из избранного' : 'Добавлено в избранное', undefined, 3000)
+      }
+    }
   }
 
-  return { remove, move, prepareInboxMove, prepareTriage, copy, copyAsText, favorite, undoNotice, runUndo }
+  return { remove, move, prepareInboxMove, prepareTriage, copy, copyAsText, favoriteItem, undoNotice, runUndo }
 }

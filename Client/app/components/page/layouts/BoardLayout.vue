@@ -349,7 +349,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     ],
     ...(moves.length ? [moves] : []),
     [
-      { label: rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(rec) },
+      actions.favoriteItem(() => rec),
       { label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([rec.id]) }
     ],
     [

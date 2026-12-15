@@ -740,7 +740,7 @@ function todayMenu(r: Rec): MenuItem[][] {
       : [])
   ]
   const orgGroup: MenuItem[] = [
-    { label: r.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => recordActions.favorite(r) },
+    recordActions.favoriteItem(() => r),
     ...(r.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => recordActions.move([r.id]) }])
   ]
   return [

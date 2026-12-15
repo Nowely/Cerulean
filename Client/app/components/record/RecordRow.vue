@@ -209,7 +209,7 @@ const menu = computed(() => {
   const org = [
     { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
     ...(props.selectable && !props.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('select') }] : []),
-    { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
+    actions.favoriteItem(() => props.rec),
     ...(props.rec.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }])
   ]
   const tools = [

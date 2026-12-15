@@ -5,6 +5,7 @@ import { applyDepartment, departmentStem } from '~/domain/departmentMemory'
 import { mergeSnapshot, parseSnapshot, toJSON } from '~/domain/export'
 import { emptySide, fileOf, mergeSides, parseFile } from '~/domain/bucket'
 import { firstRun } from '~/domain/seed'
+import { applyTemplate } from '~/domain/templates'
 import { applyView } from '~/domain/views'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
@@ -64,7 +65,8 @@ describe('mf3 department memory', () => {
     change(rec.id, grocery)
     change(rec.id, other)
     expect(shop.updatedAt).toBeGreaterThan(stamp ?? 0)
-    const another = data.createFromTemplate('shop', { title: 'Ещё покупки' })
+    const another = data.createPage({ title: 'Ещё покупки' })
+    data.updatePage(another.id, applyTemplate(another, 'shop'))
     const secondProp = another.props.find(p => p.type === 'select')!
     expect(applyDepartment(another, 'кофе', {})[secondProp.id]).toBeUndefined()
     change(rec.id, null)

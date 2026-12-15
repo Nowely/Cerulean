@@ -34,7 +34,7 @@ const items = computed<MenuItem[][]>(() => [
     { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
     ...(props.selectable && !props.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('select') }] : []),
     ...(props.rec.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', opens: true, onSelect: () => actions.move([props.rec.id]) }]),
-    { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
+    actions.favoriteItem(() => props.rec),
     { label: 'Скопировать название', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
   ],
   [{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => actions.remove([props.rec.id]) }]

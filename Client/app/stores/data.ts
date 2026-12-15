@@ -1,7 +1,7 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef } from 'vue'
-import type { BodyDoc, Due, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, StockConfig, TemplateKey, ViewDef } from '~/domain/types'
+import type { BodyDoc, Due, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, StockConfig, ViewDef } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
 import { bodyOf, isEmptyDoc, mentionIds, mentionReason, unmention, type BodyOwner } from '~/domain/body'
@@ -18,7 +18,6 @@ import { planMove } from '~/domain/move'
 import { undoProps, type PropertyState } from '~/domain/propUndo'
 import { addLeaving, doneIn, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
 import { purchaseStock } from '~/domain/stock'
-import { applyTemplate } from '~/domain/templates'
 import { buildQuickStart } from '~/domain/quickStart'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
 import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList } from '~/domain/props'
@@ -919,13 +918,6 @@ export const useDataStore = defineStore('data', () => {
     const page = makePage(init, livePages.value)
     pages.value[page.id] = page
     save('pages', page, 'create')
-    return pages.value[page.id]!
-  }
-
-  /** A page made from a starter (icon, «Что сюда класть», views, the checkbox); without a section it lands in «Мои страницы» */
-  function createFromTemplate(key: TemplateKey, init: Partial<Page> = {}): Page {
-    const page = createPage({ title: '', ...init })
-    updatePage(page.id, applyTemplate(page, key))
     return pages.value[page.id]!
   }
 
@@ -3005,7 +2997,7 @@ export const useDataStore = defineStore('data', () => {
     livePages, liveRecords, inbox, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
-    createPage, createFromTemplate, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
+    createPage, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
     addRecord, addGeneratedRows, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, preparePurge,
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,

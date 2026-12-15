@@ -41,7 +41,7 @@ const items = computed<MenuItem[][]>(() => {
   const titleOnly = parts.length === 1
   const org: MenuItem[] = [
     { label: 'Связать', icon: 'i-lucide-link', value: data.linksOf(props.rec.id).length ? String(data.linksOf(props.rec.id).length) : undefined, opens: true, onSelect: link },
-    { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
+    actions.favoriteItem(() => props.rec),
     ...(props.rec.parentId
       ? []
       : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', value: place.value, opens: true, onSelect: () => actions.move([props.rec.id]) }])

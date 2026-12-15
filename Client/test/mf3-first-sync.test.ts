@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { DATA_KEY, emptySide, fileOf, firstMerge, mergeSides, parseFile, type Side } from '~/domain/bucket'
 import { firstRun } from '~/domain/seed'
 import { enableStock } from '~/domain/stock'
+import { applyTemplate } from '~/domain/templates'
 import type { Page, Rec } from '~/domain/types'
 import { useCloudStore } from '~/stores/cloud'
 import { useDataStore } from '~/stores/data'
@@ -110,7 +111,8 @@ describe('first connect preserves pages and examples', () => {
   it('stamps a manual department choice through the real store', () => {
     setActivePinia(createPinia())
     const data = useDataStore()
-    const page = data.createFromTemplate('shop')
+    const page = data.createPage({ title: '' })
+    data.updatePage(page.id, applyTemplate(page, 'shop'))
     const department = page.props.find(p => p.name === 'Отдел')!
     const option = department.options![0]!
     const record = data.addRecord({ pageId: page.id, text: 'Хлеб' })
