@@ -808,6 +808,8 @@ export const useDataStore = defineStore('data', () => {
   function apply(data: Dataset) {
     edits.clear()
     startupPurge = false
+    // A replacement in either tab can be uploaded before the next startup.
+    for (const kind of SYNC_KINDS) for (const x of data[kind]) see(x.updatedAt)
     // Stored pages read as today's shape, with lossless migration of legacy structures
     pages.value = Object.fromEntries(data.pages.map(p => [p.id, migratePage(p).page]))
     records.value = Object.fromEntries(data.records.map(r => [r.id, migrateRecord(r).rec]))
@@ -821,10 +823,7 @@ export const useDataStore = defineStore('data', () => {
       storage.value = await Storage.open(name, failed)
       const loaded = await storage.value.load()
       readMeta(loaded.meta, true)
-      for (const kind of SYNC_KINDS) {
-        for (const x of loaded[kind]) see(x.updatedAt)
-        for (const at of Object.values(gone.value[kind])) see(at)
-      }
+      for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) see(at)
       if (loaded.pages.length) {
         const storedVersion = Number(loaded.meta.get('schemaVersion') ?? 0)
         const migrated = migrateDataset(loaded, storedVersion)

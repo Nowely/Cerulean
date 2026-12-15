@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
 import { amzDateOf, authorization, failOf, sha256 } from '~/domain/s3'
-import { DATA_KEY, emptySide, fileOf, firstMerge, mergeSides, noneGone, parseFile, receiptText, stateText, signOf, type Side } from '~/domain/bucket'
+import { DATA_KEY, SYNC_KINDS, emptySide, fileOf, firstMerge, mergeSides, noneGone, parseFile, receiptText, stateText, signOf, type Side } from '~/domain/bucket'
 import { parseSnapshot, toJSON } from '~/domain/export'
 import { firstRun } from '~/domain/seed'
 import { newRecord } from '~/domain/factory'
@@ -850,6 +850,41 @@ describe('two devices on one bucket', () => {
     await a.cloud.roundTrip()
     expect(s3.log.map(r => r.method)).toEqual(['GET'])
     expect(s3.log[0]!.headers['if-none-match']).toBeTruthy()
+  })
+
+  it.each(SYNC_KINDS)('uploads imported %s once when connecting without a reload', async (kind) => {
+    const { data, cloud, dbName } = await device({ demo: true, manual: true })
+    const peer = await device({ dbName, manual: true })
+    const file = parseSnapshot(toJSON(data.snapshot()))
+    const imported = file[kind][0]!
+    const at = Date.now() + 60000 // The exporting device's clock is ahead.
+    imported.updatedAt = at
+    await data.importSnapshot(file)
+    await vi.waitFor(() => expect(peer.data.snapshot()[kind].find(x => x.id === imported.id)?.updatedAt).toBe(at))
+    expect.soft(peer.data.clockNow()).toBe(at)
+
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    expect(bucketFile()[kind].find(x => x.id === imported.id)?.updatedAt).toBe(at)
+    expect.soft(cloud.pending.count).toBe(0)
+    const requests = () => s3.log.filter(r => r.url.endsWith(DATA_KEY)).map(r => r.method)
+    expect(requests()).toEqual(['GET', 'PUT'])
+    s3.log.length = 0
+    await cloud.roundTrip()
+    await cloud.roundTrip()
+    expect(requests()).toEqual(['GET', 'GET'])
+    expect(s3.log.every(r => r.headers['if-none-match'] === data.cloud!.etag)).toBe(true)
+
+    const { id } = file.records[0]!
+    data.updateRecord(id, { text: 'Edited' })
+    await data.flush()
+    s3.log.length = 0
+    await cloud.roundTrip()
+    await cloud.roundTrip()
+    expect(requests()).toEqual(['GET', 'PUT', 'GET'])
+    const edited = bucketFile().records.find(r => r.id === id)!
+    expect(edited.text).toBe('Edited')
+    expect(edited.updatedAt).toBeGreaterThan(at)
+    expect(cloud.pending.count).toBe(0)
   })
 
   it('a round trip asked before connecting does not block the ones after', async () => {

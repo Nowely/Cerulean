@@ -437,6 +437,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Retry rows made from templates and notes.** When «Шаблоны» or «Разложить заметку» creates several rows and a write fails, keep the missing rows in memory with «Повторить». Save them under the original IDs with their latest text and placement. If the template parent also failed, save it before its children. A refused composer send keeps its existing draft recovery. A successful note breakdown still offers one undo and leaves the source note intact.
 
+- **2026-12-16 · Connect after replacing data.** Every tab accounts for imported object timestamps as soon as the replacement takes effect. After the first successful upload the imported rows leave the pending count without a reload. An unchanged bucket then needs only a conditional read. The next local edit still triggers an upload.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.
