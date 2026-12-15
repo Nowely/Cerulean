@@ -307,6 +307,7 @@ export default [
     const notice = p.locator('[data-notice]')
     await show.click()
     await apply.waitFor()
+    expect(!await p.getByRole('button', { name: 'Снять выбор' }).count(), 'short triage has a batch control')
     await store(peer, async (data, id) => {
       data.updateRecord(id, { text: 'Уточнить даты' })
       await data.flush()
@@ -333,7 +334,14 @@ export default [
     expect(await inboxIntact(peer, 'Отложить'), 'undo lost a record or overwrote the unchecked row')
   } },
   { id: 'inbox-triage-more-26', device: MOBILE, run: async (p) => {
-    const { ids, show, sheet, apply, more } = await largeInbox(p, 26, [26])
+    await p.setViewportSize({ width: 320, height: 568 })
+    const { ids, show, sheet, apply, more } = await largeInbox(p, 26, Array.from({ length: 26 }, (_, i) => i + 1))
+    const clear = sheet.getByRole('button', { name: 'Снять выбор' })
+    expect(await sheet.getByRole('checkbox', { checked: true }).count() === 25, 'expected all first-batch suggestions selected')
+    expect(await clear.count() === 1, 'cannot clear the first 25 suggestions together')
+    await clear.tap()
+    expect(await apply.isDisabled() && !await clear.count() && !await sheet.getByRole('checkbox', { checked: true }).count(),
+      'clearing did not empty the selection')
     expect(await shows(more(1)), 'cannot reach the 26th record without moving the first 25')
     await store(p, async (data, id) => {
       data.updateRecord(id, { note: 'Новые даты' })
@@ -345,12 +353,17 @@ export default [
     await apply.click()
     expect(await shows(p.locator('[data-notice]').filter({ hasText: /изменил/i })), 'appending lost the original snapshot')
     await show.click()
+    await clear.tap()
     await more(1).click()
     await sheet.getByText('№ 26', { exact: true }).waitFor()
     await apply.click()
     expect(await shows(p.locator('[data-notice]').filter({ hasText: 'Разобрано: 1 запись' })), 'cannot apply just row 26')
     expect(await store(p, (data, ids) => ids.rows.every((id, i) =>
       data.records[id].pageId === (i === 25 ? ids.travel : ids.pageId)), ids), 'triage moved the wrong records')
+    await p.locator('[data-notice]').getByRole('button', { name: 'Отменить' }).click()
+    await store(p, data => data.flush())
+    expect(await store(p, (data, ids) => ids.rows.every(id => data.records[id].pageId === ids.pageId), ids),
+      'undo did not restore the Inbox after moving row 26')
   } },
   { id: 'inbox-triage-more-51', device: MOBILE, run: async (p) => {
     const { ids, show, sheet, apply, more } = await largeInbox(p, 51, [1, 2, 26, 51])
@@ -381,6 +394,14 @@ export default [
     await more(1).click()
     await sheet.getByText('№ 51', { exact: true }).waitFor()
     expect(!await sheet.getByText(/Показать ещё/).count(), 'offered another batch after the last open record')
+    const last = sheet.getByLabel('Страница для «№ 51»')
+    await last.click()
+    await p.getByRole('option', { name: 'Чтение' }).click()
+    await sheet.getByRole('button', { name: 'Снять выбор' }).click()
+    expect(await apply.isDisabled() && !await sheet.getByRole('checkbox', { checked: true }).count(),
+      'partial selection remained across batches')
+    await sheet.getByText('№ 51', { exact: true }).click()
+    expect(await apply.isEnabled() && (await last.innerText()).includes('Чтение'), 'clearing lost the manual destination')
   } },
   { id: 'bulk-undo-repeat', device: MOBILE, run: async (p) => {
     const ids = await selectBulkRecords(p)

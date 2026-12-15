@@ -47,6 +47,7 @@ const sourceLabel = computed(() => {
 })
 
 const targetPages = computed(() => data.livePages.filter(p => p.kind === 'page' && !onlyCollects(p)))
+const longList = computed(() => records.length > BATCH && targetPages.value.length > 0)
 const pageItems = computed(() => [
   { label: 'Оставить во Входящих', value: 'skip' },
   ...targetPages.value.map(p => ({ label: p.title || 'Без названия', value: p.id }))
@@ -114,6 +115,12 @@ function toggleRow(row: TriageRow) {
 
 const readyRows = computed(() => rows.value.filter(r => r.checked && r.pageId !== 'skip'))
 
+function clearSelection() {
+  // A pending first-batch reply must not select rows again.
+  if (loading.value) controller.abort()
+  for (const row of readyRows.value) row.checked = false
+}
+
 function applyAll() {
   const choices = new Map(readyRows.value.map(row => [row.rec.id, row.pageId]))
   open.value = false
@@ -133,18 +140,30 @@ function applyAll() {
       data-inbox-triage
     >
       <div class="flex items-center justify-between gap-2 px-1 text-13 text-toned">
-        <span class="flex items-center gap-1.5">
-          <UIcon
-            :name="loading ? 'i-lucide-loader-circle' : source === 'ai' ? 'i-lucide-sparkles' : 'i-lucide-git-branch'"
-            class="size-3.5 shrink-0"
-            :class="loading ? 'animate-spin text-accent' : source === 'ai' ? 'text-accent' : 'text-dimmed'"
-          />
-          <span>{{ sourceLabel }}</span>
-        </span>
-        <span
-          v-if="records.length > BATCH && targetPages.length"
-          class="tabular-nums text-dimmed"
-        >{{ rows.length }} из {{ records.length }}</span>
+        <div>
+          <span class="flex items-center gap-1.5">
+            <UIcon
+              :name="loading ? 'i-lucide-loader-circle' : source === 'ai' ? 'i-lucide-sparkles' : 'i-lucide-git-branch'"
+              class="size-3.5 shrink-0"
+              :class="loading ? 'animate-spin text-accent' : source === 'ai' ? 'text-accent' : 'text-dimmed'"
+            />
+            <span>{{ sourceLabel }}</span>
+          </span>
+          <span
+            v-if="longList"
+            class="pl-5 tabular-nums text-dimmed"
+          >{{ rows.length }} из {{ records.length }}</span>
+        </div>
+        <UButton
+          v-if="longList && readyRows.length"
+          size="xs"
+          color="primary"
+          variant="link"
+          class="hit-44 shrink-0"
+          @click="clearSelection"
+        >
+          Снять выбор
+        </UButton>
       </div>
 
       <p
