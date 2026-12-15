@@ -381,6 +381,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Add a copy and undo safely.** «Добавить к текущим» merges against the latest saved data and commits the entire addition before showing success. A failed save can be retried. Undo removes only unchanged additions, keeping later edits, their containers, references and any page properties now in use. The notice counts what remains. Learned words are undone locally only while their destination still matches the import. Source: Josh’s choice to undo the safe part and report the rest.
 
+- **2026-12-15 · Recover refused edits.** A failed record or page edit stays in memory with «Изменения не сохранены» and «Повторить». The warning returns after temporary notices. Retry checks the saved version first. If another tab changed it, «Скачать копию» exports the local edits as JSON without overwriting the other tab or dismissing the warning. Additive import, sync and app-initiated reloads wait for recovery. Closing the tab or manually reloading can still lose unsaved changes.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

@@ -35,7 +35,7 @@ export interface SyncWriter {
 }
 
 type ReadMeta = (key: string) => Promise<unknown>
-type ReadAll = <K extends Kind>(kind: K) => Promise<Schema[K]['value'][]>
+type ReadAll = <K extends Kind>(kind: K, id?: string) => Promise<Schema[K]['value'][]>
 
 /**
  * Reactive objects are proxies, and structured clone refuses them (the DataCloneError on main).
@@ -77,23 +77,29 @@ export class Storage {
   }
 
   /** Writes run one after another, in the order they were made; a refused one is reported with what it was about */
-  private run(task: () => Promise<unknown>, what: Touched, propagate = false): Promise<void> {
+  private run(task: () => Promise<unknown>, what: Touched, propagate = false, settled?: (ok: boolean) => void): Promise<void> {
     const next = this.queue.then(task)
-    this.queue = next.catch(e => this.onError(e, what))
+    this.queue = next.then(() => settled?.(true), (e) => {
+      this.onError(e, what)
+      settled?.(false)
+    })
     return (propagate ? next : this.queue).then(() => undefined)
   }
 
-  put(kind: Kind, value: Page | Rec | Section | Entry): Promise<void> {
-    const data = plain(value)
-    return this.run(() => this.db.put(kind, data as never), { kinds: [kind], ids: [value.id] })
-  }
-
-  putMany(kind: Kind, values: (Page | Rec | Section | Entry)[]): Promise<void> {
+  putMany(kind: Kind, values: (Page | Rec | Section | Entry)[], settled?: (ok: boolean) => void): Promise<void> {
     const data = values.map(plain)
     return this.run(async () => {
+      if (data.length === 1) return this.db.put(kind, data[0] as never)
       const tx = this.db.transaction(kind, 'readwrite')
-      await Promise.all([...data.map(v => tx.store.put(v as never)), tx.done])
-    }, { kinds: [kind], ids: values.map(v => v.id) })
+      try {
+        for (const value of data) unwrap(tx).objectStore(kind).put(value)
+      } catch (e) {
+        tx.abort()
+        await tx.done.catch(() => {})
+        throw e
+      }
+      await tx.done
+    }, { kinds: [kind], ids: values.map(v => v.id) }, false, settled)
   }
 
   delete(kind: Kind, ids: string[]): Promise<void> {
@@ -125,7 +131,7 @@ export class Storage {
     await this.run(async () => {
       const tx = this.db.transaction([...KINDS, 'meta'], 'readwrite')
       try {
-        result = await write(unwrap(tx), key => tx.objectStore('meta').get(key), kind => tx.objectStore(kind).getAll())
+        result = await write(unwrap(tx), key => tx.objectStore('meta').get(key), (kind, id) => tx.objectStore(kind).getAll(id))
       } catch (e) {
         // A synchronous put error must also roll back earlier writes.
         if (!tx.error) tx.abort()

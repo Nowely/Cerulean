@@ -249,6 +249,53 @@ export default [
   // 29: the record open here waits with «Запись изменили в другой вкладке» · «Обновить»
   { id: 'v22-29-record', device: MOBILE, run: p => recordWaits(p) },
   { id: 'v22-29-record-desk', device: DESKTOP, run: p => recordWaits(p) },
+  { id: 'v22-9-late-edit', device: MOBILE, run: async (p) => {
+    await fillStorage(p)
+    await open(p, '/')
+    const id = await store(p, data => data.liveRecords.find(r => r.text === 'Яйца').id)
+    await open(p, `/r/${id}`, false)
+    await p.evaluate(() => {
+      window.__rejectTitle = 'Яйца С0'
+    })
+    const field = p.getByRole('textbox', { name: 'Текст записи' })
+    await field.fill('Яйца С0')
+    await field.blur()
+    const warning = p.locator('[data-notice]').filter({ hasText: 'Изменения не сохранены' })
+    expect(await shows(warning), 'no warning on the record')
+    const retry = warning.getByRole('button', { name: 'Повторить' })
+    await retry.click()
+    await store(p, data => data.flush())
+    expect(await warning.isVisible(), 'failed retry hid the warning')
+    await p.getByRole('link', { name: 'Покупки' }).first().click()
+    await p.getByRole('link', { name: 'Главная' }).first().click()
+    await send(p, 'Вторая запись')
+    await p.locator('[data-header-settings]').click()
+    await p.waitForURL(/\/settings/)
+    await p.evaluate(() => window.__updateReady())
+    await retry.waitFor({ timeout: 12000 })
+    await p.locator('[data-settings-update-banner]').getByRole('button', { name: 'Обновить' }).click()
+    await p.waitForTimeout(300)
+    expect(await warning.isVisible(), 'forced update lost the edit')
+    await p.getByRole('button', { name: /Сбросить кеш приложения/ }).click()
+    await p.getByRole('button', { name: 'Сбросить', exact: true }).click()
+    await p.getByRole('button', { name: 'Сбросить', exact: true }).waitFor({ state: 'hidden' })
+    expect(await shows(warning) && !(await p.getByText(/Нет сети — без интернета/).count()), 'cache reset lost the edit or claimed the browser was offline')
+    await p.emulateMedia({ colorScheme: 'dark' })
+    await p.locator('html.dark').waitFor()
+    expect(await shows(retry), 'retry missing in dark mode')
+    await p.evaluate(() => {
+      delete window.__rejectTitle
+    })
+    await retry.click()
+    await warning.waitFor({ state: 'hidden' })
+    await Promise.all([
+      p.waitForEvent('load'),
+      p.locator('[data-settings-update-banner]').getByRole('button', { name: 'Обновить' }).click()
+    ])
+    await p.waitForSelector('main')
+    expect(await store(p, (data, id) => data.records[id]?.text === 'Яйца С0'
+      && data.liveRecords.some(r => r.text === 'Вторая запись'), id), 'the edit or send did not survive update')
+  } },
   // 9 (storage side): a refused write is reported to the writing loop; the card itself belongs to the writing loop
   { id: 'v22-9-save-failed', device: MOBILE, run: async (p) => {
     await fillStorage(p)

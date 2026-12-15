@@ -19,14 +19,15 @@ export const updateResult = ref<UpdateCheckResult>('idle')
 /** Timestamp of the last completed check */
 export const updateCheckedAt = ref<number | null>(null)
 
-let applyNow: () => Promise<void> = async () => window.location.reload()
-/** The plugin's way to switch at once, after active fields have kept their words. */
+let applyNow: () => Promise<void> = async () => {}
 export function setUpdateApply(fn: () => Promise<void>) {
   applyNow = fn
 }
-export function applyUpdate() {
+export const applyUpdate = () => applyNow()
+
+/** Snapshot only at the actual reload. A blocked update must not leave a stale draft for the next visit. */
+export function preserveDrafts() {
   for (const [busy, preserve] of holds) if (busy()) preserve()
-  return applyNow()
 }
 
 let checkNow: () => Promise<UpdateCheckResult> = async () => {
@@ -55,19 +56,7 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
   }
 }
 
-let resetNow: () => Promise<boolean> = async () => {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return false
-  if ('serviceWorker' in navigator) {
-    const regs = await navigator.serviceWorker.getRegistrations().catch(() => [])
-    await Promise.all(regs.map(r => r.unregister().catch(() => false)))
-  }
-  if (typeof caches !== 'undefined') {
-    const keys = await caches.keys().catch(() => [])
-    await Promise.all(keys.map(k => caches.delete(k).catch(() => false)))
-  }
-  window.location.reload()
-  return true
-}
+let resetNow: () => Promise<boolean> = async () => false
 export function setCacheReset(fn: () => Promise<boolean>) {
   resetNow = fn
 }

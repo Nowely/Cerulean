@@ -112,7 +112,7 @@ const rightPage = computed(() => {
 // ---------- a new version (update-banner.md, U1) ----------
 
 /** Over the resting field, where a notice shows, and gone while a notice holds the slot */
-const banner = computed(() => updateStale.value && !bannerHidden.value && !open.value && !ui.notice)
+const banner = computed(() => updateStale.value && !bannerHidden.value && !open.value && !ui.notice && !data.unsaved)
 const draftAt = props.mode === 'home' ? 'home' : `${props.mode}:${props.pageId ?? ''}`
 /** Places picked on rows of the list, by the row's title */
 const rows = ref<Record<string, Id>>({})

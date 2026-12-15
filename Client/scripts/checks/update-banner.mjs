@@ -1,7 +1,8 @@
 // The update banner (handoff/update-banner.md, U1): «Есть новая версия · Обновить» after a new version waited 30 minutes
 // with the app in front. `pnpm dev` has no service worker, so the page makes the update «ready» with the dev hook
 // (`__updateReady`, plugins/app-update.client.ts) and the clock is Playwright's. Ids ub-<check>-<what>
-import { DESKTOP, MOBILE, expect, open } from './lib.mjs'
+import { DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
+import { fillStorage } from './data.mjs'
 
 const NOW = new Date('2026-10-19T09:14:00+03:00')
 const banner = p => p.locator('[data-update-banner]')
@@ -194,6 +195,7 @@ export default [
 
   // Both Settings buttons force a reload via the dev hook while the desktop field holds an unsent draft.
   { id: 'ub-9-settings-draft', device: DESKTOP, run: async (p) => {
+    await fillStorage(p)
     await open(p, '/settings', false)
     for (const selector of ['[data-settings-update-banner]', 'section[aria-labelledby="s-app"]']) {
       await p.evaluate(() => window.__updateReady())
@@ -206,6 +208,24 @@ export default [
         await p.getByRole('menuitem', { name: 'Добавить заметку' }).click()
       }
       await note.fill('После перезапуска')
+      if (selector === '[data-settings-update-banner]') {
+        await store(p, async (data) => {
+          window.__storageFull = true
+          const page = data.livePages.find(p => p.title === 'Задачи')
+          data.updateView(page.id, page.views[0].id, { name: 'Список задач' })
+          await data.flush()
+        })
+        const warning = p.locator('[data-side] [data-notice]', { hasText: 'Изменения не сохранены' })
+        await warning.waitFor()
+        await p.locator(selector).getByRole('button', { name: 'Обновить', exact: true }).click()
+        await p.waitForTimeout(300)
+        expect(await warning.isVisible() && await p.evaluate(() => !sessionStorage.getItem('cerulean:update-draft')), 'blocked update left a stale draft')
+        await p.evaluate(() => {
+          window.__storageFull = false
+        })
+        await warning.getByRole('button', { name: 'Повторить' }).click()
+        await warning.waitFor({ state: 'hidden' })
+      }
       await Promise.all([
         p.waitForEvent('load'),
         p.locator(selector).getByRole('button', { name: 'Обновить', exact: true }).click()
@@ -214,6 +234,7 @@ export default [
       expect(await title(p).innerText() === 'Проверить обновление', `lost title after ${selector}`)
       expect(await note.inputValue() === 'После перезапуска', `lost note after ${selector}`)
       expect(await p.locator('[data-chip="main"]').innerText() === 'Задачи', `lost target after ${selector}`)
+      expect(await store(p, data => data.livePages.find(x => x.title === 'Задачи').views[0].name === 'Список задач'), 'lost the view edit')
     }
   } },
 

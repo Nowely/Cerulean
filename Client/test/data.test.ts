@@ -7,6 +7,8 @@ import { addedText, measure, mergeSnapshot, sizeText, toJSON, parseSnapshot, Sto
 import { copyDue } from '~/domain/keep'
 import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
 import { TabSync } from '~/db/sync'
+import { noteDoc } from '~/domain/body'
+import { listView } from '~/domain/templates'
 
 const DAY = 86400000
 let n = 0
@@ -449,6 +451,136 @@ describe('two tabs', () => {
 })
 
 describe('a refused write', () => {
+  function fullDisk() {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError')
+    })
+  }
+
+  it('keeps late edits recoverable across a new send, a failed retry and a blocked import', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Weekly', views: [listView('Initial')] })
+    const rec = data.addRecord({ text: 'Before', pageId: page.id })
+    await data.flush()
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'After' })
+    data.setBody({ kind: 'record', id: rec.id }, noteDoc('New note'))
+    data.updateView(page.id, page.views[0]!.id, { name: 'Changed' })
+    await data.flush()
+    expect(data.unsaved).toBe(true)
+    expect((await tab(dbName)).data.records[rec.id]!.text).toBe('Before')
+    await data.retryEdits()
+    expect(data.unsaved).toBe(true)
+    disk.mockRestore()
+    data.clearWriteFailed()
+    data.addRecord({ text: 'Unrelated', pageId: page.id })
+    await data.flush()
+    await expect(data.addSnapshot(fileFrom())).rejects.toThrow()
+    expect(data.unsaved).toBe(true)
+    expect(data.snapshot().records.find(r => r.id === rec.id)?.body).toEqual(noteDoc('New note'))
+    await data.retryEdits()
+    expect(data.unsaved).toBe(false)
+    const next = (await tab(dbName)).data
+    expect(next.records[rec.id]).toMatchObject({ text: 'After', body: noteDoc('New note'), updatedAt: rec.updatedAt })
+    expect(next.pages[page.id]!.views[0]!.name).toBe('Changed')
+  })
+
+  it('retires only the edit saved again or superseded by deletion or replacement', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Before' })
+    const rec = data.addRecord({ text: 'First', pageId: page.id })
+    await data.flush()
+    const disk = fullDisk()
+    data.visitPage(page.id)
+    await data.flush()
+    expect(data.unsaved).toBe(false)
+    data.updateRecord(rec.id, { text: 'Refused' })
+    data.updatePage(page.id, { title: 'Refused' })
+    await data.flush()
+    disk.mockRestore()
+    data.updatePage(page.id, { title: 'Saved' })
+    await data.flush()
+    expect(data.unsaved).toBe(true)
+    data.purgeRecords([rec.id])
+    await data.flush()
+    expect(data.unsaved).toBe(false)
+    await data.retryEdits()
+    const next = (await tab(dbName)).data
+    expect(next.records[rec.id]).toBeUndefined()
+    expect(next.pages[page.id]!.title).toBe('Saved')
+    const again = fullDisk()
+    data.updatePage(page.id, { title: 'Failed' })
+    await data.flush()
+    again.mockRestore()
+    await data.wipe()
+    await data.retryEdits()
+    expect(data.unsaved).toBe(false)
+    expect((await tab(dbName)).data.pages[page.id]).toBeUndefined()
+  })
+
+  it('protects both copies when a peer writes before the retry and its notification is delayed', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    await data.flush()
+    disk.mockRestore()
+    peer.updateRecord(rec.id, { text: 'There' })
+    await peer.flush()
+    await data.retryEdits()
+    expect(data.editConflict).toBe(true)
+    expect(data.snapshot().records.find(r => r.id === rec.id)?.text).toBe('Here')
+    expect((await tab(dbName)).data.records[rec.id]!.text).toBe('There')
+  })
+
+  it('drains edits queued after a reload request and respects an abort after put succeeds', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
+    await data.flush()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const disk = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    const ready = data.canReload()
+    data.updateRecord(rec.id, { text: 'First edit' })
+    expect(await ready).toBe(false)
+    const retry = data.retryEdits()
+    data.updateRecord(rec.id, { text: 'Second edit' })
+    await retry
+    expect(await data.canReload()).toBe(false)
+    disk.mockRestore()
+    await data.retryEdits()
+    expect(await data.canReload()).toBe(true)
+    expect((await tab(dbName)).data.records[rec.id]!.text).toBe('Second edit')
+  })
+
+  it('keeps a failed held edit until the person accepts the peer version', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    data.hold(rec.id)
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    await data.flush()
+    disk.mockRestore()
+    peer.updateRecord(rec.id, { text: 'There' })
+    await vi.waitFor(() => expect(data.editConflict).toBe(true))
+    data.release(rec.id)
+    expect(data.records[rec.id]!.text).toBe('Here')
+    data.hold(rec.id)
+    data.takeWaiting(rec.id)
+    expect(data.records[rec.id]!.text).toBe('There')
+    expect(await data.canReload()).toBe(true)
+  })
+
   it('a synchronous put error rolls back the clears in a whole-database write', async () => {
     const { data, dbName } = await tab()
     const id = data.inbox.id
@@ -476,6 +608,7 @@ describe('a refused write', () => {
     expect(data.records[rec.id]?.text).toBe('купить батарейки')
     data.clearWriteFailed()
     expect(data.writeFailed).toBeNull()
+    expect(data.unsaved).toBe(false)
   })
 
   it('storage that cannot open leaves the app working in memory', async () => {

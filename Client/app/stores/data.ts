@@ -1,6 +1,6 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowReactive, shallowRef } from 'vue'
 import type { BodyDoc, Due, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, TemplateKey, ViewDef } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
@@ -103,14 +103,7 @@ export const useDataStore = defineStore('data', () => {
   const ready = ref(false)
   /** Set when the browser gives no storage at all (a private window, blocked site data): the app works in memory */
   const storageError = ref<string | null>(null)
-  /**
-   * Set when the browser refused a write (storage full, or any put that fails). Nothing is undone: memory and
-   * the screen keep the change, and nothing is retried. The writing loop watches it: when `ids` holds a record
-   * it has just written, the send did not keep, so it docks «Не сохранилось…», puts the text back in the composer
-   * and calls `clearWriteFailed()` once that card goes. «Освободить место ›» opens `/settings#data`.
-   * To try it in a browser, make `IDBObjectStore.prototype.put` throw a QuotaExceededError
-   * (`scripts/checks/data.mjs`, `fillStorage`).
-   */
+  /** FlowField watches the ids of its own send and clears this aggregate before the next send. */
   const writeFailed = ref<WriteFailure | null>(null)
   /** Whether the browser keeps the data when the disk runs short (`navigator.storage.persisted()`); null: it cannot say */
   const persisted = ref<boolean | null>(null)
@@ -299,13 +292,61 @@ export const useDataStore = defineStore('data', () => {
     if (at && at > clock) clock = at
   }
 
-  /** `quiet`: not a change of the person's (a page opened): stored, never stamped, so it waits for the next change */
-  function save(kind: Kind, value: Page | Rec | Section | Entry, quiet = false) {
-    if (kind === 'records') delete waiting.value[value.id] // this tab's write is the last one now
-    if (!quiet) value.updatedAt = stamp()
-    void storage.value?.put(kind, value)
-    tell(kind, [value.id])
-    if (!quiet) changed()
+  // A failed edit keeps its last committed stamp for a conditional retry. The actual text stays in the editor's
+  // object, also used for JSON export. Subsequent failed edits keep the original base.
+  type Edit = { kind: 'records' | 'pages', id: Id, base: number, conflict?: boolean }
+  const edits = shallowReactive(new Map<string, Edit>())
+  const unsaved = computed(() => edits.size > 0)
+  const editConflict = computed(() => unsaved.value && [...edits.values()].every(e => e.conflict))
+  let retrying = false
+
+  async function retryEdits() {
+    const db = storage.value
+    if (!db || !unsaved.value || retrying || replacing) return
+    retrying = true
+    const dataset = datasetId
+    const start = seq
+    try {
+      const saved = await db.batch(async (writer, getMeta, getAll) => {
+        if (await getMeta('datasetId') !== dataset) return null
+        const written: [string, Edit][] = []
+        for (const [key, edit] of edits) {
+          if (edit.conflict) continue
+          const { kind, id } = edit
+          const [stored] = await getAll(kind, id)
+          // A newer edit or deletion is queued behind this retry and owns its own result.
+          if (edits.get(key) !== edit || (touched.get(key) ?? 0) > start) continue
+          const value = (kind === 'pages' ? pages.value : records.value)[id]
+          if (!value || !stored || stampOf(stored) !== edit.base) {
+            edits.set(key, { ...edit, conflict: true })
+            continue
+          }
+          writer.putMany(kind, [value])
+          written.push([key, edit])
+        }
+        return written
+      })
+      if (!saved) {
+        if (datasetId === dataset) await receive({ all: true })
+        return
+      }
+      for (const [key, edit] of saved) {
+        if (edits.get(key) !== edit) continue
+        edits.delete(key)
+        tell(edit.kind, [edit.id])
+      }
+      if (saved.length) changed()
+    } catch {
+      // Storage reports the refusal. Keep the edits available for another attempt.
+    } finally {
+      retrying = false
+    }
+  }
+
+  type Save = 'edit' | 'create' | 'visit'
+
+  function save(kind: Kind, value: Page | Rec | Section | Entry, mode: Save = 'edit') {
+    saveMany(kind, [value], mode)
   }
 
   /** An import publishes its changes together, only after the transaction succeeds. */
@@ -316,22 +357,32 @@ export const useDataStore = defineStore('data', () => {
     publish: (() => void)[]
   }
 
-  function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[], batch?: Staged) {
+  function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[], mode: Save | Staged = 'edit') {
     if (!values.length) return
-    for (const v of values) v.updatedAt = stamp()
+    const bases = values.map(stampOf)
+    if (mode !== 'visit') for (const v of values) v.updatedAt = stamp()
     const ids = values.map(v => v.id)
-    if (batch) {
-      batch.writer.putMany(kind, values)
-      batch.publish.push(() => {
+    if (typeof mode !== 'string') {
+      mode.writer.putMany(kind, values)
+      mode.publish.push(() => {
         for (const v of values) take(kind, v.id, v)
         tell(kind, ids)
       })
       return
     }
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
-    void storage.value?.putMany(kind, values)
+    void storage.value?.putMany(kind, values, (ok) => {
+      if (mode === 'create' || (kind !== 'pages' && kind !== 'records')) return
+      ids.forEach((id, i) => {
+        const key = `${kind}:${id}`
+        if (ok) edits.delete(key)
+        else if (mode === 'edit' && (kind === 'pages' ? pages.value : records.value)[id] && !edits.has(key)) {
+          edits.set(key, { kind, id, base: bases[i]! })
+        }
+      })
+    })
     tell(kind, ids)
-    changed()
+    if (mode !== 'visit') changed()
   }
 
   /** Gone for good: a tombstone remembers when, for the bucket */
@@ -350,6 +401,7 @@ export const useDataStore = defineStore('data', () => {
       return
     }
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
+    for (const id of ids) edits.delete(`${kind}:${id}`)
     tell(kind, ids)
     saveMeta('gone', gone.value, false, writer)
     changed()
@@ -374,6 +426,16 @@ export const useDataStore = defineStore('data', () => {
 
   function clearWriteFailed() {
     writeFailed.value = null
+  }
+
+  /** Unlike a send's fixed flush boundary, reloading must also drain edits made while we waited. */
+  async function canReload() {
+    let start
+    do {
+      start = seq
+      await storage.value?.flush()
+    } while (start !== seq)
+    return !unsaved.value
   }
 
   // ---------- other tabs ----------
@@ -447,6 +509,15 @@ export const useDataStore = defineStore('data', () => {
 
   function take(kind: Kind, id: Id, value: Page | Rec | Section | Entry | undefined) {
     see(value?.updatedAt)
+    const key = `${kind}:${id}`
+    const edit = edits.get(key)
+    if (edit) {
+      if (!value || stampOf(value) !== edit.base) {
+        edits.set(key, { ...edit, conflict: true })
+        if (kind === 'records' && id === holding.value) waiting.value[id] = value as Rec ?? null
+      }
+      return
+    }
     if (kind === 'pages') into(pages.value, id, value && migratePage(value as Page).page)
     else if (kind === 'sections') into(sections.value, id, value as Section | undefined)
     else if (kind === 'records') {
@@ -482,7 +553,7 @@ export const useDataStore = defineStore('data', () => {
   function hold(id: Id | null) {
     const was = holding.value
     holding.value = id
-    if (was && was !== id) takeWaiting(was)
+    if (was && was !== id && !edits.has(`records:${was}`)) takeWaiting(was)
   }
 
   /** A record page that goes lets go of its record, unless the next page already holds another one */
@@ -495,12 +566,14 @@ export const useDataStore = defineStore('data', () => {
     if (!(id in waiting.value)) return
     const rec = waiting.value[id]
     delete waiting.value[id]
+    edits.delete(`records:${id}`)
     into(records.value, id, rec ?? undefined)
   }
 
   let startupPurge = false
 
   function apply(data: Dataset) {
+    edits.clear()
     startupPurge = false
     // Stored pages read as today's shape, with lossless migration of legacy structures
     pages.value = Object.fromEntries(data.pages.map(p => [p.id, migratePage(p).page]))
@@ -605,7 +678,7 @@ export const useDataStore = defineStore('data', () => {
       : {}
     const page = newPage({ order: inSection.reduce((m, p) => Math.max(m, p.order), -1) + 1, ...home, ...init }, now)
     pages.value[page.id] = page
-    save('pages', page)
+    save('pages', page, 'create')
     return pages.value[page.id]!
   }
 
@@ -634,7 +707,7 @@ export const useDataStore = defineStore('data', () => {
     Object.assign(page, built.patch, { autoGlyph: false })
     for (const r of built.records) records.value[r.id] = r
     save('pages', page)
-    saveMany('records', built.records)
+    saveMany('records', built.records, 'create')
     setSettings({ folded: [...settings.value.folded, ...quickStartFolds(built.records)] })
     if (page.title !== was) follow(id, was, page.title)
     return page
@@ -648,7 +721,9 @@ export const useDataStore = defineStore('data', () => {
     if (!page) return
     const was = page.title
     Object.assign(page, patch)
-    save('pages', page, Object.keys(patch).every(k => QUIET_PAGE.has(k)))
+    const visit = Object.keys(patch).every(k => QUIET_PAGE.has(k))
+    if (visit && edits.has(`pages:${id}`)) return
+    save('pages', page, visit ? 'visit' : 'edit')
     if (page.title !== was) follow(id, was, page.title)
   }
 
@@ -968,7 +1043,7 @@ export const useDataStore = defineStore('data', () => {
     const order = init.parentId ? siblings.reduce((m, r) => Math.max(m, r.order), -1) + 1 : topOrder(siblings)
     const rec = newRecord({ order, ...init })
     records.value[rec.id] = rec
-    save('records', rec)
+    save('records', rec, 'create')
     // The first record is worth keeping: the browser is asked once, with no screen of ours around it
     if (!settings.value.persistAsked && storage.value) {
       setSettings({ persistAsked: true })
@@ -1969,7 +2044,7 @@ export const useDataStore = defineStore('data', () => {
         getMeta('datasetId'), getAll('pages'), getAll('records'), getAll('sections'),
         getMeta('learned'), getMeta('gone'), getMeta('stamps')
       ])
-      if (!current() || id !== expected) throw new Error('Data changed during import')
+      if (!current() || id !== expected || unsaved.value) throw new Error('Data changed during import')
       const here = { pages, records, sections, learned: (words as Learned | undefined) ?? {} }
       const saved = { ...noneGone(), ...deleted as Gone }
       const savedStamps = { settings: 0, learned: 0, ...times as Partial<Stamps> }
@@ -2038,7 +2113,7 @@ export const useDataStore = defineStore('data', () => {
   /** A local import keeps the same key but replaces the in-memory connection object. A peer can wipe
    * the persisted key before this tab receives its notification. Check both at the point of writing. */
   function commitSync(expected: CloudMeta, write: (writer: SyncWriter) => void) {
-    const current = () => !replacing && cloud.value === expected
+    const current = () => !replacing && !unsaved.value && cloud.value === expected
     if (!current() || !storage.value) return false
     return storage.value.batch(async (writer, getMeta) => {
       const saved = await getMeta('cloud')
@@ -2190,7 +2265,7 @@ export const useDataStore = defineStore('data', () => {
       if (!storage.value || storageError.value) return null
       // A write queued behind this batch may already hold a copy with the old Inbox id.
       const start = seq
-      const current = () => seq === start && !replacing && datasetId === initial
+      const current = () => seq === start && !replacing && !unsaved.value && datasetId === initial
       const result = await storage.value.batch(async (writer, getMeta) => {
         const [saved, id] = await Promise.all([getMeta('cloud'), getMeta('datasetId')])
         if (!current() || id !== initial) return null
@@ -2222,6 +2297,7 @@ export const useDataStore = defineStore('data', () => {
 
   return {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
+    unsaved, editConflict, retryEdits, canReload,
     livePages, liveRecords, inbox, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,

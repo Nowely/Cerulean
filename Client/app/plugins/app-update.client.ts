@@ -8,6 +8,7 @@ import { defineNuxtPlugin } from '#imports'
 import { useRegisterSW } from 'virtual:pwa-register/vue'
 import { useDataStore } from '~/stores/data'
 import {
+  preserveDrafts,
   setCacheReset,
   setUpdateApply,
   setUpdateCheck,
@@ -52,9 +53,15 @@ export default defineNuxtPlugin(() => {
     (window as Window & { __updateReady?: () => void }).__updateReady = waiting
   }
 
+  async function reload(force: boolean) {
+    if (!await data.canReload() || (!force && updateBusy())) return false
+    preserveDrafts()
+    window.location.reload()
+    return true
+  }
+
   setCacheReset(async () => {
-    if (!navigator.onLine) return false
-    await data.flush()
+    if (!navigator.onLine || !await data.canReload()) return false
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations().catch(() => [])
       await Promise.all(regs.map(r => r.unregister().catch(() => false)))
@@ -63,17 +70,21 @@ export default defineNuxtPlugin(() => {
       const keys = await caches.keys().catch(() => [])
       await Promise.all(keys.map(k => caches.delete(k).catch(() => false)))
     }
-    window.location.reload()
-    return true
+    return reload(true)
   })
 
-  if (!('serviceWorker' in navigator)) return
+  if (!('serviceWorker' in navigator)) {
+    setUpdateApply(async () => {
+      await reload(true)
+    })
+    return
+  }
 
   let registration: ServiceWorkerRegistration | undefined
   /** The person has tapped or typed since the app opened or last came to the front */
   let touched = false
   let switching = false
-  /** «Обновить» was tapped: this tab reloads whatever is typed, as the field kept its words */
+  /** «Обновить» was tapped: keep the field's words before switching. */
   let forced = false
   let reloadWanted = false
 
@@ -106,21 +117,32 @@ export default defineNuxtPlugin(() => {
   async function apply() {
     if (switching) return
     switching = true
-    await data.flush()
+    if (!await data.canReload() || (!forced && !safe())) {
+      switching = forced = false
+      return
+    }
     await updateServiceWorker(true)
     if (forced) {
       // Fallback if controllerchange was already consumed or suppressed by browser state
-      setTimeout(() => window.location.reload(), 2500)
+      setTimeout(() => {
+        if (!forced) return
+        reloadWanted = true
+        void reloadIfFree()
+      }, 2500)
     }
   }
 
-  function reloadIfFree() {
-    if (reloadWanted && (forced || !updateBusy())) window.location.reload()
+  async function reloadIfFree() {
+    if (!reloadWanted) return
+    if (!await reload(forced)) switching = forced = false
   }
   setUpdateApply(async () => {
-    forced = true
     // Nothing waiting in a worker (the dev hook): a plain reload
-    if (!registration?.waiting) return window.location.reload()
+    if (!registration?.waiting) {
+      await reload(true)
+      return
+    }
+    forced = true
     await apply()
   })
 

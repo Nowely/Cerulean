@@ -228,6 +228,33 @@ describe('what Настройки say', () => {
 })
 
 describe('two devices on one bucket', () => {
+  it('waits for a refused edit before connecting or applying a pull', async () => {
+    const { data, cloud } = await device({ manual: true })
+    const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const refuseEdit = async (text: string) => {
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+        throw new DOMException('Full', 'QuotaExceededError')
+      })
+      data.updateRecord(rec.id, { text })
+      await data.flush()
+      expect(data.unsaved).toBe(true)
+    }
+    await refuseEdit('First edit')
+    expect(await cloud.connect(FORM)).toEqual({ ok: false, reason: 'storage' })
+    expect(data.records[rec.id]!.text).toBe('First edit')
+    await data.retryEdits()
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    expect(bucketFile().records.find(r => r.id === rec.id)?.text).toBe('First edit')
+    await refuseEdit('Second edit')
+    remoteEdit(rec.id, data.clockNow() + 1)
+    await cloud.roundTrip()
+    expect(data.records[rec.id]!.text).toBe('Second edit')
+    expect(data.unsaved).toBe(true)
+    expect(bucketFile().records.find(r => r.id === rec.id)?.text).toBe('Remote')
+  })
+
   it('retries first connect from the bucket after a record transaction aborts and the app reopens', async () => {
     const a = await device({ manual: true })
     const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })

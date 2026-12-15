@@ -238,7 +238,7 @@ function runCacheReset() {
         const ok = await resetAppCache()
         if (!ok) {
           resettingCache.value = false
-          notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
+          if (!data.unsaved) notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
         }
       } catch {
         resettingCache.value = false

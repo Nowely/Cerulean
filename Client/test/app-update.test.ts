@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope } from 'vue'
+import { effectScope, ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { useDataStore } from '~/stores/data'
+import { useRegisterSW } from 'virtual:pwa-register/vue'
+import updatePlugin from '~/plugins/app-update.client'
 import {
   applyUpdate,
   checkForUpdate,
   keepDraft,
   resetAppCache,
   setCacheReset,
-  setUpdateApply,
   setUpdateCheck,
   takeDraft,
   updateBusy,
@@ -17,6 +20,9 @@ import {
   useUpdateHold,
   waitForInstalling
 } from '~/composables/useAppUpdate'
+
+vi.mock('#imports', () => ({ defineNuxtPlugin: (plugin: unknown) => plugin }))
+vi.mock('virtual:pwa-register/vue', () => ({ useRegisterSW: vi.fn() }))
 
 function fakeWorker(initial: ServiceWorkerState) {
   let state = initial
@@ -106,17 +112,44 @@ describe('useAppUpdate', () => {
     const scope = effectScope()
     const events: string[] = []
     let busy = false
-    vi.stubGlobal('document', { activeElement: null })
+    vi.useFakeTimers()
+    setActivePinia(createPinia())
+    const saved = vi.spyOn(useDataStore(), 'canReload').mockResolvedValue(true)
+    const switchWorker = vi.fn(async () => {})
+    vi.mocked(useRegisterSW).mockReturnValue({ needRefresh: ref(false), offlineReady: ref(false), updateServiceWorker: switchWorker })
+    vi.stubGlobal('document', new EventTarget())
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { reload: () => events.push('apply') } }))
+    const getRegistrations = vi.fn(async () => [])
+    vi.stubGlobal('navigator', { onLine: true, serviceWorker: { getRegistrations } })
     vi.stubGlobal('HTMLElement', Object)
     try {
       scope.run(() => useUpdateHold(() => busy, () => events.push('kept')))
-      setUpdateApply(async () => {
-        events.push('apply')
-      })
+      const install = updatePlugin as () => void
+      install()
       expect(updateBusy()).toBe(false)
       busy = true
       expect(updateBusy()).toBe(true)
+      const hooks = vi.mocked(useRegisterSW).mock.calls[0]![0]!
+      const registration = { waiting: {} } as ServiceWorkerRegistration
+      hooks.onRegisteredSW!('', registration)
+      expect(switchWorker).not.toHaveBeenCalled()
+      await applyUpdate()
+      expect(switchWorker).toHaveBeenCalledOnce()
+      window.dispatchEvent(new Event('focusout'))
+      await vi.advanceTimersByTimeAsync(1)
       expect(events).toEqual([])
+
+      // The write failed after the switch started. Neither the timeout, another tab, nor reset may reload.
+      saved.mockResolvedValue(false)
+      await vi.advanceTimersByTimeAsync(2500)
+      hooks.onNeedReload!()
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(resetAppCache()).resolves.toBe(false)
+      expect(getRegistrations).not.toHaveBeenCalled()
+      Object.assign(registration, { waiting: null })
+      await applyUpdate()
+      expect(events).toEqual([])
+      saved.mockResolvedValue(true)
       await applyUpdate()
       expect(events).toEqual(['kept', 'apply'])
       scope.stop()
@@ -125,6 +158,8 @@ describe('useAppUpdate', () => {
       expect(events).toEqual(['kept', 'apply', 'apply'])
     } finally {
       scope.stop()
+      vi.useRealTimers()
+      vi.restoreAllMocks()
       vi.unstubAllGlobals()
     }
   })
