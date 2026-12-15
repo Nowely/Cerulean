@@ -92,6 +92,23 @@ describe('nested record trees', () => {
     expect(grandchild.parentId).toBe(child.id)
   })
 
+  it('prepends only incoming branches in selection order above the first live root', async () => {
+    const { data, page, other, root, child } = tree()
+    const second = data.addRecord({ pageId: page.id, text: 'Чай' })
+    const anchor = data.addRecord({ pageId: other.id, text: 'Вода', order: -10 })
+    data.addRecord({ pageId: other.id, parentId: anchor.id, text: 'nested', order: -20 })
+    data.addRecord({ pageId: other.id, text: 'trashed', order: -30, deletedAt: 42 })
+    const move = data.prepareMove([root.id, anchor.id, second.id])
+    const result = await move.run({ page: other, create: false })
+    if (typeof result === 'string') throw new Error(result)
+    expect(result).toMatchObject({ moved: 4, roots: 2 })
+    expect([root.order, second.order, anchor.order]).toEqual([-12, -11, -10])
+    expect(child.parentId).toBe(root.id)
+    expect(data.learned).toEqual({ root: other.id, чай: other.id })
+    expect(await result.undo()).toBe(true)
+    expect([root.pageId, second.pageId, anchor.pageId]).toEqual([page.id, page.id, other.id])
+  })
+
   it('does not overwrite an existing value when property ids collide', async () => {
     const { data, page, other, root } = tree()
     data.updatePage(page.id, { props: [

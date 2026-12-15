@@ -13,7 +13,8 @@ import { neededSchema, pageEdit, receipt, undoImport, type Added, type ImportDat
 import { firstMerge, mergeSides, noneGone, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings } from '~/domain/bucket'
 import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
 import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
-import { learn, learnWord } from '~/domain/rules'
+import { learnWord } from '~/domain/rules'
+import { planMove } from '~/domain/move'
 import { addLeaving, doneIn, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
 import { purchaseStock } from '~/domain/stock'
 import { applyTemplate } from '~/domain/templates'
@@ -1941,8 +1942,6 @@ export const useDataStore = defineStore('data', () => {
         }
       }
 
-      // Triage used to prepend each row separately. Keep its order and last-word learning
-      // even when a sequence of choices returns to an earlier destination.
       function changes(rows: Record<Id, Rec>, hosts: Record<Id, Page>, words: Learned) {
         let target = dest && hosts[dest.id]
         let create = false
@@ -1956,23 +1955,15 @@ export const useDataStore = defineStore('data', () => {
             create = true
           }
         }
-        const moves = selected.map(branch => ({ branch, to: choices ? hosts[choices.get(branch[0]!.id)!]! : target! }))
-          .filter(({ branch, to }) => branch[0]!.pageId !== to.id)
-        if (!moves.length || (quick && target?.kind === 'inbox')) return 'noop' as const
-        const orders = new Map<Id, number>()
-        const records = Object.values(rows)
-        const updates = moves.flatMap(({ branch, to }, i) => {
-          const order = orders.get(to.id) ?? topOrder(records.filter(r => r.pageId === to.id && !r.parentId && !r.deletedAt))
-          orders.set(to.id, choices ? order - 1 : order)
-          if (to.kind === 'page') words = learn(words, branch[0]!.text, to.id)
-          return moveBranch(branch, to, choices ? order : order - moves.length + i + 1)
-        })
-        const page = moves[0]!.to
+        if (quick && target?.kind === 'inbox') return 'noop' as const
+        const move = planMove(selected, choices ?? target!, rows, hosts, words)
+        if (!move) return 'noop' as const
+        const { page, updates } = move
         const route: Routing | undefined = entry
           ? { before: entry, after: { ...entry, kind: 'routed', pageId: page.id, moved: entry.kind !== 'ask', made: false, note: undefined } }
           : undefined
         const dropId = made && made.id !== page.id && unusedPage(made, rows, hosts, updates) ? made.id : undefined
-        return { page, create, moving: moves.map(m => m.branch), updates, words, route, dropId }
+        return { ...move, create, route, dropId }
       }
 
       function completed(change: Exclude<ReturnType<typeof changes>, string>) {
@@ -2125,69 +2116,6 @@ export const useDataStore = defineStore('data', () => {
       }
       return { updates, dropId: made && unusedPage(made, rows, hosts, updates) ? made.id : undefined }
     }, 'move', route)
-  }
-
-  /** Preserve matching properties and drop incompatible stock bindings on every level. */
-  function moveBranch(branch: Rec[], target: Page, order: number) {
-    const pageId = target.id
-    const targetStockIds = new Set((target.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]))
-    return branch.map((record, index): Rec => {
-      const from = pages.value[record.pageId]
-      const values: Rec['values'] = { ...record.values }
-      const matchedStockIds = new Set(
-        (from?.stocks ?? [])
-          .filter(s => (target.stocks ?? []).some(t => t.amountProp === s.amountProp && t.normProp === s.normProp))
-          .flatMap(s => [s.amountProp, s.normProp])
-      )
-      const sameStock = (propId: Id) => matchedStockIds.has(propId)
-      const sourceStockIds = new Set([
-        ...(from?.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]),
-        ...Object.keys(record.stockUnits ?? {}),
-        ...Object.keys(record.stockBuy ?? {})
-      ])
-      let changedValues = false
-      let clearStockMeta = false
-      if (from?.id !== target.id) {
-        for (const propId of sourceStockIds) {
-          if (!sameStock(propId) && propId in values) {
-            delete values[propId]
-            changedValues = true
-          }
-        }
-        if ((record.stockUnits && Object.keys(record.stockUnits).some(k => !sameStock(k)))
-          || (record.stockBuy && Object.keys(record.stockBuy).some(k => !sameStock(k)))) {
-          clearStockMeta = true
-        }
-      }
-      for (const [propId, value] of Object.entries(record.values)) {
-        if (sourceStockIds.has(propId)) continue
-        const prop = from?.props.find(p => p.id === propId)
-        const to = prop && target.props.find(p => !targetStockIds.has(p.id) && p.name === prop.name && p.type === prop.type)
-        if (!prop || !to) continue
-        const mapped = prop.type === 'select'
-          ? to.options?.find(o => o.name === prop.options?.find(option => option.id === value)?.name)?.id
-          : value
-        // Never overwrite an existing value belonging to another source property.
-        if (mapped === undefined || (to.id in values && to.id !== propId && values[to.id] !== mapped)) continue
-        if (!(to.id in values)) {
-          values[to.id] = mapped
-          changedValues = true
-        }
-      }
-      const nextUnits = clearStockMeta && record.stockUnits
-        ? Object.fromEntries(Object.entries(record.stockUnits).filter(([k]) => sameStock(k)))
-        : undefined
-      const nextBuy = clearStockMeta && record.stockBuy
-        ? Object.fromEntries(Object.entries(record.stockBuy).filter(([k]) => sameStock(k)))
-        : undefined
-      return {
-        ...record,
-        pageId,
-        ...(index === 0 ? { order, tags: [], guesses: undefined, parentId: null } : {}),
-        ...(changedValues ? { values } : {}),
-        ...(clearStockMeta ? { stockUnits: nextUnits && Object.keys(nextUnits).length ? nextUnits : undefined, stockBuy: nextBuy && Object.keys(nextBuy).length ? nextBuy : undefined } : {})
-      }
-    })
   }
 
   /** A place picked by hand on send: Авто learns the title's first word for it, silently (main flow, item 5) */
