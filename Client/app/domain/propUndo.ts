@@ -33,7 +33,7 @@ export function undoProps(ids: Id[], before: PropertyState, after: PropertyState
     const options = [...(current.options ?? [])]
     const index = was.options?.findIndex(o => !written.options?.some(w => w.id === o.id)) ?? -1
     const option = was.options?.[index]
-    if (current.type !== 'select' || !option || options.some(o => o.id === option.id || o.name.toLowerCase() === option.name.toLowerCase())) return conflict
+    if (current.type !== 'select' || !option || options.some(o => o.id === option.id)) return conflict
     options.splice(index, 0, option)
     props[props.indexOf(current)] = { ...current, options }
   } else {

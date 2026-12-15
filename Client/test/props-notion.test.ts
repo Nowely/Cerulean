@@ -207,6 +207,16 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     expect(markdown).toContain(`Link: ${urls[1]}`)
     expect(markdown).not.toContain(urls[2])
 
+    if (type === 'select') {
+      // Paths /A and /a are different choices, even with no other differences in the URL.
+      const removed = reopened.removeOption(pageId, link.id, saved.id)!
+      expect(reopened.records[ids[0]!]!.values[link.id]).toBeUndefined()
+      expect(reopened.records[ids[1]!]!.values[link.id]).toBe(records[1]!.values[link.id])
+      expect(await removed.undo()).toBe(true)
+      expect(reopened.pages[pageId]!.props.find(p => p.id === link.id)!.options).toEqual(prop.options)
+      expect(reopened.pages[pageId]!.templates![0]!.values?.[link.id]).toBe(saved.id)
+    }
+
     reopened.retypeProp(pageId, link.id, 'url')
     expect(ids.map(id => reopened.records[id]!.values[link.id])).toEqual(urls)
     expect(reopened.pages[pageId]!.templates![0]!.values?.[link.id]).toBe(urls[0])

@@ -14,7 +14,7 @@ import { uid } from '~/domain/ids'
 import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
 import CheckBox from '../common/CheckBox.vue'
 import PageTile from '../common/PageTile.vue'
-import { layoutPatch, LAYOUTS } from './viewTabsModel'
+import { layoutPatch, LAYOUTS, undoSourcePatch } from './viewTabsModel'
 
 export type ViewSettingsScreen = 'main' | 'group' | 'props' | 'summary' | 'layout' | 'rename-view' | 'page-options' | 'source'
 
@@ -182,19 +182,16 @@ function toggleSourcePage(pageId: Id) {
 function setFrom(v: ViewSource) {
   if (v === from.value) return
   const { id: pageId } = props.page
-  const { id: viewId, name } = props.view
-  const before: Partial<ViewDef> = { from: props.view.from, pages: props.view.pages, layout: props.view.layout }
+  const before = props.view
   const own = data.liveRecords.some(r => r.pageId === pageId)
   const first = v === 'pick' && !props.view.pages?.length
   const fixLayout = v !== 'self' && !currentLayoutMeta.value.canCollect ? layoutPatch(props.page.views, props.view, 'list') : {}
   patch({ from: v, ...fixLayout, ...(first ? { pages: own ? [pageId] : [] } : {}) })
-  notify(`Вид «${fixLayout.name ?? name}»: ${SOURCES.find(s => s.value === v)!.notice}`, {
+  notify(`Вид «${fixLayout.name ?? before.name}»: ${SOURCES.find(s => s.value === v)!.notice}`, {
     label: 'Отменить',
     run: () => {
-      const current = data.pages[pageId]?.views.find(view => view.id === viewId)
-      if (!current) return
-      if (fixLayout.name && current.name === fixLayout.name && !current.named) before.name = name
-      data.updateView(pageId, viewId, before)
+      const current = data.pages[pageId]?.views.find(view => view.id === before.id)
+      if (current) data.updateView(pageId, before.id, undoSourcePatch(before, current, fixLayout.layout))
     }
   })
 }

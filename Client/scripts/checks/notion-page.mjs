@@ -357,6 +357,24 @@ export default [
     await p.getByRole('radio', { name: 'Эта страница', checked: true }).waitFor()
     await p.locator('[data-phone-table]').waitFor()
     expect(await active.innerText() === 'Таблица', 'source undo lost the original tab name')
+
+    // Undo the source after a later layout choice. Keep Calendar, but never collect into a Board.
+    const back = p.getByRole('dialog').getByRole('button', { name: 'Назад', exact: true })
+    async function changeThenUndo(source, layout, restoredSource) {
+      await p.getByRole('radio', { name: source }).tap()
+      await back.tap()
+      await p.getByRole('button', { name: /^Макет:/ }).tap()
+      await p.getByRole('radio', { name: layout }).tap()
+      expect(await active.innerText() === layout, `did not switch to ${layout}`)
+      await notice.getByRole('button', { name: 'Отменить' }).tap()
+      expect(await p.getByRole('radio', { name: 'Календарь' }).isChecked(), `source undo after ${layout} lost Calendar`)
+      expect(await active.innerText() === 'Календарь', `source undo kept the wrong title after ${layout}`)
+      await back.tap()
+      await p.getByRole('button', { name: `Источник записей: ${restoredSource}` }).tap()
+    }
+    await changeThenUndo('Все страницы', 'Календарь', 'Эта страница')
+    await p.getByRole('radio', { name: 'Все страницы' }).tap()
+    await changeThenUndo('Эта страница', 'Доска', 'Все страницы')
   } },
 
   // 2. Completed items fold into collapsible «Сделано» / «Куплено» at the bottom instead of a permanent tab

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { insertView, layoutPatch, LAYOUTS } from '~/components/page/viewTabsModel'
+import { insertView, layoutPatch, LAYOUTS, undoSourcePatch } from '~/components/page/viewTabsModel'
 import { listView } from '~/domain/templates'
 import type { Layout } from '~/domain/types'
 
@@ -28,6 +28,15 @@ describe('mf3 view tabs', () => {
     expect(layoutPatch(views, board, 'list')).toEqual({ layout: 'list', name: 'Список 2' })
     expect(layoutPatch(views, { ...board, named: true }, 'list')).toEqual({ layout: 'list' })
     expect(layoutPatch(views, { ...board, name: 'Купить' }, 'list')).toEqual({ layout: 'list' })
+  })
+
+  it('restores a collecting layout and picked pages without overwriting a later rename', () => {
+    const before = listView('Список 2', { from: 'pick', pages: ['ideas'] })
+    const board = listView('Доска', { from: 'self', layout: 'board' })
+    const restored = { from: 'pick', pages: ['ideas'], layout: 'list' }
+    expect(undoSourcePatch(before, board)).toEqual({ ...restored, name: 'Список 2' })
+    expect(undoSourcePatch(before, { ...board, named: true })).toEqual(restored)
+    expect(undoSourcePatch(before, { ...board, name: 'Планы' })).toEqual(restored)
   })
 
   it('names duplicate layouts and preserves a done-only view', () => {

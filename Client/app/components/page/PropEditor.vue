@@ -52,7 +52,8 @@ const displayMode = computed<PropDisplay>(() => saved.value ? propDisplayOf(save
 const options = computed(() => kind.value === 'select' ? (saved.value ? saved.value.options ?? [] : draft.options) : [])
 const ready = computed(() => canCreate(draft))
 
-const name = ref(saved.value?.name ?? draft.name)
+// Keep raw input (including trailing spaces) until blur. Only a pending edit may write it back.
+const name = ref<string>()
 const unit = ref(saved.value?.unit ?? '')
 const optionNames = reactive<Record<Id, string>>({})
 
@@ -74,7 +75,6 @@ async function pickCatalogType(meta: PropTypeMeta) {
     }
     draft.type = meta.type
     draft.name = uniquePropName(props.page, meta.defaultName)
-    name.value = draft.name
     pickingType.value = false
     await nextTick()
     nameInput.value?.focus()
@@ -86,22 +86,27 @@ async function pickCatalogType(meta: PropTypeMeta) {
 }
 
 let nameTimer: ReturnType<typeof setTimeout> | undefined
-let optionTimer: ReturnType<typeof setTimeout> | undefined
+let pendingOption: { id: Id, timer: ReturnType<typeof setTimeout> } | undefined
 
 function flushName() {
+  if (nameTimer === undefined) return
   clearTimeout(nameTimer)
   nameTimer = undefined
-  if (!isNew.value && name.value.trim() && name.value.trim() !== saved.value?.name) {
-    data.updateProp(props.page.id, props.propId!, { name: name.value.trim() })
-  }
+  const text = name.value?.trim()
+  if (saved.value && text && text !== saved.value.name) data.updateProp(props.page.id, saved.value.id, { name: text })
+}
+
+function finishName() {
+  flushName()
+  name.value = undefined
 }
 
 function onName(v: string) {
-  name.value = v
   if (isNew.value) {
     draft.name = v
     return
   }
+  name.value = v
   clearTimeout(nameTimer)
   nameTimer = setTimeout(flushName, 180)
 }
@@ -124,29 +129,30 @@ function setOptions(next: PropOption[]) {
 }
 
 function flushOptions() {
-  clearTimeout(optionTimer)
-  optionTimer = undefined
-  if (isNew.value) return
-  const prop = saved.value
-  if (!prop?.options?.length) return
-  let changed = false
-  const next = prop.options.map((x) => {
-    const pending = optionNames[x.id]
-    if (pending === undefined || !pending.trim() || pending.trim() === x.name) return x
-    changed = true
-    return { ...x, name: pending.trim() }
-  })
-  if (changed) data.updateProp(props.page.id, prop.id, { options: next })
+  if (!pendingOption) return
+  const { id, timer } = pendingOption
+  clearTimeout(timer)
+  pendingOption = undefined
+  const text = optionNames[id]?.trim()
+  const option = options.value.find(o => o.id === id)
+  if (!option || !text || text === option.name) return
+  setOptions(options.value.map(o => o.id === id ? { ...o, name: text } : o))
+}
+
+function finishOption(id: Id) {
+  flushOptions()
+  delete optionNames[id]
 }
 
 function onOptionName(o: PropOption, v: string) {
-  optionNames[o.id] = v
   if (isNew.value) {
     setOptions(options.value.map(x => x.id === o.id ? { ...x, name: v } : x))
     return
   }
-  clearTimeout(optionTimer)
-  optionTimer = setTimeout(flushOptions, 180)
+  if (pendingOption && pendingOption.id !== o.id) flushOptions()
+  optionNames[o.id] = v
+  clearTimeout(pendingOption?.timer)
+  pendingOption = { id: o.id, timer: setTimeout(flushOptions, 180) }
 }
 
 async function addOption() {
@@ -208,11 +214,12 @@ function retype(t: PropType) {
     return
   }
   const done = data.retypeProp(props.page.id, props.propId!, t)
-  if (done && (done.dropped || done.filtersRemoved)) {
+  if (done) {
     const n = done.dropped
     const dropped = n ? `${n} ${plural(n, ['значение не подошло и удалено', 'значения не подошли и удалены', 'значений не подошли и удалены'])}` : ''
     const filter = done.filtersRemoved ? 'фильтр свойства снят' : ''
-    undoNotice(`Тип изменён: ${[dropped, filter].filter(Boolean).join('; ')}`, done.undo)
+    const details = [dropped, filter].filter(Boolean).join('; ')
+    undoNotice(details ? `Тип изменён: ${details}` : 'Тип изменён', done.undo)
   }
 }
 
@@ -253,12 +260,11 @@ function create() {
 }
 
 function tidy() {
-  flushName()
+  finishName()
   flushOptions()
   for (const k of Object.keys(optionNames)) delete optionNames[k]
   const prop = saved.value
   if (prop?.options?.some(o => !o.name.trim())) data.updateProp(props.page.id, prop.id, { options: prop.options.filter(o => o.name.trim()) })
-  if (prop) name.value = prop.name
 }
 onBeforeUnmount(tidy)
 defineExpose({ tidy })
@@ -315,13 +321,13 @@ defineExpose({ tidy })
     <input
       id="prop-name"
       ref="nameInput"
-      :value="name"
+      :value="name ?? saved?.name ?? draft.name"
       type="text"
       placeholder="Например, Магазин"
       autocomplete="off"
       class="h-10 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9 lg:text-sm"
       @input="e => onName((e.target as HTMLInputElement).value)"
-      @blur="flushName"
+      @blur="finishName"
       @keydown.enter.prevent="isNew ? create() : flushName()"
     >
 
@@ -424,8 +430,8 @@ defineExpose({ tidy })
                   aria-label="Название варианта"
                   :aria-expanded="colorFor === o.id"
                   @input="e => onOptionName(o, (e.target as HTMLInputElement).value)"
-                  @blur="flushOptions"
-                  @keydown.enter.prevent="(e) => { flushOptions(); (e.target as HTMLInputElement).blur() }"
+                  @blur="finishOption(o.id)"
+                  @keydown.enter.prevent="(e) => (e.target as HTMLInputElement).blur()"
                 >
               </span>
             </span>
