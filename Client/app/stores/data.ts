@@ -1975,11 +1975,20 @@ export const useDataStore = defineStore('data', () => {
         const issue = checkTargets(pages.value) ?? checkTargets(hosts)
         if (issue || !matches(rows, hosts, lines)) {
           // A delayed tab message must not leave the next picker with the same stale selection.
-          for (const id of new Set([...expected.keys(), ...descendants(roots, rows).map(r => r.id), ...(entry?.recordIds ?? [])])) {
-            if (!(id in waiting.value) && !same(records.value[id], rows[id])) take('records', id, rows[id])
+          const affected = new Set([...expected.keys(), ...descendants(roots, rows).map(r => r.id), ...(entry?.recordIds ?? [])])
+          const hostIds = new Set([...from, ...targets.keys()])
+          // A peer may have moved a row under new parents on a page this tab has never seen.
+          // Iterating the set also visits added ancestors, once each.
+          for (const id of affected) {
+            const row = rows[id]
+            if (row) hostIds.add(row.pageId)
+            if (row?.parentId) affected.add(row.parentId)
           }
-          for (const id of new Set([...from, ...targets.keys()])) {
+          for (const id of hostIds) {
             if (!same(pages.value[id], hosts[id])) take('pages', id, hosts[id])
+          }
+          for (const id of affected) {
+            if (!(id in waiting.value) && !same(records.value[id], rows[id])) take('records', id, rows[id])
           }
           if (quick) {
             if (entry) take('entries', entry.id, lines.find(e => e.id === entry.id))
@@ -2000,7 +2009,11 @@ export const useDataStore = defineStore('data', () => {
         if (typeof change === 'string') return change
         const { create, page, updates, route, dropId } = change
         if (create) saveMany('pages', [page], batch)
-        else if (!pages.value[page.id]) publish.push(() => take('pages', page.id, page))
+        else if (single?.byTitle && !same(pages.value[page.id], page)) {
+          publish.push(() => {
+            if ((touched.get(`pages:${page.id}`) ?? 0) <= start) take('pages', page.id, page)
+          })
+        }
         saveMany('records', updates, batch)
         if (route) saveMany('entries', [route.after], batch)
         if (dropId) dropMovePage(dropId, batch, deleted as Gone | undefined)

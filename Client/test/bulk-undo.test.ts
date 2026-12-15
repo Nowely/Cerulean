@@ -294,6 +294,52 @@ describe('page selection undo before a peer notification arrives', () => {
     expect(saved.learned).toEqual({})
   })
 
+  it.each(['root', 'nested'])('keeps a peer-moved %s visible after refusing the stale Inbox choice', async (placement) => {
+    const { data, actions, ui, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Рюкзак', pageId: data.inbox.id })
+    const dest = data.createPage({ title: 'Чемодан' })
+    const quick = actions.prepareInboxMove(rec.id)
+    await data.flush()
+    const { data: peer, actions: other } = await tab(dbName)
+    const { page } = (await other.prepareInboxMove(rec.id)({ newList: 'Путешествие' }))!
+    const unrelated = peer.addRecord({ text: 'Билет', pageId: page.id })
+    if (placement === 'nested') {
+      const root = peer.addRecord({ text: 'Вещи', pageId: page.id })
+      const parent = peer.addRecord({ text: 'Сумки', pageId: page.id, parentId: root.id })
+      expect(peer.placeSubtree(rec.id, parent.id, 0)).not.toBeNull()
+    }
+    await peer.flush()
+    await quick({ pageId: dest.id })
+    expect(ui.notice?.title).toContain('Проверьте выбор')
+    expect(ui.notice?.action).toBeUndefined()
+    expect(data.pages[rec.pageId]).toEqual(page)
+    expect(data.liveRecords).toContain(rec)
+    expect(data.records[unrelated.id]).toBeUndefined()
+    if (placement === 'nested') {
+      const [root] = data.recordsOf(page.id)
+      expect(root?.text).toBe('Вещи')
+      const [parent] = data.subitemsOf(root!.id)
+      expect(parent?.text).toBe('Сумки')
+      expect(data.subitemsOf(parent!.id)).toContain(rec)
+    } else expect(data.recordsOf(page.id)).toContain(rec)
+  })
+
+  it('refreshes an existing page when a delayed rename matches the new Inbox list', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Рюкзак', pageId: data.inbox.id })
+    const dest = data.createPage({ title: 'Чемодан' })
+    const quick = actions.prepareInboxMove(rec.id)
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    peer.updatePage(dest.id, { title: 'Путешествие' })
+    await peer.flush()
+    await quick({ newList: 'путешествие' })
+    expect(ui.notice?.title).toContain('Путешествие')
+    expect(rec.pageId).toBe(dest.id)
+    expect(data.pages[rec.pageId]).toEqual(peer.pages[dest.id])
+    expect(data.livePages.filter(p => p.title === 'Путешествие')).toHaveLength(1)
+  })
+
   it('reuses a newly saved list, routes the latest legacy group and leaves a later journal edit on undo', async () => {
     const { data, actions, ui, dbName } = await tab()
     const pageId = data.inbox.id
