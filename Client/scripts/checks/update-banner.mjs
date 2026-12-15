@@ -8,6 +8,8 @@ const NOW = new Date('2026-10-19T09:14:00+03:00')
 const banner = p => p.locator('[data-update-banner]')
 const pill = p => p.locator('[data-field="closed"]')
 const title = p => p.getByRole('textbox', { name: 'Запись', exact: true })
+// The native textarea owns the draft until the lazy editor takes over.
+const titleText = p => title(p).evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.innerText)
 const notice = p => p.locator('[data-notice]')
 const card = (p, name) => p.locator('[data-home] [role="listitem"]').filter({ has: p.locator('[data-name]', { hasText: new RegExp(`^${name}$`) }) })
 const MIN = 60_000
@@ -62,6 +64,22 @@ async function ready(p, after = 31) {
   await p.evaluate(() => window.__updateReady())
   if (after) await p.clock.runFor(after * MIN)
   await p.waitForTimeout(200)
+}
+
+async function refuseDraft(p, button) {
+  await p.evaluate(() => {
+    const set = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key === 'cerulean:update-draft') {
+        Storage.prototype.setItem = set
+        throw new DOMException('Full', 'QuotaExceededError')
+      }
+      return set.call(this, key, value)
+    }
+  })
+  await button.click()
+  await notice(p).filter({ hasText: 'Не удалось перенести черновик' }).waitFor({ timeout: 5000 })
+  expect(await p.evaluate(() => !sessionStorage.getItem('cerulean:update-draft')), 'refusal left a stale draft')
 }
 
 async function looks(p) {
@@ -225,13 +243,16 @@ export default [
         })
         await warning.getByRole('button', { name: 'Повторить' }).click()
         await warning.waitFor({ state: 'hidden' })
+        await refuseDraft(p, p.locator(selector).getByRole('button', { name: 'Обновить', exact: true }))
+        expect(await titleText(p) === 'Проверить обновление' && await note.inputValue() === 'После перезапуска', 'refusal lost the draft')
+        expect(await p.locator('[data-chip="main"]').innerText() === 'Задачи', 'refusal lost the manual destination')
       }
       await Promise.all([
         p.waitForEvent('load'),
         p.locator(selector).getByRole('button', { name: 'Обновить', exact: true }).click()
       ])
       await title(p).click()
-      expect(await title(p).innerText() === 'Проверить обновление', `lost title after ${selector}`)
+      expect(await titleText(p) === 'Проверить обновление', `lost title after ${selector}`)
       expect(await note.inputValue() === 'После перезапуска', `lost note after ${selector}`)
       expect(await p.locator('[data-chip="main"]').innerText() === 'Задачи', `lost target after ${selector}`)
       expect(await store(p, data => data.livePages.find(x => x.title === 'Задачи').views[0].name === 'Список задач'), 'lost the view edit')
@@ -244,17 +265,26 @@ export default [
     await goPage(p, 'Покупки')
     const at = p.url()
     await openField(p)
-    await title(p).fill('Хлеб и сыр')
+    await title(p).fill('Хлеб')
     await p.locator('[data-field="open"]').evaluate(() => document.activeElement?.blur())
     await p.keyboard.press('Escape').catch(() => {})
     await tapFreePage(p)
-    await banner(p).getByRole('button', { name: 'Обновить' }).click()
-    await p.waitForEvent('load')
+    const update = banner(p).getByRole('button', { name: 'Обновить' })
+    await refuseDraft(p, update)
+    expect(await titleText(p) === 'Хлеб', 'refusal lost the page draft')
+    await openField(p)
+    await p.keyboard.press('End')
+    await p.keyboard.type(' и сыр')
+    await title(p).blur()
+    await tapFreePage(p)
+    expect(await titleText(p) === 'Хлеб и сыр', 'the refused draft was not editable')
+    await p.clock.runFor(6000)
+    await Promise.all([p.waitForEvent('load'), update.click()])
     await p.waitForSelector('main')
     await p.waitForTimeout(500)
     expect(p.url() === at, `another page: ${p.url()}`)
-    const kept = await title(p).evaluate(e => 'value' in e ? e.value : (e.textContent ?? ''))
-    expect(kept.includes('Хлеб и сыр'), `the words went: ${kept}`)
+    const kept = await titleText(p)
+    expect(kept === 'Хлеб и сыр', `the words went: ${kept}`)
   } }
 ]
 

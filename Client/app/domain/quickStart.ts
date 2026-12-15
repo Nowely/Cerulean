@@ -168,7 +168,7 @@ export function buildQuickStart(pageId: Id, opts: QuickStartOptions = {}): { pat
     'Попробуйте срок и повтор',
     optCapture.id,
     1,
-    [para('Нажмите «завтра, 10:00».')],
+    [para('Нажмите на срок этого задания.')],
     {
       due: { date: tomorrow, time: '10:00', repeat: { every: 1, unit: 'week' } }
     }

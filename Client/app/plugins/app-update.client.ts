@@ -7,6 +7,7 @@
 import { defineNuxtPlugin } from '#imports'
 import { useRegisterSW } from 'virtual:pwa-register/vue'
 import { useDataStore } from '~/stores/data'
+import { useNotify } from '~/composables/useNotify'
 import {
   preserveDrafts,
   setCacheReset,
@@ -25,6 +26,8 @@ const STALE_MS = 30 * 60_000
 
 export default defineNuxtPlugin(() => {
   const data = useDataStore()
+  const notify = useNotify()
+  let reloadWanted = false
   const hidden = () => document.visibilityState === 'hidden'
   /** Time the waiting update has spent with the app in front, and since when it is in front now */
   let shownFor = 0
@@ -53,15 +56,22 @@ export default defineNuxtPlugin(() => {
     (window as Window & { __updateReady?: () => void }).__updateReady = waiting
   }
 
+  function canTransfer(probe: boolean) {
+    if (preserveDrafts(probe)) return true
+    reloadWanted = false
+    notify('Не удалось перенести черновик. Сначала сохраните запись')
+    return false
+  }
+
   async function reload(force: boolean) {
     if (!await data.canReload() || (!force && updateBusy())) return false
-    preserveDrafts()
+    if (!canTransfer(false)) return false
     window.location.reload()
     return true
   }
 
   setCacheReset(async () => {
-    if (!navigator.onLine || !await data.canReload()) return false
+    if (!navigator.onLine || !await data.canReload() || !canTransfer(true)) return false
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations().catch(() => [])
       await Promise.all(regs.map(r => r.unregister().catch(() => false)))
@@ -86,7 +96,6 @@ export default defineNuxtPlugin(() => {
   let switching = false
   /** «Обновить» was tapped: keep the field's words before switching. */
   let forced = false
-  let reloadWanted = false
 
   const { updateServiceWorker } = useRegisterSW({
     immediate: true,
@@ -117,7 +126,7 @@ export default defineNuxtPlugin(() => {
   async function apply() {
     if (switching) return
     switching = true
-    if (!await data.canReload() || (!forced && !safe())) {
+    if (!await data.canReload() || !(forced ? canTransfer(true) : safe())) {
       switching = forced = false
       return
     }

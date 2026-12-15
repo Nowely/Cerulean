@@ -5,6 +5,7 @@ import { useDataStore } from '~/stores/data'
 import { demo } from '~/domain/seed'
 import { addedText, measure, mergeSnapshot, sizeText, toJSON, parseSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
 import { copyDue } from '~/domain/keep'
+import { retainedText } from '~/domain/importUndo'
 import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
 import { TabSync } from '~/db/sync'
 import { noteDoc } from '~/domain/body'
@@ -434,7 +435,10 @@ describe('«Загрузить копию»', () => {
     expect(saved.props[0]!.options!.map(o => o.id)).toEqual(['red', 'blue'])
     expect(saved.props.map(p => p.id)).toEqual(kind === 'parent' ? ['color', 'old', 'amount'] : ['color', 'old'])
     expect(saved).toMatchObject({ seenAt: 123, openedAt: 456 })
-    expect(peer.restoredImport).toMatchObject({ pages: 1, records: kind === 'parent' ? 1 : 0 })
+    expect(peer.restoredImport).toMatchObject({ pages: 0, records: kind === 'parent' ? 1 : 0 })
+    expect(retainedText(peer.restoredImport!).replaceAll('\u00a0', ' ')).toBe(kind === 'parent'
+      ? 'Сохранено в «Дюна». Вернули запись, 1 поле и 1 вариант'
+      : 'Сохранено в «Кино». Вернули вариант «Синий»')
   })
 
   it('adds only missing choices across delayed sends and stops after a manual edit', async () => {
@@ -505,7 +509,37 @@ describe('«Загрузить копию»', () => {
     expect(again.pages[b.id]?.props[0]?.id).toBe('amount')
     expect(again.pages[c.id]?.templates?.[0]?.values?.amount).toBe(1)
     expect(again.learned).toEqual({ дом: a.id, сад: b.id, лес: c.id })
-    expect(kept).toMatchObject({ pages: 3, words: 1 })
+    expect(kept).toMatchObject({ pages: 0, words: 1 })
+    expect(retainedText(kept).replaceAll('\u00a0', ' ')).toBe('Оставили 1 слово и правки на 3 страницах')
+  })
+
+  it.each([
+    { names: ['Полка'], expected: 'поле «Полка»' },
+    { names: ['Полка', 'Тираж'], expected: 'поля «Полка» и «Тираж»' },
+    { names: ['Место хранения издания'], expected: '1 поле' }
+  ])('reports all imported fields ($names) when only one is used, excluding later additions', async ({ names, expected }) => {
+    const { data } = await tab()
+    const page = data.createPage({ title: 'Чтение' })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    for (const [i, name] of names.entries()) file.pages[0]!.props.push({ id: `field-${i}`, type: 'text', name })
+    const added = await data.addSnapshot(file)
+    data.addRecord({ pageId: page.id, text: 'Сборник', values: { 'field-0': 'Эссе' } })
+    data.addProp(page.id, { type: 'text', name: 'Автор' })
+    const kept = await data.takeBack(added)
+    expect(kept.pages).toBe(0)
+    expect(retainedText(kept).replaceAll('\u00a0', ' ')).toBe(`На странице «Чтение» оставили ${expected}`)
+  })
+
+  it('reports the current name of a retained choice without counting removed fields', async () => {
+    const { data } = await tab()
+    const page = data.createPage({ title: 'Чтение', props: [{ id: 'color', type: 'select', name: 'Цвет', options: [] }] })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    file.pages[0]!.props[0]!.options!.push({ id: 'blue', name: 'Синий' })
+    file.pages[0]!.props.push({ id: 'size', type: 'number', name: 'Тираж' })
+    const added = await data.addSnapshot(file)
+    data.removeProp(page.id, 'size')
+    data.updateProp(page.id, 'color', { options: [{ id: 'blue', name: 'Лазурный' }, { id: 'red', name: 'Красный' }] })
+    expect(retainedText(await data.takeBack(added))).toBe('На странице «Чтение» оставили вариант «Лазурный»')
   })
 
   it.each(['property', 'section', 'word'])('reports and undoes a %s without new pages or records', async (kind) => {
@@ -519,7 +553,7 @@ describe('«Загрузить копию»', () => {
     expect(added.changed).toBe(true)
     expect([added.pages, added.records]).toEqual([[], []])
     expect(state(data)).not.toEqual(before)
-    await data.takeBack(added)
+    expect(retainedText(await data.takeBack(added))).toBe('')
     expect(state(data)).toEqual(before)
   })
 

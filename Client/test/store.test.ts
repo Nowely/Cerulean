@@ -53,6 +53,8 @@ describe('data store', () => {
     // Step 2 has a weekly due date tomorrow so Сегодня stays clean on day one
     expect(steps[1]!.due?.repeat).toEqual({ every: 1, unit: 'week' })
     expect(steps[1]!.due?.time).toBe('10:00')
+    // The saved instruction must still match the control after the day or the deadline changes.
+    expect(docText(bodyOf(steps[1]))).toBe('Нажмите на срок этого задания.')
     // Step 3 carries two showcase subitems (1 done, 1 open)
     const subs = data.subitemsOf(steps[2]!.id)
     expect(subs).toHaveLength(2)

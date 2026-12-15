@@ -335,7 +335,7 @@ const screenDay = computed(() => {
   if (due.value || list.value || props.mode === 'today') return null
   return day.value ? dayAim(day.value, now.value) : null
 })
-/** Composer input is actively focused or interacting with its menus/dictation (hides selected page chip at rest) */
+/** Composer input is actively focused or interacting with its menus/dictation. */
 const inputActive = computed(() => open.value || pop.value !== null || addMenu.value || duePickerOpen.value || speech.listening.value)
 /** Stacked multi-row form layout while active, showing a split list, or holding an unsent note */
 const expanded = computed(() => inputActive.value || !!list.value || !!(noteOpen.value || note.value.trim()))
@@ -344,6 +344,8 @@ const showTray = computed(() => inputActive.value && !list.value && !!(due.value
 
 const anyRecord = computed(() => data.liveRecords.some(r => !r.seed))
 const hasWords = computed(() => !!title.value.trim())
+const hasDraft = computed(() => hasWords.value || !!note.value.trim())
+const showPlace = computed(() => !list.value && (inputActive.value || (desktopHome.value && pickedLive.value && hasDraft.value)))
 const placeholder = computed(() => {
   if (props.mode === 'today') return 'Записать на сегодня…'
   if (props.mode === 'home' && chipPage.value === data.inbox.id) {
@@ -633,7 +635,7 @@ function restore(draft: UpdateDraft) {
 
 const kept = takeDraft(draftAt)
 if (kept) restore(kept)
-useUpdateHold(() => !!(title.value.trim() || note.value.trim()), () => keepDraft(snapshot()))
+useUpdateHold(() => hasDraft.value, probe => keepDraft(snapshot(), probe))
 
 /** After a send: Главная's cards light up, and the notice names where the records went that do not show here */
 function landed(f: Filed, drafts: LineDraft[], typed: UpdateDraft | null, late = false) {
@@ -972,9 +974,9 @@ function titleKey(e: KeyboardEvent) {
         </template>
       </div>
 
-      <!-- Antigravity-style selected page header directly above the card, visible only while input is active -->
+      <!-- A desktop draft can be sent without focusing it again. Keep its manual destination visible. -->
       <div
-        v-if="inputActive && !list"
+        v-if="showPlace"
         class="relative mb-1.5 flex items-center px-0.5"
         data-context-bar
       >

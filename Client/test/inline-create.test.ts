@@ -1,0 +1,114 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { TabSync } from '~/db/sync'
+import { parseSnapshot, toJSON } from '~/domain/export'
+import { newPage, newRecord } from '~/domain/factory'
+import { useDataStore } from '~/stores/data'
+
+async function tab(dbName: string) {
+  setActivePinia(createPinia())
+  const data = useDataStore()
+  await data.init({ dbName })
+  return data
+}
+
+function refuse() {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+it('keeps new inline rows and their edits across failed retries and a newer successful addition', async () => {
+  const data = await tab('inline')
+  const pageId = data.inbox.id
+  const parentId = data.addRecord({ pageId, text: 'Packing' }).id
+  await data.flush()
+  const disk = refuse()
+  const first = data.addRecord({ pageId, parentId, text: 'Tickets' }, 'inline')
+  const second = data.addRecord({ pageId, text: 'Towels', values: { count: 2 }, due: { date: '2026-09-10' } }, 'inline')
+  expect(await data.canReload()).toBe(false)
+  data.updateRecord(first.id, { text: 'Train tickets' })
+  await data.flush()
+  await data.retryEdits()
+  expect(data.unsaved).toBe(true)
+  expect(data.editConflict).toBe(false)
+  disk.mockRestore()
+  data.clearWriteFailed()
+  const third = data.addRecord({ pageId, parentId, text: 'Cash' }, 'inline')
+  await data.flush()
+  expect(data.unsaved).toBe(true)
+  await Promise.all([data.retryEdits(), data.retryEdits()])
+  expect(await data.canReload()).toBe(true)
+  const next = await tab('inline')
+  expect(next.subitemsOf(parentId)).toEqual([first, third])
+  expect(next.records[second.id]).toEqual(second)
+})
+
+it('does not replace another tab’s row with the same id when retrying a refused addition', async () => {
+  const data = await tab('inline-conflict')
+  const peer = await tab('inline-conflict')
+  vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+  const disk = refuse()
+  const row = data.addRecord({ pageId: data.inbox.id, text: 'Here' }, 'inline')
+  expect(await data.canReload()).toBe(false)
+  disk.mockRestore()
+  peer.addRecord({ id: row.id, pageId: row.pageId, text: 'There' })
+  await peer.flush()
+  data.updateRecord(row.id, { text: 'Here again' })
+  await data.flush()
+  await data.retryEdits()
+  expect(data.editConflict).toBe(true)
+  expect(data.records[row.id]!.text).toBe('Here again')
+  expect((await tab('inline-conflict')).records[row.id]!.text).toBe('There')
+})
+
+it('blocks an immediate reload on a refused child before any other write', async () => {
+  const data = await tab('inline-single')
+  const pageId = data.inbox.id
+  const parentId = data.addRecord({ pageId, text: 'Trip' }).id
+  await data.flush()
+  const disk = refuse()
+  const row = data.addRecord({ pageId, parentId, text: 'Ticket' }, 'inline')
+  expect(await data.canReload()).toBe(false)
+  disk.mockRestore()
+  const saving = data.retryEdits()
+  data.updateRecord(row.id, { text: 'Pass' })
+  await saving
+  await data.flush()
+  await data.retryEdits()
+  expect(await data.canReload()).toBe(true)
+  expect((await tab('inline-single')).records[row.id]?.text).toBe('Pass')
+})
+
+it.each(['undo', 'wipe'])('rechecks the destination after a peer %s before retrying', async (action) => {
+  const name = 'inline-' + action
+  const data = await tab(name)
+  const page = newPage({ title: 'Packing' })
+  const parent = newRecord({ pageId: page.id, text: 'Bag' })
+  const added = await data.addSnapshot(parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [parent] })))
+  const peer = await tab(name)
+  vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+  const disk = refuse()
+  const row = peer.addRecord({ pageId: page.id, parentId: parent.id, text: 'Book' }, 'inline')
+  expect(await peer.canReload()).toBe(false)
+  disk.mockRestore()
+  if (action === 'undo') await data.takeBack(added)
+  else await data.wipe()
+  peer.updateRecord(row.id, { text: 'Books' })
+  await peer.retryEdits()
+  const next = await tab(name)
+  if (action === 'undo') {
+    expect(next.subitemsOf(parent.id)).toEqual([row])
+    expect(peer.restoredImport).toMatchObject({ pages: 1, records: 1 })
+    expect(peer.unsaved).toBe(false)
+  } else {
+    expect(next.records[row.id]).toBeUndefined()
+    expect(next.pages[page.id]).toBeUndefined()
+    expect(peer.editConflict).toBe(true)
+  }
+})

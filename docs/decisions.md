@@ -411,6 +411,14 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Board stages and completion.** A new starter status field ends with «На проверке». The checkbox completes the task in any column. Moving a card changes its stage alone. Completed tasks remain available through the «Сделано» filter in their own columns. Existing status options keep their names and colours.
 
+- **2026-12-15 · Retry new rows and subitems.** A refused «Новая запись» or «Подпункт» stays visible with a persistent warning. «Повторить» saves the same entry with its current text and placement, leaving the next input alone. The app waits for unsaved entries before reloading for an update.
+
+- **2026-12-15 · Keep the draft and its destination together.** On desktop a nonempty Home draft keeps its manually chosen page visible when focus moves to the right pane. The choice lasts for one send. When the browser refuses to carry a draft across an update, keep the field intact, explain why the reload is on hold and allow another attempt.
+
+- **2026-12-15 · Describe what survived import undo.** Count pages from the copy separately from changes on existing pages. Name the remaining fields or choices for a short, single-page result. In a tab that saved a new entry after undo, confirm its destination and distinguish restored parents from the new entry. The rules for keeping data stay the same.
+
+- **2026-12-15 · Quick Start deadline.** New examples point at the deadline control by name. That instruction still applies the next day and after rescheduling. Existing examples keep their text.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

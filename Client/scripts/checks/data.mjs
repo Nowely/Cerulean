@@ -357,6 +357,37 @@ export default [
     await p.waitForSelector('main')
     expect(await store(p, data => data.subitemsOf('r-dune').some(x => x.text === 'Посмотреть фильм') && !data.records['r-kefir']), 'partial undo did not persist')
   } },
+  { id: 'v22-28-existing-page', device: MOBILE, run: async (p) => {
+    await p.setViewportSize({ width: 320, height: 720 })
+    await open(p, '/settings', false)
+    const fixture = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Чтение' })
+      const record = data.addRecord({ pageId: page.id, text: 'Собрать список книг' })
+      await data.flush()
+      const source = JSON.parse(JSON.stringify(page))
+      source.props.push({ id: 'shelf', name: 'Полка', type: 'text' }, { id: 'size', name: 'Тираж', type: 'number' })
+      const copy = { app: 'cerulean', version: 1, exportedAt: Date.now(), ...data.snapshot(), pages: [source], records: [], sections: [], entries: [], learned: {} }
+      return { pages: data.livePages.length, page: page.id, record: record.id, file: JSON.stringify(copy) }
+    })
+    await pickFile(p, fixture.file)
+    await p.getByRole('button', { name: 'Добавить к текущим' }).click()
+    const notice = p.locator('[data-notice]')
+    const undo = notice.getByRole('button', { name: 'Отменить' })
+    await undo.waitFor()
+    await store(p, async (data, id) => {
+      data.updateRecord(id, { values: { shelf: 'Эссе' } })
+      await data.flush()
+    }, fixture.record)
+    await undo.click()
+    const message = notice.getByText('На странице «Чтение» оставили поля «Полка» и «Тираж»', { exact: true })
+    expect(await shows(message), 'undo counted a page or missed an unused field')
+    expect(await message.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'field names are clipped on a narrow phone')
+    await p.reload()
+    await p.waitForSelector('main')
+    expect(await store(p, (data, { pages, page, record }) => data.livePages.length === pages
+      && data.pages[page].props.map(x => x.name).join() === 'Полка,Тираж'
+      && data.records[record].values.shelf === 'Эссе', fixture), 'retained fields or page count differ after reload')
+  } },
   { id: 'v22-28-dismiss', device: MOBILE, run: async (p) => {
     await fillStorage(p)
     await open(p, '/settings')
@@ -401,7 +432,9 @@ export default [
     await store(p, data => data.flush())
     expect(await store(p, data => !data.pages['p-films']), 'undo did not remove the page')
     await input.press('Enter')
-    expect(await shows(peer.locator('[data-notice]').filter({ hasText: 'Оставили из копии 1 страницу, 1 запись, 1 секцию' })), 'sender did not see the restored path')
+    const message = peer.locator('[data-notice]').getByText('Сохранено в «Дюна». Вернули страницу, запись и секцию', { exact: true })
+    expect(await shows(message), 'sender did not see the restored path')
+    expect(await message.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'sender cannot see the full restored path')
     await peer.reload()
     expect(await shows(peer.getByText('Посмотреть фильм', { exact: true })), 'new child is unreachable after reload')
     expect(await store(peer, data => data.sections.catalog && !data.records['r-kefir']), 'section missing or unrelated sibling restored')
@@ -455,6 +488,8 @@ export default [
   // 29: the record open here waits with «Запись изменили в другой вкладке» · «Обновить»
   { id: 'v22-29-record', device: MOBILE, run: p => recordWaits(p) },
   { id: 'v22-29-record-desk', device: DESKTOP, run: p => recordWaits(p) },
+  { id: 'v22-9-create-child', device: MOBILE, run: p => refusedAddition(p, true) },
+  { id: 'v22-9-create-inline', device: DESKTOP, run: p => refusedAddition(p, false) },
   { id: 'v22-9-late-edit', device: MOBILE, run: async (p) => {
     await fillStorage(p)
     await open(p, '/')
@@ -600,6 +635,50 @@ export default [
     expect(await store(p, data => data.liveRecords.some(r => r.text === 'Отказ') && !data.liveRecords.some(r => r.text === 'Следующая мысль')), 'retry submitted the newer draft')
   } }
 ]
+
+async function refusedAddition(p, child) {
+  await fillStorage(p)
+  await open(p, '/', false)
+  const path = await store(p, async (data, child) => {
+    const page = data.createPage({ title: 'Подготовка', hasSubitems: true })
+    const parent = data.addRecord({ pageId: page.id, text: 'Собрать рюкзак' })
+    data.addRecord({ pageId: page.id, parentId: parent.id, text: 'Бутылка воды' })
+    await data.flush()
+    return child ? '/r/' + parent.id : '/p/' + page.id
+  }, child)
+  await open(p, path, false)
+  const label = child ? 'Подпункт' : 'Новая запись'
+  await p.locator('main [data-add-row]').filter({ hasText: label }).first().click()
+  const input = p.getByRole('textbox', { name: label, exact: true })
+  await p.evaluate(() => {
+    window.__rejectTitle = 'Взять билеты'
+  })
+  await input.fill('Взять билеты')
+  await input.press('Enter')
+  await input.fill('Проверить маршрут')
+  const warning = p.locator('[data-notice]').filter({ hasText: 'Изменения не сохранены' })
+  const retry = warning.getByRole('button', { name: 'Повторить' })
+  expect(await shows(retry) && await shows(p.getByText('Взять билеты', { exact: true })), 'refused row or warning missing')
+  await retry.click()
+  expect(!await store(p, data => data.canReload()), 'failed retry allowed reload')
+  expect(await input.inputValue() === 'Проверить маршрут', 'retry consumed the next line')
+  await input.blur()
+  if (child) {
+    await p.getByRole('link', { name: 'Подготовка' }).first().click()
+    await p.waitForURL(/\/p\//)
+    expect(await shows(retry), 'warning lost on leaving the parent')
+  }
+  await p.evaluate(() => {
+    delete window.__rejectTitle
+  })
+  await retry.click()
+  await warning.waitFor({ state: 'hidden' })
+  await open(p, path, false)
+  for (const text of ['Взять билеты', 'Проверить маршрут']) {
+    expect(await shows(p.getByText(text, { exact: true })), 'line missing after reload')
+    expect(await store(p, (data, text) => data.liveRecords.filter(r => r.text === text).length === 1, text), 'line duplicated')
+  }
+}
 
 /** 29: the record open here waits with «Запись изменили в другой вкладке» · «Обновить» */
 async function recordWaits(p) {

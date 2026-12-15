@@ -25,9 +25,10 @@ export function setUpdateApply(fn: () => Promise<void>) {
 }
 export const applyUpdate = () => applyNow()
 
-/** Snapshot only at the actual reload. A blocked update must not leave a stale draft for the next visit. */
-export function preserveDrafts() {
-  for (const [busy, preserve] of holds) if (busy()) preserve()
+/** Only one field can use the handoff slot. Do not start a partial transfer. */
+export function preserveDrafts(probe: boolean) {
+  const active = [...holds].filter(([busy]) => busy())
+  return !active.length || (active.length === 1 && active[0]![1](probe))
 }
 
 let checkNow: () => Promise<UpdateCheckResult> = async () => {
@@ -104,10 +105,16 @@ export interface UpdateDraft {
   skippedProps?: Id[]
   rows?: Record<string, Id>
 }
-export function keepDraft(d: UpdateDraft) {
+export function keepDraft(d: UpdateDraft, probe = false) {
   try {
+    if (sessionStorage.getItem(DRAFT_KEY) !== null) return false
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d))
-  } catch { /* private mode: the words go, as on any reload */ }
+    // Test the actual size before switching workers or clearing caches. Only a reload leaves a draft behind.
+    if (probe) sessionStorage.removeItem(DRAFT_KEY)
+    return true
+  } catch {
+    return false
+  }
 }
 export function takeDraft(where: string): UpdateDraft | null {
   try {
@@ -121,10 +128,10 @@ export function takeDraft(where: string): UpdateDraft | null {
   }
 }
 
-const holds = new Map<() => boolean, () => void>()
+const holds = new Map<() => boolean, (probe: boolean) => boolean>()
 
 /** Keeps the switch off while `busy` says something here would be lost by a reload, such as an unsent field */
-export function useUpdateHold(busy: () => boolean, preserve: () => void) {
+export function useUpdateHold(busy: () => boolean, preserve: (probe: boolean) => boolean) {
   holds.set(busy, preserve)
   onScopeDispose(() => {
     holds.delete(busy)

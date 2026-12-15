@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
+import { useUiStore } from '~/stores/ui'
 import { useRegisterSW } from 'virtual:pwa-register/vue'
 import updatePlugin from '~/plugins/app-update.client'
 import {
@@ -23,6 +24,24 @@ import {
 
 vi.mock('#imports', () => ({ defineNuxtPlugin: (plugin: unknown) => plugin }))
 vi.mock('virtual:pwa-register/vue', () => ({ useRegisterSW: vi.fn() }))
+
+function installUpdate(reload: () => void) {
+  vi.useFakeTimers()
+  setActivePinia(createPinia())
+  const saved = vi.spyOn(useDataStore(), 'canReload').mockResolvedValue(true)
+  const switchWorker = vi.fn(async () => {})
+  const getRegistrations = vi.fn(async () => [])
+  vi.mocked(useRegisterSW).mockReturnValue({ needRefresh: ref(false), offlineReady: ref(false), updateServiceWorker: switchWorker })
+  vi.stubGlobal('document', new EventTarget())
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { reload } }))
+  vi.stubGlobal('navigator', { onLine: true, serviceWorker: { getRegistrations } })
+  vi.stubGlobal('HTMLElement', Object)
+  const install = updatePlugin as () => void
+  install()
+  const hooks = vi.mocked(useRegisterSW).mock.lastCall![0]!
+  const registration = { waiting: {} } as ServiceWorkerRegistration
+  return { saved, switchWorker, getRegistrations, hooks, registration }
+}
 
 function fakeWorker(initial: ServiceWorkerState) {
   let state = initial
@@ -112,25 +131,15 @@ describe('useAppUpdate', () => {
     const scope = effectScope()
     const events: string[] = []
     let busy = false
-    vi.useFakeTimers()
-    setActivePinia(createPinia())
-    const saved = vi.spyOn(useDataStore(), 'canReload').mockResolvedValue(true)
-    const switchWorker = vi.fn(async () => {})
-    vi.mocked(useRegisterSW).mockReturnValue({ needRefresh: ref(false), offlineReady: ref(false), updateServiceWorker: switchWorker })
-    vi.stubGlobal('document', new EventTarget())
-    vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { reload: () => events.push('apply') } }))
-    const getRegistrations = vi.fn(async () => [])
-    vi.stubGlobal('navigator', { onLine: true, serviceWorker: { getRegistrations } })
-    vi.stubGlobal('HTMLElement', Object)
     try {
-      scope.run(() => useUpdateHold(() => busy, () => events.push('kept')))
-      const install = updatePlugin as () => void
-      install()
+      const { saved, switchWorker, getRegistrations, hooks, registration } = installUpdate(() => events.push('apply'))
+      scope.run(() => useUpdateHold(() => busy, (probe) => {
+        if (!probe) events.push('kept')
+        return true
+      }))
       expect(updateBusy()).toBe(false)
       busy = true
       expect(updateBusy()).toBe(true)
-      const hooks = vi.mocked(useRegisterSW).mock.calls[0]![0]!
-      const registration = { waiting: {} } as ServiceWorkerRegistration
       hooks.onRegisteredSW!('', registration)
       expect(switchWorker).not.toHaveBeenCalled()
       await applyUpdate()
@@ -164,6 +173,55 @@ describe('useAppUpdate', () => {
     }
   })
 
+  it('blocks switching and cache reset on draft refusal, then rechecks the latest words before reload', async () => {
+    const scope = effectScope()
+    const reload = vi.fn()
+    let stored: string | null = null
+    let denied = true
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => stored,
+      setItem: (_key: string, value: string) => {
+        if (denied) throw new DOMException('Full', 'QuotaExceededError')
+        stored = value
+      },
+      removeItem: () => { stored = null }
+    })
+    try {
+      const { switchWorker, getRegistrations, hooks, registration } = installUpdate(reload)
+      const draft = { where: 'home', title: 'Черновик', note: '', links: [], picked: null }
+      scope.run(() => useUpdateHold(() => true, probe => keepDraft(draft, probe)))
+      hooks.onRegisteredSW!('', registration)
+      await applyUpdate()
+      expect(switchWorker).not.toHaveBeenCalled()
+      expect(updateWaiting.value).toBe(true)
+      expect(useUiStore().notice?.title).toContain('черновик')
+      await expect(resetAppCache()).resolves.toBe(false)
+      expect(getRegistrations).not.toHaveBeenCalled()
+
+      denied = false
+      await applyUpdate()
+      expect(switchWorker).toHaveBeenCalledOnce()
+      expect(stored).toBeNull()
+      Object.assign(registration, { waiting: null })
+      denied = true
+      hooks.onNeedReload!()
+      await vi.advanceTimersByTimeAsync(1)
+      denied = false
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(reload).not.toHaveBeenCalled()
+      expect(stored).toBeNull()
+      draft.title = 'Новая мысль'
+      await applyUpdate()
+      expect(reload).toHaveBeenCalledOnce()
+      expect(takeDraft('home')).toEqual(draft)
+    } finally {
+      scope.stop()
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('preserves composer draft across update reload and delegates resetAppCache', async () => {
     const mem = new Map<string, string>()
     vi.stubGlobal('sessionStorage', {
@@ -173,6 +231,7 @@ describe('useAppUpdate', () => {
     })
     try {
       keepDraft({ where: 'page:p1', title: 'Хлеб', note: 'свежий', links: [], picked: null })
+      expect(keepDraft({ where: 'home', title: 'Сыр', note: '', links: [], picked: null }, true)).toBe(false)
       expect(takeDraft('home')).toBeNull()
       expect(takeDraft('page:p1')).toEqual({ where: 'page:p1', title: 'Хлеб', note: 'свежий', links: [], picked: null })
       expect(takeDraft('page:p1')).toBeNull()

@@ -3,23 +3,74 @@ import type { Id, Page, Rec } from './types'
 import type { Merge, Snapshot } from './export'
 import type { Learned } from './rules'
 import { mentionIds } from './body'
-import { count, RECORD_FORMS } from './text'
+import { clip, count, RECORD_FORMS } from './text'
+
+/** Match by the IDs assigned during the merge, but use today's names. A manually added
+ * field must not be credited to the copy, even when it replaces one with the same name. */
+export function pageEdit(before: Page, current: Page, imported = current.props) {
+  const fields: string[] = []
+  const choices: string[] = []
+  for (const prop of imported) {
+    const now = current.props.find(p => p.id === prop.id)
+    if (!now) continue
+    const old = before.props.find(p => p.id === prop.id)
+    if (!old) fields.push(now.name)
+    else for (const option of prop.options ?? []) {
+      if (old.options?.some(o => o.id === option.id)) continue
+      const choice = now.options?.find(o => o.id === option.id)
+      if (choice) choices.push(choice.name)
+    }
+  }
+  return { title: current.title, fields, choices }
+}
 
 export interface Retained {
   pages: number
   records: number
   sections: number
-  words?: number
+  words: number
+  edits: ReturnType<typeof pageEdit>[]
+  destination?: string
+}
+
+const list = new Intl.ListFormat('ru')
+
+function editParts({ fields, choices }: Retained['edits'][number]): string[] {
+  const names = fields.length ? fields : choices
+  if (!names.length) return ['правки']
+  if (!(fields.length && choices.length) && names.length <= 2 && names.every(Boolean) && names.join('').length <= 16) {
+    const label = fields.length ? (names.length === 1 ? 'поле' : 'поля') : (names.length === 1 ? 'вариант' : 'варианты')
+    return [`${label} ${list.format(names.map(n => `«${n}»`))}`]
+  }
+  const parts = []
+  if (fields.length) parts.push(count(fields.length, ['поле', 'поля', 'полей']))
+  if (choices.length) parts.push(count(choices.length, ['вариант', 'варианта', 'вариантов']))
+  return parts
 }
 
 export function retainedText(kept: Retained) {
+  const edit = kept.edits[0]
+  const sending = kept.destination !== undefined
   const parts = [
-    kept.pages && count(kept.pages, ['страницу', 'страницы', 'страниц']),
-    kept.records && count(kept.records, RECORD_FORMS),
-    kept.sections && count(kept.sections, ['секцию', 'секции', 'секций']),
+    kept.pages && (sending ? 'страницу' : count(kept.pages, ['страницу', 'страницы', 'страниц'])),
+    kept.records && (sending && kept.records === 1 ? 'запись' : count(kept.records, RECORD_FORMS)),
+    kept.sections && (sending ? 'секцию' : count(kept.sections, ['секцию', 'секции', 'секций'])),
     kept.words && count(kept.words, ['слово', 'слова', 'слов'])
-  ].filter(Boolean)
-  return parts.length ? `Оставили из копии ${parts.join(', ').replace(/(\d) /g, '$1\u00a0')}` : ''
+  ].filter((part): part is string => !!part)
+  const summary = (s: string) => s.replace(/(\d) /g, '$1\u00a0')
+  if (sending) {
+    if (edit) parts.push(...editParts(edit))
+    const where = kept.destination ? ` в «${clip(kept.destination, 12)}»` : ''
+    return summary(`Сохранено${where}. Вернули ${list.format(parts)}`)
+  }
+  if (edit) {
+    if (!parts.length && kept.edits.length === 1) {
+      return summary(`На странице «${clip(edit.title || 'Без названия', 14)}» оставили ${list.format(editParts(edit))}`)
+    }
+    const pages = count(kept.edits.length, ['странице', 'страницах', 'страницах'])
+    return summary(`Оставили ${parts.length ? `${parts.join(', ')} и ` : ''}правки на ${pages}`)
+  }
+  return parts.length ? summary(`Оставили из копии ${parts.join(', ')}`) : ''
 }
 
 export type ImportData = Pick<Snapshot, 'pages' | 'records' | 'sections' | 'learned'>
@@ -31,6 +82,7 @@ export interface Added {
   records: Id[]
   sections: Id[]
   before: Page[]
+  imported: Map<Id, Page['props']>
   versions: Map<Id, number>
   learned: Learned
 }
@@ -40,14 +92,15 @@ export function receipt(here: ImportData, merged: Merge, datasetId?: string): Ad
   for (const list of [merged.pages, merged.changed, merged.records, merged.sections]) {
     for (const item of list) versions.set(item.id, item.updatedAt!)
   }
-  const changed = new Set(merged.changed.map(p => p.id))
+  const imported = new Map(merged.changed.map(p => [p.id, p.props]))
   return {
     changed: versions.size > 0 || Object.keys(merged.learned).length > 0,
     datasetId,
     pages: merged.pages.map(p => p.id),
     records: merged.records.map(r => r.id),
     sections: merged.sections.map(s => s.id),
-    before: here.pages.filter(p => changed.has(p.id)),
+    before: here.pages.filter(p => imported.has(p.id)),
+    imported,
     versions,
     learned: merged.learned
   }
@@ -75,7 +128,7 @@ export function neededSchema(before: Page, imported: Page, records: Rec[]): Page
 }
 
 export function undoImport(here: ImportData, added: Added) {
-  const kept = { pages: 0, records: 0, sections: 0, words: 0 }
+  const kept: Retained = { pages: 0, records: 0, sections: 0, words: 0, edits: [] }
   const learned = { ...here.learned }
   for (const [word, id] of Object.entries(added.learned)) {
     if (learned[word] === id) delete learned[word]
@@ -135,7 +188,7 @@ export function undoImport(here: ImportData, added: Added) {
   for (const old of added.before) {
     const page = pages.get(old.id)
     if (!page) continue
-    if (!unchanged(page) || !restore.has(old.id)) kept.pages++
+    if (!unchanged(page) || !restore.has(old.id)) kept.edits.push(pageEdit(old, page, added.imported.get(old.id)))
     else changed.push({ ...old, seenAt: page.seenAt, openedAt: page.openedAt })
   }
   return { remove, changed, learned, kept }

@@ -193,7 +193,7 @@ async function startAddSub() {
 function addSub(text: string) {
   if (!canAddSub.value) return
   subsOpen.value = true
-  data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text })
+  data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text }, 'inline')
 }
 
 function openSub(r: Rec) {

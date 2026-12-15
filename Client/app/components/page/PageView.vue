@@ -934,7 +934,7 @@ function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: { values?:
   let order = data.recordsOf(to.id).reduce((m, r) => Math.max(m, r.order), -1) + 1
   for (const d of drafts) {
     const mergedValues = seed?.values ? { ...seed.values, ...d.values } : d.values
-    data.addRecord({ pageId: to.id, text: d.text, due: d.due ?? seed?.due ?? null, values: mergedValues, order: order++, addedAt: now })
+    data.addRecord({ pageId: to.id, text: d.text, due: d.due ?? seed?.due ?? null, values: mergedValues, order: order++, addedAt: now }, 'inline')
   }
 }
 
