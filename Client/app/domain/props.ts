@@ -249,7 +249,9 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
   const dropped: Id[] = []
   for (const [id, value] of entries) {
     if (!hasValue(value)) continue
-    const text = formatValue(prop, value, now).trim()
+    // URL chips hide parts of the address. Keep the full string and match paths case-sensitively.
+    const keepUrl = prop.type === 'url' && typeof value === 'string' && (type === 'text' || type === 'select')
+    const text = keepUrl ? value : formatValue(prop, value, now).trim()
     let next: Value = null
     if (isSystemPropType(type)) next = null
     else if (type === 'text' || type === 'url') next = text || null
@@ -257,7 +259,7 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
     else if (type === 'date') next = readDate(text, now)
     else if (type === 'checkbox') next = value === true || TRUTHY_TEXT.has(text.toLowerCase()) ? true : null
     else if (type === 'select' && text) {
-      let o = options.find(x => x.name.toLowerCase() === text.toLowerCase())
+      let o = options.find(x => keepUrl ? x.name === text : x.name.toLowerCase() === text.toLowerCase())
       if (!o) {
         o = { id: newId(), name: text, color: nextColor(options) }
         options.push(o)

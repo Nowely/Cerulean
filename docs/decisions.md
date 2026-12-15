@@ -385,6 +385,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Recover refused edits.** A failed record or page edit stays in memory with «Изменения не сохранены» and «Повторить». The warning returns after temporary notices. Retry checks the saved version first. If another tab changed it, «Скачать копию» exports the local edits as JSON without overwriting the other tab or dismissing the warning. Additive import, sync and app-initiated reloads wait for recovery. Closing the tab or manually reloading can still lose unsaved changes.
 
+- **2026-12-15 · Keep full links when changing property types.** Changing «Ссылка» to «Текст» or «Выбор» keeps the full address in records, the trash and templates. Only identical addresses share an option, so paths that differ by case stay distinct. Link chips still show a short label.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

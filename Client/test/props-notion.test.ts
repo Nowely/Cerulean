@@ -16,7 +16,7 @@ import {
   uniquePropName
 } from '~/domain/props'
 import { sortRecords } from '~/domain/views'
-import { toMarkdown } from '~/domain/export'
+import { parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { applyTemplate, listView } from '~/domain/templates'
 import { newPage, newRecord } from '~/domain/factory'
 import { useDataStore } from '~/stores/data'
@@ -169,6 +169,48 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
 describe('Data store inline option creation and page hasDone toggle', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+  })
+
+  it.each(['text', 'select'] as const)('keeps full URLs through %s conversion, reload and JSON export', async (type) => {
+    const dbName = `url-to-${type}`
+    const data = useDataStore()
+    await data.init({ dbName })
+    const pageId = data.createPage({ title: 'Links' }).id
+    const base = 'https://www.example.org/articles/long-path/'
+    const urls = [
+      `${base}A?q=1#top`, `${base}a?q=1#top`, `${base}A?q=2#top`,
+      'http://example.org/', 'https://example.org/', 'https://example.org'
+    ]
+    const saved = { id: 'existing', name: urls[0]! }
+    const link = data.addProp(pageId, { name: 'Link', type: 'url', stash: [saved] })!
+    const ids = urls.map((url, i) => data.addRecord({ pageId, text: `Article ${i}`, values: { [link.id]: url } }).id)
+    data.makeTemplate(ids[0]!)
+    data.removeRecords([ids[2]!])
+
+    expect(data.retypeProp(pageId, link.id, type)?.dropped).toBe(0)
+    await data.flush()
+    setActivePinia(createPinia())
+    const reopened = useDataStore()
+    await reopened.init({ dbName })
+    const copy = parseSnapshot(toJSON(reopened.snapshot()))
+    const page = copy.pages.find(p => p.id === pageId)!
+    const prop = page.props.find(p => p.id === link.id)!
+    const records = ids.map(id => copy.records.find(r => r.id === id)!)
+    expect(records[2]!.deletedAt).toBeTruthy()
+    expect(prop.type).toBe(type)
+    expect(records.map(r => formatRecordProp(prop, r, NOW))).toEqual(urls)
+    const first = type === 'select' ? saved.id : urls[0]
+    expect(records[0]!.values[link.id]).toBe(first)
+    expect(page.templates![0]!.values?.[link.id]).toBe(first)
+    const markdown = toMarkdown([page], records, [], NOW)
+    expect(markdown).toContain(`Link: ${urls[0]}`)
+    expect(markdown).toContain(`Link: ${urls[1]}`)
+    expect(markdown).not.toContain(urls[2])
+
+    reopened.retypeProp(pageId, link.id, 'url')
+    expect(ids.map(id => reopened.records[id]!.values[link.id])).toEqual(urls)
+    expect(reopened.pages[pageId]!.templates![0]!.values?.[link.id]).toBe(urls[0])
+    await reopened.flush()
   })
 
   it('creates select options inline with deduplication and toggles page hasDone', () => {
