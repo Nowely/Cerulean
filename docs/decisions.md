@@ -423,6 +423,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Moving from a stale picker.** «Переместить» applies to the branches shown when the destination picker opened, including subitems in the trash. If a selected branch changes or disappears while the picker is open, stop the entire move and explain why. Opening the picker again uses the current selection. Check the latest saved data in the same transaction as the move, including any new destination page, so a delayed tab notification cannot revive a deleted record or leave an empty page.
 
+- **2026-12-15 · Moving from «Входящие».** The quick move button and «Разобрать» use the same check. A preview captures the original branches before suggestions arrive. Only checked rows participate when applying it. They move to their chosen pages together and share one undo. A later edit to an unchecked row stays intact.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

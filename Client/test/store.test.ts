@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import type { BodyDoc, BodyNode, PropDef } from '~/domain/types'
@@ -313,12 +314,12 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     expect(data.entries.find(e => e.id === filed.entryId)?.kind).toBe('routed')
   })
 
-  it('files an unclear line into Входящие, moves it via chooseForRecord, and remembers learned words across reload', async () => {
+  it('files an unclear line into Входящие, moves it via the Inbox row, and remembers learned words across reload', async () => {
     const { data, journal, dbName } = await fresh({ demo: true })
     const filed = file(data, journal, 'подарок маме на др')
     const rec = data.records[filed.ids[0]!]!
     expect(rec.pageId).toBe(data.inbox.id)
-    const page = journal.chooseForRecord(rec.id, { newPage: 'Подарки' })!
+    const { page } = (await useRecordActions().prepareInboxMove(rec.id)({ newPage: 'Подарки' }))!
     expect(page.title).toBe('Подарки')
     expect(data.records[rec.id]).toMatchObject({ pageId: page.id, tags: [] })
     // Subsequent similar words match the learned page
@@ -350,15 +351,15 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     expect(data.recordsOf(bread.pages[0]!)).toEqual([])
   })
 
-  it('takes a choice in Входящие back with its legacy entry via undoable', async () => {
-    const { data, journal } = await fresh({ demo: true })
+  it('takes a choice in Входящие back with its legacy entry', async () => {
+    const { data } = await fresh({ demo: true })
     const gift = data.liveRecords.find(r => r.text === 'Подарок маме на др')!
     const tasks = data.livePages.find(p => p.title === 'Задачи')!
     const entry = data.entries.find(x => x.recordIds?.includes(gift.id))!
-    const { undo } = journal.undoable([gift.id], () => journal.chooseForRecord(gift.id, { pageId: tasks.id }))
+    const { undo } = (await useRecordActions().prepareInboxMove(gift.id)({ pageId: tasks.id }))!
     expect(data.records[gift.id]).toMatchObject({ pageId: tasks.id, tags: [] })
     expect(entry.kind).toBe('routed')
-    undo()
+    expect(await undo()).toBe(true)
     expect(data.records[gift.id]).toMatchObject({ pageId: data.inbox.id, tags: [] })
     expect(entry.kind).toBe('ask')
   })

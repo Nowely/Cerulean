@@ -19,9 +19,8 @@ import { useTemplates } from '~/composables/useTemplates'
 import { useLater } from '~/composables/useLater'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { usePlaces } from '~/composables/usePlaces'
-import { useNotify } from '~/composables/useNotify'
 import { isOverdue } from '~/domain/dates'
-import { into, nb } from '~/domain/text'
+import { nb } from '~/domain/text'
 import { hasValue, isNorm, isQuantityProp, isStockProperty, isSystemPropType, optionOf } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
@@ -76,7 +75,6 @@ const emit = defineEmits<{
 
 const data = useDataStore()
 const journal = useJournalStore()
-const notify = useNotify()
 const now = useNow()
 const { isDesktop } = useScreen()
 const actions = useRecordActions()
@@ -292,28 +290,26 @@ function toggle() {
 const allPlaces = usePlaces()
 /** Every open record in Входящие ends with it; a ticked one has none, and a preview only reads */
 const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
-const movePop = ref(false)
+const movePop = ref<ReturnType<typeof actions.prepareInboxMove> | null>(null)
+function moveTo(choice: { pageId: Id } | { newList: string }) {
+  const move = movePop.value
+  movePop.value = null
+  void move?.(choice)
+}
 watch(() => props.selecting, (on) => {
   if (on) {
     swipe.close()
-    movePop.value = false
+    movePop.value = null
     menuOpen.value = false
   }
 })
 watch(() => swipe.dragging.value, (dragging) => {
-  if (dragging) movePop.value = false
+  if (dragging) movePop.value = null
 })
 /** Every page but Входящие (and never Сегодня), then «Новая страница» */
 const movePlaces = computed(() => allPlaces.value.filter(p => p.kind !== 'inbox'))
 /** With a model its place is the list's first row, tinted like the field's chip (Apple Mail's suggested mailbox) */
 const suggested = computed(() => movePop.value && journal.hasModel() ? journal.guessesFor(props.rec, false)[0] ?? null : null)
-/** The record moves at once and leaves Входящие; «Отменить» puts it back, and a page made for it goes while empty */
-function moveTo(to: Id | { name: string }) {
-  movePop.value = false
-  const { result: page, undo } = journal.undoable(journal.clarificationIds([props.rec.id]), () =>
-    journal.chooseForRecord(props.rec.id, typeof to === 'string' ? { pageId: to } : { newList: to.name }))
-  if (page && page.id !== data.inbox.id) notify(`Перемещено ${into(page.title || 'Без названия')}`, { label: 'Отменить', run: undo })
-}
 </script>
 
 <template>
@@ -588,10 +584,10 @@ function moveTo(to: Id | { name: string }) {
               :class="{ 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100': !movePop }"
               :aria-label="`Переместить «${rec.text}»`"
               aria-haspopup="dialog"
-              :aria-expanded="movePop"
+              :aria-expanded="!!movePop"
               data-places-chip
               data-move
-              @click="movePop = !movePop"
+              @click="movePop = movePop ? null : actions.prepareInboxMove(rec.id)"
             >
               <UIcon
                 name="i-lucide-folder-input"
@@ -605,9 +601,9 @@ function moveTo(to: Id | { name: string }) {
             :suggested="suggested"
             below
             label="Куда переместить"
-            @pick="id => moveTo(id)"
-            @create="name => moveTo({ name })"
-            @close="movePop = false"
+            @pick="id => moveTo({ pageId: id })"
+            @create="name => moveTo({ newList: name })"
+            @close="movePop = null"
           />
         </span>
 

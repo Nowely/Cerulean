@@ -29,6 +29,9 @@ import { departmentProp, departmentStem } from '~/domain/departmentMemory'
 
 const TRASH_DAYS = 30
 
+/** A picker destination, or the checked Inbox roots and their individual pages. */
+export type MovePlan = { page: Page, create: boolean, byTitle?: boolean } | Map<Id, Id>
+
 /** A write the browser refused; see `writeFailed` */
 export interface WriteFailure {
   at: number
@@ -1533,8 +1536,36 @@ export const useDataStore = defineStore('data', () => {
   // even when a peer's tab message has not reached us yet. Structural actions also need relatives.
   type Inverse = (rows: Record<Id, Rec>, hosts: Record<Id, Page>) => { updates: Rec[], dropId?: Id }
 
-  function recordUndo(ids: Id[], inverse: Inverse, scope: 'fields' | 'delete' | 'move') {
+  interface Routing { before: Entry, after: Entry }
+
+  function dropMovePage(id: Id, batch: Publication, deleted?: Gone) {
+    const saved = { ...noneGone(), ...deleted }
+    see(saved.pages[id])
+    const meta = new Map<string, unknown>()
+    drop('pages', [id], batch.writer, { publish: batch.publish, gone: saved, meta })
+    batch.writer.setMeta('gone', saved)
+    batch.publish.push(() => {
+      readMeta(meta)
+      tell('meta', ['gone'])
+    })
+  }
+
+  function recordUndo(ids: Id[], inverse: Inverse, scope: 'fields' | 'delete' | 'move', route?: Routing) {
     const dataset = datasetId
+    function restoreRoute(updates: Rec[], current?: Entry, batch?: Publication) {
+      if (updates.length !== ids.length) return false
+      if (!route) return true
+      if (!current || !same(current, route.after)) {
+        if (batch) batch.publish.push(() => take('entries', route.after.id, current))
+        return false
+      }
+      if (batch) saveMany('entries', [plain(route.before)], batch)
+      else {
+        refill(current, route.before)
+        save('entries', current)
+      }
+      return true
+    }
     return async () => {
       const db = storage.value
       if (!db) {
@@ -1545,7 +1576,7 @@ export const useDataStore = defineStore('data', () => {
           delete pages.value[dropId]
           drop('pages', [dropId])
         }
-        return updates.length === ids.length
+        return restoreRoute(updates, route && entries.value.find(e => e.id === route.after.id))
       }
       const start = seq
       const current = () => seq === start && datasetId === dataset && !replacing
@@ -1563,6 +1594,7 @@ export const useDataStore = defineStore('data', () => {
           ? (await Promise.all([...new Set(rows.map(r => r.pageId))].map(id => getAll('pages', id)))).flat()
           : await getAll('pages')
         const deleted = scope === 'move' ? await getMeta('gone') as Gone | undefined : undefined
+        const entry = route && (await getAll('entries', route.after.id))[0]
         if (!current()) throw new Error('Data changed during undo')
         const { updates, dropId } = inverse(byId, Object.fromEntries(hosts.map(p => [p.id, p])))
         for (const id of ids) skipped.set(id, byId[id])
@@ -1578,18 +1610,9 @@ export const useDataStore = defineStore('data', () => {
             if (editable(byId[row.id])) refill(records.value[row.id]!, row)
           }
         })
-        if (dropId) {
-          const saved = { ...noneGone(), ...deleted }
-          see(saved.pages[dropId])
-          const meta = new Map<string, unknown>()
-          drop('pages', [dropId], writer, { publish, gone: saved, meta })
-          writer.setMeta('gone', saved)
-          publish.push(() => {
-            readMeta(meta)
-            tell('meta', ['gone'])
-          })
-        }
-        return updates.length === ids.length
+        const batch = { writer, publish, start }
+        if (dropId) dropMovePage(dropId, batch, deleted)
+        return restoreRoute(updates, entry, batch)
       }, current, { kinds: ['records'], ids })
       if (datasetId !== dataset) return false
       // Bring a conflicting peer edit onto the screen even if its tab message is delayed.
@@ -1811,69 +1834,159 @@ export const useDataStore = defineStore('data', () => {
 
   const moveSchema = (page?: Page) => page ? { props: page.props, stocks: page.stocks } : null
 
-  /** The picker promises this exact set of records, including hidden and trashed children. */
-  function prepareMove(ids: Id[]) {
+  /** Only a quick Inbox choice resolves a legacy ask/offline group. */
+  function clarification(lines: Entry[], id: Id) {
+    return lines.findLast(e => (e.kind === 'ask' || e.kind === 'offline') && e.recordIds?.includes(id))
+  }
+
+  /** Freeze the offered branches, including hidden and trashed children, before any choice or AI call. */
+  function prepareMove(selection: Id[] | { inbox: Id }) {
     const dataset = datasetId
+    const quick = Array.isArray(selection) ? undefined : selection.inbox
+    const entry = quick ? plain(clarification(entries.value, quick) ?? null) : null
+    const ids = Array.isArray(selection) ? selection : entry?.recordIds ?? [selection.inbox]
     const branches = plain(moveBranches(ids))
-    const roots = branches.map(branch => branch[0]!.id)
     const recordsAtOpen = branches.flat()
-    const expected = new Map(recordsAtOpen.map(r => [r.id, r]))
     const pageIds = new Set(recordsAtOpen.map(r => r.pageId))
     const sources = new Map([...pageIds].map(id => [id, plain(moveSchema(pages.value[id]))]))
+    // Never discard the source that undo will need, even if an old entry marks it as temporary.
+    const made = entry?.made && entry.pageId && !pageIds.has(entry.pageId) ? plain(pages.value[entry.pageId] ?? null) : null
 
-    function matches(rows: Rec[], hosts: Record<Id, Page>) {
-      return rows.length === expected.size && rows.every(r => editable(r) && same(r, expected.get(r.id)))
-        && [...sources].every(([id, before]) => hosts[id] && !hosts[id].deletedAt && same(moveSchema(hosts[id]), before))
-    }
+    async function run(plan: MovePlan | undefined) {
+      if (!plan) return 'missing' as const
+      const choices = plan instanceof Map ? new Map(plan) : null
+      const single = plan instanceof Map ? null : plain(plan)
+      const selected = choices ? branches.filter(branch => choices.has(branch[0]!.id)) : branches
+      if (choices && selected.length !== choices.size) return 'stale' as const
+      const roots = selected.map(branch => branch[0]!.id)
+      const expected = new Map(selected.flat().map(r => [r.id, r]))
+      const from = new Set([...expected.values()].map(r => r.pageId))
+      const byTitle = (pages: Page[]) => single?.byTitle
+        ? pages.find(p => (p.kind === 'page' || p.kind === 'inbox') && p.title.trim().toLowerCase() === single.page.title.toLowerCase())
+        : undefined
+      const existing = byTitle(livePages.value)
+      const draft = single?.create && !existing ? single.page : undefined
+      const dest = existing ?? single?.page
+      const targets = new Map<Id, Page>()
+      if (dest && !draft) targets.set(dest.id, plain(dest))
+      if (choices) {
+        for (const id of new Set(choices.values())) {
+          const page = pages.value[id]
+          if (!page || page.kind !== 'page') return 'missing' as const
+          targets.set(id, plain(page))
+        }
+      }
 
-    async function run(plan: { page: Page, create: boolean }) {
-      const { create } = plan
-      const dest = plain(plan.page)
-      const moving = branches.filter(branch => branch[0]!.pageId !== dest.id)
-      if (!moving.length) return 'noop' as const
-      const available = (p?: Page): p is Page => !!p && choosable([p]).length > 0
-      const compatible = (p: Page) => p.kind === dest.kind && same(moveSchema(p), moveSchema(dest))
-      const completed = (target: Page, updates: Rec[]) =>
-        ({ moved: updates.length, title: target.title, undo: moveUndo(moving, updates, target, create, sources) })
-      const { order: _order, ...init } = dest
+      function matches(rows: Record<Id, Rec>, hosts: Record<Id, Page>, lines: Entry[]) {
+        const tree = descendants(roots, rows)
+        return tree.length === expected.size && tree.every(r => editable(r) && same(r, expected.get(r.id)))
+          && [...from].every(id => hosts[id] && !hosts[id].deletedAt && same(moveSchema(hosts[id]), sources.get(id)))
+          && (!quick || (expected.has(quick) && same(clarification(lines, quick) ?? null, entry)
+            && !entry?.recordIds?.some(id => !!rows[id] !== expected.has(id))))
+      }
+
+      function checkTargets(hosts: Record<Id, Page>) {
+        for (const [id, before] of targets) {
+          const p = hosts[id]
+          if (!p || !choosable([p]).length) return 'missing' as const
+          if (p.kind !== before.kind || p.title !== before.title || !same(moveSchema(p), moveSchema(before))) return 'schema' as const
+        }
+      }
+
+      // Triage used to prepend each row separately. Keep its order and last-word learning
+      // even when a sequence of choices returns to an earlier destination.
+      function changes(rows: Record<Id, Rec>, hosts: Record<Id, Page>, words: Learned) {
+        let target = dest && hosts[dest.id]
+        let create = false
+        if (draft) {
+          const live = Object.values(hosts).filter(p => !p.deletedAt)
+          target = byTitle(live)
+          if (target && !choosable([target]).length) return 'missing' as const
+          if (!target) {
+            const { order: _order, ...init } = draft
+            target = makePage(init, live)
+            create = true
+          }
+        }
+        const moves = selected.map(branch => ({ branch, to: choices ? hosts[choices.get(branch[0]!.id)!]! : target! }))
+          .filter(({ branch, to }) => branch[0]!.pageId !== to.id)
+        if (!moves.length || (quick && target?.kind === 'inbox')) return 'noop' as const
+        const orders = new Map<Id, number>()
+        const records = Object.values(rows)
+        const updates = moves.flatMap(({ branch, to }, i) => {
+          const order = orders.get(to.id) ?? topOrder(records.filter(r => r.pageId === to.id && !r.parentId && !r.deletedAt))
+          orders.set(to.id, choices ? order - 1 : order)
+          if (to.kind === 'page') words = learn(words, branch[0]!.text, to.id)
+          return moveBranch(branch, to, choices ? order : order - moves.length + i + 1)
+        })
+        const page = moves[0]!.to
+        const route: Routing | undefined = entry
+          ? { before: entry, after: { ...entry, kind: 'routed', pageId: page.id, moved: entry.kind !== 'ask', made: false, note: undefined } }
+          : undefined
+        const dropId = made && made.id !== page.id && unusedPage(made, rows, hosts, updates) ? made.id : undefined
+        return { page, create, moving: moves.map(m => m.branch), updates, words, route, dropId }
+      }
+
+      function completed(change: Exclude<ReturnType<typeof changes>, string>) {
+        const { page, create, moving, updates, route } = change
+        return { moved: updates.length, roots: moving.length, page, undo: moveUndo(moving, updates, create ? page : undefined, sources, route) }
+      }
+
       const db = storage.value
       if (db && creating.size) await db.flush()
       const start = seq
       const current = () => datasetId === dataset && !replacing && seq === start
-      const live = () => current() && matches(descendants(roots), pages.value)
+      const live = () => current() && matches(records.value, pages.value, entries.value)
       if (!db) {
         if (!live()) return 'stale' as const
-        if (!create && !available(dest)) return 'missing' as const
-        const target = create ? createPage(init) : dest
-        const changes = moveChanges(plain(moving), target, topOrder(recordsOf(target.id)), learned.value)
-        applyMove(changes)
-        return completed(target, changes.updates)
+        const issue = checkTargets(pages.value)
+        if (issue) return issue
+        const change = changes(records.value, pages.value, learned.value)
+        if (typeof change === 'string') return change
+        const { page, create, updates, route, dropId } = change
+        if (create) {
+          pages.value[page.id] = page
+          save('pages', page, 'create')
+        }
+        for (const row of updates) updateRecord(row.id, row)
+        if (route) {
+          updateEntry(route.after.id, route.after)
+          route.after = plain(entries.value.find(e => e.id === route.after.id)!)
+        }
+        if (dropId) purgePages([dropId])
+        if (change.words !== learned.value) {
+          learned.value = change.words
+          saveLearned()
+        }
+        return completed(change)
       }
 
       const publish: (() => void)[] = []
       const result = await db.batch(async (writer, getMeta, getAll) => {
-        const [id, pagesOnDisk, recordsOnDisk, learnedOnDisk, times] = await Promise.all([
-          getMeta('datasetId'), getAll('pages'), getAll('records'), getMeta('learned'), getMeta('stamps')
+        const [id, pagesOnDisk, recordsOnDisk, learnedOnDisk, times, lines, deleted] = await Promise.all([
+          getMeta('datasetId'), getAll('pages'), getAll('records'), getMeta('learned'), getMeta('stamps'),
+          quick ? getAll('entries') : [], made ? getMeta('gone') : undefined
         ])
         if (id !== dataset) return 'replaced' as const
         if (!live()) return 'stale' as const
         const hosts = Object.fromEntries(pagesOnDisk.map(p => [p.id, p]))
         const rows = Object.fromEntries(recordsOnDisk.map(r => [r.id, r]))
-        const subtree = descendants(roots, rows)
-        const target = create ? makePage(init, pagesOnDisk.filter(p => !p.deletedAt)) : hosts[dest.id]
-        const here = create ? target : pages.value[dest.id]
-        const missing = !available(target) || !available(here)
-        const incompatible = !missing && (!compatible(target) || !compatible(here))
-        if (missing || incompatible || !matches(subtree, hosts)) {
+        lines.sort((a, b) => a.at - b.at)
+        const issue = checkTargets(pages.value) ?? checkTargets(hosts)
+        if (issue || !matches(rows, hosts, lines)) {
           // A delayed tab message must not leave the next picker with the same stale selection.
-          for (const id of new Set([...expected.keys(), ...subtree.map(r => r.id)])) {
+          for (const id of new Set([...expected.keys(), ...descendants(roots, rows).map(r => r.id), ...(entry?.recordIds ?? [])])) {
             if (!(id in waiting.value) && !same(records.value[id], rows[id])) take('records', id, rows[id])
           }
-          for (const id of new Set([...sources.keys(), dest.id])) {
+          for (const id of new Set([...from, ...targets.keys()])) {
             if (!same(pages.value[id], hosts[id])) take('pages', id, hosts[id])
           }
-          if (missing) return 'missing' as const
-          return incompatible ? 'schema' as const : 'stale' as const
+          if (quick) {
+            if (entry) take('entries', entry.id, lines.find(e => e.id === entry.id))
+            const latest = clarification(lines, quick)
+            if (latest && latest.id !== entry?.id) take('entries', latest.id, latest)
+          }
+          return issue ?? 'stale' as const
         }
 
         const batch: Publication = {
@@ -1883,21 +1996,25 @@ export const useDataStore = defineStore('data', () => {
           }
         }
         const words = (learnedOnDisk as Learned | undefined) ?? {}
-        const saved = { settings: 0, learned: 0, ...times as Partial<Stamps> }
-        const order = topOrder(recordsOnDisk.filter(r => r.pageId === target.id && !r.parentId && !r.deletedAt))
-        const changes = moveChanges(moving.map(branch => branch.map(r => rows[r.id]!)), target, order, words)
-        if (create) saveMany('pages', [target], batch)
-        saveMany('records', changes.updates, batch)
-        if (changes.words !== words) {
+        const change = changes(rows, hosts, words)
+        if (typeof change === 'string') return change
+        const { create, page, updates, route, dropId } = change
+        if (create) saveMany('pages', [page], batch)
+        else if (!pages.value[page.id]) publish.push(() => take('pages', page.id, page))
+        saveMany('records', updates, batch)
+        if (route) saveMany('entries', [route.after], batch)
+        if (dropId) dropMovePage(dropId, batch, deleted as Gone | undefined)
+        if (change.words !== words) {
+          const saved = { settings: 0, learned: 0, ...times as Partial<Stamps> }
           see(saved.learned)
-          const meta = new Map<string, unknown>([['learned', changes.words], ['stamps', { ...saved, learned: stamp() }]])
+          const meta = new Map<string, unknown>([['learned', change.words], ['stamps', { ...saved, learned: stamp() }]])
           for (const [key, value] of meta) writer.setMeta(key, value)
           publish.push(() => {
             readMeta(meta)
             tell('meta', [...meta.keys()])
           })
         }
-        return completed(target, changes.updates)
+        return completed(change)
       }, current, { kinds: ['records'], ids: [...expected.keys()] })
       if (datasetId !== dataset) return 'replaced' as const
       for (const update of publish) update()
@@ -1905,25 +2022,34 @@ export const useDataStore = defineStore('data', () => {
       return result
     }
 
-    return { roots, total: expected.size, trashed: recordsAtOpen.filter(r => r.deletedAt).length, run }
+    return { total: recordsAtOpen.length, trashed: recordsAtOpen.filter(r => r.deletedAt).length, run }
+  }
+
+  function unusedPage(made: Page, rows: Record<Id, Rec>, hosts: Record<Id, Page>, updates: Rec[]) {
+    const dest = hosts[made.id]
+    const moved = new Set(updates.map(r => r.id))
+    return made.kind === 'page' && !made.deletedAt && dest && !unsaved.value && same({ ...dest, openedAt: made.openedAt, seenAt: made.seenAt }, made)
+      && !Object.values(rows).some(r => (r.pageId === dest.id && !moved.has(r.id)) || r.links?.includes(dest.id) || r.mentions?.includes(dest.id))
+      && !Object.values(hosts).some(p => p.mentions?.includes(dest.id) || p.views.some(v => v.pages?.includes(dest.id))
+        || p.templates?.some(t => mentionIds(t.body).includes(dest.id)))
   }
 
   /** A move can map values or strip stock. Restore that placement only while the whole branch
    * still fits it. New children or new destination values would otherwise be detached or hidden. */
-  function moveUndo(original: Rec[][], updates: Rec[], target: Page, created: boolean, sources: Map<Id, ReturnType<typeof moveSchema>>) {
+  function moveUndo(original: Rec[][], updates: Rec[], created: Page | undefined, sources: Map<Id, ReturnType<typeof moveSchema>>, route?: Routing) {
     const placement = ({ pageId, parentId, order, tags, guesses, values, stockUnits, stockBuy, deletedAt }: Rec) =>
       ({ pageId, parentId, order, tags, guesses, values, stockUnits, stockBuy, deletedAt })
     const branches = original.map(branch => branch.map(r => ({ id: r.id, before: placement(r) })))
-    const made = created && plain(target)
+    const made = created && plain(created)
     const after = new Map(updates.map(r => [r.id, plain(placement(r))]))
     return recordUndo([...after.keys()], (rows, hosts) => {
       const updates: Rec[] = []
-      const dest = hosts[target.id]
-      if (!dest || dest.deletedAt) return { updates }
       const currentChildren = allChildren(rows)
       for (const branch of branches) {
         const root = branch[0]
         if (!root || descendants([root.id], rows, currentChildren).length !== branch.length) continue
+        const dest = hosts[after.get(root.id)!.pageId]
+        if (!dest || dest.deletedAt) continue
         const src = hosts[root.before.pageId]
         if (!src || src.deletedAt || !same(moveSchema(src), sources.get(src.id))) continue
         if (branch.some(({ id, before }) => {
@@ -1936,95 +2062,71 @@ export const useDataStore = defineStore('data', () => {
           updates.push({ ...rows[id]!, ...before, parentId })
         }
       }
-      const moved = new Set(updates.map(r => r.id))
-      const unused = made && !unsaved.value && same({ ...dest, openedAt: made.openedAt, seenAt: made.seenAt }, made)
-        && !Object.values(rows).some(r => (r.pageId === dest.id && !moved.has(r.id)) || r.links?.includes(dest.id) || r.mentions?.includes(dest.id))
-        && !Object.values(hosts).some(p => p.mentions?.includes(dest.id) || p.views.some(v => v.pages?.includes(dest.id))
-          || p.templates?.some(t => mentionIds(t.body).includes(dest.id)))
-      return { updates, dropId: unused ? dest.id : undefined }
-    }, 'move')
+      return { updates, dropId: made && unusedPage(made, rows, hosts, updates) ? made.id : undefined }
+    }, 'move', route)
   }
 
   /** Preserve matching properties and drop incompatible stock bindings on every level. */
-  function moveChanges(branches: Rec[][], target: Page, order: number, words: Learned, teach = true) {
+  function moveBranch(branch: Rec[], target: Page, order: number) {
     const pageId = target.id
     const targetStockIds = new Set((target.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]))
-    const updates = branches.flatMap((branch, i) => {
-      if (teach && target.kind === 'page') words = learn(words, branch[0]!.text, pageId)
-      return branch.map((record, index): Rec => {
-        const from = pages.value[record.pageId]
-        const values: Rec['values'] = { ...record.values }
-        const matchedStockIds = new Set(
-          (from?.stocks ?? [])
-            .filter(s => (target.stocks ?? []).some(t => t.amountProp === s.amountProp && t.normProp === s.normProp))
-            .flatMap(s => [s.amountProp, s.normProp])
-        )
-        const sameStock = (propId: Id) => matchedStockIds.has(propId)
-        const sourceStockIds = new Set([
-          ...(from?.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]),
-          ...Object.keys(record.stockUnits ?? {}),
-          ...Object.keys(record.stockBuy ?? {})
-        ])
-        let changedValues = false
-        let clearStockMeta = false
-        if (from?.id !== target.id) {
-          for (const propId of sourceStockIds) {
-            if (!sameStock(propId) && propId in values) {
-              delete values[propId]
-              changedValues = true
-            }
-          }
-          if ((record.stockUnits && Object.keys(record.stockUnits).some(k => !sameStock(k)))
-            || (record.stockBuy && Object.keys(record.stockBuy).some(k => !sameStock(k)))) {
-            clearStockMeta = true
-          }
-        }
-        for (const [propId, value] of Object.entries(record.values)) {
-          if (sourceStockIds.has(propId)) continue
-          const prop = from?.props.find(p => p.id === propId)
-          const to = prop && target.props.find(p => !targetStockIds.has(p.id) && p.name === prop.name && p.type === prop.type)
-          if (!prop || !to) continue
-          const mapped = prop.type === 'select'
-            ? to.options?.find(o => o.name === prop.options?.find(option => option.id === value)?.name)?.id
-            : value
-          // Never overwrite an existing value belonging to another source property.
-          if (mapped === undefined || (to.id in values && to.id !== propId && values[to.id] !== mapped)) continue
-          if (!(to.id in values)) {
-            values[to.id] = mapped
+    return branch.map((record, index): Rec => {
+      const from = pages.value[record.pageId]
+      const values: Rec['values'] = { ...record.values }
+      const matchedStockIds = new Set(
+        (from?.stocks ?? [])
+          .filter(s => (target.stocks ?? []).some(t => t.amountProp === s.amountProp && t.normProp === s.normProp))
+          .flatMap(s => [s.amountProp, s.normProp])
+      )
+      const sameStock = (propId: Id) => matchedStockIds.has(propId)
+      const sourceStockIds = new Set([
+        ...(from?.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]),
+        ...Object.keys(record.stockUnits ?? {}),
+        ...Object.keys(record.stockBuy ?? {})
+      ])
+      let changedValues = false
+      let clearStockMeta = false
+      if (from?.id !== target.id) {
+        for (const propId of sourceStockIds) {
+          if (!sameStock(propId) && propId in values) {
+            delete values[propId]
             changedValues = true
           }
         }
-        const nextUnits = clearStockMeta && record.stockUnits
-          ? Object.fromEntries(Object.entries(record.stockUnits).filter(([k]) => sameStock(k)))
-          : undefined
-        const nextBuy = clearStockMeta && record.stockBuy
-          ? Object.fromEntries(Object.entries(record.stockBuy).filter(([k]) => sameStock(k)))
-          : undefined
-        return {
-          ...record,
-          pageId,
-          ...(index === 0 ? { order: order - branches.length + i + 1, tags: [], guesses: undefined, parentId: null } : {}),
-          ...(changedValues ? { values } : {}),
-          ...(clearStockMeta ? { stockUnits: nextUnits && Object.keys(nextUnits).length ? nextUnits : undefined, stockBuy: nextBuy && Object.keys(nextBuy).length ? nextBuy : undefined } : {})
+        if ((record.stockUnits && Object.keys(record.stockUnits).some(k => !sameStock(k)))
+          || (record.stockBuy && Object.keys(record.stockBuy).some(k => !sameStock(k)))) {
+          clearStockMeta = true
         }
-      })
+      }
+      for (const [propId, value] of Object.entries(record.values)) {
+        if (sourceStockIds.has(propId)) continue
+        const prop = from?.props.find(p => p.id === propId)
+        const to = prop && target.props.find(p => !targetStockIds.has(p.id) && p.name === prop.name && p.type === prop.type)
+        if (!prop || !to) continue
+        const mapped = prop.type === 'select'
+          ? to.options?.find(o => o.name === prop.options?.find(option => option.id === value)?.name)?.id
+          : value
+        // Never overwrite an existing value belonging to another source property.
+        if (mapped === undefined || (to.id in values && to.id !== propId && values[to.id] !== mapped)) continue
+        if (!(to.id in values)) {
+          values[to.id] = mapped
+          changedValues = true
+        }
+      }
+      const nextUnits = clearStockMeta && record.stockUnits
+        ? Object.fromEntries(Object.entries(record.stockUnits).filter(([k]) => sameStock(k)))
+        : undefined
+      const nextBuy = clearStockMeta && record.stockBuy
+        ? Object.fromEntries(Object.entries(record.stockBuy).filter(([k]) => sameStock(k)))
+        : undefined
+      return {
+        ...record,
+        pageId,
+        ...(index === 0 ? { order, tags: [], guesses: undefined, parentId: null } : {}),
+        ...(changedValues ? { values } : {}),
+        ...(clearStockMeta ? { stockUnits: nextUnits && Object.keys(nextUnits).length ? nextUnits : undefined, stockBuy: nextBuy && Object.keys(nextBuy).length ? nextBuy : undefined } : {})
+      }
     })
-    return { updates, words }
-  }
-
-  function applyMove({ updates, words }: ReturnType<typeof moveChanges>) {
-    for (const row of updates) updateRecord(row.id, row)
-    if (words !== learned.value) {
-      learned.value = words
-      saveLearned()
-    }
-  }
-
-  function moveRecords(ids: Id[], pageId: Id, opts: { teach?: boolean } = {}): { ok: true } | { ok: false, reason: 'missing-target' } {
-    const target = pages.value[pageId]
-    if (!target) return { ok: false, reason: 'missing-target' }
-    applyMove(moveChanges(moveBranches(ids), target, topOrder(recordsOf(pageId)), learned.value, opts.teach))
-    return { ok: true }
   }
 
   /** A place picked by hand on send: Авто learns the title's first word for it, silently (main flow, item 5) */
@@ -2860,7 +2962,7 @@ export const useDataStore = defineStore('data', () => {
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, createFromTemplate, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
-    addRecord, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, moveRecords, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
+    addRecord, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, emptyTrash,
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,

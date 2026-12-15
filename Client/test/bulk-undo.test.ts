@@ -16,6 +16,15 @@ async function tab(dbName = `bulk-${++n}`) {
   return { data, dbName, actions: useRecordActions(), ui: useUiStore() }
 }
 
+function refusePut(store: 'records' | 'entries', id: string) {
+  const put = IDBObjectStore.prototype.put
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+    if (this.name === store && value.id === id) throw new DOMException('Refused', 'QuotaExceededError')
+    return put.call(this, value, key)
+  })
+}
+
 describe('page selection undo before a peer notification arrives', () => {
   beforeEach(() => {
     vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
@@ -157,7 +166,7 @@ describe('page selection undo before a peer notification arrives', () => {
     expect((await tab(dbName)).data.records[root.id]).toEqual(root)
   })
 
-  it.each(['delete', 'schema'])('refuses an unavailable or incompatible destination after a peer %s', async (change) => {
+  it.each(['delete', 'schema', 'rename'])('refuses an unavailable or incompatible destination after a peer %s', async (change) => {
     const { data, actions, ui, dbName } = await tab()
     const root = data.addRecord({ text: 'Чай', pageId: data.inbox.id })
     const dest = data.createPage({ title: 'Другая' })
@@ -165,6 +174,7 @@ describe('page selection undo before a peer notification arrives', () => {
     await data.flush()
     const { data: peer } = await tab(dbName)
     if (change === 'delete') peer.removePage(dest.id)
+    else if (change === 'rename') peer.updatePage(dest.id, { title: 'Другое назначение' })
     else peer.addProp(dest.id, { name: 'Штук', type: 'number' })
     await peer.flush()
     await ui.picker!.run({ pageId: dest.id })
@@ -174,17 +184,183 @@ describe('page selection undo before a peer notification arrives', () => {
     expect((await tab(dbName)).data.records[root.id]).toEqual(root)
   })
 
+  it.each(['quick', 'triage'])('refuses a delayed purge during Inbox %s without saving any part', async (mode) => {
+    const { data, actions, ui, dbName } = await tab()
+    const pageId = data.inbox.id
+    const one = data.addRecord({ text: 'Чай', pageId })
+    const two = data.addRecord({ text: 'Хлеб', pageId })
+    const target = data.createPage({ title: 'Кухня' })
+    const quick = actions.prepareInboxMove(two.id)
+    const triage = actions.prepareTriage([one.id, two.id])
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    peer.purgeRecords([two.id])
+    await peer.flush()
+    if (mode === 'quick') await quick({ newList: 'Новая' })
+    else await triage(new Map([[one.id, target.id], [two.id, target.id]]))
+    expect(ui.notice?.title).toContain('Проверьте выбор')
+    expect(ui.notice?.action).toBeUndefined()
+    for (const store of [data, (await tab(dbName)).data]) {
+      expect(store.records[one.id]?.pageId).toBe(pageId)
+      expect(store.records[two.id]).toBeUndefined()
+      expect(store.livePages.some(p => p.title === 'Новая')).toBe(false)
+      expect(store.learned).toEqual({})
+    }
+  })
+
+  it.each(['child', 'swap', 'destination', 'quota'])('keeps the entire triage batch on a %s conflict', async (change) => {
+    const { data, actions, ui, dbName } = await tab()
+    const pageId = data.inbox.id
+    const one = data.addRecord({ text: 'Чай', pageId })
+    const two = data.addRecord({ text: 'Хлеб', pageId })
+    const old = data.addRecord({ text: 'Ржаной', pageId, parentId: two.id, deletedAt: Date.now() })
+    const a = data.createPage({ title: 'А' })
+    const b = data.createPage({ title: 'Б' })
+    const triage = actions.prepareTriage([one.id, two.id])
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    if (change === 'child') data.addRecord({ text: 'Зерновой', pageId, parentId: two.id })
+    if (change === 'swap') {
+      peer.purgeRecords([old.id])
+      peer.addRecord({ text: 'Зерновой', pageId, parentId: two.id })
+    }
+    if (change === 'destination') peer.removePage(b.id)
+    await peer.flush()
+    if (change === 'quota') refusePut('records', two.id)
+    await triage(new Map([[one.id, a.id], [two.id, b.id]]))
+    expect(ui.notice?.title).toMatch(/Проверьте выбор|Не удалось переместить/)
+    expect(ui.notice?.action).toBeUndefined()
+    if (change === 'quota') expect(data.writeFailed?.reason).toBe('quota')
+    for (const store of [data, (await tab(dbName)).data]) {
+      expect(store.records[one.id]?.pageId).toBe(pageId)
+      expect(store.records[two.id]?.pageId).toBe(pageId)
+      expect(store.learned).toEqual({})
+    }
+  })
+
+  it('triages only checked branches in preview order, learns without a model and offers one guarded undo', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const pageId = data.inbox.id
+    const one = data.addRecord({ text: 'Чай на дачу', pageId })
+    const two = data.addRecord({ text: 'Чай домой', pageId })
+    const three = data.addRecord({ text: 'Чай в офис', pageId })
+    const old = data.addRecord({ text: 'Зелёный', pageId, parentId: one.id, deletedAt: Date.now() })
+    const trashed = old.deletedAt
+    const skip = data.addRecord({ text: 'Хлеб', pageId })
+    const a = data.createPage({ title: 'А' })
+    const b = data.createPage({ title: 'Б' })
+    const triage = actions.prepareTriage([one.id, two.id, three.id, skip.id])
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    peer.purgeRecords([skip.id])
+    const anchor = peer.addRecord({ text: 'Вода', pageId: a.id, order: -10 })
+    await peer.flush()
+    await triage(new Map([[one.id, a.id], [two.id, b.id], [three.id, a.id]]))
+    expect(ui.notice).toMatchObject({ title: 'Разобрано: 3 записи', duration: 8000, action: { label: 'Отменить' } })
+    const { data: moved } = await tab(dbName)
+    expect(moved.records[skip.id]).toBeUndefined()
+    expect(moved.learned).toMatchObject({ чай: a.id, домой: b.id })
+    expect(one.order).toBeLessThan(anchor.order)
+    expect(three.order).toBeLessThan(one.order)
+    expect([one.pageId, two.pageId, three.pageId, old.pageId]).toEqual([a.id, b.id, a.id, a.id])
+    moved.addRecord({ text: 'Новый', pageId: b.id, parentId: two.id })
+    await moved.flush()
+    ui.notice!.action!.run()
+    await data.flush()
+    expect([one.pageId, two.pageId, three.pageId, old.pageId]).toEqual([pageId, b.id, pageId, pageId])
+    expect(old.deletedAt).toBe(trashed)
+  })
+
+  it.each(['entry', 'sibling', 'newer'])('guards the original Inbox clarification and every sibling against a delayed %s change', async (change) => {
+    const { data, actions, ui, dbName } = await tab()
+    const pageId = data.inbox.id
+    const one = data.addRecord({ text: 'Чай', pageId })
+    const two = data.addRecord({ text: 'Сок', pageId })
+    const entry = data.addEntry({ kind: 'ask', recordIds: [one.id, two.id], text: 'Напитки', at: 1, id: 'z' })
+    const quick = actions.prepareInboxMove(one.id)
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    if (change === 'entry') peer.updateEntry(entry.id, { recordIds: [one.id] })
+    if (change === 'sibling') peer.updateRecord(two.id, { note: 'Правка' })
+    if (change === 'newer') peer.addEntry({ ...entry, at: 2, id: 'a', kind: 'offline' })
+    await peer.flush()
+    await quick({ newList: 'Новая' })
+    expect(ui.notice?.title).toContain('Проверьте выбор')
+    const { data: saved } = await tab(dbName)
+    expect(saved.records[one.id]?.pageId).toBe(pageId)
+    expect(saved.records[two.id]).toEqual(peer.records[two.id])
+    expect(saved.entries).toEqual(peer.entries)
+    expect(saved.livePages.some(p => p.title === 'Новая')).toBe(false)
+    expect(saved.learned).toEqual({})
+  })
+
+  it('reuses a newly saved list, routes the latest legacy group and leaves a later journal edit on undo', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const pageId = data.inbox.id
+    const one = data.addRecord({ text: 'Чай', pageId })
+    const two = data.addRecord({ text: 'Сок', pageId })
+    const older = data.addEntry({ kind: 'ask', recordIds: [one.id], text: 'Чай', at: 1, id: 'z' })
+    const entry = data.addEntry({ kind: 'offline', recordIds: [two.id, one.id], text: 'Напитки', at: 2, id: 'a', pageId, made: true })
+    const quick = actions.prepareInboxMove(one.id)
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    const dest = peer.createPage({ title: 'НАПИТКИ' })
+    await peer.flush()
+    await quick({ newList: 'напитки' })
+    expect(ui.notice?.title).toContain('Перемещено')
+    expect(older.kind).toBe('ask')
+    expect(entry).toMatchObject({ kind: 'routed', pageId: dest.id, moved: true, made: false })
+    expect([one.pageId, two.pageId]).toEqual([dest.id, dest.id])
+    expect(data.pages[dest.id]).toEqual(dest)
+    const { data: moved } = await tab(dbName)
+    expect(moved.livePages.filter(p => p.title.toLowerCase() === 'напитки')).toHaveLength(1)
+    moved.updateEntry(entry.id, { note: 'key' })
+    await moved.flush()
+    ui.notice!.action!.run()
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    expect(saved.entries.find(e => e.id === entry.id)?.note).toBe('key')
+    expect(entry.note).toBe('key')
+    expect(saved.pages[dest.id]).toEqual(dest)
+    expect([one.pageId, two.pageId]).toEqual([pageId, pageId])
+  })
+
+  it.each(['empty', 'changed', 'used', 'refused'])('cleans up only an unused legacy page with the confirmed route (%s)', async (mode) => {
+    const { data, actions, dbName, ui } = await tab()
+    const made = data.createPage({ title: 'Временная' })
+    const rec = data.addRecord({ text: 'Чай', pageId: data.inbox.id })
+    const entry = data.addEntry({ kind: 'ask', recordIds: [rec.id], text: 'Чай', at: 1, id: 'old', pageId: made.id, made: true })
+    const quick = actions.prepareInboxMove(rec.id)
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    if (mode === 'used') peer.addRecord({ text: 'Запись', pageId: made.id })
+    if (mode === 'changed') peer.updatePage(made.id, { title: 'Личная' })
+    await peer.flush()
+    if (mode === 'refused') refusePut('entries', entry.id)
+    await quick({ newList: 'Напитки' })
+    const { data: saved } = await tab(dbName)
+    if (mode === 'empty') {
+      expect(saved.pages[made.id]).toBeUndefined()
+      expect(saved.side().gone.pages[made.id]).toBeTruthy()
+    } else expect(saved.pages[made.id]).toEqual(peer.pages[made.id])
+    if (mode === 'refused') {
+      expect(ui.notice?.action).toBeUndefined()
+      expect(saved.records[rec.id]?.pageId).toBe(data.inbox.id)
+      expect(saved.entries.find(e => e.id === entry.id)?.kind).toBe('ask')
+      expect(saved.livePages.some(p => p.title === 'Напитки')).toBe(false)
+      expect(saved.learned).toEqual({})
+    } else {
+      expect(entry.kind).toBe('routed')
+      expect(saved.records[rec.id]?.pageId).toBe(entry.pageId)
+    }
+  })
+
   it('does not publish a new page or learn words if the record write fails', async () => {
     const { data, actions, ui, dbName } = await tab()
     const root = data.addRecord({ text: 'Чай', pageId: data.inbox.id })
     await data.flush()
     actions.move([root.id])
-    const put = IDBObjectStore.prototype.put
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
-      if (this.name === 'records') throw new DOMException('Refused', 'QuotaExceededError')
-      return put.call(this, value, key)
-    })
+    refusePut('records', root.id)
     await ui.picker!.run({ newPage: 'Новая' })
     expect(ui.notice?.title).toContain('Не удалось переместить')
     expect(ui.notice?.action).toBeUndefined()
@@ -461,7 +637,7 @@ describe('page selection undo before a peer notification arrives', () => {
     await ui.picker!.run({ pageId: dest.id })
     data.updateRecord(one.id, { values: { n: 77 } })
     const third = data.createPage({ title: 'Ещё' })
-    data.moveRecords([two.id], third.id)
+    await data.prepareMove([two.id]).run({ page: third, create: false })
     ui.notice!.action!.run()
     await data.flush()
     const { data: saved } = await tab(dbName)

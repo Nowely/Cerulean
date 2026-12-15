@@ -119,6 +119,59 @@ async function selectBoard(p) {
   return { ids, bar, all }
 }
 
+// Keep the first tab's picker on its original snapshot while the other tab finishes a write.
+async function quietPeer(p) {
+  const peer = await p.context().newPage()
+  await open(peer, '/', false)
+  await peer.evaluate(() => {
+    BroadcastChannel.prototype.postMessage = () => {}
+  })
+  return peer
+}
+
+async function inboxMoves(p) {
+  await open(p, '/', false)
+  const ids = await store(p, async (data) => {
+    const pageId = data.inbox.id
+    const row = (text, dest) => data.addRecord({ pageId, text, guesses: [dest] }).id
+    const travel = data.createPage({ title: 'Поездка' }).id
+    const books = data.createPage({ title: 'Чтение' }).id
+    const first = row('Взять билеты', travel)
+    const second = row('Прочитать роман', books)
+    const third = row('Проверить даты', travel)
+    await data.flush()
+    return { pageId, travel, books, first, second, third }
+  })
+  await open(p, `/p/${ids.pageId}`, false)
+  return { ids, peer: await quietPeer(p) }
+}
+
+async function moveDeletedRow(p, quick) {
+  const { ids, peer } = await inboxMoves(p)
+  if (quick) {
+    await p.getByRole('button', { name: 'Переместить «Взять билеты»' }).click()
+    await p.locator('[data-place-new] input').fill('Архив сборов')
+  } else {
+    await open(p, `/r/${ids.first}`, false)
+    await p.getByRole('button', { name: 'Действия с записью' }).click()
+    await p.getByText('Переместить на другую страницу', { exact: true }).click()
+    await p.getByPlaceholder('Найти страницу').fill('Архив сборов')
+  }
+  await store(peer, async (data, id) => {
+    data.purgeRecords([id])
+    await data.flush()
+  }, ids.first)
+  expect(await store(p, (data, id) => !!data.records[id], ids.first), 'the deletion was not delayed')
+  if (quick) await p.locator('[data-place-new] input').press('Enter')
+  else await p.getByRole('button', { name: 'Новая страница «Архив сборов»' }).click()
+  const notice = p.locator('[data-notice]')
+  expect(await shows(notice.filter({ hasText: /изменил|удал[её]н/i })), 'move missed the deletion')
+  expect(!await notice.getByRole('button', { name: 'Отменить' }).count(), 'false move success')
+  await open(peer, '/', false)
+  expect(await store(peer, (data, id) => !data.records[id] && !data.livePages.some(page => page.title === 'Архив сборов'), ids.first),
+    'a stale picker revived the record or left an empty page')
+}
+
 export default [
   { id: 'bulk-scope-board', device: MOBILE, run: async (p) => {
     const { ids, bar, all } = await selectBoard(p)
@@ -215,34 +268,39 @@ export default [
     await open(peer, '/', false)
     expect(await onPage(peer, ids.pageId), 'undo did not restore the full branch')
   } },
-  { id: 'move-picker-deleted', device: DESKTOP, run: async (p) => {
-    await open(p, '/', false)
-    const id = await store(p, async (data) => {
-      const row = data.addRecord({ pageId: data.inbox.id, text: 'Проверить маршрут' })
-      await data.flush()
-      return row.id
-    })
-    const peer = await p.context().newPage()
-    await open(peer, '/', false)
-    await open(p, `/r/${id}`, false)
-    await p.getByRole('button', { name: 'Действия с записью' }).click()
-    await p.getByText('Переместить на другую страницу', { exact: true }).click()
-    await p.getByPlaceholder('Найти страницу').fill('Архив сборов')
-    // The disk has the deletion but the open card has yet to receive it.
-    await peer.evaluate(() => {
-      BroadcastChannel.prototype.postMessage = () => {}
-    })
-    await store(peer, async (data, id) => {
-      data.purgeRecords([id])
-      await data.flush()
-    }, id)
-    expect(await store(p, (data, id) => !!data.records[id], id), 'the deletion was not delayed')
-    await p.getByRole('button', { name: 'Новая страница «Архив сборов»' }).click()
+  { id: 'move-picker-deleted', device: DESKTOP, run: p => moveDeletedRow(p, false) },
+  { id: 'inbox-move-quick', device: MOBILE, run: p => moveDeletedRow(p, true) },
+  { id: 'inbox-move-triage', device: MOBILE, run: async (p) => {
+    const { ids, peer } = await inboxMoves(p)
+    const show = p.locator('[data-inbox-triage-btn]')
+    const apply = p.locator('[data-triage-apply]')
     const notice = p.locator('[data-notice]')
-    expect(await shows(notice.filter({ hasText: /изменил|удален|удалён/i })) && !await notice.getByRole('button', { name: 'Отменить' }).count(), 'false move success')
+    await show.click()
+    await apply.waitFor()
+    await store(peer, async (data, id) => {
+      data.updateRecord(id, { text: 'Уточнить даты' })
+      await data.flush()
+    }, ids.third)
+    await apply.click()
+    expect(await shows(notice.filter({ hasText: /изменил/i })), 'triage missed a later edit')
+    const inboxIntact = (page, title) => store(page, (data, { ids, title }) =>
+      [ids.first, ids.second, ids.third].every(id => data.records[id].pageId === ids.pageId)
+      && data.records[ids.third].text === title, { ids, title })
+    expect(await inboxIntact(p, 'Уточнить даты'), 'a stale batch moved some records or lost the edit')
+    await show.click()
+    await p.locator('[data-inbox-triage]').getByText('Уточнить даты', { exact: true }).click()
+    await store(peer, async (data, id) => {
+      data.updateRecord(id, { text: 'Отложить' })
+      await data.flush()
+    }, ids.third)
+    await apply.click()
+    expect(await shows(notice.filter({ hasText: 'Разобрано: 2 записи' })), 'an unchecked row blocked triage')
+    expect(await store(p, (data, ids) => data.records[ids.first].pageId === ids.travel && data.records[ids.second].pageId === ids.books, ids),
+      'triage lost the separate destinations')
+    await notice.getByRole('button', { name: 'Отменить' }).click()
+    await store(p, data => data.flush())
     await open(peer, '/', false)
-    expect(await store(peer, (data, id) => !data.records[id] && !data.livePages.some(page => page.title === 'Архив сборов'), id),
-      'a stale picker revived the record or left an empty page')
+    expect(await inboxIntact(peer, 'Отложить'), 'undo lost a record or overwrote the unchecked row')
   } },
   { id: 'bulk-undo-repeat', device: MOBILE, run: async (p) => {
     const ids = await selectBulkRecords(p)

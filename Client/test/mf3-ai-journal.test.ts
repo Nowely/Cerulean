@@ -104,7 +104,7 @@ describe('mf3-ai-journal', () => {
     const id = filed.ids[0]!
     if (change === 'text') data.updateRecord(id, { text: 'Мой текст' })
     if (change === 'values') data.updateRecord(id, { values: { custom: 'manual' } })
-    if (change === 'move') data.moveRecords([id], todo.id)
+    if (change === 'move') await data.prepareMove([id]).run({ page: todo, create: false })
     if (change === 'delete') data.purgeRecords([id])
     const before = JSON.stringify(data.records[id])
     resolve(response([{ text: 'Модель', pageId: todo.id }]))

@@ -1,9 +1,9 @@
 // Actions on records with the one-tap fix: deleting shows a toast with «Отменить»
 import type { Id, Rec } from '~/domain/types'
-import { useDataStore } from '~/stores/data'
+import { useDataStore, type MovePlan } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { useJournalStore } from '~/stores/journal'
-import { count, RECORD_FORMS } from '~/domain/text'
+import { useJournalStore, type Choice } from '~/stores/journal'
+import { count, into, RECORD_FORMS } from '~/domain/text'
 import { bodyMarkdown, bodyOf } from '~/domain/body'
 import { useNotify } from './useNotify'
 
@@ -33,13 +33,46 @@ export function useRecordActions() {
     undoNotice(removed === 1 ? 'Запись в корзине' : `${count(removed, RECORD_FORMS)} в корзине`, undo)
   }
 
+  async function applyMove(move: ReturnType<typeof data.prepareMove>, plan: MovePlan | undefined) {
+    let result
+    try {
+      result = await move.run(plan)
+    } catch {
+      notify('Не удалось переместить. Попробуйте ещё раз')
+      return
+    }
+    if (typeof result !== 'string') return result
+    if (result === 'missing') notify('Не удалось переместить: страница не найдена.')
+    if (result === 'schema') notify('Страница изменилась. Выберите её заново')
+    if (result === 'replaced') notify('Данные изменились. Обновите страницу')
+    if (result === 'stale') notify(move.total === 1 ? 'Запись изменилась. Проверьте выбор' : 'Записи изменились. Проверьте выбор')
+  }
+
+  function prepareInboxMove(id: Id) {
+    const move = data.prepareMove({ inbox: id })
+    return async (choice: Choice) => {
+      const result = await applyMove(move, journal.planTarget(choice))
+      if (result) undoNotice(`Перемещено ${into(result.page.title || 'Без названия')}`, result.undo)
+      return result
+    }
+  }
+
+  function prepareTriage(ids: Id[]) {
+    const move = data.prepareMove(ids)
+    return async (choices: Map<Id, Id>) => {
+      const result = await applyMove(move, choices)
+      if (result) undoNotice(`Разобрано: ${count(result.roots, RECORD_FORMS)}`, result.undo)
+    }
+  }
+
   /** «Переместить»: only the chosen records and their subitems move. */
   function move(ids: Id[], opts?: { onMoved?: () => void }) {
     const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
     const first = list.length ? data.records[list[0]!] : undefined
     if (!first) return
     const allSamePage = list.every(id => data.records[id]?.pageId === first.pageId)
-    const { roots, total, trashed, run } = data.prepareMove(list)
+    const prepared = data.prepareMove(list)
+    const { total, trashed } = prepared
     if (!total) return
     const summary = total === 1 ? first.text : count(total, RECORD_FORMS)
     ui.pick({
@@ -47,27 +80,13 @@ export function useRecordActions() {
       subtitle: trashed ? `${summary}, из них ${trashed} в корзине` : summary,
       current: allSamePage ? first.pageId : undefined,
       run: async (choice) => {
-        const plan = journal.planMove(roots, choice)
-        if (!plan.ok) return journal.moveRefused()
-        let result
-        try {
-          result = await run(plan.target)
-        } catch {
-          notify('Не удалось переместить. Попробуйте ещё раз')
-          return
-        }
-        if (typeof result === 'string') {
-          if (result === 'missing') journal.moveRefused()
-          if (result === 'schema') notify('Страница изменилась. Выберите её заново')
-          if (result === 'replaced') notify('Данные изменились. Обновите страницу')
-          if (result === 'stale') notify(total === 1 ? 'Запись изменилась. Проверьте выбор' : 'Записи изменились. Проверьте выбор')
-          return
-        }
-        const { moved, title, undo } = result
+        const result = await applyMove(prepared, journal.planTarget(choice))
+        if (!result) return
+        const { moved, page, undo } = result
         opts?.onMoved?.()
         // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)
         const what = moved === 1 && list.length === 1 ? summary : count(moved, RECORD_FORMS)
-        undoNotice(`${what} → ${title || 'Без названия'}`, undo)
+        undoNotice(`${what} → ${page.title || 'Без названия'}`, undo)
       }
     })
   }
@@ -97,5 +116,5 @@ export function useRecordActions() {
     notify(rec.favorite === null ? 'Убрано из избранного' : 'Добавлено в избранное', undefined, 3000)
   }
 
-  return { remove, move, copy, copyAsText, favorite, undoNotice }
+  return { remove, move, prepareInboxMove, prepareTriage, copy, copyAsText, favorite, undoNotice }
 }

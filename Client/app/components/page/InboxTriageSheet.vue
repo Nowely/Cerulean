@@ -7,11 +7,10 @@ import { useOnline } from '@vueuse/core'
 import type { Id, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
-import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { askBatchTriage } from '~/domain/model'
 import { classify } from '~/domain/rules'
 import { onlyCollects } from '~/domain/collect'
-import { count, RECORD_FORMS } from '~/domain/text'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import CheckBox from '../common/CheckBox.vue'
 
@@ -26,7 +25,8 @@ const open = defineModel<boolean>('open', { default: false })
 
 const data = useDataStore()
 const journal = useJournalStore()
-const notify = useNotify()
+const actions = useRecordActions()
+let triage: ReturnType<typeof actions.prepareTriage>
 const online = useOnline()
 
 const loading = ref(false)
@@ -56,6 +56,7 @@ async function prepare() {
   controller?.abort()
   manualIds = new Set()
   const openList = props.records.filter(r => !r.done && !r.parentId).slice(0, 25)
+  triage = actions.prepareTriage(openList.map(r => r.id))
   rows.value = buildRulesPreview(openList)
   source.value = 'rules'
   if (!openList.length || !targetPages.value.length) return
@@ -117,27 +118,9 @@ function toggleRow(row: TriageRow) {
 const readyRows = computed(() => rows.value.filter(r => r.checked && r.pageId !== 'skip'))
 
 function applyAll() {
-  const chosen = readyRows.value
-  if (!chosen.length) {
-    open.value = false
-    return
-  }
-  const ids = chosen.map(r => r.rec.id)
-  const { result: movedCount, undo } = journal.undoable(ids, () => {
-    let moved = 0
-    for (const row of chosen) {
-      const current = data.records[row.rec.id]
-      if (!current || current.deletedAt || row.pageId === 'skip') continue
-      const res = data.moveRecords([current.id], row.pageId)
-      if (res.ok) moved++
-      if (journal.hasModel()) data.teach(current.text, row.pageId)
-    }
-    return moved
-  })
+  const choices = new Map(readyRows.value.map(row => [row.rec.id, row.pageId]))
   open.value = false
-  if (movedCount) {
-    notify(`Разобрано: ${count(movedCount, RECORD_FORMS)}`, { label: 'Отменить', run: undo }, 8000)
-  }
+  if (choices.size) void triage(choices)
 }
 </script>
 

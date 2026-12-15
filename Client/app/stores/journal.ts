@@ -9,7 +9,6 @@ import { readModel, type LineContext, type LineDraft } from '~/domain/auto'
 import { newEntry, newPage } from '~/domain/factory'
 import { applyTemplate, TEMPLATES } from '~/domain/templates'
 import { capitalize } from '~/domain/text'
-import { useNotify } from '~/composables/useNotify'
 import { noteDoc } from '~/domain/body'
 import { onlyCollects } from '~/domain/collect'
 import { menLinks } from '~/domain/mention'
@@ -37,7 +36,6 @@ function isOnline() {
 
 export const useJournalStore = defineStore('journal', () => {
   const data = useDataStore()
-  const notify = useNotify()
 
   const hasModel = () => isConnected(data.settings) && data.settings.keyState !== 'bad'
   /** Pages Авто files to: never one whose every view collects (v24), nothing is filed there by words */
@@ -54,7 +52,7 @@ export const useJournalStore = defineStore('journal', () => {
     return next
   }
 
-  /** A page created during a move or send goes away again while nothing else was put there */
+  /** A page created during a send goes away again while nothing else was put there */
   function dropIfEmpty(pageId: Id | undefined) {
     if (pageId && !Object.values(data.records).some(r => r.pageId === pageId)) data.purgePages([pageId])
   }
@@ -64,48 +62,20 @@ export const useJournalStore = defineStore('journal', () => {
     return p && !p.deletedAt && p.kind === 'page' && !onlyCollects(p) ? p : undefined
   }
 
-  function planTarget(choice: Choice): { page: Page, create: boolean } | undefined {
+  function planTarget(choice: Choice) {
     if ('pageId' in choice) {
       const page = data.pages[choice.pageId]
       return page ? { page, create: false } : undefined
     }
     if ('newList' in choice) {
       const title = capitalize(choice.newList)
-      const same = data.livePages.find(p => (p.kind === 'page' || p.kind === 'inbox') && p.title.trim().toLowerCase() === title.toLowerCase())
-      return same ? { page: same, create: false } : { page: newPage({ title, glyph: 'list' }), create: true }
+      return { page: newPage({ title, glyph: 'list' }), create: true, byTitle: true }
     }
     const title = 'newPage' in choice && choice.newPage.trim() ? choice.newPage : ''
     const template = 'template' in choice ? choice.template : TEMPLATES.find(t => t.name.toLowerCase() === title.trim().toLowerCase() && !data.livePages.some(p => p.template === t.key))?.key
     const page = newPage({ title: template ? '' : title })
     if (template) Object.assign(page, applyTemplate(page, template))
     return { page, create: true }
-  }
-
-  function commitTarget(plan: { page: Page, create: boolean }): Page {
-    if (!plan.create) return plan.page
-    const { order: _order, ...init } = plan.page
-    return data.createPage(init)
-  }
-
-  /** Include all records a legacy clarification entry would resolve, not just the selected row. */
-  function clarificationIds(ids: Id[], onlyTagged = false) {
-    const all = new Set(ids)
-    for (const id of ids) {
-      if (onlyTagged && !data.records[id]?.tags.includes('clarify')) continue
-      const entry = [...data.entries].reverse().find(e => (e.kind === 'ask' || e.kind === 'offline') && e.recordIds?.includes(id))
-      for (const recId of entry?.recordIds ?? []) if (data.records[recId]) all.add(recId)
-    }
-    return [...all]
-  }
-
-  function planMove(_ids: Id[], choice: Choice) {
-    const target = planTarget(choice)
-    if (!target) return { ok: false as const, reason: 'missing-target' as const }
-    return { ok: true as const, target }
-  }
-
-  function moveRefused() {
-    notify('Не удалось переместить: страница не найдена.')
   }
 
   /**
@@ -207,80 +177,6 @@ export const useJournalStore = defineStore('journal', () => {
     }
   }
 
-  /** Moves a record from Входящие (or another page) to a chosen destination, resolving any legacy ask/offline entry. */
-  function chooseForRecord(recId: Id, choice: Choice): Page | undefined {
-    const entry = [...data.entries].reverse().find(e => (e.kind === 'ask' || e.kind === 'offline') && e.recordIds?.includes(recId))
-    const ids = entry ? (entry.recordIds?.filter(id => data.records[id]) ?? []) : (data.records[recId] ? [recId] : [])
-    if (!ids.length) return
-    const plan = planMove(ids, choice)
-    if (!plan.ok) {
-      moveRefused()
-      return
-    }
-    const page = commitTarget(plan.target)
-    const moved = data.moveRecords(ids, page.id)
-    if (!moved.ok) {
-      moveRefused()
-      return
-    }
-    if (entry) {
-      const made = entry.made ? entry.pageId : undefined
-      data.updateEntry(entry.id, { kind: 'routed', pageId: page.id, moved: entry.kind !== 'ask', made: false, note: undefined })
-      if (made !== page.id) dropIfEmpty(made)
-    }
-    return page
-  }
-
-  /**
-   * Runs a change to records (a move, a choice) so it can be taken back: the records, their subitems and the
-   * entries about them return to how they were, and a page the change made goes again while it is empty.
-   */
-  function undoable<T>(recIds: Id[], run: () => T): { result: T, undo: () => void } {
-    const children = new Map<Id, Id[]>()
-    for (const r of Object.values(data.records)) {
-      if (!r.parentId) continue
-      const siblings = children.get(r.parentId) ?? []
-      siblings.push(r.id)
-      children.set(r.parentId, siblings)
-    }
-    const ids = new Set<Id>()
-    const visit = (roots: Id[], seen: Set<Id>) => {
-      const queue = [...roots]
-      for (let i = 0; i < queue.length; i++) {
-        const id = queue[i]!
-        if (seen.has(id) || !data.records[id]) continue
-        seen.add(id)
-        queue.push(...(children.get(id) ?? []))
-      }
-    }
-    visit(recIds, ids)
-    // Restore ancestors first: changing a page also carries its descendants.
-    const ordered = new Set<Id>()
-    visit([...ids].filter(id => !data.records[id]?.parentId || !ids.has(data.records[id]!.parentId!)), ordered)
-    visit([...ids], ordered) // malformed cycles still terminate
-    const recs = [...ordered].map(id => data.records[id]).filter((r): r is Rec => !!r)
-      .map(r => ({ id: r.id, pageId: r.pageId, parentId: r.parentId, tags: [...r.tags], guesses: r.guesses && [...r.guesses], values: { ...r.values }, stockUnits: r.stockUnits && { ...r.stockUnits }, stockBuy: r.stockBuy && { ...r.stockBuy }, order: r.order }))
-    const lines = data.entries.filter(e => e.recordIds?.some(id => ids.has(id)))
-      .map(e => ({ id: e.id, kind: e.kind, pageId: e.pageId, moved: e.moved, made: e.made, note: e.note, learn: e.learn, learned: e.learned }))
-    const before = new Set(Object.keys(data.pages))
-    const result = run()
-    const created = Object.keys(data.pages).filter(id => !before.has(id))
-    return {
-      result,
-      undo: () => {
-        for (const { id, ...patch } of recs) {
-          const pageLive = data.pages[patch.pageId] && !data.pages[patch.pageId]!.deletedAt
-          const safePageId = pageLive ? patch.pageId : data.inbox.id
-          const parent = patch.parentId ? data.records[patch.parentId] : undefined
-          const safeParentId = parent && !parent.deletedAt && parent.pageId === safePageId ? patch.parentId : null
-          data.updateRecord(id, { ...patch, pageId: safePageId, parentId: safeParentId })
-        }
-        for (const { id, ...patch } of lines) data.updateEntry(id, patch)
-        for (const id of created) dropIfEmpty(id)
-      }
-    }
-  }
-
   /**
    * Recomputed from the pages as they are now. A line no page matches but a starter fits gets no guesses,
    * so the starter («Задачи») and «Новая страница» lead; earlier guesses and recent pages fill in otherwise.
@@ -303,5 +199,5 @@ export const useJournalStore = defineStore('journal', () => {
     dropIfEmpty(made)
   }
 
-  return { hasModel, targets, write, refile, lateRead, chooseForRecord, planMove, commitTarget, moveRefused, clarificationIds, undoable, guessesFor, undo }
+  return { hasModel, targets, write, refile, lateRead, planTarget, guessesFor, undo }
 })
