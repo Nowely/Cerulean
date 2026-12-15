@@ -54,6 +54,33 @@ async function device(opts: { demo?: boolean, dbName?: string, manual?: boolean 
 const bucketFile = () => JSON.parse(s3.objects.get(`cerulean-test/${DATA_KEY}`)!.body) as Side & { format: number }
 const pageNamed = (d: ReturnType<typeof useDataStore>, title: string) => d.livePages.filter(p => p.title === title)
 
+function remoteEdit(id: string, updatedAt: number) {
+  const remote = bucketFile()
+  const record = remote.records.find(r => r.id === id)!
+  record.text = 'Remote'
+  record.updatedAt = updatedAt
+  s3.objects.set(`cerulean-test/${DATA_KEY}`, { body: JSON.stringify(remote), etag: '"changed"' })
+}
+
+function abortReplacement() {
+  const clear = IDBObjectStore.prototype.clear
+  vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementationOnce(function (this: IDBObjectStore) {
+    const request = clear.call(this)
+    request.onsuccess = () => this.transaction.abort()
+    return request
+  })
+}
+
+/** Run after a successful put request, before the enclosing transaction commits. */
+function afterNextPut(action: (tx: IDBTransaction, key?: IDBValidKey) => void) {
+  const put = IDBObjectStore.prototype.put
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+    const request = put.call(this, value, key)
+    request.onsuccess = () => action(this.transaction, key)
+    return request
+  })
+}
+
 describe('signature V4', () => {
   it('matches AWS\'s documented GET Object example', async () => {
     // https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html (example credentials)
@@ -287,13 +314,7 @@ describe('two devices on one bucket', () => {
     const owner = action === 'peer wipe' ? await device({ dbName: a.dbName }) : a
     // The leader still sees the old connection until the notification arrives.
     vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
-    if (status === 200) {
-      const remote = bucketFile()
-      const record = remote.records.find(r => r.id === x.id)!
-      record.text = 'Remote'
-      record.updatedAt = a.data.clockNow() + 1
-      s3.objects.set(`cerulean-test/${DATA_KEY}`, { body: JSON.stringify(remote), etag: '"changed"' })
-    }
+    if (status === 200) remoteEdit(x.id, a.data.clockNow() + 1)
 
     // Return the waiting response inside the replacement transaction, before it commits.
     const clear = IDBObjectStore.prototype.clear
@@ -321,6 +342,53 @@ describe('two devices on one bucket', () => {
     expect(a.data.records[x.id]?.text).toBe(a === owner ? undefined : 'Before')
   })
 
+  it('keeps syncing when a wipe starts during a metadata commit and then aborts', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    await a.data.flush()
+
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    abortReplacement()
+    let wipe!: Promise<void>
+    afterNextPut((_, key) => {
+      if (key === 'cloud') wipe = a.data.wipe()
+    })
+    await a.cloud.roundTrip()
+    await expect(wipe).rejects.toThrow()
+    const y = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Y' })
+    await a.cloud.roundTrip()
+    expect(bucketFile().records.some(r => r.id === y.id)).toBe(true)
+    expect(a.cloud.pending.count).toBe(0)
+  })
+
+  it.each([false, true])('retries an aborted pull without losing a later local edit (%s)', async (edit) => {
+    const a = await device({ manual: true })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Before' })
+    await a.cloud.connect(FORM)
+    await a.data.flush()
+    remoteEdit(x.id, a.data.clockNow() + 1)
+
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    afterNextPut((tx) => {
+      if (edit) a.data.updateRecord(x.id, { text: 'Local' })
+      tx.abort()
+    })
+    await a.cloud.roundTrip()
+    expect(a.data.writeFailed).toBeTruthy()
+    expect(a.data.cloud?.etag).not.toBe('"changed"')
+    expect(a.data.records[x.id]?.text).toBe(edit ? 'Local' : 'Before')
+    await a.cloud.roundTrip()
+    await a.data.flush()
+    const b = await device({ dbName: a.dbName, manual: true })
+    const expected = edit ? 'Local' : 'Remote'
+    expect(b.data.records[x.id]?.text).toBe(expected)
+    const y = b.data.addRecord({ pageId: b.data.inbox.id, text: 'Y' })
+    await b.cloud.roundTrip()
+    expect(bucketFile().records.some(r => r.id === y.id)).toBe(true)
+    expect(bucketFile().records.find(r => r.id === x.id)?.text).toBe(expected)
+  })
+
   it('does not acknowledge an upload when the metadata transaction aborts', async () => {
     const a = await device({ manual: true })
     await a.cloud.connect(FORM)
@@ -328,12 +396,7 @@ describe('two devices on one bucket', () => {
     a.data.addRecord({ pageId: a.data.inbox.id, text: 'Upload' })
     await a.data.flush()
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const put = IDBObjectStore.prototype.put
-    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value, key) {
-      const request = put.call(this, value, key)
-      request.onsuccess = () => this.transaction.abort()
-      return request
-    })
+    afterNextPut(tx => tx.abort())
     await a.cloud.roundTrip()
     expect(s3.objects.get(`cerulean-test/${DATA_KEY}`)?.etag).not.toBe(before.etag)
     expect(a.data.cloud?.etag).toBe(before.etag)
@@ -379,12 +442,7 @@ describe('two devices on one bucket', () => {
     await a.data.flush()
     const post = vi.spyOn(TabSync.prototype, 'post')
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const clear = IDBObjectStore.prototype.clear
-    vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementationOnce(function (this: IDBObjectStore) {
-      const request = clear.call(this)
-      request.onsuccess = () => this.transaction.abort()
-      return request
-    })
+    abortReplacement()
     const result = operation === 'wipe' ? a.data.wipe() : a.data.importSnapshot(file)
     expect(a.data.records[x.id]?.text).toBe('Keep')
     await expect(result).rejects.toThrow()

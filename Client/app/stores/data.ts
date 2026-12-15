@@ -393,7 +393,7 @@ export const useDataStore = defineStore('data', () => {
     outgoing[kind] = [...(outgoing[kind] ?? []), ...ids]
   }
 
-  async function receive(change: Change) {
+  async function receive(change: Change, start = seq) {
     const db = storage.value
     if (!db) return
     if (change.all) {
@@ -404,7 +404,6 @@ export const useDataStore = defineStore('data', () => {
       if (!change.remote) changed()
       return
     }
-    const start = seq
     const mine = (kind: Kind | 'meta', id: Id) => (touched.get(`${kind}:${id}`) ?? 0) > start
     let applied = false
     for (const kind of KINDS) {
@@ -418,10 +417,10 @@ export const useDataStore = defineStore('data', () => {
         }
       })
     }
-    const keys = change.meta?.filter(k => !mine('meta', k))
+    const keys = change.meta
     if (keys?.length) {
       const values = await db.getMeta(keys)
-      readMeta(new Map(keys.map((k, i) => [k, values[i]])))
+      readMeta(new Map(keys.flatMap((k, i) => mine('meta', k) ? [] : [[k, values[i]] as const])))
       applied = true
     }
     // Non-leader tab edits wake the leader tab's cloud sync without re-triggering on S3 pulls
@@ -1990,16 +1989,37 @@ export const useDataStore = defineStore('data', () => {
 
   /** A local import keeps the same key but replaces the in-memory connection object. A peer can wipe
    * the persisted key before this tab receives its notification. Check both at the point of writing. */
-  async function syncIfCurrent(expected: CloudMeta, write: (writer: SyncWriter) => void) {
+  function commitSync(expected: CloudMeta, write: (writer: SyncWriter) => void) {
     const current = () => !replacing && cloud.value === expected
     if (!current() || !storage.value) return false
-    const applied = await storage.value.syncIf(saved => current() && same(saved, expected), write)
-    return applied && current()
+    return storage.value.syncIf(saved => current() && same(saved, expected), write)
+  }
+
+  async function syncIfCurrent(expected: CloudMeta, write: (writer: SyncWriter) => void) {
+    let change: Change | null = null
+    let end = seq
+    try {
+      const applied = await commitSync(expected, (writer) => {
+        try {
+          write(writer)
+        } finally {
+          // The pull updates memory immediately. Keep its change list until the transaction commits.
+          change = outgoing
+          end = seq
+        }
+      })
+      return applied && !replacing && cloud.value === expected
+    } catch (e) {
+      // Reload only the aborted writes. Anything the person changed since the pull wins.
+      if (change) await receive(change, end)
+      throw e
+    }
   }
 
   async function patchCloud(expected: CloudMeta, patch: Partial<CloudMeta>) {
     const next = { ...expected, ...patch }
-    if (await syncIfCurrent(expected, writer => writer.setMeta('cloud', next))) {
+    // A replacement queued after this commit can still abort, leaving this metadata on disk.
+    if (await commitSync(expected, writer => writer.setMeta('cloud', next)) && cloud.value === expected) {
       cloud.value = next
       tell('meta', ['cloud'], true)
     }
