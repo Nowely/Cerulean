@@ -36,6 +36,11 @@ const here = computed(() => sizeText(measure({ pages: Object.values(data.pages),
 const there = computed(() => props.file ? sizeText(measure(props.file.snap)) : '')
 const MERGE = 'Страницы с тем же названием объединятся, одинаковые записи не задвоятся'
 
+function reportFailure(file: NonNullable<typeof props.file>, message: string) {
+  if (open.value && props.file === file) conflict.value = message
+  else notify(message)
+}
+
 async function add() {
   if (!props.file || busy.value) return
   const file = props.file
@@ -45,9 +50,7 @@ async function add() {
   try {
     added = await data.addSnapshot(file.snap)
   } catch (error) {
-    const message = error instanceof StockImportConflict ? error.message : 'Не удалось добавить копию. Попробуйте ещё раз'
-    if (open.value && props.file === file) conflict.value = message
-    else notify(message)
+    reportFailure(file, error instanceof StockImportConflict ? error.message : 'Не удалось добавить копию. Попробуйте ещё раз')
     return
   } finally {
     busy.value = false
@@ -72,19 +75,24 @@ async function add() {
 
 async function replace() {
   if (!props.file || busy.value) return
+  const file = props.file
+  const size = there.value
   busy.value = true
+  conflict.value = ''
   try {
     saveCopy('json')
-    await data.importSnapshot(props.file.snap)
+    await data.importSnapshot(file.snap)
   } catch {
-    conflict.value = 'Не удалось заменить данные. Попробуйте ещё раз'
+    reportFailure(file, 'Не удалось заменить данные. Попробуйте ещё раз')
     return
   } finally {
     busy.value = false
   }
-  open.value = false
-  void router.push('/')
-  notify(`Загружено ${there.value}`, undefined, 4000)
+  if (props.file === file && open.value) {
+    open.value = false
+    void router.push('/')
+  }
+  notify(`Загружено ${size}`, undefined, 4000)
 }
 </script>
 

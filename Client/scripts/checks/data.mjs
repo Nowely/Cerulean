@@ -588,29 +588,36 @@ export default [
       && data.pages[page].props.map(x => x.name).join() === 'Полка,Тираж'
       && data.records[record].values.shelf === 'Эссе', fixture), 'retained fields or page count differ after reload')
   } },
-  { id: 'v22-28-dismiss', device: MOBILE, run: async (p) => {
-    await fillStorage(p)
-    await open(p, '/settings')
-    const before = await fingerprint(p)
-    await pickFile(p, await copyFile(p, true))
-    await store(p, (data) => {
-      const add = data.addSnapshot
-      data.addSnapshot = async (file) => {
-        await new Promise((resolve) => {
-          window.__resumeImport = resolve
-        })
-        return add(file)
-      }
-      window.__rejectTitle = 'Дюна'
-    })
-    const sheet = p.getByRole('alertdialog')
-    await sheet.getByRole('button', { name: 'Добавить к текущим' }).click()
-    await p.keyboard.press('Escape')
-    await sheet.waitFor({ state: 'hidden' })
-    await p.evaluate(() => window.__resumeImport())
-    expect(await shows(p.locator('[data-notice]').filter({ hasText: 'Не удалось добавить копию' })), 'the failure disappeared with the sheet')
-    expect(await fingerprint(p) === before, 'failed import changed the data')
-  } },
+  ...['addSnapshot', 'importSnapshot'].map(operation => ({
+    id: operation === 'addSnapshot' ? 'v22-28-dismiss' : 'v22-28-dismiss-replace',
+    device: MOBILE,
+    run: async (p) => {
+      await fillStorage(p)
+      await open(p, '/settings')
+      const before = await fingerprint(p)
+      await pickFile(p, await copyFile(p, true))
+      await store(p, (data, operation) => {
+        const save = data[operation]
+        data[operation] = async (file) => {
+          await new Promise((resolve) => {
+            window.__resumeImport = resolve
+          })
+          return save(file)
+        }
+        window.__rejectTitle = 'Дюна'
+      }, operation)
+      const sheet = p.getByRole('alertdialog')
+      const replace = operation === 'importSnapshot'
+      if (replace) await sheet.getByRole('button', { name: 'Заменить всё' }).click()
+      await sheet.getByRole('button', { name: replace ? 'Заменить' : 'Добавить к текущим', exact: true }).click()
+      await p.keyboard.press('Escape')
+      await sheet.waitFor({ state: 'hidden' })
+      await p.evaluate(() => window.__resumeImport())
+      const error = replace ? 'Не удалось заменить данные' : 'Не удалось добавить копию'
+      expect(await shows(p.locator('[data-notice]').filter({ hasText: error })), 'the failure disappeared with the sheet')
+      expect(await fingerprint(p) === before, 'failed import changed the data')
+    }
+  })),
   { id: 'v22-28-chain', device: MOBILE, run: async (p) => {
     await open(p, '/settings')
     const file = JSON.parse(await copyFile(p, true))
