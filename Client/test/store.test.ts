@@ -4,7 +4,7 @@ import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import type { BodyDoc, BodyNode, PropDef } from '~/domain/types'
 import { readLine } from '~/domain/auto'
-import { applyView } from '~/domain/views'
+import { applyView, computeViewSummary } from '~/domain/views'
 import { bodyOf, docText } from '~/domain/body'
 import { newPage } from '~/domain/factory'
 
@@ -244,6 +244,27 @@ describe('bodies', () => {
 })
 
 describe('FlowField filing and inbox moves (stores/journal)', () => {
+  it.each([
+    ['Молоко 2 л', 'Молоко', 'Количество', 2],
+    ['Репетиция 30 мин', 'Репетиция', 'Время', 30]
+  ] as const)('persists and sums the number in «%s» after a reload', async (title, text, name, amount) => {
+    const { data, journal, dbName } = await fresh()
+    const page = name === 'Время'
+      ? data.livePages.find(p => p.title === 'Быстрый старт')!
+      : data.createPage({ title: 'Заказ', props: [{ id: 'qty', name, type: 'number', unit: 'л' }] })
+    const propId = page.props.find(p => p.name === name)!.id
+    const { drafts } = readLine(title, '', {
+      pages: journal.targets(), inboxId: data.inbox.id, learned: {}, recent: [], now: Date.now(),
+      place: { pageId: page.id, by: 'page' }
+    })
+    const filed = journal.write(title, drafts, { here: () => true })
+    await data.flush()
+    const again = await reload(dbName)
+    const rec = again.records[filed.ids[0]!]!
+    expect(rec).toMatchObject({ text, values: { [propId]: amount } })
+    expect(computeViewSummary(again.pages[page.id]!, [rec], { propId, op: 'sum' })).toMatchObject({ value: amount, filled: 1 })
+  })
+
   function file(data: ReturnType<typeof useDataStore>, journal: ReturnType<typeof useJournalStore>, text: string, sort = true) {
     const drafts = readLine(text, '', {
       pages: journal.targets(),

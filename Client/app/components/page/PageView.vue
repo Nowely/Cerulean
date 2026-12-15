@@ -25,6 +25,7 @@ import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
 import { removePageView, undoPageView } from '~/domain/stock'
 import { readLine } from '~/domain/auto'
+import type { CapturePreview } from '~/composables/useInlineCapture'
 import { pageNamed } from '~/domain/rules'
 import { pageColor, suggestedGlyphs } from '~/domain/look'
 import { askIcon } from '~/domain/iconModel'
@@ -884,24 +885,39 @@ function bulkRemove() {
 }
 
 /** The page fixes the destination of «Новая запись». «Сегодня» also supplies the day explicitly. */
-function addHere(text: string, seed?: { values?: Rec['values'], due?: Due }) {
-  const to = today.value ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)) ?? data.inbox : props.page
-  const now = Date.now()
-  const modelOn = journal.hasModel() && online.value
-  const { drafts } = readLine(text, '', {
-    pages: [to, ...journal.targets().filter(p => p.id !== to.id)],
+const addTarget = computed(() => today.value
+  ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)) ?? data.inbox
+  : props.page)
+const addWithModel = computed(() => journal.hasModel() && online.value)
+
+function readHere(to: Page, text: string, skippedProps?: ReadonlySet<Id>, due?: Due, now = Date.now()) {
+  const modelOn = addWithModel.value
+  return readLine(text, '', {
+    pages: modelOn ? [to, ...journal.targets().filter(p => p.id !== to.id)] : [to, data.inbox],
     inboxId: data.inbox.id,
     learned: data.learned,
     recent: data.recent,
     now,
     place: { pageId: to.id, by: 'page' },
     today: today.value,
-    day: seed?.due?.date ?? null,
+    skippedProps,
+    day: due?.date ?? null,
     sort: modelOn,
     route: false,
     split: modelOn && data.settings.aiSplit !== false,
     department: modelOn && data.settings.aiDepartment !== false
   })
+}
+const preview = computed<CapturePreview | undefined>(() => {
+  if (addWithModel.value) return
+  const to = addTarget.value
+  return (text, skippedProps) => readHere(to, text, skippedProps).capture?.chips ?? []
+})
+
+function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: { values?: Rec['values'], due?: Due }) {
+  const to = addTarget.value
+  const now = Date.now()
+  const { drafts } = readHere(to, text, skippedProps, seed?.due, now)
   let order = data.recordsOf(to.id).reduce((m, r) => Math.max(m, r.order), -1) + 1
   for (const d of drafts) {
     const mergedValues = seed?.values ? { ...seed.values, ...d.values } : d.values
@@ -1466,6 +1482,7 @@ defineExpose({
               v-if="canAdd"
               ref="adder"
               label="Новая запись"
+              :preview="preview"
               :class="hasOwn ? '' : 'pt-1.5'"
               @add="addHere"
               @open="v => addRowOpen = v"
@@ -1480,10 +1497,11 @@ defineExpose({
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
         :can-add="full && !collecting && openView && !query.trim()"
+        :preview="preview"
         :selecting="selecting"
         :selected-ids="selectedIds"
         @open="openRecord"
-        @add="(text, seed) => addHere(text, seed)"
+        @add="addHere"
         @start-select="startSelect"
         @toggle-select="toggleSelect"
         @visible-ids="ids => layoutVisibleIds = ids"
@@ -1495,6 +1513,7 @@ defineExpose({
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
         :can-add="full && isDesktop && !collecting && openView && !query.trim()"
+        :preview="preview"
         :selecting="selecting"
         :selected-ids="selectedIds"
         @open="openRecord"
@@ -1510,13 +1529,15 @@ defineExpose({
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
         :can-add="full && !collecting && openView && !query.trim()"
+        :preview="preview"
         @open="openRecord"
-        @add="(text, due) => addHere(text, { due })"
+        @add="addHere"
       />
       <AddRow
         v-if="canAdd && (today || collecting || layout !== 'list')"
         ref="adder"
         label="Новая запись"
+        :preview="preview"
         :class="today ? 'pt-1' : hasOwn ? '' : 'pt-1.5'"
         @add="addHere"
         @open="v => addRowOpen = v"

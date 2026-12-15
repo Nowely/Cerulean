@@ -4,7 +4,7 @@ import type { Page, Rec } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
-import { formatRecordProp, formatValue, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl } from '~/domain/props'
+import { formatRecordProp, formatValue, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import { stockLow, stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -66,8 +66,9 @@ async function edit() {
 }
 function stepNumber(delta: -1 | 1) {
   if (!prop.value || prop.value.type !== 'number') return
-  const cur = typeof value.value === 'number' && Number.isFinite(value.value) ? value.value : 0
-  setValue(Math.round((cur + delta) * 1000) / 1000)
+  const next = stepNumberValue(value.value, delta)
+  if (next === null) return void edit()
+  setValue(next)
 }
 function save() {
   if (!editing.value || !prop.value) return

@@ -1,11 +1,120 @@
 // Core polish, unified DatePicker/repeat, universal filters/sort/summary, search/hub, capture/triage/distill & /journal.
-import { DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
+import { DESKTOP, MOBILE, expect, open, send, store } from './lib.mjs'
 
 async function flush(p) {
   await store(p, data => data.flush())
 }
 
+function enteredRows(p, pageId) {
+  return store(p, (data, id) => data.recordsOf(id).filter(r => !r.seed).map(r => ({ text: r.text, values: r.values })), pageId)
+}
+
 export default [
+  { id: 'cbn-page-capture-quantity', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const [litres, flag] = await store(p, data => ['number', 'checkbox'].map((type) => {
+      const prop = { id: 'qty', name: 'Количество', type }
+      const view = { shown: ['qty'] }
+      if (type === 'number') {
+        prop.unit = 'л'
+        view.summary = { propId: 'qty', op: 'sum' }
+      }
+      const page = data.createPage({ title: type, props: [prop] })
+      data.updatePage(page.id, { views: [{ ...page.views[0], ...view }] })
+      return page.id
+    }))
+    await flush(p)
+    await open(p, `/p/${litres}`, false)
+    await send(p, 'Молоко 2 л')
+    await flush(p)
+    await open(p, `/p/${litres}`, false)
+    const milk = await enteredRows(p, litres)
+    expect(milk.length === 1 && milk[0].text === 'Молоко' && milk[0].values.qty === 2, `expected numeric litres: ${JSON.stringify(milk)}`)
+    expect((await p.locator('[data-view-summary]').innerText()).includes('2 л'), 'wrong litres total')
+    await p.locator('[data-row-qty]').tap()
+    await p.getByRole('button', { name: 'Больше: Молоко' }).tap()
+    expect((await enteredRows(p, litres))[0].values.qty === 3, 'increment did not save 3 as a number')
+    await send(p, 'Сыр 2 кг')
+    expect((await enteredRows(p, litres)).some(r => r.text === 'Сыр 2 кг' && r.values.qty === undefined), 'mismatched unit captured as litres')
+
+    await open(p, `/p/${flag}`, false)
+    await send(p, 'Молоко 2 л')
+    const before = (await enteredRows(p, flag))[0].values.qty
+    expect(before === undefined || before === false, 'quantity text stored in a checkbox')
+    const checkbox = p.getByRole('checkbox', { name: 'Количество — Молоко 2 л' })
+    expect(await checkbox.isVisible() && !(await checkbox.isChecked()), 'quantity name replaced the checkbox with a counter')
+    await checkbox.tap()
+    expect((await enteredRows(p, flag))[0].values.qty === true, 'quantity checkbox did not save a boolean')
+  } },
+
+  ...[MOBILE, DESKTOP].map(device => ({
+    id: `cbn-page-capture-${device === MOBILE ? 'phone' : 'desktop'}`,
+    device,
+    run: async (p) => {
+      await open(p, '/', false)
+      const { id, time } = await store(p, (data) => {
+        const page = data.livePages.find(page => page.title === 'Быстрый старт')
+        return { id: page.id, time: page.props.find(prop => prop.name === 'Время').id }
+      })
+      await open(p, `/p/${id}`, false)
+      const desktop = device === DESKTOP
+      const field = p.getByRole('textbox', { name: desktop ? 'Новая запись' : 'Запись', exact: true })
+      if (desktop) await p.locator('[data-add-row]').filter({ hasText: 'Новая запись' }).first().click()
+      await field.click()
+      await field.fill('Репетиция 30 мин')
+      await p.keyboard.press('Enter')
+      await flush(p)
+      await open(p, `/p/${id}`, false)
+      await p.getByRole('tab', { name: 'Таблица' }).click()
+      const total = await p.locator('[data-view-summary]').innerText()
+      const saved = await enteredRows(p, id)
+      expect(saved.length === 1 && saved[0].text === 'Репетиция' && saved[0].values[time] === 30 && total.includes('40 мин'),
+        `unexpected Quick Start capture: ${JSON.stringify(saved)}, total: ${total}`)
+
+      // Dismissing a chip must not submit the row on blur, or suppress the next row's chip.
+      const trips = await store(p, (data) => {
+        const page = data.createPage({
+          title: 'Маршруты',
+          props: [
+            { id: 'distance', name: 'Путь', type: 'number', unit: 'км' },
+            { id: 'start', name: 'Туда', type: 'number', unit: 'мин' },
+            { id: 'back', name: 'Обратно', type: 'number', unit: 'мин' },
+            { id: 'url', name: 'Ссылка', type: 'url' }
+          ]
+        })
+        data.updatePage(page.id, { views: [{ ...page.views[0], layout: 'table' }] })
+        return page.id
+      })
+      await flush(p)
+      await open(p, `/p/${trips}`, false)
+      if (desktop) await p.locator('[data-table-add-row]').click()
+      const input = desktop ? p.getByRole('textbox', { name: 'Новая запись в таблице' }) : field
+      await input.click()
+      await input.fill('Парк 2,50 км 15 мин https://map.test/park')
+      const chips = p.locator('[data-captured-chip]')
+      const distance = chips.filter({ hasText: 'Путь' })
+      await distance.waitFor()
+      expect(await chips.count() === 2 && await chips.filter({ hasText: 'Ссылка' }).isVisible(), 'expected only distance and URL chips')
+      if (desktop) await distance.click()
+      else await distance.tap()
+      expect(await chips.count() === 1 && !(await enteredRows(p, trips)).length, 'dismissing distance submitted the row or dropped another chip')
+      await p.keyboard.press('Enter')
+      await input.fill('Лес 3 км')
+      await distance.waitFor()
+      await p.keyboard.press('Enter')
+      await flush(p)
+      await open(p, `/p/${trips}`, false)
+      const records = await enteredRows(p, trips)
+      const park = records.find(r => r.text === 'Парк 2,50 км 15 мин')
+      expect(records.length === 2 && park?.values.url === 'https://map.test/park' && Object.keys(park.values).length === 1
+        && records.some(r => r.text === 'Лес' && r.values.distance === 3), `incorrect table rows: ${JSON.stringify(records)}`)
+      if (desktop) {
+        await send(p, 'Встреча 4 км')
+        expect(await store(p, data => data.recordsOf(data.inbox.id).some(r => r.text === 'Встреча 4 км')), 'quick capture followed the right pane')
+      }
+    }
+  })),
+
   // 1. Unified DatePicker + native tick-to-reschedule with 8s undo
   { id: 'cbn-datepicker-repeat', device: MOBILE, run: async (p) => {
     await open(p, '/', false)

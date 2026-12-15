@@ -15,6 +15,7 @@ import { useToggleDone } from '~/composables/useToggleDone'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useTemplates } from '~/composables/useTemplates'
 import { useBoardStage } from '~/composables/useBoardStage'
+import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useBoardDrag } from '~/composables/useBoardDrag'
 import { useStockSessions } from '~/composables/useStockSessions'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
@@ -47,12 +48,13 @@ const props = withDefaults(defineProps<{
   records: Rec[]
   readonly?: boolean
   canAdd?: boolean
+  preview?: CapturePreview
   selecting?: boolean
   selectedIds?: Set<Id>
 }>(), { canAdd: true, selecting: false, selectedIds: undefined })
 const emit = defineEmits<{
   'open': [rec: Rec]
-  'add': [text: string, seed?: { values?: Rec['values'], due?: Due }]
+  'add': [text: string, skippedProps?: ReadonlySet<Id>, seed?: { values?: Rec['values'], due?: Due }]
   'start-select': [id: Id]
   'toggle-select': [id: Id, shiftKey: boolean]
   'visible-ids': [ids: Id[]]
@@ -626,8 +628,9 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         <AddRow
           v-if="!readonly && !selecting && canAdd && isDesktop && (prop || (byDue && c.id !== 'late'))"
           label="Новая запись"
+          :preview="preview"
           class="pt-0.5"
-          @add="text => emit('add', text, columnSeed(c))"
+          @add="(text, skipped) => emit('add', text, skipped, columnSeed(c))"
         />
       </section>
     </div>

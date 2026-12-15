@@ -4,7 +4,7 @@ import type { PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
-import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, TYPE_ICONS } from '~/domain/props'
+import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue, TYPE_ICONS } from '~/domain/props'
 import { stockUnit, stockView } from '~/domain/stock'
 import { stepperPatch } from './stock-stepper'
 import DueButton from './DueButton.vue'
@@ -79,8 +79,9 @@ function stepNumber(direction: -1 | 1) {
     }
     return
   }
-  const cur = typeof value.value === 'number' && Number.isFinite(value.value) ? value.value : 0
-  setValue(Math.round((cur + direction) * 1000) / 1000)
+  const next = stepNumberValue(value.value, direction)
+  if (next === null) return void edit()
+  setValue(next)
 }
 
 async function edit() {

@@ -105,6 +105,10 @@ export const isNorm = (page: Page, p: PropDef) => page.props.some(x => x.normPro
 export const isStockProperty = (page: Page, id: Id): boolean =>
   !!page.stocks?.some(s => s.amountProp === id || s.normProp === id)
 
+/** Quantity controls accept shopping text and ordinary numeric counters only. */
+export const isQuantityProp = (p: PropDef) =>
+  p.name === 'Количество' && (p.type === 'text' || p.type === 'number')
+
 /**
  * Every key in order: what `propOrder` knows, then a property it does not know yet right after the last own one,
  * Срок and Заметка last when missing. Old pages have no `propOrder` and read as own ones, Срок, Заметка.
@@ -211,7 +215,7 @@ export function formatValue(prop: PropDef, value: Value | undefined, now: number
   if (prop.type === 'date' && typeof value === 'string' && ISO.test(value)) return formatDueLong({ date: value }, now).split(' · ')[0]!
   if (prop.type === 'url') return typeof value === 'string' ? shortUrl(value) : String(value)
   const text = typeof value === 'number' ? String(value).replace('.', ',') : String(value)
-  return prop.type === 'number' && prop.unit ? `${text} ${prop.unit}` : text
+  return prop.type === 'number' && prop.unit && typeof value === 'number' ? `${text} ${prop.unit}` : text
 }
 
 /** Formats any property (including auto-computed `created` and `updated`) for a given record. */
@@ -225,6 +229,13 @@ export function formatRecordProp(prop: PropDef, rec: Rec, now: number): string {
 export function readNumber(text: string): number | null {
   const t = text.trim()
   return /^-?\d+([.,]\d+)?$/.test(t) ? Number(t.replace(',', '.')) : null
+}
+
+/** Only an empty counter starts from zero. A malformed stored value needs an explicit edit. */
+export function stepNumberValue(value: Value | undefined, direction: -1 | 1): number | null {
+  if (value == null || value === '') return direction
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.round((value + direction) * 1000) / 1000
 }
 
 /** A date in the app's own words («завтра», «25 октября», «сб») or as YYYY-MM-DD; the whole text must be the date */

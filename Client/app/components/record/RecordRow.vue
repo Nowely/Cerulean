@@ -22,7 +22,7 @@ import { usePlaces } from '~/composables/usePlaces'
 import { useNotify } from '~/composables/useNotify'
 import { isOverdue } from '~/domain/dates'
 import { into, nb } from '~/domain/text'
-import { hasValue, isNorm, isStockProperty, isSystemPropType, optionOf } from '~/domain/props'
+import { hasValue, isNorm, isQuantityProp, isStockProperty, isSystemPropType, optionOf } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
 import RecordMark from '../common/RecordMark.vue'
@@ -126,7 +126,8 @@ onMounted(() => {
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const inbox = computed(() => props.page.kind === 'inbox')
 /** Quantity property («Количество») when visible in the current view */
-const qtyProp = computed(() => props.page.props.find(p => p.name === 'Количество' && (props.view?.shown ?? []).includes(p.id) && !isStockProperty(props.page, p.id)))
+const qtyProp = computed(() => props.page.props.find(p => isQuantityProp(p) && props.view?.shown.includes(p.id)
+  && !p.normProp && !isNorm(props.page, p) && !isStockProperty(props.page, p.id)))
 const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
 

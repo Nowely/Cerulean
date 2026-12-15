@@ -3,12 +3,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { BodyDoc, Page, Rec, ViewDef } from '~/domain/types'
 import { addMonths, formatRepeat, monthGrid, nextRepeatDate } from '~/domain/dates'
 import { readDue } from '~/domain/parse'
+import { formatValue, stepNumberValue } from '~/domain/props'
 import { computeViewSummary, filterRecords, matchesQuery, sortRecords } from '~/domain/views'
 import { search } from '~/domain/search'
 import { extractCapture } from '~/domain/capture'
 import { canDistill, distillOffline } from '~/domain/distill'
 import { promptInput, readDistillResult, readResult, readTriageResult } from '~/domain/prompt'
-import { readModel } from '~/domain/auto'
+import { readLine, readModel } from '~/domain/auto'
 import { parseFile } from '~/domain/bucket'
 import { isPlainDoneView } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
@@ -203,6 +204,98 @@ describe('Universal Filters, Property Sorting, Metric Summary, and Indexed Searc
 })
 
 describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI Prompting', () => {
+  const qty = { id: 'qty', name: 'Количество', type: 'text' } as const
+  const target = (page: Page) => ({
+    pages: [page], inboxId: 'inbox', learned: {}, recent: [], now: NOW,
+    place: { pageId: page.id, by: 'page' as const }
+  })
+
+  it('previews and files independent amounts and URLs once, keeping dismissed tokens, the day and the note', () => {
+    const page = makePage()
+    page.props.push(qty)
+    const url = 'https://Store.example/Milk?Pack=2л'
+    const title = `купить молоко завтра в 07:30 1.5 литра 90 руб. ${url}`
+    for (const live of [true, false]) {
+      const ctx = { ...target(page), live, day: '2026-10-25' }
+      const line = readLine(title, 'К завтраку', ctx)
+      expect(line.capture?.chips.map(c => c.raw)).toEqual(expect.arrayContaining(['1.5 литра', '90 руб.', url]))
+      expect(line.date).toBeNull()
+      expect(line.drafts).toMatchObject([{
+        text: 'Молоко завтра в 07:30', due: { date: ctx.day }, note: 'К завтраку',
+        values: { qty: '1,5 л', price: 90, link: url }
+      }])
+      const skipped = readLine(title, '', { ...ctx, skippedProps: new Set(['qty', 'link']) })
+      expect(skipped.drafts[0]?.text).toBe(`Молоко завтра в 07:30 1.5 литра ${url}`)
+      expect(skipped.drafts[0]?.values).toEqual({ price: 90 })
+    }
+    expect(extractCapture(title, page, { includeQuantity: false }).values).toEqual({ price: 90, link: url })
+  })
+
+  it('keeps unmatched quantities in the title and never writes raw quantity text to another type', () => {
+    const item = { text: 'Молоко', pageId: 'p1', qty: '2 л' }
+    for (const type of ['checkbox', 'select', 'date', 'url', 'created', 'updated', 'number'] as const) {
+      const page = makePage({ props: [{ ...qty, type }] })
+      const ctx = target(page)
+      const title = 'Молоко 2 л'
+      const [draft] = readLine(title, '', ctx).drafts
+      expect(draft?.text).toBe(title)
+      expect(draft?.values).toEqual({})
+      expect(readModel(readResult({ items: [item] }), title, '', ctx)[0]?.values).toEqual({})
+    }
+    const litres = makePage({ props: [{ ...qty, type: 'number', unit: 'л' }] })
+    for (const title of ['Молоко 2 кг', 'Молоко 2', 'Молоко 2 л 3 л']) {
+      expect(extractCapture(title, litres)).toEqual({ rest: title, chips: [], values: {} })
+    }
+    expect(extractCapture('Молоко 1,5 Л', litres).values).toEqual({ qty: 1.5 })
+  })
+
+  it('leaves competing targets, repeated values and active stock fields alone, even after dismissal', () => {
+    const page = makePage({ stocks: [{ amountProp: 'left', normProp: 'norm', buyViewId: 'buy', stockViewId: 'stock' }] })
+    page.props.push(qty,
+      { id: 'volume', type: 'number', name: 'Объём', unit: 'л' },
+      { id: 'cost', type: 'number', name: 'Цена', unit: 'руб.' },
+      { id: 'shop', type: 'url', name: 'Магазин' },
+      { id: 'left', type: 'number', name: 'Остаток', unit: 'м' },
+      { id: 'norm', type: 'number', name: 'Норма', unit: 'км' })
+    const title = 'Заказ 2 л 15 ₽ https://page.test 5 м 8 км'
+    for (const skip of [undefined, new Set(['qty', 'price', 'link'])]) {
+      expect(extractCapture(title, page, { skip })).toEqual({ rest: title, chips: [], values: {} })
+    }
+    for (const text of ['Чай 20 ₽ 50 руб.', 'Чай https://one.test https://two.test']) {
+      expect(extractCapture(text, makePage())).toEqual({ rest: text, chips: [], values: {} })
+    }
+  })
+
+  it('starts empty counters from zero, but requires manual repair of a malformed number', () => {
+    expect(stepNumberValue(2, 1)).toBe(3)
+    expect(stepNumberValue(undefined, 1)).toBe(1)
+    expect(stepNumberValue(null, -1)).toBe(-1)
+    expect(stepNumberValue('2 л', 1)).toBeNull()
+    expect(stepNumberValue('2', -1)).toBeNull()
+    expect(formatValue({ ...qty, type: 'number', unit: 'л' }, '2 л', NOW)).toBe('2 л')
+  })
+
+  it('does not take a shopping quantity from inside a signed number or a word', () => {
+    const page = makePage({ props: [qty, { id: 'balance', name: 'Баланс', type: 'number', unit: 'л' }] })
+    const title = 'Сверка -2 л сегодня'
+    const line = readLine(title, '', target(page))
+    expect(line.drafts[0]?.text).toBe('Сверка сегодня')
+    expect(line.drafts[0]?.values).toEqual({ balance: -2 })
+    expect(extractCapture(title, page, { skip: new Set(['balance']) })).toEqual({ rest: title, chips: [], values: {} })
+    expect(extractCapture('Модель А2л', page).values).toEqual({})
+  })
+
+  it('keeps standalone tokens as titles and never reads a shopping quantity inside a URL', () => {
+    const page = makePage()
+    page.props.push(qty)
+    const url = 'https://Shop.test/Cat/2л'
+    expect(readLine(url, '', target(page)).drafts[0]).toMatchObject({ text: url, values: { link: url } })
+    const [skipped] = readLine(url, '', { ...target(page), skippedProps: new Set(['link']) }).drafts
+    expect(skipped?.text).toBe(url)
+    expect(skipped?.values).toEqual({})
+    expect(readLine('2 л', '', target(page)).drafts[0]).toMatchObject({ text: '2 л', values: { qty: '2 л' } })
+  })
+
   it('extracts URL and unit-matched numbers cleanly and respects skip set without guessing departments', () => {
     const page = makePage()
     const cap = extractCapture('Купить кроссовки 1450 ₽ https://store.example/shoes', page)

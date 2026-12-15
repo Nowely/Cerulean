@@ -313,12 +313,12 @@ const dueText = computed(() => {
 const marks = computed(() => date.value?.spans ?? [])
 const quickDues = computed(() => dueChoices(now.value))
 
-/** Deterministic offline schema-aware capture (URL + explicit unit-matched numbers) on the target page */
-const captured = computed(() =>
-  list.value || !hasWords.value
-    ? { values: {}, chips: [], rest: title.value }
-    : extractCapture(title.value, chipPageObj.value, { skip: skippedProps.value })
-)
+/** Offline, the same reading supplies both the chips and the final record. */
+const captured = computed(() => {
+  if (!modelOn.value && rules.value.capture) return rules.value.capture
+  if (!modelOn.value || list.value || !hasWords.value) return { values: {}, chips: [], rest: title.value }
+  return extractCapture(title.value, chipPageObj.value, { skip: skippedProps.value, includeQuantity: false })
+})
 
 /** Detected shopping department for the adaptive interior footer */
 const detectedDept = computed(() => {
@@ -684,7 +684,9 @@ function send(stay = true) {
   const ready = !!m?.length && fresh.value
   const cap = captured.value
   let drafts: LineDraft[]
-  if (ready && m!.length === 1) {
+  if (!modelOn.value) {
+    drafts = rules.value.drafts.map(d => ({ ...d, due: manualDue.value ?? d.due }))
+  } else if (ready && m!.length === 1) {
     const d0 = m![0]!
     const shown = noteBy.value === 'model' || !d0.note
     const mergedValues = cap.chips.length ? { ...cap.values, ...d0.values } : d0.values
@@ -694,7 +696,7 @@ function send(stay = true) {
     drafts = ready ? m! : readLine(sourceTitle, note.value, ctx.value).drafts
     if (drafts.length === 1) {
       const d0 = drafts[0]!
-      const targetCap = cap.chips.length ? extractCapture(title.value, data.pages[d0.pageId], { skip: skippedProps.value }) : null
+      const targetCap = cap.chips.length ? extractCapture(title.value, data.pages[d0.pageId], { skip: skippedProps.value, includeQuantity: false }) : null
       const mergedValues = targetCap?.chips.length ? { ...targetCap.values, ...d0.values } : d0.values
       drafts = [{ ...d0, due: manualDue.value ?? d0.due, values: mergedValues }]
     }

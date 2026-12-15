@@ -45,7 +45,7 @@ const UNITS: [RegExp, string][] = [
 ]
 const QUANTITY_UNIT = `(?:${UNITS.map(([re]) => re.source).join('|')})`
 const NORMALIZED_UNITS = UNITS.map(([re, unit]) => [new RegExp(`^(?:${re.source})$`, 'i'), unit] as const)
-const QUANTITY = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(${QUANTITY_UNIT})\.?(?=[\s,]|$)`, 'i')
+const QUANTITY = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(${QUANTITY_UNIT})\.?(?=[\s,]|$)`, 'gi')
 const DAY_MONTH = new RegExp(String.raw`\s(до\s+|к\s+)?(?!\d+\.\d+\s*${QUANTITY_UNIT}\.?(?=[\s,]|$))(\d{1,2})[.\s](\d{1,2}|январ[яь]|феврал[яь]|марта?|апрел[яь]|ма[йя]|июн[яь]|июл[яь]|августа?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь]|янв|фев|мар|апр|июн|июл|авг|сен|окт|ноя|дек)\.?(?:[.\s](\d{4}))?(?=[\s,.!]|$)`, 'i')
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -235,13 +235,20 @@ export function dueWords(text: string, spans: Span[]): string {
   return spans.map(([a, b]) => text.slice(a, b)).join(' ')
 }
 
+/** Keep the exact span for capture and the normalized value for shopping lists. */
+export function* quantityTokens(text: string) {
+  for (const m of text.matchAll(QUANTITY)) {
+    const unit = NORMALIZED_UNITS.find(([re]) => re.test(m[2]!))?.[1] ?? m[2]!
+    yield { start: m.index, raw: m[0], qty: `${m[1]!.replace('.', ',')} ${unit}` }
+  }
+}
+
 /** «молоко 2 л» → «Молоко», «2 л» */
 export function parseQty(text: string): { qty: string | null, rest: string } {
-  const m = text.match(QUANTITY)
-  if (!m) return { qty: null, rest: text }
-  const unit = NORMALIZED_UNITS.find(([re]) => re.test(m[2]!))?.[1] ?? m[2]!
-  const rest = (text.slice(0, m.index) + text.slice(m.index! + m[0].length)).replace(/\s+/g, ' ').trim()
-  return { qty: `${m[1]!.replace('.', ',')} ${unit}`, rest }
+  const [first] = quantityTokens(text)
+  if (!first) return { qty: null, rest: text }
+  const rest = (text.slice(0, first.start) + text.slice(first.start + first.raw.length)).replace(/\s+/g, ' ').trim()
+  return { qty: first.qty, rest }
 }
 
 /** «купить», «надо взять»… in front of a shopping list say nothing the page doesn't already say */

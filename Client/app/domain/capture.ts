@@ -1,14 +1,12 @@
-// Deterministic offline schema-aware capture when typing into a target page:
-// extracts unambiguous URLs into `url` properties and unit-matched numbers (`1450 ₽`, `8 км`, `30 мин`)
-// into `number` properties that explicitly define a `unit`. Never guesses departments or routes pages without AI.
-import type { Id, Page, PropDef, Rec } from './types'
-import { isNorm, safeHref, shortUrl } from './props'
-import { cleanRecordText } from './parse'
+// Capture unambiguous URLs, unit-matched numbers and shopping quantities on the target page.
+import type { Id, Page, Rec } from './types'
+import { isNorm, isQuantityProp, isStockProperty, safeHref, shortUrl } from './props'
+import { cleanRecordText, quantityTokens } from './parse'
 
 export interface CapturedChip {
   propId: Id
   propName: string
-  type: 'url' | 'number'
+  type: 'url' | 'number' | 'text'
   label: string
   /** The exact token typed, including the original unit and decimal separator. */
   raw: string
@@ -22,7 +20,7 @@ export interface CaptureResult {
   rest: string
 }
 
-const URL_RE = /(?:^|\s)(https?:\/\/[^\s<>"{}|\\^`[\]]+)/i
+const URL_RE = /(?:^|\s)(https?:\/\/[^\s<>"{}|\\^`[\]]+)/gi
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -36,57 +34,60 @@ function unitPattern(unit: string): string {
   return escapeRe(unit.trim())
 }
 
-function stripRange(source: string, start: number, end: number): string {
-  return `${source.slice(0, start)} ${source.slice(end)}`.replace(/\s+/g, ' ').trim()
-}
-
-export function extractCapture(text: string, page: Page | undefined, opts: { skip?: ReadonlySet<Id> } = {}): CaptureResult {
+export function extractCapture(text: string, page: Page | undefined, opts: { skip?: ReadonlySet<Id>, includeQuantity?: boolean } = {}): CaptureResult {
   if (!page || page.kind !== 'page' || !text.trim()) return { values: {}, chips: [], rest: text }
-  const skip = opts.skip
-  const values: Rec['values'] = {}
-  const chips: CapturedChip[] = []
-  let rest = text
 
-  // 1. Unambiguous http(s) URL -> first `url` property on the target page
-  const urlProp = page.props.find(p => p.type === 'url' && !skip?.has(p.id))
-  if (urlProp) {
-    const m = URL_RE.exec(rest)
-    if (m?.[1]) {
-      const rawUrl = m[1].replace(/[.,;:!?)]+$/, '')
-      const safe = safeHref(rawUrl)
-      if (safe) {
-        const tokenStart = m.index + m[0].indexOf(m[1])
-        const candidate = stripRange(rest, tokenStart, tokenStart + rawUrl.length)
-        values[urlProp.id] = rawUrl
-        chips.push({ propId: urlProp.id, propName: urlProp.name, type: 'url', label: shortUrl(rawUrl), value: rawUrl, raw: rawUrl })
-        if (cleanRecordText(candidate)) rest = candidate
-      }
+  // Resolve both kinds of ambiguity before dismissals: one target per token and one token per target.
+  const matches = new Map<number, CapturedChip | null>()
+  const seen = new Set<Id>()
+  const repeated = new Set<Id>()
+  function offer(start: number, chip: CapturedChip) {
+    if (seen.has(chip.propId)) repeated.add(chip.propId)
+    seen.add(chip.propId)
+    matches.set(start, matches.has(start) ? null : chip)
+  }
+
+  const urls = page.props.filter(p => p.type === 'url')
+  if (urls.length === 1) {
+    const prop = urls[0]!
+    for (const m of text.matchAll(URL_RE)) {
+      const raw = m[1]!.replace(/[.,;:!?)]+$/, '')
+      if (!safeHref(raw)) continue
+      offer(m.index + m[0].indexOf(raw), { propId: prop.id, propName: prop.name, type: 'url', label: shortUrl(raw), value: raw, raw })
     }
   }
 
-  // 2. Unit-matched numbers -> `number` properties with an explicit non-empty `unit` (skipping norms & Количество)
-  const unitProps: PropDef[] = page.props.filter(p =>
-    p.type === 'number'
-    && !!p.unit?.trim()
-    && p.name !== 'Количество'
-    && !isNorm(page, p)
-    && !skip?.has(p.id)
-  )
-  for (const prop of unitProps) {
-    const uPat = unitPattern(prop.unit!)
-    const re = new RegExp(`(?:^|\\s)(-?\\d+(?:[.,]\\d+)?)\\s*(${uPat})(?=[\\s,;:.!?)]|$)`, 'i')
-    const m = re.exec(rest)
-    if (!m?.[1]) continue
-    const num = Number(m[1].replace(',', '.'))
-    if (!Number.isFinite(num)) continue
-    const fullMatch = m[0].trimStart()
-    const tokenStart = m.index + (m[0].length - fullMatch.length)
-    const candidate = stripRange(rest, tokenStart, tokenStart + fullMatch.length)
-    values[prop.id] = num
-    const formatted = `${String(num).replace('.', ',')} ${prop.unit!.trim()}`
-    chips.push({ propId: prop.id, propName: prop.name, type: 'number', label: formatted, value: num, raw: fullMatch })
-    if (cleanRecordText(candidate)) rest = candidate
+  for (const prop of page.props) {
+    if (isQuantityProp(prop) && opts.includeQuantity === false) continue
+    if (prop.type === 'text' && isQuantityProp(prop)) {
+      // Protect URLs even when dismissed, and avoid reading the positive tail of a signed number.
+      for (const { start, raw, qty } of quantityTokens(text)) {
+        if (start && !/\s/.test(text[start - 1]!)) continue
+        offer(start, { propId: prop.id, propName: prop.name, type: 'text', label: qty, value: qty, raw })
+      }
+    }
+    if (prop.type !== 'number' || !prop.unit?.trim()) continue
+    if (prop.normProp || isStockProperty(page, prop.id) || isNorm(page, prop)) continue
+    const re = new RegExp(`(?:^|\\s)(-?\\d+(?:[.,]\\d+)?)\\s*(${unitPattern(prop.unit)})(?=[\\s,;:.!?)]|$)`, 'gi')
+    for (const m of text.matchAll(re)) {
+      const value = Number(m[1]!.replace(',', '.'))
+      if (!Number.isFinite(value)) continue
+      const raw = m[0].trimStart()
+      const label = `${String(value).replace('.', ',')} ${prop.unit.trim()}`
+      offer(m.index + m[0].length - raw.length, { propId: prop.id, propName: prop.name, type: 'number', label, value, raw })
+    }
   }
 
-  return { values, chips, rest }
+  const values: Rec['values'] = {}
+  const chips: CapturedChip[] = []
+  let rest = text
+  // Remove from the end so offsets in the original line stay valid.
+  for (const [start, chip] of [...matches].sort(([a], [b]) => b - a)) {
+    if (!chip || repeated.has(chip.propId) || opts.skip?.has(chip.propId)) continue
+    values[chip.propId] = chip.value
+    chips.unshift(chip)
+    const candidate = `${rest.slice(0, start).trimEnd()} ${rest.slice(start + chip.raw.length).trimStart()}`.trimEnd()
+    if (cleanRecordText(candidate)) rest = candidate
+  }
+  return { values, chips, rest: rest.trim() }
 }

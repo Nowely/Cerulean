@@ -7,12 +7,14 @@ import { useNow } from '~/composables/useNow'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { useNotify } from '~/composables/useNotify'
+import { useInlineCapture, type CapturePreview } from '~/composables/useInlineCapture'
 import { computeViewSummary, filterRecords, sortRecords } from '~/domain/views'
 import { isInventoryRecord } from '~/domain/stock'
 import { propList, TYPE_ICONS } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
 import CheckBox from '../../common/CheckBox.vue'
+import CaptureChips from '../../common/CaptureChips.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import TableCell from './TableCell.vue'
 import TableNoteCell from './TableNoteCell.vue'
@@ -23,12 +25,13 @@ const props = defineProps<{
   records: Rec[]
   readonly?: boolean
   canAdd?: boolean
+  preview?: CapturePreview
   selecting?: boolean
   selectedIds?: Set<Id>
 }>()
 const emit = defineEmits<{
   'open': [rec: Rec]
-  'add': [text: string]
+  'add': [text: string, skippedProps?: ReadonlySet<Id>]
   'toggle-select': [id: Id, shiftKey: boolean]
   'toggle-all': []
   'visible-ids': [ids: Id[]]
@@ -43,6 +46,7 @@ const colMenuKey = ref<string | null>(null)
 const adding = ref(false)
 const draft = ref('')
 const addInput = useTemplateRef<HTMLInputElement>('addInput')
+const { chips, skippedProps, drop, staysInside } = useInlineCapture(() => props.preview, draft, addInput)
 
 function toggle(rec: Rec) {
   toggleRec(rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: true })
@@ -137,7 +141,7 @@ async function startAdd() {
 
 function commitAdd(keepOpen: boolean) {
   const clean = draft.value.trim()
-  if (clean) emit('add', clean)
+  if (clean) emit('add', clean, skippedProps.value)
   draft.value = ''
   if (!keepOpen) adding.value = false
   else void nextTick(() => addInput.value?.focus())
@@ -537,7 +541,9 @@ function width(col: ListedProp): number {
           <td class="sticky left-0 z-10 h-10 bg-canvas p-0 transition-colors group-hover/tfoot:bg-hover">
             <div
               v-if="adding"
-              class="flex h-full min-w-38 items-center px-3 lg:min-w-44"
+              class="flex min-h-10 flex-col justify-center px-3"
+              @focusout="!staysInside($event) && commitAdd(false)"
+              @keydown.esc.stop="cancelAdd"
             >
               <input
                 ref="addInput"
@@ -547,10 +553,13 @@ function width(col: ListedProp): number {
                 placeholder="Новая запись…"
                 aria-label="Новая запись в таблице"
                 class="h-8 w-full bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-15"
-                @keydown.enter.prevent="commitAdd(true)"
-                @keydown.esc.stop="cancelAdd"
-                @blur="commitAdd(false)"
+                @keydown.enter="!$event.isComposing && commitAdd(true)"
               >
+              <CaptureChips
+                :chips="chips"
+                class="pt-1 pb-2"
+                @drop="drop"
+              />
             </div>
             <button
               v-else

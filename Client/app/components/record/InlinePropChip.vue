@@ -6,7 +6,7 @@ import type { Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { formatDue, isOverdue } from '~/domain/dates'
-import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl } from '~/domain/props'
+import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
 import CheckBox from '../common/CheckBox.vue'
@@ -94,6 +94,7 @@ function touch() {
 function startNumber() {
   if (props.readonly || props.prop?.type !== 'number') return
   if (!hasValue(value.value)) setValue(1)
+  else if (!Number.isFinite(value.value)) return void openNumberEdit()
   stepOpen.value = true
   touch()
 }
@@ -101,8 +102,9 @@ function startNumber() {
 function stepNumber(direction: -1 | 1) {
   if (props.prop?.type !== 'number') return
   touch()
-  const cur = typeof value.value === 'number' && Number.isFinite(value.value) ? value.value : 0
-  setValue(Math.round((cur + direction) * 1000) / 1000)
+  const next = stepNumberValue(value.value, direction)
+  if (next === null) return void openNumberEdit()
+  setValue(next)
 }
 
 async function openNumberEdit() {

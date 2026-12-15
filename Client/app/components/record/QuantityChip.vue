@@ -4,6 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Page, PropDef, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { readNumber, stepNumberValue } from '~/domain/props'
 import { COMMON_UNITS, formatQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import StockEditor from './StockEditor.vue'
@@ -35,6 +36,15 @@ const open = ref(false)
 const editOpen = ref(false)
 const stockOpen = ref(false)
 const draft = ref('')
+const numberDraft = computed(() => {
+  const clean = draft.value.trim()
+  const unit = props.prop?.unit?.trim()
+  const number = readNumber(clean) ?? (unit && clean.toLowerCase().endsWith(unit.toLowerCase())
+    ? readNumber(clean.slice(0, -unit.length))
+    : null)
+  return Number.isFinite(number) ? number : null
+})
+const invalidDraft = computed(() => props.prop?.type === 'number' && !!draft.value.trim() && numberDraft.value === null)
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -63,8 +73,9 @@ function step(direction: -1 | 1) {
   if (!props.prop) return
   touch()
   if (props.prop.type === 'number') {
-    const cur = typeof rawValue.value === 'number' && Number.isFinite(rawValue.value) ? rawValue.value : 0
-    write(Math.round((cur + direction) * 1000) / 1000)
+    const next = stepNumberValue(rawValue.value, direction)
+    if (next === null) return void openEditor()
+    write(next)
     return
   }
   write(stepQuantity(text.value, direction, props.prop.unit || 'шт'))
@@ -73,8 +84,8 @@ function step(direction: -1 | 1) {
 function startCount() {
   if (props.readonly) return
   if (props.prop) {
-    // Non-numeric text values (e.g. «пара штук») open the editor directly rather than overwriting them with «1 шт»
-    if (text.value && props.prop.type !== 'number' && !parseQuantity(text.value)) {
+    // Both free-form shopping text and malformed legacy numbers need an explicit edit.
+    if (text.value && (props.prop.type === 'number' ? !Number.isFinite(rawValue.value) : !parseQuantity(text.value))) {
       void openEditor()
       return
     }
@@ -102,16 +113,20 @@ function saveEditor() {
     editOpen.value = false
     return
   }
-  const clean = draft.value.trim()
-  if (props.prop.type === 'number') {
-    const parsed = parseQuantity(clean)
-    const fallback = typeof rawValue.value === 'boolean' ? null : (rawValue.value ?? null)
-    write(clean === '' ? null : parsed ? parsed.amount : fallback)
-  } else {
-    write(clean || null)
-  }
+  if (invalidDraft.value) return
+  write(props.prop.type === 'number' ? numberDraft.value : draft.value.trim() || null)
   editOpen.value = false
   closeStepper()
+}
+
+function stepDraft(direction: -1 | 1) {
+  if (!props.prop || invalidDraft.value) return
+  if (props.prop.type === 'number') {
+    const next = stepNumberValue(numberDraft.value, direction)
+    if (next !== null) draft.value = formatQuantity(next, props.prop.unit)
+  } else {
+    draft.value = stepQuantity(draft.value, direction, props.prop.unit || 'шт')
+  }
 }
 
 function applyUnit(unit: string) {
@@ -230,7 +245,8 @@ onBeforeUnmount(closeStepper)
           type="button"
           class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
           aria-label="Уменьшить"
-          @click="draft = stepQuantity(draft, -1, prop.unit || 'шт')"
+          :disabled="invalidDraft"
+          @click="stepDraft(-1)"
         >
           −
         </button>
@@ -238,14 +254,16 @@ onBeforeUnmount(closeStepper)
           ref="draftInput"
           v-model="draft"
           type="text"
-          placeholder="Например, 2 л"
+          :placeholder="prop.type === 'number' ? 'Например, 2' : 'Например, 2 л'"
+          :aria-invalid="invalidDraft"
           class="h-10 min-w-0 flex-1 rounded-item bg-default px-3 text-center text-input text-highlighted ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
         >
         <button
           type="button"
           class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
           aria-label="Увеличить"
-          @click="draft = stepQuantity(draft, 1, prop.unit || 'шт')"
+          :disabled="invalidDraft"
+          @click="stepDraft(1)"
         >
           +
         </button>
@@ -304,6 +322,7 @@ onBeforeUnmount(closeStepper)
           </UButton>
           <UButton
             type="submit"
+            :disabled="invalidDraft"
             color="primary"
             variant="solid"
           >
