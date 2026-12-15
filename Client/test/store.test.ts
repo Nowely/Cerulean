@@ -244,6 +244,29 @@ describe('bodies', () => {
 })
 
 describe('FlowField filing and inbox moves (stores/journal)', () => {
+  it('keeps the active shopping column without guessing or learning a department', async () => {
+    const { data, journal, dbName } = await fresh()
+    const shop = data.livePages.find(p => p.template === 'shop')!
+    const dept = shop.props.find(p => p.name === 'Отдел')!
+    const dairy = dept.options!.find(o => o.name === 'Молочное')!
+    const column = { pageId: shop.id, propId: dept.id, optionId: dairy.id }
+    const title = 'Молоко 2 л'
+    const { drafts } = readLine(title, '', {
+      pages: journal.targets(), inboxId: data.inbox.id, learned: {}, recent: [], now: Date.now(),
+      place: { pageId: shop.id, by: 'page' }
+    })
+    const here = () => true
+    const selected = journal.write(title, drafts, { here, column })
+    const ordinary = journal.write(title, drafts, { here })
+    const guessed = journal.write(title, [{ ...drafts[0]!, values: { [dept.id]: dairy.id } }], { here })
+    const elsewhere = journal.write(title, drafts, { here, column: { ...column, pageId: data.inbox.id } })
+    await data.flush()
+    const again = await reload(dbName)
+    expect(again.records[selected.ids[0]!]!.values[dept.id]).toBe(dairy.id)
+    for (const filed of [ordinary, guessed, elsewhere]) expect(again.records[filed.ids[0]!]!.values[dept.id]).toBeUndefined()
+    expect(again.pages[shop.id]!.departmentMemory).toBeUndefined()
+  })
+
   it.each([
     ['Молоко 2 л', 'Молоко', 'Количество', 2],
     ['Репетиция 30 мин', 'Репетиция', 'Время', 30]

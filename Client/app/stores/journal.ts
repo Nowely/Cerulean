@@ -22,6 +22,12 @@ export interface Filed {
   pages: Id[]
 }
 
+export interface BoardOption {
+  pageId: Id
+  propId: Id
+  optionId: Id
+}
+
 /** A page, a new page (a starter's name makes it from that starter), or a starter itself */
 export type Choice = { pageId: Id } | { newPage: string } | { newList: string } | { template: TemplateKey }
 
@@ -123,13 +129,20 @@ export const useJournalStore = defineStore('journal', () => {
    * Files what the field shows: each record on its page (in the order written, the note as its text), plus one entry
    * keeping recent page order and undo tracking. `here`: written on the open page itself, so it is not marked new.
    */
-  function write(text: string, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean, links?: Id[] }): Filed {
+  function write(text: string, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean, links?: Id[], column?: BoardOption }): Filed {
     const at = Date.now()
+    // The active column is a view default, independent of automatic department assignment.
+    const initialValues = (d: LineDraft) => {
+      const values = departmentValues(data.pages[d.pageId]!, d.text, d.values)
+      const column = opts.column
+      if (column?.pageId !== d.pageId || column.propId in d.values || column.propId in values) return values
+      return { ...values, [column.propId]: column.optionId }
+    }
     const ids = drafts.map(d => data.addRecord({
       pageId: d.pageId,
       text: d.text,
       due: d.due,
-      values: departmentValues(data.pages[d.pageId]!, d.text, d.values),
+      values: initialValues(d),
       body: noteDoc(d.note),
       via: opts.here(d) ? 'manual' : 'chat',
       addedAt: at,

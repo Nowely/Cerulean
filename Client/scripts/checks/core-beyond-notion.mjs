@@ -174,11 +174,45 @@ export default [
     expect(afterUndo === beforeDate, `undo did not restore ${beforeDate}, got ${afterUndo}`)
   } },
 
+  ...[MOBILE, DESKTOP].map(device => ({
+    id: `cbn-board-department-${device === MOBILE ? 'phone' : 'desktop'}`,
+    device,
+    run: async (p) => {
+      await open(p, '/', false)
+      const { id, dept, dairy, qty } = await store(p, (data) => {
+        const shop = data.livePages.find(page => page.template === 'shop')
+        const dept = shop.props.find(prop => prop.name === 'Отдел')
+        const qty = shop.props.find(prop => prop.name === 'Количество')
+        const dairy = dept.options.find(option => option.name === 'Молочное')
+        data.updatePage(shop.id, { views: [{ ...shop.views[0], layout: 'board', groupBy: dept.id }] })
+        return { id: shop.id, dept: dept.id, dairy: dairy.id, qty: qty.id }
+      })
+      await flush(p)
+      await open(p, `/p/${id}`, false)
+      const col = p.locator(`[data-board-col="${dairy}"]`)
+      if (device === MOBILE) {
+        await p.locator(`[data-board-pill="${dairy}"]`).tap()
+        await col.waitFor()
+        await send(p, 'Молоко 2 л')
+      } else {
+        await col.locator('[data-add-row]').click()
+        await col.getByRole('textbox', { name: 'Новая запись' }).fill('Молоко 2 л')
+        await p.keyboard.press('Enter')
+      }
+      await flush(p)
+      await open(p, `/p/${id}`, false)
+      const rows = await enteredRows(p, id)
+      expect(rows.length === 1 && rows[0].text === 'Молоко' && rows[0].values[qty] === '2 л' && rows[0].values[dept] === dairy,
+        `expected milk in the chosen department after reload: ${JSON.stringify(rows)}`)
+    }
+  })),
+
   // 2. Upgraded BoardLayout: InlinePropChip, clickable DueButton, desktop per-column AddRow
   { id: 'cbn-board-props', device: DESKTOP, run: async (p) => {
     await open(p, '/', true)
     await p.locator('[data-home] [data-name]', { hasText: /^Цели$/ }).first().click()
-    await p.locator('[data-page-bar]').waitFor()
+    // The previous page already has a toolbar while navigation to Цели is pending.
+    await p.locator('[data-page-bar]').getByRole('tab', { name: 'По статусу' }).waitFor()
     // Switch Цели to Board layout
     await p.locator('[data-page-customize]').click()
     const pop = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })

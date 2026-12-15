@@ -12,7 +12,7 @@ import { useRoute } from '#imports'
 import { useOnline } from '@vueuse/core'
 import type { Due, Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useJournalStore, type Filed } from '~/stores/journal'
+import { useJournalStore, type BoardOption, type Filed } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { UNDO_MS, useNotify } from '~/composables/useNotify'
 import { applyUpdate, bannerHidden, keepDraft, takeDraft, updateStale, useUpdateHold, type UpdateDraft } from '~/composables/useAppUpdate'
@@ -702,11 +702,10 @@ function send(stay = true) {
     }
   }
   const boardStage = desktopHome.value ? null : useBoardStage().value
-  if (boardStage?.propId && boardStage.optionId) {
-    drafts = drafts.map(d => d.pageId === boardStage.pageId && !(boardStage.propId! in d.values)
-      ? { ...d, values: { ...d.values, [boardStage.propId!]: boardStage.optionId! } }
-      : d)
-  } else if (boardStage?.dueDate) {
+  const column = boardStage?.propId && boardStage.optionId
+    ? { pageId: boardStage.pageId, propId: boardStage.propId, optionId: boardStage.optionId }
+    : undefined
+  if (boardStage?.dueDate) {
     drafts = drafts.map(d => d.pageId === boardStage.pageId && !d.due
       ? { ...d, due: { date: boardStage.dueDate! } }
       : d)
@@ -716,8 +715,8 @@ function send(stay = true) {
   const typedNote = note.value.trim()
   const lineCtx = ctx.value
   const typed = snapshot()
-  const filed = file(t, drafts, typed, tpl?.id)
-  const hasBoardStage = !!(boardStage && drafts.some(d => d.pageId === boardStage.pageId) && ((boardStage.propId && boardStage.optionId) || boardStage.dueDate))
+  const filed = file(t, drafts, typed, tpl?.id, column)
+  const hasBoardStage = (column || boardStage?.dueDate) && drafts.some(d => d.pageId === boardStage?.pageId)
   if (modelOn.value && !ready && !tpl && !manualDue.value && !cap.chips.length && !hasBoardStage && !(readDue(t, Date.now()).due && !date.value)) {
     const keepTitle = (d: LineDraft): LineDraft => typedNote ? { ...d, text: typedTitle(t), note: typedNote } : d
     void journal.lateRead(filed, t, typedNote, lineCtx, { here, keepTitle }, (again) => {
@@ -785,9 +784,9 @@ function reset() {
 }
 
 // Each send owns just the writes queued now. An edit made after this flush belongs to its editor.
-function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, templateId?: Id): Filed {
+function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, templateId?: Id, column?: BoardOption): Filed {
   data.clearWriteFailed()
-  const filed = journal.write(text, drafts, { here, links: typed?.links })
+  const filed = journal.write(text, drafts, { here, links: typed?.links, column })
   if (templateId) for (const id of filed.ids) data.fillFromTemplate(id, templateId)
   if (modelOn.value) for (const d of drafts) if (d.by === 'user') data.teach(d.text, d.pageId)
   landed(filed, drafts, typed)
@@ -801,7 +800,7 @@ function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, temp
     undoSend(filed, back)
     const retry = () => {
       if (back && JSON.stringify(snapshot()) === JSON.stringify(back)) send(false)
-      else file(text, drafts, typed, templateId)
+      else file(text, drafts, typed, templateId, column)
     }
     notify(failure.reason === 'quota' ? 'Не сохранилось: в браузере нет места' : 'Не сохранилось', { label: 'Повторить', run: retry }, UNDO_MS)
   }, { flush: 'sync' })

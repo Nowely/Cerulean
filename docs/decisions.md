@@ -395,7 +395,7 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Respect the type of «Количество».** The shopping template keeps «2 л» as text. A number in litres stores 2 and steps to 3. Other types keep their own controls, including checkboxes. A counter opens its editor for an old malformed number so the person can repair it explicitly.
 
-- **2026-12-15 · Read a page entry the same way on phone and desktop.** Without a model, the composer and «Новая запись» preview the same removable properties. «Репетиция 30 мин» adds 30 to «Время» in «Быстрый старт». Only an explicit matching unit or a single HTTP(S) link can fill a field. Ambiguous and dismissed tokens stay in the title. Stock fields, schedule words and the chosen day or column stay independent.
+- **2026-12-15 · Read a page entry the same way on phone and desktop.** Without a model, the composer and «Новая запись» preview the same removable properties. «Репетиция 30 мин» adds 30 to «Время» in «Быстрый старт». Only an explicit matching unit or a single HTTP(S) link can fill a field. Ambiguous and dismissed tokens stay in the title. Stock fields, schedule words and the chosen day or column stay independent. The «Покупки» board keeps the chosen «Отдел» column without guessing a department.
 
 ## Not built on purpose
 
