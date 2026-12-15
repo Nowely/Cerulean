@@ -1587,7 +1587,10 @@ export const useDataStore = defineStore('data', () => {
   }
 
   function bulkSetDue(targets: Rec[], due: Due | null) {
-    return undoFields(new Map(targets.map(r => [r.id, changeDue(r, due)])))
+    return undoFields(new Map(targets.map((r) => {
+      const next = due && !due.time && !due.repeat ? { ...r.due, date: due.date } : due
+      return [r.id, changeDue(r, next)]
+    })))
   }
 
   function bulkToggleDone(targets: Rec[], markDone: boolean, stock?: StockConfig) {

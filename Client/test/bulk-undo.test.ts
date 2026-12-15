@@ -52,6 +52,27 @@ describe('page selection undo before a peer notification arrives', () => {
     expect(saved.records[c.id]?.tickedAt).toBeUndefined()
   })
 
+  it('moves only the day of each schedule and skips newer time edits on undo', async () => {
+    const { data, dbName } = await tab()
+    const pageId = data.inbox.id
+    const evening = { date: '2099-12-17', time: '19:30' }
+    const a = data.addRecord({ text: 'Чай', pageId, due })
+    const b = data.addRecord({ text: 'Ужин', pageId, due: evening })
+    const c = data.addRecord({ text: 'Хлеб', pageId })
+    const date = '2099-12-20'
+    const undo = data.bulkSetDue([a, b, c], { date })
+    expect(a.due).toEqual({ ...due, date })
+    expect(b.due).toEqual({ ...evening, date })
+    expect(c.due).toEqual({ date })
+    const later = { date, time: '20:00' }
+    data.updateRecord(b.id, { due: later })
+    expect(await undo()).toBe(false)
+    const { data: saved } = await tab(dbName)
+    expect(saved.records[a.id]?.due).toEqual(due)
+    expect(saved.records[b.id]?.due).toEqual(later)
+    expect(saved.records[c.id]?.due).toBeNull()
+  })
+
   it('guards the full due value including clear and leaves deleted or held records alone', async () => {
     const { data, dbName } = await tab()
     const pageId = data.inbox.id

@@ -389,6 +389,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Keep later edits when undoing page actions.** The eight-second notice checks the latest saved data, even before another tab reports a change. It restores only matching dates, ticks or purchases and only the original deletion batch. Move undo keeps changed branches in place and removes a new page only while it is unchanged and unused. Conflicts skip just the affected records or branches. A refused write offers a retry.
 
+- **2026-12-15 · Edit each part of a deadline independently.** Removing the time keeps the day and repeat rule. Choosing «Нет» for repeat keeps the day and time. A bulk day change preserves each record's own time and repeat rule. Records without a deadline get just the day. «Без срока» clears all three.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

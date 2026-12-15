@@ -85,7 +85,7 @@ async function selectBulkRecords(p) {
   await open(p, '/', false)
   const ids = await store(p, async (data) => {
     const { id: pageId } = data.createPage({ title: 'Платежи', hasDone: true, props: [{ id: 'amount', name: 'Сумма', type: 'number' }] })
-    const bill = data.addRecord({ pageId, text: 'Связь', values: { amount: 1 }, due: { date: '2099-01-01', repeat: { every: 1, unit: 'day' } } })
+    const bill = data.addRecord({ pageId, text: 'Связь', values: { amount: 1 }, due: { date: '2099-01-01', time: '10:30', repeat: { every: 1, unit: 'day' } } })
     const other = data.addRecord({ pageId, text: 'Аренда', due: { date: '2099-01-03' } })
     await data.flush()
     return { pageId, bill: bill.id, other: other.id }
@@ -116,6 +116,16 @@ export default [
     const [bill, other] = await store(p, (data, ids) => [data.records[ids.bill], data.records[ids.other]], ids)
     expect(!bill.done && bill.due?.date === '2099-01-01' && bill.due.repeat?.unit === 'day' && !other.done, 'undo did not restore both bills')
     expect(bill.values.amount === 77, `undo overwrote the new amount 77 with ${bill.values.amount}`)
+  } },
+  { id: 'bulk-change-day', device: MOBILE, run: async (p) => {
+    const ids = await selectBulkRecords(p)
+    await p.locator('[data-bulk-due]').click()
+    await p.locator('[data-date-picker]').getByRole('button', { name: 'Завтра', exact: true }).click()
+    await store(p, data => data.flush())
+    await open(p, `/p/${ids.pageId}`, false)
+    const [bill, other] = await store(p, (data, ids) => [data.records[ids.bill].due, data.records[ids.other].due], ids)
+    expect(bill.date === other.date && bill.time === '10:30' && bill.repeat?.unit === 'day', `changed schedule: ${JSON.stringify(bill)}`)
+    expect(!other.time && !other.repeat, `unexpected schedule: ${JSON.stringify(other)}`)
   } },
   { id: 'bulk-undo-due-tabs', device: MOBILE, run: async (p) => {
     const ids = await selectBulkRecords(p)
