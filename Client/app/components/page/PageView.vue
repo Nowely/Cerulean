@@ -11,6 +11,7 @@ import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
+import { takePlaceholder } from '~/composables/useCreatePage'
 import { usePeek } from '~/composables/usePeek'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
@@ -18,7 +19,7 @@ import { dueToday, dueThisWeek, overdue } from '~/domain/summary'
 import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
 import { dayKey, formatDue, nextRepeatDate, weekday } from '~/domain/dates'
-import { bodyOf, docText } from '~/domain/body'
+import { bodyOf, docText, isEmptyDoc } from '~/domain/body'
 import { asListed, filterRecords, groupByDue, matchesChips, matchesQuery } from '~/domain/views'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
@@ -121,8 +122,23 @@ const late = computed(() => {
   return overdue(records.value, now.value).length
 })
 
-// A new page named like one there is says so under its title (v22, G3): «Открыть» goes to that page, and this one,
-// still empty, goes away
+// «Открыть» also works when renaming an existing page. Only «+» can leave a disposable placeholder.
+const placeholder = full.value && takePlaceholder(props.page) ? { ...props.page } : null
+function pristine(p: Page) {
+  return p.kind === 'page' && !p.deletedAt
+    && !p.description.trim() && isEmptyDoc(bodyOf(p))
+    && !p.template && p.favorite === null && !p.color
+    && !p.props.length && !p.templates?.length && !p.stocks?.length
+    && p.hasDone && !p.hasSubitems && !p.propOrder?.length
+    && p.views.length <= 2 && (p.views[0]?.layout ?? 'list') === 'list'
+    && !p.views.some(v => v.from && v.from !== 'self')
+    && !Object.values(data.records).some(r => r.pageId === p.id)
+}
+function disposable(p: Page | undefined, title: string) {
+  return !!p && !!placeholder && p.id === placeholder.id && (!p.title || p.title === title)
+    && p.views === placeholder.views && p.sectionId === placeholder.sectionId
+    && p.homeOrder === placeholder.homeOrder && p.glyph === autoApplied.value && pristine(p)
+}
 const titleDraft = ref(props.page.title)
 watch(() => props.page.title, (t) => {
   titleDraft.value = t
@@ -185,8 +201,11 @@ async function openTaken() {
   const p = taken.value
   if (!p) return
   const self = props.page.id
-  await router.replace(`/p/${p.id}`)
-  if (data.pages[self] && !data.liveRecords.some(r => r.pageId === self)) data.purgePages([self])
+  const title = titleDraft.value.replace(/\s+/g, ' ').trim()
+  const discard = props.page.autoGlyph && disposable(props.page, title)
+  const target = `/p/${p.id}`
+  const failure = await router.replace(target)
+  if (!failure && router.currentRoute.value.path === target && discard && disposable(data.pages[self], title)) data.purgePages([self])
 }
 
 // Opening a page clears its dot on Главная: what was written from elsewhere since the last visit takes the fresh tint
@@ -699,21 +718,7 @@ onBeforeUnmount(() => {
   if (full.value && data.pages[props.page.id] && typed && typed !== props.page.title) data.updatePage(props.page.id, { title: typed })
   const p = data.pages[props.page.id]
   if (full.value && p?.autoGlyph) data.updatePage(p.id, { autoGlyph: false })
-  const pristine = !!p
-    && p.kind === 'page'
-    && !p.title.trim()
-    && !p.description.trim()
-    && !docText(bodyOf(p)).trim()
-    && !p.template
-    && p.favorite === null
-    && !p.props.length
-    && !p.templates?.length
-    && !p.stocks?.length
-    && p.views.length <= 2
-    && (p.views[0]?.layout ?? 'list') === 'list'
-    && !p.views.some(v => v.from && v.from !== 'self')
-    && !Object.values(data.records).some(r => r.pageId === p.id)
-  if (full.value && pristine) data.purgePages([p.id])
+  if (full.value && p && !p.title.trim() && pristine(p)) data.purgePages([p.id])
 })
 
 /** Nothing describes an empty page (main flow, item 2): only search, active filters or a view of ticked records says it found nothing */

@@ -4,6 +4,67 @@ import { BASE, DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
 export default [
+  { id: 'np-open-matching-title', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const { target, source, titleOnly } = await store(p, async (data) => {
+      const target = data.createPage({ title: 'Планы' })
+      const source = data.createPage({ title: 'Проект' })
+      const titleOnly = data.createPage({ title: 'Идеи' })
+      data.setBody({ kind: 'page', id: source.id }, { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Моя заметка' }] }] })
+      await data.flush()
+      return { target: target.id, source: source.id, titleOnly: titleOnly.id }
+    })
+    const title = p.getByRole('textbox', { name: 'Название страницы', exact: true })
+    const openMatch = async () => {
+      await title.fill('Планы')
+      const previous = await title.elementHandle()
+      await p.locator('[data-title-block]').getByRole('button', { name: 'Открыть', exact: true }).click()
+      await p.waitForURL(`${BASE}/p/${target}`)
+      await p.waitForFunction(el => !el.isConnected, previous)
+      await store(p, data => data.flush())
+      await p.reload()
+      await title.waitFor()
+    }
+    await open(p, `/p/${source}`, false)
+    await p.locator('.page-note').getByText('Моя заметка', { exact: true }).waitFor()
+    await openMatch()
+    expect(await store(p, (data, id) => data.pages[id]?.body?.content[0].content[0].text === 'Моя заметка', source), 'opening a match lost the renamed page or its note')
+    await open(p, `/p/${titleOnly}`, false)
+    await openMatch()
+    const savedTitle = await store(p, (data, id) => data.pages[id]?.title, titleOnly)
+    expect(savedTitle === 'Планы', `opening a match lost a title-only page, got: ${savedTitle}`)
+
+    const create = async () => {
+      await p.locator('[data-new-page]').first().click()
+      await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Название страницы')
+      return new URL(p.url()).pathname.split('/').pop()
+    }
+    const withTrash = await create()
+    const trashed = await store(p, (data, pageId) => {
+      const rec = data.addRecord({ pageId, text: 'Архив' })
+      data.removeRecords([rec.id])
+      return rec.id
+    }, withTrash)
+    await openMatch()
+    expect(await store(p, (data, id) => data.records[id]?.deletedAt, trashed), 'opening a match purged a trashed record')
+
+    // The page can change between the click and completed navigation.
+    const withRule = await create()
+    await store(p, (data, id) => {
+      const router = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router
+      const off = router.beforeEach(() => {
+        off()
+        data.setBody({ kind: 'page', id }, { type: 'doc', content: [{ type: 'horizontalRule' }] })
+      })
+    }, withRule)
+    await openMatch()
+    expect(await store(p, (data, id) => data.pages[id]?.body?.content[0].type === 'horizontalRule', withRule), 'opening a match lost a non-text note')
+
+    const draft = await create()
+    await openMatch()
+    expect(await store(p, (data, id) => !data.pages[id], draft), 'empty new page left behind after opening a match')
+  } },
+
   // 1. Single-view pages hide redundant tab chrome («Список» / «Сделано») and offer one compact «Настройки страницы» hub
   { id: 'np-1-single-view-clean', device: MOBILE, run: async (p) => {
     await open(p, '/', true)

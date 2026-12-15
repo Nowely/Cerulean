@@ -1,7 +1,7 @@
 // «+» creates a page at once. iOS shows the keyboard only for a field focused inside the tap,
 // so a hidden field takes focus first and hands it to the title once the page is on screen.
 import { useRouter } from '#imports'
-import type { Id } from '~/domain/types'
+import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { capitalize } from '~/domain/text'
@@ -11,6 +11,11 @@ import { askIcon } from '~/domain/iconModel'
 
 export const FOCUS_PROXY_ID = 'focus-proxy'
 
+// Only the first full view after «+» owns the placeholder. A rename also focuses the
+// title, and the autoGlyph flag can survive a reload while the title is being typed.
+const placeholders = new WeakSet<Page>()
+export const takePlaceholder = (page: Page) => placeholders.delete(page)
+
 export function useCreatePage() {
   const data = useDataStore()
   const ui = useUiStore()
@@ -19,6 +24,7 @@ export function useCreatePage() {
   /** Without a section the page goes to «Мои страницы» with its title focused. */
   function create(opts: { sectionId?: Id | null } = {}) {
     const page = data.createPage({ title: '', sectionId: opts.sectionId ?? null, autoGlyph: true })
+    placeholders.add(page)
     document.getElementById(FOCUS_PROXY_ID)?.focus()
     ui.focusTitle = page.id
     void router.push(`/p/${page.id}`)

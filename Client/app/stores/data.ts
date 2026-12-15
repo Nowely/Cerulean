@@ -1721,7 +1721,12 @@ export const useDataStore = defineStore('data', () => {
       if (Object.keys(valid).length) updateRecord(rec.id, { values: { ...valid, ...rec.values } })
     }
     const body = copyDoc(found.tpl.body)
-    if (body) setBody({ kind: 'record', id: rec.id }, body)
+    if (body) {
+      // The composer has already filed the note. Keep its blocks above the template's.
+      const note = bodyOf(rec)
+      if (note?.content) body.content = [...note.content, ...body.content ?? []]
+      setBody({ kind: 'record', id: rec.id }, body)
+    }
     if (found.tpl.subs.length && host && host.kind === 'page' && !host.hasSubitems) {
       updatePage(host.id, { hasSubitems: true })
     }

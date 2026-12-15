@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
+import { useJournalStore } from '~/stores/journal'
+import { readLine } from '~/domain/auto'
 import { bodyOf, docText } from '~/domain/body'
 import { copyDoc, findTemplate, templateBrings } from '~/domain/recordTemplates'
 import type { BodyDoc } from '~/domain/types'
@@ -118,6 +120,27 @@ describe('record templates in the store', () => {
     // Records made by a deleted template keep their text and subitems
     data.removeTemplate(tpl.id)
     expect(data.subitemsOf(made.id)).toHaveLength(3)
+  })
+
+  it('keeps the composer note before the rich template body after reload', async () => {
+    const { data, dbName } = await fresh()
+    const page = data.createPage({ title: 'Проекты', props: [{ id: 'mins', name: 'Оценка', type: 'number' }] })
+    const tpl = data.createTemplate(page.id)!
+    const heading = { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'План' }, { type: 'mention', attrs: { id: page.id, label: page.title } }] }
+    data.updateTemplate(tpl.id, { body: doc(heading), values: { mins: 45 }, subs: ['Итоги'] })
+    const drafts = readLine('Встреча', 'Бюджет\nСроки', {
+      pages: [page], inboxId: page.id, learned: {}, recent: [], now: Date.now(), place: { pageId: page.id, by: 'page' }
+    }).drafts
+    const id = useJournalStore().write('Встреча', drafts, { here: () => true }).ids[0]!
+    data.fillFromTemplate(id, tpl.id)
+    await data.flush()
+    const again = await reload(dbName)
+    const rec = again.records[id]!
+    expect(bodyOf(rec)).toEqual(doc(para('Бюджет'), para('Сроки'), heading))
+    expect(rec.mentions).toEqual([page.id])
+    expect(rec.values).toEqual({ mins: 45 })
+    expect(again.subitemsOf(id).map(s => s.text)).toEqual(['Итоги'])
+    expect(again.templateOf(tpl.id)?.tpl.body).toEqual(doc(heading))
   })
 
   it('creates a blank template directly and instantiates a full record with values, body, and subitems in 1 tap', async () => {
