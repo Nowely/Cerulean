@@ -296,6 +296,14 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
     expect(readLine('2 л', '', target(page)).drafts[0]).toMatchObject({ text: '2 л', values: { qty: '2 л' } })
   })
 
+  it('keeps balanced parentheses in a URL while excluding trailing sentence punctuation', () => {
+    const page = makePage()
+    const url = 'https://example.test/wiki/Film_(2026)'
+    expect(readLine(url, '', target(page)).drafts[0]).toMatchObject({ text: url, values: { link: url } })
+    expect(extractCapture(`Кино ${url}).`, page).values).toEqual({ link: url })
+    expect(extractCapture('Кино https://example.test/Film.', page).values).toEqual({ link: 'https://example.test/Film' })
+  })
+
   it('extracts URL and unit-matched numbers cleanly and respects skip set without guessing departments', () => {
     const page = makePage()
     const cap = extractCapture('Купить кроссовки 1450 ₽ https://store.example/shoes', page)
@@ -327,6 +335,23 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
       expect(drafts[0]!.values).toEqual({ link: 'https://tea.test' })
       if (items.length > 1) expect(drafts[1]).toMatchObject({ text: 'Кофе', values: { price: 800 } })
     }
+  })
+
+  it.each([
+    ['price', '550 руб.', '800 руб.', '550', '800', 800],
+    ['link', 'https://tea.test/A', 'https://coffee.test/B', 'https://tea.test/A', 'https://coffee.test/B', 'https://coffee.test/B']
+  ] as const)('restores a dismissed %s when a second item was typed after dismissal', (id, first, second, tea, coffee, saved) => {
+    const page = makePage()
+    const title = `Чай ${first}, Кофе ${second}`
+    const skippedProps = new Set(extractCapture(`Чай ${first}`, page, { includeQuantity: false }).chips.map(c => c.propId))
+    expect(skippedProps).toEqual(new Set([id]))
+    expect(extractCapture(title, page)).toEqual({ rest: title, chips: [], values: {} })
+    const result = readResult({ items: [
+      { text: 'Чай', pageId: page.id, values: { [id]: tea } },
+      { text: 'Кофе', pageId: page.id, values: { [id]: coffee } }
+    ] })
+    const drafts = readModel(result, title, '', { ...target(page), split: true, skippedProps })
+    expect(drafts.map(d => [d.text, d.values])).toEqual([[`Чай ${first}`, {}], ['Кофе', { [id]: saved }]])
   })
 
   it('distills markdown/bullet/numbered notes offline while skipping headings, [x] items, and duplicates', () => {

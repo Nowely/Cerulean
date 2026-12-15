@@ -262,7 +262,7 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
   // A dismissed token belongs to one item. Another split item can have a price of its own.
   if (skip?.size && drafts.length) {
     const host = chosen ?? page(drafts[0]!.pageId)
-    for (const { propId, value, raw } of extractCapture(title, host, { includeQuantity: false }).chips) {
+    for (const { propId, value, raw } of extractCapture(title, host, { includeQuantity: false, firstMatch: true }).chips) {
       if (!skip.has(propId)) continue
       const draft = drafts.find(d => d.values[propId] === value)
         ?? drafts.find(d => d.text.includes(raw)) ?? drafts[0]!

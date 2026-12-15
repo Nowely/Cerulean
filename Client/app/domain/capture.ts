@@ -22,6 +22,19 @@ export interface CaptureResult {
 
 const URL_RE = /(?:^|\s)(https?:\/\/[^\s<>"{}|\\^`[\]]+)/gi
 
+/** Strip sentence punctuation, but keep closing parentheses that belong to the URL. */
+function urlToken(token: string): string {
+  let end = token.length
+  let extra = token.split(')').length - token.split('(').length
+  while (end) {
+    const last = token[end - 1]!
+    if (last === ')' && extra > 0) extra--
+    else if (!/[.,;:!?]/.test(last)) break
+    end--
+  }
+  return token.slice(0, end)
+}
+
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -34,7 +47,12 @@ function unitPattern(unit: string): string {
   return escapeRe(unit.trim())
 }
 
-export function extractCapture(text: string, page: Page | undefined, opts: { skip?: ReadonlySet<Id>, includeQuantity?: boolean } = {}): CaptureResult {
+export function extractCapture(text: string, page: Page | undefined, opts: {
+  skip?: ReadonlySet<Id>
+  includeQuantity?: boolean
+  /** Recover the original dismissal when a second item was typed later. */
+  firstMatch?: boolean
+} = {}): CaptureResult {
   if (!page || page.kind !== 'page' || !text.trim()) return { values: {}, chips: [], rest: text }
 
   // Resolve both kinds of ambiguity before dismissals: one target per token and one token per target.
@@ -42,7 +60,10 @@ export function extractCapture(text: string, page: Page | undefined, opts: { ski
   const seen = new Set<Id>()
   const repeated = new Set<Id>()
   function offer(start: number, chip: CapturedChip) {
-    if (seen.has(chip.propId)) repeated.add(chip.propId)
+    if (seen.has(chip.propId)) {
+      if (opts.firstMatch) return
+      repeated.add(chip.propId)
+    }
     seen.add(chip.propId)
     matches.set(start, matches.has(start) ? null : chip)
   }
@@ -51,7 +72,7 @@ export function extractCapture(text: string, page: Page | undefined, opts: { ski
   if (urls.length === 1) {
     const prop = urls[0]!
     for (const m of text.matchAll(URL_RE)) {
-      const raw = m[1]!.replace(/[.,;:!?)]+$/, '')
+      const raw = urlToken(m[1]!)
       if (!safeHref(raw)) continue
       offer(m.index + m[0].indexOf(raw), { propId: prop.id, propName: prop.name, type: 'url', label: shortUrl(raw), value: raw, raw })
     }
