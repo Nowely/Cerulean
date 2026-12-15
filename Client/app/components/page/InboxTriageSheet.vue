@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // 1-Tap Batch Inbox Triage: explicitly triggered from «Входящие» toolbar («Разобрать»).
-// Runs 1 batched BYOK AI call when connected & online, or instant local rules/history preview offline.
+// Only the first batch can use AI. Showing more rows always uses local rules/history.
 // Every row is reviewable & overridable; applying moves all checked items in ONE atomic undoable step.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef } from 'vue'
 import { useOnline } from '@vueuse/core'
 import type { Id, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -11,6 +11,7 @@ import { useRecordActions } from '~/composables/useRecordActions'
 import { askBatchTriage } from '~/domain/model'
 import { classify } from '~/domain/rules'
 import { onlyCollects } from '~/domain/collect'
+import { sortRecords } from '~/domain/views'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import CheckBox from '../common/CheckBox.vue'
 
@@ -25,83 +26,79 @@ const open = defineModel<boolean>('open', { default: false })
 
 const data = useDataStore()
 const journal = useJournalStore()
-const actions = useRecordActions()
-let triage: ReturnType<typeof actions.prepareTriage>
 const online = useOnline()
 
+// PageView mounts a new sheet for each opening with just the open Inbox roots.
+// Freeze their order and prepare the guarded move once, before any suggestions or edits.
+const BATCH = 25
+const records = sortRecords(props.records, 'manual')
+const triage = useRecordActions().prepareTriage(records.map(r => r.id))
+const rows = ref<TriageRow[]>([])
+const list = useTemplateRef<HTMLElement>('list')
+const moreCount = computed(() => Math.min(BATCH, records.length - rows.value.length))
+const manualIds = new Set<Id>()
+const controller = new AbortController()
 const loading = ref(false)
 const source = ref<'ai' | 'rules'>('rules')
-const rows = ref<TriageRow[]>([])
-let manualIds = new Set<Id>()
-let controller: AbortController | null = null
+const sourceLabel = computed(() => {
+  if (loading.value) return 'Подбираем страницы…'
+  if (source.value === 'rules') return 'По правилам и истории'
+  return rows.value.length > BATCH ? 'ИИ и правила' : 'Подобрано ИИ'
+})
 
-const openCount = computed(() => props.records.filter(r => !r.done && !r.parentId).length)
 const targetPages = computed(() => data.livePages.filter(p => p.kind === 'page' && !onlyCollects(p)))
 const pageItems = computed(() => [
   { label: 'Оставить во Входящих', value: 'skip' },
   ...targetPages.value.map(p => ({ label: p.title || 'Без названия', value: p.id }))
 ])
 
-function buildRulesPreview(list: Rec[]): TriageRow[] {
+function showMore() {
+  const start = rows.value.length
+  const batch = records.slice(start, start + BATCH)
   const valid = new Set(targetPages.value.map(p => p.id))
-  return list.slice(0, 25).map((rec) => {
+  for (const rec of batch) {
     const guessed = rec.guesses?.find(id => valid.has(id))
       ?? classify(rec.text, targetPages.value, data.learned, data.recent).pageId
     const pageId = guessed && valid.has(guessed) ? guessed : 'skip'
-    return { rec, pageId, checked: pageId !== 'skip' }
+    rows.value.push({ rec, pageId, checked: pageId !== 'skip' })
+  }
+  if (start) void nextTick(() => {
+    const first = list.value?.children[start]
+    if (list.value && first instanceof HTMLElement) list.value.scrollTop = first.offsetTop
   })
 }
 
-async function prepare() {
-  controller?.abort()
-  manualIds = new Set()
-  const openList = props.records.filter(r => !r.done && !r.parentId).slice(0, 25)
-  triage = actions.prepareTriage(openList.map(r => r.id))
-  rows.value = buildRulesPreview(openList)
-  source.value = 'rules'
-  if (!openList.length || !targetPages.value.length) return
+async function refine(first: TriageRow[]) {
+  if (!first.length || !targetPages.value.length) return
   if (!journal.hasModel() || !online.value) return
   loading.value = true
-  const mine = new AbortController()
-  controller = mine
   try {
     const assignments = await askBatchTriage(
       data.settings,
-      openList.map(r => ({ id: r.id, text: r.text })),
+      first.map(({ rec }) => ({ id: rec.id, text: rec.text })),
       targetPages.value,
-      mine.signal
+      controller.signal
     )
-    if (mine.signal.aborted) return
+    if (controller.signal.aborted) return
     const valid = new Set(targetPages.value.map(p => p.id))
     const byId = new Map(assignments.map(a => [a.id, a.pageId]))
-    const currentById = new Map(rows.value.map(r => [r.rec.id, r]))
-    rows.value = openList.map((rec) => {
-      const existing = currentById.get(rec.id)
-      if (existing && manualIds.has(rec.id)) return existing
-      const aiId = byId.get(rec.id)
-      const pageId = aiId && valid.has(aiId) ? aiId : 'skip'
-      return { rec, pageId, checked: pageId !== 'skip' }
-    })
+    for (const row of first) {
+      if (manualIds.has(row.rec.id)) continue
+      const aiId = byId.get(row.rec.id)
+      row.pageId = aiId && valid.has(aiId) ? aiId : 'skip'
+      row.checked = row.pageId !== 'skip'
+    }
     source.value = 'ai'
   } catch {
     // Keep local rules preview silently on network/abort/error
   } finally {
-    if (controller === mine) {
-      controller = null
-      loading.value = false
-    }
+    loading.value = false
   }
 }
 
-watch(open, (v) => {
-  if (v) void prepare()
-  else {
-    controller?.abort()
-    loading.value = false
-  }
-}, { immediate: true })
-
-onBeforeUnmount(() => controller?.abort())
+showMore()
+void refine(rows.value.slice())
+onBeforeUnmount(() => controller.abort())
 
 function setRowPage(row: TriageRow, val: string) {
   manualIds.add(row.rec.id)
@@ -142,17 +139,13 @@ function applyAll() {
             class="size-3.5 shrink-0"
             :class="loading ? 'animate-spin text-accent' : source === 'ai' ? 'text-accent' : 'text-dimmed'"
           />
-          <span>{{ loading ? 'Подбираем страницы…' : source === 'ai' ? 'Подобрано ИИ' : 'По правилам и истории' }}</span>
+          <span>{{ sourceLabel }}</span>
         </span>
-        <span class="tabular-nums text-dimmed">{{ readyRows.length }} из {{ rows.length }}</span>
+        <span
+          v-if="records.length > BATCH && targetPages.length"
+          class="tabular-nums text-dimmed"
+        >{{ rows.length }} из {{ records.length }}</span>
       </div>
-
-      <p
-        v-if="openCount > 25"
-        class="-mt-1.5 px-1 text-xs text-dimmed"
-      >
-        Показаны первые 25 из {{ openCount }} записей
-      </p>
 
       <p
         v-if="!targetPages.length"
@@ -163,8 +156,9 @@ function applyAll() {
 
       <div
         v-else
+        ref="list"
         data-vaul-no-drag
-        class="flex max-h-80 flex-col gap-1.5 overflow-y-auto pr-0.5"
+        class="relative flex max-h-80 flex-col gap-1.5 overflow-y-auto pr-0.5"
       >
         <div
           v-for="row in rows"
@@ -199,6 +193,14 @@ function applyAll() {
             @update:model-value="v => setRowPage(row, String(v))"
           />
         </div>
+        <button
+          v-if="moreCount"
+          type="button"
+          class="h-11 shrink-0 cursor-pointer rounded-item text-sm text-accent-ink hover:bg-muted active:bg-pressed"
+          @click="showMore"
+        >
+          Показать ещё {{ moreCount }}
+        </button>
       </div>
 
       <div class="flex items-center justify-end gap-2 border-t border-line pt-2.5">

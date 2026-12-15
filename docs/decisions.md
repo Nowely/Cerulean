@@ -425,6 +425,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Moving from «Входящие».** The quick move button and «Разобрать» use the same check. A preview captures the original branches before suggestions arrive. Only checked rows participate when applying it. They move to their chosen pages together and share one undo. A later edit to an unchecked row stays intact.
 
+- **2026-12-16 · Longer Inbox lists.** «Разобрать» shows open top-level entries in their saved order, 25 at a time. «Показать ещё» adds up to 25 more and keeps the choices already made. Only checked, visible entries move, together with their subitems, with one undo across batches. The move checks the branches as they were when the sheet opened. Any optional model request covers only the first batch. Later suggestions use local rules.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.
