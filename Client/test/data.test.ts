@@ -764,6 +764,59 @@ describe('a refused write', () => {
     expect((await tab(dbName)).data.records[rec.id]!.text).toBe('There')
   })
 
+  it.each([false, true])('guards later changes to refused edits (peer notified: %s)', async (notified) => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Before' })
+    const rec = data.addRecord({ text: 'Before', pageId: page.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    data.hold(rec.id)
+    if (!notified) vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    data.updatePage(page.id, { title: 'Here' })
+    await data.flush()
+    disk.mockRestore()
+    peer.updateRecord(rec.id, { text: 'There' })
+    peer.updatePage(page.id, { title: 'There' })
+    await peer.flush()
+    if (notified) await vi.waitFor(() => expect(data.editConflict).toBe(true))
+    data.toggleFavorite({ kind: 'record', id: rec.id })
+    data.updatePage(page.id, { title: 'Still here' })
+    await data.flush()
+    await data.retryEdits()
+    const next = (await tab(dbName)).data
+    expect(next.records[rec.id]).toMatchObject({ text: 'There', favorite: null })
+    expect(next.pages[page.id]!.title).toBe('There')
+    expect(data.editConflict).toBe(true)
+    expect(await data.canReload()).toBe(false)
+    const copy = parseSnapshot(toJSON(data.snapshot()))
+    expect(copy.records.find(r => r.id === rec.id)).toMatchObject({ text: 'Here', favorite: expect.any(Number) })
+    expect(copy.pages.find(p => p.id === page.id)?.title).toBe('Still here')
+    expect(data.waiting[rec.id]?.text).toBe('There')
+  })
+
+  it('saves corrections made before and during a successful write after a refusal', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    await data.flush()
+    disk.mockRestore()
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      request.onsuccess = () => data.updateRecord(rec.id, { text: 'Final' })
+      return request
+    })
+    data.updateRecord(rec.id, { text: 'Correction' })
+    data.toggleFavorite({ kind: 'record', id: rec.id })
+    expect(await data.canReload()).toBe(true)
+    const next = (await tab(dbName)).data
+    expect(next.records[rec.id]).toMatchObject({ text: 'Final', favorite: expect.any(Number), updatedAt: rec.updatedAt })
+  })
+
   it('drains edits queued after a reload request and respects an abort after put succeeds', async () => {
     const { data, dbName } = await tab()
     const rec = data.addRecord({ pageId: data.inbox.id, text: 'Before' })

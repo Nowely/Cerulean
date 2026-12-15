@@ -69,6 +69,37 @@ it('does not replace another tab’s row with the same id when retrying a refuse
   expect((await tab('inline-conflict')).records[row.id]!.text).toBe('There')
 })
 
+it.each([
+  ['move', 'inline'], ['trash', 'inline'], ['trash page', 'inline'], ['move', 'create']
+] as const)('keeps a new subitem local when its destination changed (%s before %s)', async (action, mode) => {
+  const name = `stale-${action}-${mode}`
+  const data = await tab(name)
+  const pageId = data.createPage({ title: 'Trip' }).id
+  const parentId = data.addRecord({ pageId, text: 'Bag' }).id
+  await data.flush()
+  const peer = await tab(name)
+  data.hold(parentId)
+  if (action === 'move') peer.updateRecord(parentId, { pageId: peer.inbox.id })
+  else if (action === 'trash') peer.removeRecords([parentId])
+  else peer.removePage(pageId)
+  await peer.flush()
+  if (action !== 'trash page') await vi.waitFor(() => expect(data.waiting[parentId]).toBeDefined())
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const child = data.addRecord({ pageId, parentId, text: 'Book' }, mode)
+  await data.flush()
+  data.updateRecord(child.id, { text: 'Two books' })
+  await data.flush()
+  await data.retryEdits()
+  const next = await tab(name)
+  expect(next.records[child.id]).toBeUndefined()
+  expect(next.records[parentId]).toEqual(peer.records[parentId])
+  expect(next.pages[pageId]?.deletedAt).toBe(peer.pages[pageId]?.deletedAt)
+  expect(data.editConflict).toBe(true)
+  expect(await data.canReload()).toBe(false)
+  const copy = parseSnapshot(toJSON(data.snapshot()))
+  expect(copy.records.find(r => r.id === child.id)?.text).toBe('Two books')
+})
+
 it('blocks an immediate reload on a refused child before any other write', async () => {
   const data = await tab('inline-single')
   const pageId = data.inbox.id

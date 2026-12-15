@@ -311,30 +311,40 @@ export const useDataStore = defineStore('data', () => {
     if (!db || !unsaved.value || retrying || replacing) return
     retrying = true
     const dataset = datasetId
-    const start = seq
     try {
       for (const edit of edits.values()) {
         if (!edit.path || edit.conflict) continue
         const row = records.value[edit.id]
         if (row && datasetId === dataset) await writeInline(db, row)
       }
-      if (![...edits.values()].some(e => !e.path && !e.conflict)) return
+      const keys = [...edits].filter(([, edit]) => !edit.path && !edit.conflict).map(([key]) => key)
+      if (keys.length && datasetId === dataset) await writeEdits(db, keys)
+    } finally {
+      retrying = false
+    }
+  }
+
+  // Both an explicit retry and further edits must compare against the last committed version.
+  async function writeEdits(db: Storage, keys: string[]) {
+    const dataset = datasetId
+    try {
       const saved = await db.batch(async (writer, getMeta, getAll) => {
         if (await getMeta('datasetId') !== dataset) return null
-        const written: [string, Edit][] = []
-        for (const [key, edit] of edits) {
-          if (edit.conflict || edit.path) continue
+        const written: [string, Edit, number][] = []
+        for (const key of keys) {
+          const edit = edits.get(key)
+          if (!edit || edit.conflict || edit.path) continue
           const { kind, id } = edit
           const [stored] = await getAll(kind, id)
-          // A newer edit or deletion is queued behind this retry and owns its own result.
-          if (edits.get(key) !== edit || (touched.get(key) ?? 0) > start) continue
+          if (edits.get(key) !== edit) continue
           const value = (kind === 'pages' ? pages.value : records.value)[id]
-          if (!value || !stored || stampOf(stored) !== edit.base) {
-            edits.set(key, { ...edit, conflict: true })
+          if (!value) continue
+          if (!stored || stampOf(stored) !== edit.base) {
+            take(kind, id, stored)
             continue
           }
           writer.putMany(kind, [value])
-          written.push([key, edit])
+          written.push([key, edit, stampOf(value)])
         }
         return written
       })
@@ -342,16 +352,17 @@ export const useDataStore = defineStore('data', () => {
         if (datasetId === dataset) await receive({ all: true })
         return
       }
-      for (const [key, edit] of saved) {
+      for (const [key, edit, base] of saved) {
         if (edits.get(key) !== edit) continue
-        edits.delete(key)
+        const value = (edit.kind === 'pages' ? pages.value : records.value)[edit.id]
+        // A correction queued while the put was in flight now has a newer base.
+        if (value && stampOf(value) !== base) edits.set(key, { kind: edit.kind, id: edit.id, base })
+        else edits.delete(key)
         tell(edit.kind, [edit.id])
       }
       if (saved.length) changed()
     } catch {
       // Storage reports the refusal. Keep the edits available for another attempt.
-    } finally {
-      retrying = false
     }
   }
 
@@ -417,7 +428,7 @@ export const useDataStore = defineStore('data', () => {
       if (existing || id !== dataset) throw new DestinationConflict('Data replaced before creation')
       const missing: { kind: 'pages' | 'records' | 'sections', value: Page | Rec | Section }[] = []
       const current = savedPage ?? host
-      if (!current || (retry && current.deletedAt)) throw new DestinationConflict('Missing destination')
+      if (!current || current.deletedAt) throw new DestinationConflict('Missing destination')
       if (!savedPage) missing.push({ kind: 'pages', value: current })
       if (current.sectionId && current.sectionId === host?.sectionId && !savedSection) {
         if (!group) throw new DestinationConflict('Missing section')
@@ -428,7 +439,7 @@ export const useDataStore = defineStore('data', () => {
       let ancestor = child.parentId
       for (const [saved] of rows) {
         if (saved) {
-          if (retry && (saved.deletedAt || saved.pageId !== child.pageId)) throw new DestinationConflict('Parent removed or moved')
+          if (saved.deletedAt || saved.pageId !== child.pageId) throw new DestinationConflict('Parent removed or moved')
           ancestor = null
           break
         }
@@ -500,15 +511,20 @@ export const useDataStore = defineStore('data', () => {
   }
 
   function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[], mode: Save | Publication = 'edit') {
-    // Keep edits to a refused inline addition on that row. A plain put would skip creation checks.
-    if (kind === 'records' && mode === 'edit' && edits.size) {
+    const db = storage.value
+    // A plain put would bypass the checks for refused edits and inline additions.
+    if (db && mode === 'edit' && edits.size && (kind === 'records' || kind === 'pages')) {
+      const retry: string[] = []
       values = values.filter((row) => {
-        const key = `records:${row.id}`
-        if (!edits.get(key)?.path) return true
+        const key = `${kind}:${row.id}`
+        const edit = edits.get(key)
+        if (!edit) return true
         row.updatedAt = stamp()
         touched.set(key, ++seq)
+        if (!edit.path && !edit.conflict) retry.push(key)
         return false
       })
+      if (retry.length) void writeEdits(db, retry)
     }
     if (!values.length) return
     const bases = values.map(stampOf)
@@ -537,7 +553,6 @@ export const useDataStore = defineStore('data', () => {
         }
       })
     }
-    const db = storage.value
     if (db && mode === 'visit') {
       // A stale visit must neither recreate a removed page nor overwrite a restored version.
       const { id, seenAt, openedAt } = values[0] as Page
@@ -609,9 +624,12 @@ export const useDataStore = defineStore('data', () => {
     // Register the refusal before flush() can let an app update or sync proceed.
     if (what.kinds.includes('records')) for (const id of what.ids) {
       const key = `records:${id}`
-      const path = creating.get(id)
-      if (path && records.value[id] && !edits.has(key)) {
-        edits.set(key, { kind: 'records', id, path })
+      const row = records.value[id]
+      if (!row || edits.has(key)) continue
+      // Templates also create children, without an inline field to restore on conflict.
+      const path = creating.get(id) ?? (e instanceof DestinationConflict && row.parentId ? recordPath(row) : undefined)
+      if (path) {
+        edits.set(key, { kind: 'records', id, path, conflict: e instanceof DestinationConflict })
       }
     }
     const was = writeFailed.value
