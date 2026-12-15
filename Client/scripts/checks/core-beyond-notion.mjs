@@ -273,6 +273,8 @@ export default [
     await open(p, `/p/${shopId}`, false)
     const box = p.getByRole('textbox', { name: 'Запись', exact: true })
     await box.click()
+    await p.locator('[data-chip="main"]').click()
+    await p.locator('[data-places]').getByRole('button', { name: 'Вишлист', exact: true }).click()
     await p.keyboard.type('Рюкзак 4500 ₽ https://bag.test/pro')
     await p.waitForTimeout(150)
     const chips = p.locator('[data-captured-chip]')

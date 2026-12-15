@@ -69,6 +69,7 @@ export default [
   // 2. Pages as contexts on phone (long-press «Записать сюда») + no Search hijack on «Найти…» records
   { id: 'ag-2-page-row-target-phone', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
+    const prompt = await titleBox(p).getAttribute('aria-placeholder')
     await hold(p, card(p, 'Покупки').locator('a'))
     await p.locator('[data-home-hold-menu]').getByRole('menuitem', { name: 'Записать сюда' }).click()
     await p.waitForTimeout(150)
@@ -88,6 +89,24 @@ export default [
     await p.keyboard.press('Enter')
     await p.waitForTimeout(250)
     expect((await recs(p, 'Входящие')).some(r => r.text === 'Найти нового стоматолога'), `search-like phrase hijacked: ${JSON.stringify(await recs(p))}`)
+    // On a page, switching the destination also switches the available template and its contents.
+    await store(p, (data) => {
+      const ideas = data.livePages.find(page => page.title === 'Идеи')
+      const tpl = data.createTemplate(ideas.id, 'Шаблон идеи')
+      data.updateTemplate(tpl.id, { body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Из шаблона' }] }] } })
+    })
+    await p.keyboard.press('Escape')
+    await card(p, 'Задачи').locator('a').click()
+    await p.waitForURL(/\/p\//)
+    await titleBox(p).click()
+    await mainChip(p).click()
+    await places(p).getByRole('button', { name: 'Идеи', exact: true }).click()
+    await p.locator('[data-composer-add]').click()
+    await p.getByRole('menuitem', { name: 'Шаблон идеи' }).click()
+    await titleBox(p).fill('Новая идея')
+    await p.keyboard.press('Enter')
+    expect((await recs(p, 'Идеи')).some(r => r.text === 'Новая идея' && r.note === 'Из шаблона'), 'template from selected page not applied')
+    expect(prompt === 'Записать во Входящие…', 'unclear initial phone prompt')
   } },
 
   // 3. Progressive disclosure (+) inside active composer, Escape/dismiss/Ctrl+Enter, zero popover overlap
@@ -176,26 +195,37 @@ export default [
     expect(!(await p.getByRole('switch', { name: 'Сначала простые правила' }).count()), 'removed rulesFirst switch still rendered')
   } },
 
-  // 6. Desktop two-column: selected page hidden at rest, follows open page when active, hover-reveal target, draft protection, isolated Search outbox
+  // 6. Desktop two-column: independent Inbox default, hover-reveal target, draft protection and isolated Search outbox
   { id: 'ag-6-desktop-context-follow', device: DESKTOP, run: async (p) => {
     await open(p, '/', false)
     await p.waitForURL(/\/p\//)
     await p.waitForTimeout(300)
     expect(!(await mainChip(p).count()), 'desktop composer chip visible at rest')
+    expect(await titleBox(p).getAttribute('aria-placeholder') === 'Записать во Входящие…', 'unclear Inbox default')
     await titleBox(p).click()
     await p.waitForTimeout(120)
-    expect(await text(mainChip(p)) === 'Быстрый старт', `initial desktop context: ${await text(mainChip(p))}`)
+    expect(await text(mainChip(p)) === 'Входящие', `initial desktop context: ${await text(mainChip(p))}`)
     await p.keyboard.press('Escape')
     await p.waitForTimeout(120)
     expect(!(await mainChip(p).count()), 'desktop composer chip stayed visible after Escape')
-    // Opening Покупки on the right automatically switches composer context to Покупки (shown once focused)
+    // Neither an empty composer nor a draft follows the page on the right.
+    await card(p, 'Задачи').locator('a').click()
+    await titleBox(p).click()
+    await titleBox(p).fill('Новая мысль')
+    await card(p, 'Идеи').locator('a').click()
+    await p.waitForFunction(() => document.title.startsWith('Идеи ·'))
+    await titleBox(p).click()
+    await p.keyboard.press('Enter')
+    const quick = (await recs(p)).filter(r => r.text === 'Новая мысль')
+    expect(quick.length === 1 && quick[0].page === 'Входящие' && !quick[0].due, 'the right page redirected the quick capture')
+    expect((await p.title()).startsWith('Идеи ·'), 'quick capture navigated the right pane')
     await card(p, 'Покупки').locator('a').click()
     await p.waitForFunction(() => document.title.startsWith('Покупки ·'))
     await p.waitForTimeout(200)
     expect(!(await mainChip(p).count()), 'desktop composer chip visible at rest after navigation')
     await titleBox(p).click()
     await p.waitForTimeout(120)
-    expect(await text(mainChip(p)) === 'Покупки', `desktop follow context: ${await text(mainChip(p))}`)
+    expect(await text(mainChip(p)) === 'Входящие', `desktop context: ${await text(mainChip(p))}`)
     // Hover-revealing pen-line target button on Задачи aims & activates composer without navigating right pane
     await card(p, 'Задачи').hover()
     await card(p, 'Задачи').locator('[data-target-context]').click()
@@ -212,6 +242,11 @@ export default [
     await card(p, 'Идеи').locator('a').click()
     await p.waitForFunction(() => document.title.startsWith('Идеи ·'))
     await p.waitForTimeout(200)
+    await p.locator('[data-add-row]').filter({ hasText: 'Новая запись' }).first().click()
+    await p.getByRole('textbox', { name: 'Новая запись', exact: true }).fill('Добавлено справа')
+    await p.keyboard.press('Enter')
+    await p.keyboard.press('Escape')
+    expect((await recs(p, 'Идеи')).some(r => r.text === 'Добавлено справа'), 'right-hand add missed its page')
     // Search outbox writes standalone inbox record without stealing draft note/due or wiping draft
     await p.getByRole('button', { name: 'Найти', exact: true }).first().click()
     await p.getByRole('combobox', { name: 'Найти' }).fill('изолированнаямысль')
@@ -220,13 +255,21 @@ export default [
     const outboxRec = (await recs(p, 'Входящие')).find(r => r.text.toLowerCase() === 'изолированнаямысль')
     expect(!!outboxRec && !outboxRec.note && !outboxRec.due, `outbox leaked draft: ${JSON.stringify(outboxRec)}`)
     expect((await text(titleBox(p))) === 'Позвонить мастеру' && (await noteBox(p).inputValue()) === 'Личный черновик', 'outbox wiped unsent draft')
+    await notice(p).getByRole('button', { name: 'Отменить' }).click()
+    expect(!(await recs(p)).some(r => r.text.toLowerCase() === 'изолированнаямысль'), 'outbox undo kept its record')
+    expect(await text(titleBox(p)) === 'Позвонить мастеру' && await noteBox(p).inputValue() === 'Личный черновик', 'outbox undo replaced the draft')
     // Re-focusing composer confirms Задачи stayed pinned mid-draft, then submit
     await titleBox(p).click()
     await p.waitForTimeout(120)
     expect(await text(mainChip(p)) === 'Задачи', `context changed mid-draft: ${await text(mainChip(p))}`)
     await p.keyboard.press('Enter')
     await p.waitForTimeout(250)
-    expect((await recs(p, 'Задачи')).some(r => r.text === 'Позвонить мастеру' && r.note === 'Личный черновик'), 'mid-draft record did not go to Задачи')
+    expect((await recs(p, 'Задачи')).some(r => r.text === 'Позвонить мастеру' && r.note === 'Личный черновик' && r.due), 'mid-draft record did not go to Задачи')
+    expect(await text(mainChip(p)) === 'Входящие', 'manual destination carried into next draft')
+    await notice(p).getByRole('button', { name: 'Отменить' }).click()
+    expect(await text(mainChip(p)) === 'Задачи' && await text(titleBox(p)) === 'Позвонить мастеру'
+      && await noteBox(p).inputValue() === 'Личный черновик' && await text(p.locator('[data-date-chip]')) === 'завтра', 'undo lost draft context')
+    await p.keyboard.press('Enter')
     // Context popover lists places and creates new page inline
     await mainChip(p).click()
     await places(p).waitFor()
@@ -235,6 +278,57 @@ export default [
     await p.keyboard.press('Enter')
     await p.waitForTimeout(200)
     expect(await text(mainChip(p)) === 'Подарки', `new inline page context: ${await text(mainChip(p))}`)
+    await store(p, data => data.flush())
+    await open(p, '/', false)
+    expect((await recs(p, 'Входящие')).filter(r => r.text === 'Новая мысль').length === 1, 'quick capture missing after reload')
+    expect((await recs(p, 'Задачи')).filter(r => r.text === 'Позвонить мастеру' && r.due).length === 1, 'manual draft missing after reload')
+  } },
+
+  // A fixed local reply exercises both the preview and the background reading after sending.
+  { id: 'ag-8-model-capture', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const pageId = await store(p, (data) => {
+      const page = data.createPage({ title: 'Подарки', props: [
+        { id: 'price', name: 'Цена', type: 'number', unit: '₽' },
+        { id: 'brand', name: 'Марка', type: 'text' }
+      ] })
+      data.setSettings({ provider: 'custom', baseUrl: location.origin + '/composer-test', apiKey: 'fixture', modelId: 'fixture', keyState: 'ok' })
+      return page.id
+    })
+    await p.route('**/composer-test/chat/completions', (route) => {
+      const content = JSON.stringify({ kind: 'record', items: [{ text: 'Рюкзак', pageId, note: 'Ответ модели', values: { price: '4500', brand: 'Тест' } }] })
+      return route.fulfill({ json: { choices: [{ message: { content } }] } })
+    })
+    const readings = []
+    for (const ready of [true, false]) {
+      await titleBox(p).click()
+      await mainChip(p).click()
+      await places(p).getByRole('button', { name: 'Подарки', exact: true }).click()
+      await titleBox(p).fill('Рюкзак 4500 ₽')
+      if (ready) await noteBox(p).waitFor()
+      await p.locator('[data-captured-chip]').click()
+      await p.keyboard.press('Enter')
+      await p.waitForFunction(({ id, count }) => {
+        const data = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s.get('data')
+        return data.recordsOf(id).filter(r => r.values.brand === 'Тест').length === count
+      }, { id: pageId, count: readings.length + 1 })
+      const saved = await store(p, (data, id) => data.recordsOf(id).at(-1), pageId)
+      readings.push(saved.text === 'Рюкзак 4500 ₽' && saved.values.price === undefined)
+    }
+    expect(readings.every(Boolean), `dismissed price retention (ready, late): ${readings}`)
+    const learned = await store(p, data => JSON.stringify(data.learned))
+    for (const auto of [false, true]) {
+      if (auto) {
+        await mainChip(p).click()
+        await places(p).locator('[data-place-auto]').click()
+      }
+      await titleBox(p).fill('Другой рюкзак')
+      await noteBox(p).waitFor()
+      await p.keyboard.press('Enter')
+      expect((await recs(p, auto ? 'Подарки' : 'Входящие')).some(r => r.text === 'Рюкзак'), 'incorrect model routing')
+      expect(await text(mainChip(p)) === 'Входящие', 'auto remained selected after send')
+      expect(await store(p, data => JSON.stringify(data.learned)) === learned, 'automatic routing taught a manual selection')
+    }
   } },
 
   // 7. Mobile browser-style scroll-hiding header (40px/44px, zero-jump scroller, aligned collapsed title on 360px, tap-to-top, table scroll-through & compact Home rows)

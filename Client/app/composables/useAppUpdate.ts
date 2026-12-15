@@ -1,6 +1,7 @@
 // A new version of the app (Josh 29 Oct, option В): the service worker keeps the old build until this file says it is a
 // safe moment to switch (plugins/app-update.client.ts). What holds the switch back lives here, so components can add to it
 import { onScopeDispose, ref } from 'vue'
+import type { Due, Id } from '~/domain/types'
 
 /** A new build is downloaded and waits for a safe moment */
 export const updateWaiting = ref(false)
@@ -19,11 +20,14 @@ export const updateResult = ref<UpdateCheckResult>('idle')
 export const updateCheckedAt = ref<number | null>(null)
 
 let applyNow: () => Promise<void> = async () => window.location.reload()
-/** The plugin's way to switch at once, whatever is typed: «Обновить» keeps the field's words itself */
+/** The plugin's way to switch at once, after active fields have kept their words. */
 export function setUpdateApply(fn: () => Promise<void>) {
   applyNow = fn
 }
-export const applyUpdate = () => applyNow()
+export function applyUpdate() {
+  for (const [busy, preserve] of holds) if (busy()) preserve()
+  return applyNow()
+}
 
 let checkNow: () => Promise<UpdateCheckResult> = async () => {
   if (updateWaiting.value) return 'available'
@@ -94,7 +98,23 @@ export function waitForInstalling(worker: Pick<ServiceWorker, 'state' | 'addEven
 
 /** The field's words kept across «Обновить», for the same field (Главная, or one page) */
 const DRAFT_KEY = 'cerulean:update-draft'
-export interface UpdateDraft { where: string, title: string, note: string, links: string[], picked: string | null }
+export interface UpdateDraft {
+  where: string
+  title: string
+  note: string
+  links: Id[]
+  picked: Id | null
+  // A previous build may have kept only the words, links and destination.
+  auto?: boolean
+  noteOpen?: boolean
+  noteBy?: 'model' | null
+  manualDue?: Due | null
+  noDate?: string | null
+  noModelDue?: string | null
+  byTemplate?: Id | null
+  skippedProps?: Id[]
+  rows?: Record<string, Id>
+}
 export function keepDraft(d: UpdateDraft) {
   try {
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d))
@@ -112,11 +132,11 @@ export function takeDraft(where: string): UpdateDraft | null {
   }
 }
 
-const holds = new Set<() => boolean>()
+const holds = new Map<() => boolean, () => void>()
 
 /** Keeps the switch off while `busy` says something here would be lost by a reload, such as an unsent field */
-export function useUpdateHold(busy: () => boolean) {
-  holds.add(busy)
+export function useUpdateHold(busy: () => boolean, preserve: () => void) {
+  holds.set(busy, preserve)
   onScopeDispose(() => {
     holds.delete(busy)
   })
@@ -126,6 +146,6 @@ export function useUpdateHold(busy: () => boolean) {
 export function updateBusy(): boolean {
   const el = document.activeElement
   if (el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return true
-  for (const busy of holds) if (busy()) return true
+  for (const busy of holds.keys()) if (busy()) return true
   return false
 }

@@ -220,6 +220,22 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
     expect(bare.chips).toHaveLength(0)
   })
 
+  it('keeps a dismissed amount verbatim without discarding other properties or split records', () => {
+    const ctx = {
+      pages: [makePage()], inboxId: 'inbox', learned: {}, recent: [], now: NOW,
+      place: { pageId: 'p1', by: 'user' as const }, skippedProps: new Set(['price'])
+    }
+    const item = { text: 'Чай', pageId: 'p1', note: 'Листовой', date: '2026-10-25', values: { price: '550', link: 'https://tea.test' } }
+    const other = { text: 'Кофе', pageId: 'p1', values: { price: '800' } }
+    for (const items of [[item], [item, other]]) {
+      const drafts = readModel(readResult({ items }), 'Чай 550 руб. https://tea.test', '', ctx)
+      expect(drafts).toHaveLength(items.length)
+      expect(drafts[0]).toMatchObject({ text: 'Чай 550 руб.', note: 'Листовой', due: { date: '2026-10-25' } })
+      expect(drafts[0]!.values).toEqual({ link: 'https://tea.test' })
+      if (items.length > 1) expect(drafts[1]).toMatchObject({ text: 'Кофе', values: { price: 800 } })
+    }
+  })
+
   it('distills markdown/bullet/numbered notes offline while skipping headings, [x] items, and duplicates', () => {
     const doc: BodyDoc = {
       type: 'doc',

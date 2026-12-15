@@ -1,15 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope } from 'vue'
 import {
+  applyUpdate,
   checkForUpdate,
   keepDraft,
   resetAppCache,
   setCacheReset,
+  setUpdateApply,
   setUpdateCheck,
   takeDraft,
+  updateBusy,
   updateCheckedAt,
   updateChecking,
   updateResult,
   updateWaiting,
+  useUpdateHold,
   waitForInstalling
 } from '~/composables/useAppUpdate'
 
@@ -95,6 +100,33 @@ describe('useAppUpdate', () => {
     vi.advanceTimersByTime(500)
     await expect(pTimeout).resolves.toBe(false)
     vi.useRealTimers()
+  })
+
+  it('blocks background updates while typing and preserves a mounted draft before a forced update', async () => {
+    const scope = effectScope()
+    const events: string[] = []
+    let busy = false
+    vi.stubGlobal('document', { activeElement: null })
+    vi.stubGlobal('HTMLElement', Object)
+    try {
+      scope.run(() => useUpdateHold(() => busy, () => events.push('kept')))
+      setUpdateApply(async () => {
+        events.push('apply')
+      })
+      expect(updateBusy()).toBe(false)
+      busy = true
+      expect(updateBusy()).toBe(true)
+      expect(events).toEqual([])
+      await applyUpdate()
+      expect(events).toEqual(['kept', 'apply'])
+      scope.stop()
+      expect(updateBusy()).toBe(false)
+      await applyUpdate()
+      expect(events).toEqual(['kept', 'apply', 'apply'])
+    } finally {
+      scope.stop()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('preserves composer draft across update reload and delegates resetAppCache', async () => {

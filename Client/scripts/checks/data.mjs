@@ -20,7 +20,9 @@ export const breakStorage = page => page.addInitScript(() => {
 export const fillStorage = page => page.addInitScript(() => {
   const put = IDBObjectStore.prototype.put
   IDBObjectStore.prototype.put = function (...args) {
-    if (window.__storageFull) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    if (window.__storageFull || (this.name === 'records' && window.__rejectTitle && window.__rejectTitle === args[0].text)) {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    }
     return put.apply(this, args)
   }
 })
@@ -221,10 +223,34 @@ export default [
   { id: 'v22-9-save-failed', device: MOBILE, run: async (p) => {
     await fillStorage(p)
     await open(p, '/')
+    await send(p, 'Первая запись')
+    const savedId = await store(p, async (data) => {
+      await data.flush()
+      const rec = data.liveRecords.find(r => r.text === 'Первая запись')
+      window.__storageFull = true
+      data.updateRecord(rec.id, { text: 'Поздняя правка' })
+      await data.flush()
+      return rec.id
+    })
+    expect(await store(p, (data, id) => data.writeFailed?.ids.includes(id) && !!data.records[id], savedId), 'a refused edit removed a saved send')
+    await open(p, '/', false)
+    expect(await store(p, (data, id) => data.records[id]?.text === 'Первая запись', savedId), 'saved send disappeared after reload')
     await p.evaluate(() => {
       window.__storageFull = true
     })
-    await send(p, 'купить батарейки')
+    const title = p.getByRole('textbox', { name: 'Запись', exact: true })
+    await title.click()
+    await p.locator('[data-chip="main"]').click()
+    await p.locator('[data-places]').getByRole('button', { name: 'Задачи', exact: true }).click()
+    await title.fill('купить батарейки @Покупки')
+    await p.getByRole('button', { name: 'Упомянуть «Покупки»' }).click()
+    await p.locator('[data-composer-add]').click()
+    await p.getByRole('menuitem', { name: 'Добавить заметку' }).click()
+    const note = p.getByRole('textbox', { name: 'Заметка', exact: true })
+    await note.fill('Две упаковки')
+    await p.locator('[data-composer-add]').click()
+    await p.getByRole('menuitem', { name: 'Завтра' }).click()
+    await p.keyboard.press('Enter')
     await p.waitForTimeout(500)
     const failed = await store(p, data => data.writeFailed)
     expect(failed, 'writeFailed is not set')
@@ -233,7 +259,10 @@ export default [
     // The field (main flow): a notice that says so with «Повторить», the words back in the field, nothing that claims it was saved
     const notice = p.locator('[data-notice]')
     expect(await shows(notice.filter({ hasText: 'Не сохранилось: в браузере нет места' })), 'no «Не сохранилось» notice')
-    expect(await shows(p.getByRole('button', { name: 'Продолжить: купить батарейки' })), 'the text is not back in the field')
+    expect((await title.innerText()).includes('купить батарейки'), 'the text is not back in the field')
+    expect(await note.isVisible() && await note.inputValue() === 'Две упаковки', 'refused send lost the note')
+    expect(await p.locator('[data-date-chip]').innerText() === 'завтра', 'refused send lost the date')
+    expect(await p.locator('[data-chip="main"]').innerText() === 'Задачи', 'refused send lost the target')
     expect(!(await store(p, data => Object.values(data.records).some(r => /батарейки/i.test(r.text) && !r.deletedAt))), 'the refused record is still shown')
     expect(!(await shows(p.getByText(/^Добавлено в /))), 'a notice still claims it was saved')
     // «Повторить» once there is room again
@@ -242,7 +271,50 @@ export default [
     })
     await notice.getByRole('button', { name: 'Повторить' }).click()
     await p.waitForTimeout(600)
-    expect(await store(p, data => Object.values(data.records).some(r => /батарейки/i.test(r.text) && !r.deletedAt)), '«Повторить» did not write it')
+    await open(p, '/', false)
+    const saved = await store(p, data => data.liveRecords.filter(r => /батарейки/i.test(r.text)).map(r => ({
+      page: data.pages[r.pageId].title, due: r.due, note: r.body, link: data.pages[r.links?.[0]]?.title
+    })))
+    expect(saved.length === 1 && saved[0].page === 'Задачи' && saved[0].due && saved[0].link === 'Покупки'
+      && JSON.stringify(saved[0].note).includes('Две упаковки'), '«Повторить» did not save the whole draft exactly once')
+
+    // Keep a transaction ahead of the sends in IndexedDB so the refusal arrives after the next draft.
+    await store(p, async (data, id) => {
+      await data.flush()
+      const request = indexedDB.open('cerulean')
+      await new Promise((resolve) => {
+        request.onsuccess = () => {
+          const db = request.result
+          const tx = db.transaction('records', 'readwrite')
+          const hold = () => {
+            if (window.__holdWrites) tx.objectStore('records').get(id).onsuccess = hold
+          }
+          window.__holdWrites = true
+          hold()
+          db.close()
+          resolve()
+        }
+      })
+      data.updateRecord(id, { text: 'Первая запись' })
+      window.__rejectTitle = 'Отказ'
+    }, savedId)
+    for (const words of ['Отказ', 'Вторая запись']) {
+      await title.fill(words)
+      await p.keyboard.press('Enter')
+    }
+    await title.fill('Следующая мысль')
+    await store(p, async (data) => {
+      window.__holdWrites = false
+      await data.flush()
+    })
+    expect(await title.innerText() === 'Следующая мысль', 'refusal replaced a newer draft')
+    expect(await store(p, data => !data.liveRecords.some(r => r.text === 'Отказ') && data.liveRecords.some(r => r.text === 'Вторая запись')), 'overlapping writes rolled back the wrong send')
+    await p.evaluate(() => {
+      delete window.__rejectTitle
+    })
+    await notice.getByRole('button', { name: 'Повторить' }).click()
+    expect(await title.innerText() === 'Следующая мысль', 'retry consumed the newer draft')
+    expect(await store(p, data => data.liveRecords.some(r => r.text === 'Отказ') && !data.liveRecords.some(r => r.text === 'Следующая мысль')), 'retry submitted the newer draft')
   } }
 ]
 

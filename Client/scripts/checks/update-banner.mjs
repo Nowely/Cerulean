@@ -192,6 +192,31 @@ export default [
     expect(!(await banner(p).count()), 'a mouse drag did not hide it')
   } },
 
+  // Both Settings buttons force a reload via the dev hook while the desktop field holds an unsent draft.
+  { id: 'ub-9-settings-draft', device: DESKTOP, run: async (p) => {
+    await open(p, '/settings', false)
+    for (const selector of ['[data-settings-update-banner]', 'section[aria-labelledby="s-app"]']) {
+      await p.evaluate(() => window.__updateReady())
+      await card(p, 'Задачи').hover()
+      await card(p, 'Задачи').locator('[data-target-context]').click()
+      await title(p).fill('Проверить обновление')
+      const note = p.getByRole('textbox', { name: 'Заметка', exact: true })
+      if (!await note.count()) {
+        await p.locator('[data-composer-add]').click()
+        await p.getByRole('menuitem', { name: 'Добавить заметку' }).click()
+      }
+      await note.fill('После перезапуска')
+      await Promise.all([
+        p.waitForEvent('load'),
+        p.locator(selector).getByRole('button', { name: 'Обновить', exact: true }).click()
+      ])
+      await title(p).click()
+      expect(await title(p).innerText() === 'Проверить обновление', `lost title after ${selector}`)
+      expect(await note.inputValue() === 'После перезапуска', `lost note after ${selector}`)
+      expect(await p.locator('[data-chip="main"]').innerText() === 'Задачи', `lost target after ${selector}`)
+    }
+  } },
+
   // 8. «Обновить» reloads on the same page and the field keeps its words
   { id: 'ub-8-update', device: MOBILE, run: async (p) => {
     await ready(p)

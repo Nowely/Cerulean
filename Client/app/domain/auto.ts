@@ -7,6 +7,7 @@ import { dayKey } from './dates'
 import { capitalize, fold } from './text'
 import { applyDepartment, departmentProp } from './departmentMemory'
 import { isSystemPropType, readDate, readNumber, safeHref } from './props'
+import { extractCapture } from './capture'
 
 /** A part of a send and where the rules put it; no page: the part goes to Входящие */
 export interface Part extends RuleResult {
@@ -102,6 +103,8 @@ export interface LineContext {
   rows?: Record<string, Id>
   /** The date words the person dropped with a tap on the date chip: while they are typed the same, no date */
   noDate?: string | null
+  /** The person chose to keep these properties in the title, even if a model reads them later. */
+  skippedProps?: ReadonlySet<Id>
   /** Written on Сегодня: a record with no date of its own is due today */
   today?: boolean
   /** A record with no date of its own gets this day: a collecting view's first day, a calendar's selected day */
@@ -228,14 +231,17 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
   const page = (id: Id | null) => id ? ctx.pages.find(p => p.id === id) : undefined
   const inbox = page(ctx.inboxId)!
   const chosen = page(ctx.place?.pageId ?? null)
+  const skip = ctx.skippedProps
   if (ctx.split === false) {
     const target = ctx.route !== false && !chosen ? page(result.items[0]?.pageId ?? null) : undefined
-    const drafts = readLine(title, note, { ...ctx, place: chosen ? ctx.place : target ? { pageId: target.id, by: 'page' } : null, split: false, route: false }).drafts
+    const source = skip?.size ? extractCapture(title, chosen ?? target, { skip }).rest : title
+    const drafts = readLine(source, note, { ...ctx, place: chosen ? ctx.place : target ? { pageId: target.id, by: 'page' } : null, split: false, route: false }).drafts
     const draft = drafts[0]
     if (!draft) return drafts
     const to = page(draft.pageId)
     const model = to && result.items.length === 1 ? fromModel(result.items[0]!, to, ctx.department !== false) : null
     const values = model ? { ...draft.values, ...model.values } : draft.values
+    if (skip) for (const id of skip) delete values[id]
     return [{ ...draft, by: target ? 'auto' : draft.by, values: to ? applyDepartment(to, draft.text, values, ctx.department !== false) : values }]
   }
   const one = result.items.length === 1
@@ -247,6 +253,17 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
     const d = fromModel(item, to, ctx.department !== false)
     return d ? { ...d, due: undated ? null : d.due, pageId: to.id, by, note: item.note?.trim() ?? '' } : null
   }).filter((d): d is LineDraft => !!d)
+  // A dismissed token belongs to one item. Another split item can have a price of its own.
+  if (skip?.size && drafts.length) {
+    const host = chosen ?? page(drafts[0]!.pageId)
+    for (const { propId, value, raw } of extractCapture(title, host).chips) {
+      if (!skip.has(propId)) continue
+      const draft = drafts.find(d => d.values[propId] === value)
+        ?? drafts.find(d => d.text.includes(raw)) ?? drafts[0]!
+      if (one || draft.values[propId] === value) delete draft.values[propId]
+      if (!draft.text.includes(raw)) draft.text += ` ${raw}`
+    }
+  }
   return finish(drafts, note, ctx)
 }
 

@@ -10,6 +10,8 @@ export interface CapturedChip {
   propName: string
   type: 'url' | 'number'
   label: string
+  /** The exact token typed, including the original unit and decimal separator. */
+  raw: string
   value: string | number
 }
 
@@ -56,7 +58,7 @@ export function extractCapture(text: string, page: Page | undefined, opts: { ski
         const tokenStart = m.index + m[0].indexOf(m[1])
         const candidate = stripRange(rest, tokenStart, tokenStart + rawUrl.length)
         values[urlProp.id] = rawUrl
-        chips.push({ propId: urlProp.id, propName: urlProp.name, type: 'url', label: shortUrl(rawUrl), value: rawUrl })
+        chips.push({ propId: urlProp.id, propName: urlProp.name, type: 'url', label: shortUrl(rawUrl), value: rawUrl, raw: rawUrl })
         if (cleanRecordText(candidate)) rest = candidate
       }
     }
@@ -82,7 +84,7 @@ export function extractCapture(text: string, page: Page | undefined, opts: { ski
     const candidate = stripRange(rest, tokenStart, tokenStart + fullMatch.length)
     values[prop.id] = num
     const formatted = `${String(num).replace('.', ',')} ${prop.unit!.trim()}`
-    chips.push({ propId: prop.id, propName: prop.name, type: 'number', label: formatted, value: num })
+    chips.push({ propId: prop.id, propName: prop.name, type: 'number', label: formatted, value: num, raw: fullMatch })
     if (cleanRecordText(candidate)) rest = candidate
   }
 
