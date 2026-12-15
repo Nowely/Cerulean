@@ -59,6 +59,13 @@ export default [
     await p.getByRole('tab', { name: /Проверка/ }).waitFor()
     await settings.tap()
     await fields.tap()
+    await edit.tap()
+    await p.getByRole('button', { name: 'Удалить свойство' }).tap()
+    const undo = p.locator('[data-notice]').getByRole('button', { name: 'Отменить' })
+    await undo.waitFor()
+    expect(await p.getByRole('button', { name: 'Макет: Доска' }).isVisible() && !await fields.count(), 'deleting the only Inbox property left an empty sheet')
+    await undo.tap()
+    await fields.tap()
     await edit.waitFor()
   } },
 

@@ -223,6 +223,12 @@ const shownRows = computed(() => propList(props.page).map((p, index) => ({
   canToggle: !supportsGrouping.value || p.type !== 'select' || p.key !== groupBy.value
 })).filter(r => !isBoard.value || !r.builtin))
 
+const hasProperties = computed(() => !collecting.value && (props.page.kind === 'page' || shownRows.value.length > 0))
+// Returning from the editor after deleting the last Inbox column can leave this sheet empty.
+watch(() => props.screen === 'props' && !hasProperties.value, (empty) => {
+  if (empty) emit('back')
+}, { immediate: true })
+
 const propQuery = ref('')
 watch(() => props.page.id, () => {
   propQuery.value = ''
@@ -375,7 +381,7 @@ function turnOffStocks() {
       </button>
 
       <button
-        v-if="!collecting && (page.kind === 'page' || shownRows.length)"
+        v-if="hasProperties"
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"
