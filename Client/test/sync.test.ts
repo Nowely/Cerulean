@@ -228,6 +228,132 @@ describe('what Настройки say', () => {
 })
 
 describe('two devices on one bucket', () => {
+  it('retries first connect from the bucket after a record transaction aborts and the app reopens', async () => {
+    const a = await device({ manual: true })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    a.cloud.start({ get: () => 'dark', set: vi.fn() })
+    a.data.touchSettings()
+    await a.cloud.connect(FORM)
+    expect(bucketFile().settings?.value.theme).toBe('dark')
+    await a.cloud.roundTrip()
+    const b = await device({ manual: true })
+    const inbox = b.data.inbox.id
+    const local = b.data.addRecord({ pageId: inbox, text: 'Before' })
+    await b.data.flush()
+    const set = vi.fn()
+    b.cloud.start({ get: () => 'light', set })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const post = vi.spyOn(TabSync.prototype, 'post')
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      if (this.name === 'records' && value.id === x.id) request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    s3.log.length = 0
+    const result = await b.cloud.connect(FORM)
+    await b.data.flush()
+    expect(result).toEqual({ ok: false, reason: 'storage' })
+    expect(b.cloud.on).toBe(false)
+    expect(b.data.inbox.id).toBe(inbox)
+    expect(b.data.records[local.id]?.pageId).toBe(inbox)
+    expect(b.data.records[x.id]).toBeUndefined()
+    expect(set).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    expect(s3.log.filter(r => r.url.endsWith(DATA_KEY)).map(r => r.method)).toEqual(['GET'])
+    vi.restoreAllMocks()
+
+    const c = await device({ dbName: b.dbName, manual: true })
+    expect(c.cloud.on).toBe(false)
+    expect(c.data.inbox.id).toBe(inbox)
+    expect(c.data.records[local.id]?.pageId).toBe(inbox)
+    expect(c.data.records[x.id]).toBeUndefined()
+    const y = c.data.addRecord({ pageId: inbox, text: 'Y' })
+    let theme = 'light'
+    c.cloud.start({
+      get: () => theme,
+      set: (v) => {
+        theme = v
+      }
+    })
+    expect((await c.cloud.connect(FORM)).ok).toBe(true)
+    expect(theme).toBe('dark')
+    expect(bucketFile().settings?.value.theme).toBe('dark')
+    expect(bucketFile().records.map(r => r.id)).toEqual(expect.arrayContaining([x.id, local.id, y.id]))
+    const reopened = await device({ dbName: b.dbName, manual: true })
+    expect(reopened.cloud.on).toBe(true)
+    for (const id of [x.id, local.id, y.id]) expect(reopened.data.records[id]?.pageId).toBe(a.data.inbox.id)
+  })
+
+  it('keeps an edit made during first connect when the Inbox is being remapped', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    const b = await device({ manual: true })
+    const local = b.data.addRecord({ pageId: b.data.inbox.id, text: 'Before' })
+    await b.data.flush()
+    afterNextPut(() => b.data.updateRecord(local.id, { text: 'After' }))
+    await b.cloud.connect(FORM)
+    await b.data.flush()
+    const reopened = await device({ dbName: b.dbName, manual: true })
+    expect(reopened.data.records[local.id]).toMatchObject({ text: 'After', pageId: reopened.data.inbox.id })
+    if (!reopened.cloud.on) expect((await reopened.cloud.connect(FORM)).ok).toBe(true)
+    await reopened.cloud.roundTrip()
+    expect(bucketFile().records.find(r => r.id === local.id)).toMatchObject({ text: 'After', pageId: a.data.inbox.id })
+  })
+
+  it('accepts a replacement key after a round trip refreshed the old connection metadata', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    const original = a.data.cloud!
+    const other = { ...FORM, keyId: 'other' }
+    const replacement = fakeS3({ [other.keyId]: other.secret })
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      const response = await replacement.fetch(...args)
+      if (String(args[0]).endsWith(DATA_KEY) && args[1]?.method === 'GET') {
+        await a.data.patchCloud(original, { at: original.at + 1 })
+      }
+      return response
+    })
+    expect((await a.cloud.connect(other)).ok).toBe(true)
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    expect(reopened.data.cloud?.keyId === other.keyId).toBe(true)
+    expect(reopened.data.cloud?.device).toBe(original.device)
+  })
+
+  it.each([true, false])('a peer wipe invalidates an outstanding first connect (notified: %s)', async (notify) => {
+    const a = await device({ manual: true })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    await a.cloud.connect(FORM)
+    const b = await device({ manual: true })
+    const local = b.data.addRecord({ pageId: b.data.inbox.id, text: 'Before' })
+    await b.data.flush()
+    const peer = await device({ dbName: b.dbName, manual: true })
+    if (!notify) vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    s3.log.length = 0
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      const response = await s3.fetch(...args)
+      if (String(args[0]).endsWith(DATA_KEY) && args[1]?.method === 'GET') {
+        await peer.data.wipe()
+        if (notify) await vi.waitFor(() => expect(b.data.inbox.id).toBe(peer.data.inbox.id))
+      }
+      return response
+    })
+    const result = await b.cloud.connect(FORM)
+    vi.stubGlobal('fetch', s3.fetch)
+    await b.data.flush()
+    expect(result.ok).toBe(false)
+    expect(b.cloud.on).toBe(false)
+    expect(b.data.records[x.id]).toBeUndefined()
+    expect(s3.log.filter(r => r.url.endsWith(DATA_KEY)).map(r => r.method)).toEqual(['GET'])
+    const reopened = await device({ dbName: b.dbName, manual: true })
+    expect(reopened.cloud.on).toBe(false)
+    expect(reopened.data.inbox.id).toBe(peer.data.inbox.id)
+    expect(reopened.data.records[x.id]).toBeUndefined()
+    expect(reopened.data.records[local.id]).toBeUndefined()
+    expect((await reopened.cloud.connect(FORM)).ok).toBe(true)
+    expect(reopened.data.records[x.id]?.text).toBe('X')
+  })
+
   it('checks old trash against the bucket before purging after a month offline', async () => {
     const a = await device()
     const page = a.data.createPage({ title: 'Plans' })

@@ -9,7 +9,7 @@ import { nextRepeatDate } from '~/domain/dates'
 import { KINDS, plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
 import { TabSync, type Change } from '~/db/sync'
 import { mergeSnapshot, type Snapshot } from '~/domain/export'
-import { noneGone, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings } from '~/domain/bucket'
+import { firstMerge, mergeSides, noneGone, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings } from '~/domain/bucket'
 import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
 import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
 import { learn, learnWord } from '~/domain/rules'
@@ -139,6 +139,8 @@ export const useDataStore = defineStore('data', () => {
     return result
   })
   const storage = shallowRef<Storage | null>(null)
+  // Absent until the first full replacement, including in databases created before this marker.
+  let datasetId: string | undefined
   /** Sync through a bucket: its key and its state, this browser only (`stores/cloud.ts`); null while it is off */
   const cloud = ref<CloudMeta | null>(null)
   /** Things deleted for good, so that a purge reaches the bucket and never comes back from it */
@@ -451,6 +453,7 @@ export const useDataStore = defineStore('data', () => {
   }
 
   function readMeta(meta: Map<string, unknown>, all = false) {
+    if (all) datasetId = meta.get('datasetId') as string | undefined
     if (all || meta.has('settings')) settings.value = { ...DEFAULT_SETTINGS, ...(meta.get('settings') as Partial<Settings> | undefined) }
     if (all || meta.has('learned')) learned.value = (meta.get('learned') as Learned | undefined) ?? {}
     if (all || meta.has('cloud')) cloud.value = (meta.get('cloud') as CloudMeta | undefined) ?? null
@@ -504,9 +507,14 @@ export const useDataStore = defineStore('data', () => {
         const storedVersion = Number(loaded.meta.get('schemaVersion') ?? 0)
         const migrated = migrateDataset(loaded, storedVersion)
         apply(migrated.data)
-        if (migrated.changedPages.length) void storage.value.putMany('pages', migrated.changedPages)
-        if (migrated.changedRecords.length) void storage.value.putMany('records', migrated.changedRecords)
-        if (storedVersion !== MIGRATION_VERSION) void storage.value.setMeta('schemaVersion', MIGRATION_VERSION)
+        if (migrated.changedPages.length || migrated.changedRecords.length || storedVersion !== MIGRATION_VERSION) {
+          // A refused write is reported by Storage. Keep the person's data in memory and retry on next open.
+          await storage.value.batch((writer) => {
+            writer.putMany('pages', migrated.changedPages)
+            writer.putMany('records', migrated.changedRecords)
+            writer.setMeta('schemaVersion', MIGRATION_VERSION)
+          }).catch(() => {})
+        }
         startupPurge = true
         if (!cloud.value) purgeOld()
       } else {
@@ -1890,6 +1898,7 @@ export const useDataStore = defineStore('data', () => {
     }
     const safeData = { ...data, pages: safePages }
     const meta = new Map<string, unknown>([
+      ['datasetId', uid()],
       ['settings', { ...DEFAULT_SETTINGS, ...keep }],
       ['learned', words],
       ['schemaVersion', MIGRATION_VERSION]
@@ -1992,7 +2001,12 @@ export const useDataStore = defineStore('data', () => {
   function commitSync(expected: CloudMeta, write: (writer: SyncWriter) => void) {
     const current = () => !replacing && cloud.value === expected
     if (!current() || !storage.value) return false
-    return storage.value.syncIf(saved => current() && same(saved, expected), write)
+    return storage.value.batch(async (writer, getMeta) => {
+      const saved = await getMeta('cloud')
+      if (!current() || !same(saved, expected)) return false
+      write(writer)
+      return true
+    })
   }
 
   async function syncIfCurrent(expected: CloudMeta, write: (writer: SyncWriter) => void) {
@@ -2068,77 +2082,102 @@ export const useDataStore = defineStore('data', () => {
   /** The latest stamp given here: a round trip marks what it sends with it */
   const clockNow = () => clock
 
-  /**
-   * A round trip's result goes in: the bucket's later versions, its tombstones, its settings and words. Stored and
-   * told to other tabs, never stamped again. A record open on its page waits for «Обновить», as for another tab.
-   * Returns the bucket's settings when they won (the theme is the caller's to apply)
-   */
-  function takeRemote(m: Merged, writer: SyncWriter | null = storage.value): SyncedSettings | null {
-    see(m.top)
-    for (const kind of SYNC_KINDS) {
-      const values = m.take[kind]
-      if (values.length) {
-        writer?.putMany(kind, values)
+  /** Stage a pull and, on first connect, any starter removals and renamed references before it.
+   * Publishing separately lets a connection wait for commit without exposing a partial merge. */
+  function writeRemote(m: Merged, writer: SyncWriter, first?: First) {
+    const publish: (() => void)[] = []
+    function put(kind: Kind, values: (Page | Rec | Section | Entry)[]) {
+      if (!values.length) return
+      writer.putMany(kind, values)
+      publish.push(() => {
         for (const v of values) take(kind, v.id, plain(v))
         tell(kind, values.map(v => v.id), true)
-      }
-      const ids = m.drop[kind]
-      if (ids.length) {
-        writer?.delete(kind, ids)
+      })
+    }
+    function remove(kind: Kind, ids: Id[]) {
+      if (!ids.length) return
+      writer.delete(kind, ids)
+      publish.push(() => {
         for (const id of ids) take(kind, id, undefined)
         tell(kind, ids, true)
+      })
+    }
+    if (first) {
+      // Only remapped objects have a new identity. Starter removals are not permanent deletions.
+      const here = (kind: Kind, id: Id) => kind === 'entries' ? entries.value.find(e => e.id === id) : (kind === 'pages' ? pages.value : kind === 'records' ? storedRecords.value : sections.value)[id]
+      for (const kind of SYNC_KINDS) {
+        remove(kind, first.dropped[kind])
+        put(kind, first.here[kind].filter(x => here(kind, x.id) !== x))
       }
     }
-    if (!same(gone.value, m.gone)) {
-      gone.value = m.gone
-      saveMeta('gone', gone.value, true, writer)
+    for (const kind of SYNC_KINDS) {
+      put(kind, m.take[kind])
+      remove(kind, m.drop[kind])
     }
+    const meta = new Map<string, unknown>()
+    if (!same(gone.value, m.gone)) meta.set('gone', m.gone)
+    const next = { ...stamps.value }
     if (m.settings) {
       const value = Object.fromEntries(Object.entries(m.settings.value).filter(([k]) => !LOCAL_SETTINGS.has(k) && k !== 'theme'))
-      settings.value = { ...settings.value, ...value }
-      saveMeta('settings', settings.value, true, writer)
-      stamps.value = { ...stamps.value, settings: m.settings.at }
+      meta.set('settings', { ...settings.value, ...value })
+      next.settings = m.settings.at
     }
-    if (m.learned) {
-      learned.value = m.learned.value
-      saveMeta('learned', learned.value, true, writer)
-      stamps.value = { ...stamps.value, learned: m.learned.at }
+    const words = m.learned ?? first?.here.learned
+    if (words && !same(learned.value, words.value)) meta.set('learned', words.value)
+    if (m.learned) next.learned = m.learned.at
+    if (m.settings || m.learned) meta.set('stamps', next)
+    for (const [key, value] of meta) writer.setMeta(key, value)
+    return () => {
+      see(m.top)
+      for (const update of publish) update()
+      readMeta(meta)
+      if (meta.size) tell('meta', [...meta.keys()], true)
+      return m.settings?.value ?? null
     }
-    if (m.settings || m.learned) saveMeta('stamps', stamps.value, true, writer)
-    return m.settings?.value ?? null
   }
 
-  /** The first connect, this side's part (see `firstMerge`): what it drops goes without a tombstone, the rest is renamed */
-  function adopt(f: First) {
-    const here = (kind: (typeof SYNC_KINDS)[number], id: Id) => kind === 'entries' ? entries.value.find(e => e.id === id) : (kind === 'pages' ? pages.value : kind === 'records' ? records.value : sections.value)[id]
-    for (const kind of SYNC_KINDS) {
-      const ids = f.dropped[kind]
-      if (ids.length) {
-        void storage.value?.delete(kind, ids)
-        for (const id of ids) take(kind, id, undefined)
-        tell(kind, ids, true)
-      }
-      const renamed = (f.here[kind] as (Page | Rec | Section | Entry)[]).filter(x => here(kind, x.id) !== x)
-      if (renamed.length) {
-        void storage.value?.putMany(kind, renamed)
-        for (const x of renamed) take(kind, x.id, plain(x))
-        tell(kind, renamed.map(x => x.id), true)
-      }
+  /** Ordinary pulls update memory immediately so trash expiration sees any restorations. */
+  function takeRemote(m: Merged, writer: SyncWriter) {
+    return writeRemote(m, writer)()
+  }
+
+  /** Capture the dataset before the network probe. A wipe changes it even if sync was already off. */
+  function beginConnect() {
+    const initial = datasetId
+    // A round trip may refresh the previous file's ETag and timestamps during the network probe.
+    const identity = (m?: CloudMeta | null) => m ? [m.device, m.endpoint, m.region, m.bucket, m.keyId, m.secret] : null
+    const previous = identity(cloud.value)
+    return async (connection: Omit<CloudMeta, 'synced'>, there: Side) => {
+      if (!storage.value || storageError.value) return null
+      const result = await storage.value.batch(async (writer, getMeta) => {
+        const [saved, id] = await Promise.all([getMeta('cloud'), getMeta('datasetId')])
+        if (replacing || id !== initial || datasetId !== initial) return null
+        if (!same(previous, identity(cloud.value)) || !same(previous, identity(saved as CloudMeta | undefined))) return null
+
+        const first = firstMerge({ ...side(), gone: plain(gone.value) }, there)
+        // Retire the bucket's duplicate starters without changing local tombstones before commit.
+        for (const kind of SYNC_KINDS) {
+          for (const [key, at] of Object.entries(first.retired[kind])) {
+            see(at)
+            first.here.gone[kind][key] = stamp()
+          }
+        }
+        const merged = mergeSides(first.here, there)
+        const upload = merged.ahead && !connection.newer
+        const publish = writeRemote(merged, writer, first)
+        const at = Math.max(clock, merged.top)
+        const next = { ...connection, synced: upload ? 0 : at }
+        // A concurrent edit can still point at an Inbox being renamed. Abort before commit in that case.
+        const start = seq
+        writer.setMeta('cloud', next, () => seq === start)
+        return { publish, next, upload, at, added: first.added }
+      })
+      if (!result) return null
+      const theme = result.publish()?.theme
+      cloud.value = result.next
+      tell('meta', ['cloud'], true)
+      return { theme, upload: result.upload, at: result.at, added: result.added }
     }
-    if (f.here.learned && f.here.learned.value !== learned.value) {
-      learned.value = f.here.learned.value
-      saveMeta('learned', learned.value, true)
-    }
-    // The bucket's own starter pages this device stands for: a tombstone at least as late as their version there
-    let retiring = false
-    for (const kind of SYNC_KINDS) {
-      for (const [id, at] of Object.entries(f.retired[kind])) {
-        see(at)
-        gone.value[kind][id] = stamp()
-        retiring = true
-      }
-    }
-    if (retiring) saveMeta('gone', gone.value, true)
   }
 
   return {
@@ -2153,7 +2192,7 @@ export const useDataStore = defineStore('data', () => {
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,
     snapshot, importSnapshot, addSnapshot, takeBack, wipe,
-    cloud, setCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, adopt, onChange, touchSettings, purgeOld,
+    cloud, setCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, beginConnect, onChange, touchSettings, purgeOld,
     flush: () => storage.value?.flush() ?? Promise.resolve()
   }
 })

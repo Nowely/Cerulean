@@ -377,6 +377,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Keep schedule words in free text without an active model.** Josh superseded the date-reading part of the October writing rules. A line such as «Поезд завтра в 07:30» keeps those words with no automatic deadline, time, repeat or highlighting. This applies to quick capture, page rows, writing from search and offline note distillation. Explicit choices and the day supplied by «Сегодня», a calendar or another dated view still apply. Existing records and explicit property conversions stay unchanged. Josh deferred changes to model-assisted input. See `domain/auto.ts`, `domain/distill.ts` and `PageView.vue`.
 
+- **2026-12-15 · Commit connection and migration data together.** Connecting a bucket saves remapped references, merged data, the connection and its ETag in one IndexedDB transaction. Only then does the app switch theme, notify other tabs and upload changes. A failed save keeps the previous data and allows a retry. Full replacements invalidate pending connection attempts even before another tab receives the wipe notice. Startup saves migrated pages and records with their schema version so an interrupted migration runs again on reopening.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

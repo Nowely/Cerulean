@@ -654,6 +654,13 @@ defineExpose({ open: () => open.value = true })
         Нет сети: подключить получится, когда она появится.
       </p>
       <p
+        v-else-if="answer === 'storage'"
+        class="text-13 leading-snug text-warn-ink"
+        role="alert"
+      >
+        Не удалось сохранить подключение на устройстве. Попробуйте ещё раз.
+      </p>
+      <p
         v-else
         class="text-13 leading-snug text-toned"
       >

@@ -7,7 +7,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { useDataStore } from './data'
 import {
-  CHECK_KEY, DATA_KEY, emptySide, fileOf, firstMerge, mergeSides, parseFile, receiptText, signOf, stateText,
+  CHECK_KEY, DATA_KEY, emptySide, fileOf, mergeSides, parseFile, receiptText, signOf, stateText,
   type CloudMeta, type Side, type SyncError, type SyncView
 } from '~/domain/bucket'
 import { getObject, putObject, S3Error, YANDEX, type S3Config, type S3Fail } from '~/domain/s3'
@@ -20,7 +20,7 @@ const EVERY_MS = 30_000
 const STOP_AFTER = 3
 
 /** What «Подключить» can answer besides success (item 7) */
-export type ConnectFail = 'key' | 'access' | 'reach' | 'offline'
+export type ConnectFail = 'key' | 'access' | 'reach' | 'offline' | 'storage'
 
 export interface SyncForm {
   bucket: string
@@ -274,6 +274,8 @@ export const useCloudStore = defineStore('cloud', () => {
     }
     if (!online.value) return { ok: false, reason: 'offline' }
     const device = data.cloud?.device ?? uid('d')
+    const startedIn = session
+    const commit = data.beginConnect()
     let got: Awaited<ReturnType<typeof getObject>>
     let there: ReturnType<typeof read>
     try {
@@ -287,20 +289,18 @@ export const useCloudStore = defineStore('cloud', () => {
       const reason = e instanceof S3Error ? e.reason : 'reach'
       return { ok: false, reason: reason === 'key' || reason === 'access' || reason === 'offline' ? reason : 'reach' }
     }
+    if (startedIn !== session) return { ok: false, reason: 'storage' }
+    const result = await commit({ ...cfg, device, etag: got.etag, at: Date.now(), error: null, newer: there.newer }, there.side).catch(() => null)
+    if (!result) return { ok: false, reason: 'storage' }
     const mine = ++session
     clearTimeout(soon)
-    const first = firstMerge(here(), there.side)
-    data.adopt(first)
-    const merged = mergeSides(here(), there.side)
-    applyTheme(data.takeRemote(merged)?.theme)
-    const at = data.clockNow()
+    applyTheme(result.theme)
     fails = { reason: null, n: 0 }
-    data.setCloud({ ...cfg, device, etag: got.etag, at: Date.now(), synced: merged.ahead && !there.newer ? 0 : at, error: null, newer: there.newer })
     const m = data.cloud!
-    if (merged.ahead && !there.newer) {
+    if (result.upload) {
       try {
         const put = await write(cfg, JSON.stringify(fileOf(here())), got.status === 404 ? { ifNoneMatch: true } : { ifMatch: got.etag })
-        if (mine === session) await data.patchCloud(m, { etag: put.etag, synced: at, at: Date.now() })
+        if (mine === session) await data.patchCloud(m, { etag: put.etag, synced: result.at, at: Date.now() })
       } catch (e) {
         if (mine === session) {
           // The check passed a moment ago: the next round trips send it
@@ -310,7 +310,7 @@ export const useCloudStore = defineStore('cloud', () => {
         }
       }
     }
-    return { ok: true, text: receiptText(first.added) }
+    return { ok: true, text: receiptText(result.added) }
   }
 
   /** «Синхронизировать сейчас» */
