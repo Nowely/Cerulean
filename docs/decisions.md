@@ -379,6 +379,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Commit connection and migration data together.** Connecting a bucket saves remapped references, merged data, the connection and its ETag in one IndexedDB transaction. Only then does the app switch theme, notify other tabs and upload changes. A failed save keeps the previous data and allows a retry. Full replacements invalidate pending connection attempts even before another tab receives the wipe notice. Startup saves migrated pages and records with their schema version so an interrupted migration runs again on reopening.
 
+- **2026-12-15 · Add a copy and undo safely.** «Добавить к текущим» merges against the latest saved data and commits the entire addition before showing success. A failed save can be retried. Undo removes only unchanged additions, keeping later edits, their containers, references and any page properties now in use. The notice counts what remains. Learned words are undone locally only while their destination still matches the import. Source: Josh’s choice to undo the safe part and report the rest.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

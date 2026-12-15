@@ -13,8 +13,8 @@ import type { ModelResult } from '~/domain/model'
 const now = 1700000000000
 function setup() {
   const data = useDataStore()
-  const pages = firstRun(now).pages
-  for (const page of pages) data.pages[page.id] = page
+  const pages = data.ready ? data.livePages : firstRun(now).pages
+  if (!data.ready) for (const page of pages) data.pages[page.id] = page
   const shop = pages.find(p => p.template === 'shop')!
   const prop = shop.props.find(p => p.type === 'select')!
   const other = prop.options!.find(o => o.name === 'Прочее')!.id
@@ -144,7 +144,8 @@ describe('mf3 department memory', () => {
     expect(mergeSides(emptySide(), remote).take.pages.find(p => p.id === shop.id)?.departmentMemory?.[prop.id]?.кофе).toBe(other)
   })
 
-  it('remaps add-import property and option IDs without replacing local words', () => {
+  it('remaps add-import property and option IDs without replacing local words', async () => {
+    await useDataStore().init({ dbName: 'department-import' })
     const { data, shop, prop, rec, other, change } = setup()
     change(rec.id, other)
     const local = data.snapshot()
@@ -158,9 +159,9 @@ describe('mf3 department memory', () => {
     const merged = mergeSnapshot(local, source)
     const updated = merged.changed.find(p => p.id === shop.id)!
     expect(updated.departmentMemory?.[prop.id]).toEqual({ кофе: other, чай: other })
-    const added = data.addSnapshot(source)
+    const added = await data.addSnapshot(source)
     expect(shop.departmentMemory?.[prop.id]?.чай).toBe(other)
-    data.takeBack(added)
+    await data.takeBack(added)
     expect(shop.departmentMemory?.[prop.id]).toEqual({ кофе: other })
     const old = parseSnapshot(JSON.stringify({ ...source, pages: source.pages.map(({ departmentMemory: _memory, ...p }) => p) }))
     expect(old.pages.find(p => p.id === shop.id)?.departmentMemory).toBeUndefined()

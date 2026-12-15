@@ -170,6 +170,36 @@ export default [
     await p.waitForTimeout(300)
     expect(await fingerprint(p) === before, 'the data is not as before after «Отменить»')
   } },
+  { id: 'v22-28-add-retry', device: MOBILE, run: async (p) => {
+    await fillStorage(p)
+    await open(p, '/settings')
+    const before = await fingerprint(p)
+    const file = JSON.parse(await copyFile(p, true))
+    file.sections.push({ id: 'catalog', name: 'Каталог', order: 0, collapsed: false })
+    file.pages.find(x => x.id === 'p-films').sectionId = 'catalog'
+    await pickFile(p, JSON.stringify(file))
+    const sheet = p.getByRole('alertdialog')
+    const add = sheet.getByRole('button', { name: 'Добавить к текущим' })
+    await p.evaluate(() => {
+      window.__rejectTitle = 'Дюна'
+    })
+    await add.click()
+    expect(await shows(sheet.getByRole('alert').filter({ hasText: 'Не удалось добавить копию' })), 'the failed add did not offer a retry')
+    expect(!await p.locator('[data-notice]').count() && await fingerprint(p) === before, 'failed import leaked a notice or data')
+    await p.evaluate(() => {
+      window.__rejectTitle = null
+    })
+    await add.click()
+    expect(await shows(p.getByText('Добавлена 1 страница и 2 записи')), 'retry did not add the file')
+    await store(p, (data) => {
+      data.addRecord({ pageId: 'p-films', parentId: 'r-dune', text: 'Посмотреть фильм' })
+    })
+    await p.getByRole('button', { name: 'Отменить' }).click()
+    expect(await shows(p.getByText('Оставили из копии 1 страницу, 1 запись, 1 секцию')), 'undo did not report retained items')
+    await p.reload()
+    await p.waitForSelector('main')
+    expect(await store(p, data => data.subitemsOf('r-dune').some(x => x.text === 'Посмотреть фильм') && !data.records['r-kefir']), 'partial undo did not persist')
+  } },
   // 28: «Заменить всё» asks with both numbers and saves a copy first
   { id: 'v22-28-replace', device: MOBILE, run: async (p) => {
     await open(p, '/settings')

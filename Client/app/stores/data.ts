@@ -8,7 +8,8 @@ import { bodyOf, isEmptyDoc, mentionIds, mentionReason, unmention, type BodyOwne
 import { nextRepeatDate } from '~/domain/dates'
 import { KINDS, plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
 import { TabSync, type Change } from '~/db/sync'
-import { mergeSnapshot, type Snapshot } from '~/domain/export'
+import { mergeSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
+import { receipt, undoImport, type Added, type ImportData } from '~/domain/importUndo'
 import { firstMerge, mergeSides, noneGone, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings } from '~/domain/bucket'
 import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
 import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
@@ -35,17 +36,6 @@ export interface WriteFailure {
   /** What the refused writes were about, gathered until `clearWriteFailed()` */
   kinds: (Kind | 'meta')[]
   ids: Id[]
-}
-
-/** «Добавить к текущим»: what was added and what it changed, so that «Отменить» takes exactly that back */
-export interface Added {
-  changed: boolean
-  pages: Id[]
-  records: Id[]
-  sections: Id[]
-  /** Pages here as they were before they took properties from the file */
-  before: Page[]
-  learned: Learned
 }
 
 /** A row of «Связано» and why it is there: see `relatedOf` */
@@ -318,22 +308,48 @@ export const useDataStore = defineStore('data', () => {
     if (!quiet) changed()
   }
 
-  function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[]) {
+  /** An import publishes its changes together, only after the transaction succeeds. */
+  interface Staged {
+    writer: SyncWriter
+    gone: Gone
+    meta: Map<string, unknown>
+    publish: (() => void)[]
+  }
+
+  function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[], batch?: Staged) {
     if (!values.length) return
-    if (kind === 'records') for (const v of values) delete waiting.value[v.id]
     for (const v of values) v.updatedAt = stamp()
+    const ids = values.map(v => v.id)
+    if (batch) {
+      batch.writer.putMany(kind, values)
+      batch.publish.push(() => {
+        for (const v of values) take(kind, v.id, v)
+        tell(kind, ids)
+      })
+      return
+    }
+    if (kind === 'records') for (const id of ids) delete waiting.value[id]
     void storage.value?.putMany(kind, values)
-    tell(kind, values.map(v => v.id))
+    tell(kind, ids)
     changed()
   }
 
   /** Gone for good: a tombstone remembers when, for the bucket */
-  function drop(kind: Kind, ids: Id[], writer: SyncWriter | null = storage.value) {
+  function drop(kind: Kind, ids: Id[], writer: SyncWriter | null = storage.value, batch?: Staged) {
     if (!ids.length) return
-    if (kind === 'records') for (const id of ids) delete waiting.value[id]
     const at = stamp()
-    for (const id of ids) gone.value[kind][id] = at
+    const deleted = batch?.gone ?? gone.value
+    for (const id of ids) deleted[kind][id] = at
     writer?.delete(kind, ids)
+    if (batch) {
+      batch.meta.set('gone', deleted)
+      batch.publish.push(() => {
+        for (const id of ids) take(kind, id, undefined)
+        tell(kind, ids)
+      })
+      return
+    }
+    if (kind === 'records') for (const id of ids) delete waiting.value[id]
     tell(kind, ids)
     saveMeta('gone', gone.value, false, writer)
     changed()
@@ -1942,45 +1958,68 @@ export const useDataStore = defineStore('data', () => {
     if (kept) changed()
   }
 
-  /** «Добавить к текущим»: see `mergeSnapshot`; returns what «Отменить» needs */
-  function addSnapshot(s: Snapshot): Added {
-    const m = mergeSnapshot({
-      pages: Object.values(pages.value),
-      records: Object.values(records.value),
-      sections: Object.values(sections.value),
-      learned: learned.value
-    }, s)
-    const before = m.changed.map(p => plain(pages.value[p.id]!))
-    for (const x of m.sections) sections.value[x.id] = x
-    for (const p of m.pages) pages.value[p.id] = p
-    for (const p of m.changed) into(pages.value, p.id, p)
-    for (const r of m.records) records.value[r.id] = r
-    saveMany('sections', m.sections)
-    saveMany('pages', [...m.pages, ...m.changed].map(p => pages.value[p.id]!))
-    saveMany('records', m.records)
-    const words = learned.value
-    if (Object.keys(m.learned).length) {
-      learned.value = { ...m.learned, ...words }
-      saveLearned()
-    }
-    return {
-      changed: !!(m.pages.length || m.records.length || m.sections.length || before.length || learned.value !== words),
-      pages: m.pages.map(p => p.id), records: m.records.map(r => r.id), sections: m.sections.map(x => x.id), before, learned: words
-    }
+  /** Read the merge base under the write lock: a peer may have committed before its notification arrives. */
+  async function importBatch<T>(expected: string | undefined, apply: (here: ImportData, batch: Staged) => { result: T, learned: Learned }) {
+    if (!storage.value || storageError.value) throw new Error('Storage unavailable')
+    const start = seq
+    const current = () => !replacing && datasetId === expected && seq === start
+    const publish: (() => void)[] = []
+    const result = await storage.value.batch(async (writer, getMeta, getAll) => {
+      const [id, pages, records, sections, words, deleted, times] = await Promise.all([
+        getMeta('datasetId'), getAll('pages'), getAll('records'), getAll('sections'),
+        getMeta('learned'), getMeta('gone'), getMeta('stamps')
+      ])
+      if (!current() || id !== expected) throw new Error('Data changed during import')
+      const here = { pages, records, sections, learned: (words as Learned | undefined) ?? {} }
+      const saved = { ...noneGone(), ...deleted as Gone }
+      const savedStamps = { settings: 0, learned: 0, ...times as Partial<Stamps> }
+      for (const list of [pages, records, sections]) for (const x of list) see(x.updatedAt)
+      for (const kind of SYNC_KINDS) for (const at of Object.values(saved[kind])) see(at)
+      see(savedStamps.learned)
+
+      const meta = new Map<string, unknown>()
+      const changes = apply(here, { writer, gone: saved, meta, publish })
+      if (!same(changes.learned, here.learned)) {
+        meta.set('learned', changes.learned)
+        meta.set('stamps', { ...savedStamps, learned: stamp() })
+      }
+      for (const [key, value] of meta) writer.setMeta(key, value)
+      if (meta.size) publish.push(() => {
+        readMeta(meta)
+        tell('meta', [...meta.keys()])
+      })
+      return changes.result
+    }, current) // A local edit queued behind this batch may depend on the very thing being removed.
+    for (const update of publish) update()
+    if (publish.length) changed()
+    return result
   }
 
-  /** «Отменить» after «Добавить к текущим»: exactly what was added goes, the pages it changed are as they were */
-  function takeBack(a: Added) {
-    purgeRecords(a.records)
-    purgePages(a.pages)
-    for (const id of a.sections) delete sections.value[id]
-    if (a.sections.length) drop('sections', a.sections)
-    for (const p of a.before) into(pages.value, p.id, p)
-    saveMany('pages', a.before.map(p => pages.value[p.id]!))
-    if (learned.value !== a.learned) {
-      learned.value = a.learned
-      saveLearned()
-    }
+  async function addSnapshot(s: Snapshot): Promise<Added> {
+    const result = await importBatch<Added | StockImportConflict>(datasetId, (here, batch) => {
+      let m
+      try {
+        m = mergeSnapshot(here, s)
+      } catch (e) {
+        if (e instanceof StockImportConflict) return { result: e, learned: here.learned }
+        throw e
+      }
+      saveMany('sections', m.sections, batch)
+      saveMany('pages', [...m.pages, ...m.changed], batch)
+      saveMany('records', m.records, batch)
+      return { result: receipt(here, m, datasetId), learned: { ...m.learned, ...here.learned } }
+    })
+    if (result instanceof StockImportConflict) throw result
+    return result
+  }
+
+  function takeBack(added: Added) {
+    return importBatch(added.datasetId, (here, batch) => {
+      const undo = undoImport(here, added)
+      for (const kind of ['records', 'pages', 'sections'] as const) drop(kind, undo.remove[kind], batch.writer, batch)
+      saveMany('pages', undo.changed, batch)
+      return { result: undo.kept, learned: undo.learned }
+    })
   }
 
   /** «Удалить всё»: back to the first run, the key goes too, and sync's key with it; the bucket is left as it is */

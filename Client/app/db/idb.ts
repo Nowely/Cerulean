@@ -35,6 +35,7 @@ export interface SyncWriter {
 }
 
 type ReadMeta = (key: string) => Promise<unknown>
+type ReadAll = <K extends Kind>(kind: K) => Promise<Schema[K]['value'][]>
 
 /**
  * Reactive objects are proxies, and structured clone refuses them (the DataCloneError on main).
@@ -119,12 +120,12 @@ export class Storage {
   }
 
   /** Serialize local work with full replacements here and in other tabs. No network calls inside. */
-  private async atomic<T>(write: (raw: IDBTransaction, readMeta: ReadMeta) => T | Promise<T>): Promise<T> {
+  private async atomic<T>(write: (raw: IDBTransaction, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>): Promise<T> {
     let result!: T
     await this.run(async () => {
       const tx = this.db.transaction([...KINDS, 'meta'], 'readwrite')
       try {
-        result = await write(unwrap(tx), key => tx.objectStore('meta').get(key))
+        result = await write(unwrap(tx), key => tx.objectStore('meta').get(key), kind => tx.objectStore(kind).getAll())
       } catch (e) {
         // A synchronous put error must also roll back earlier writes.
         if (!tx.error) tx.abort()
@@ -137,22 +138,28 @@ export class Storage {
   }
 
   /** Only await reads from this transaction. Return the result once all writes have committed. */
-  batch<T>(write: (writer: SyncWriter, readMeta: ReadMeta) => T | Promise<T>): Promise<T> {
-    return this.atomic((tx, readMeta) => write({
-      putMany(kind, values) {
-        for (const value of values) tx.objectStore(kind).put(plain(value))
-      },
-      delete(kind, ids) {
-        for (const id of ids) tx.objectStore(kind).delete(id)
-      },
-      setMeta(key, value, current) {
-        const request = tx.objectStore('meta').put(plain(value), key)
-        // A final metadata write may depend on local state staying unchanged through the preceding writes.
-        if (current) request.addEventListener('success', () => {
-          if (!current()) tx.abort()
-        })
-      }
-    }, readMeta))
+  batch<T>(write: (writer: SyncWriter, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>, current?: () => boolean): Promise<T> {
+    return this.atomic(async (tx, readMeta, readAll) => {
+      let last: EventTarget | undefined
+      const result = await write({
+        putMany(kind, values) {
+          for (const value of values) last = tx.objectStore(kind).put(plain(value))
+        },
+        delete(kind, ids) {
+          for (const id of ids) last = tx.objectStore(kind).delete(id)
+        },
+        setMeta(key, value, check) {
+          last = tx.objectStore('meta').put(plain(value), key)
+          if (check) current = check
+        }
+      }, readMeta, readAll)
+      // A local edit may queue behind this batch while its writes are still running.
+      const check = current
+      if (check) last?.addEventListener('success', () => {
+        if (!check()) tx.abort()
+      })
+      return result
+    })
   }
 
   /** Replaces everything (import, «Удалить всё») in one transaction */
