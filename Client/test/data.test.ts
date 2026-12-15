@@ -8,6 +8,8 @@ import { copyDue } from '~/domain/keep'
 import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
 import { TabSync } from '~/db/sync'
 import { noteDoc } from '~/domain/body'
+import { enableStock } from '~/domain/stock'
+import { groupRecords } from '~/domain/views'
 import { listView } from '~/domain/templates'
 import { emptySide, mergeSides } from '~/domain/bucket'
 
@@ -399,6 +401,86 @@ describe('«Загрузить копию»', () => {
     expect(again.side().gone.records[unused.id]).toBeGreaterThan(0)
     expect(again.side().gone.records[later.id]).toBeUndefined()
     expect(kept).toMatchObject({ pages: 1, records: 4, sections: 1 })
+  })
+
+  it.each(['parent', 'group'])('keeps only the imported schema needed by a delayed %s after undo', async (kind) => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Кино', props: [
+      { id: 'color', type: 'select', name: 'Цвет', options: [{ id: 'red', name: 'Красный' }] },
+      { id: 'old', type: 'text', name: 'Описание' }
+    ] })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    const source = file.pages[0]!
+    source.props[0]!.options!.push({ id: 'blue', name: 'Синий' }, { id: 'green', name: 'Зелёный' })
+    source.props.push({ id: 'amount', type: 'number', name: 'Объём' }, { id: 'unused', type: 'text', name: 'Лишнее' })
+    const parent = newRecord({ pageId: page.id, text: 'Дюна', values: { color: 'blue', amount: 0 } })
+    if (kind === 'parent') file.records.push(parent)
+    const added = await data.addSnapshot(file)
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    if (kind === 'parent') peer.hold(parent.id)
+    await data.takeBack(added)
+    expect(page.props[0]!.options!.map(o => o.id)).toEqual(['red'])
+    data.updatePage(page.id, { seenAt: 123, openedAt: 456 })
+    await data.flush()
+    const child = peer.addRecord({ pageId: page.id, text: 'Часть 2',
+      ...(kind === 'parent' ? { parentId: parent.id } : { values: { color: 'blue' } }) })
+    await peer.flush()
+    const again = (await tab(dbName)).data
+    const saved = again.pages[page.id]!
+    const record = again.records[kind === 'parent' ? parent.id : child.id]!
+    expect(record.values.color).toBe('blue')
+    expect(groupRecords([record], 'color', saved, Date.now())[0]!.label).toBe('Синий')
+    expect(saved.props[0]!.options!.map(o => o.id)).toEqual(['red', 'blue'])
+    expect(saved.props.map(p => p.id)).toEqual(kind === 'parent' ? ['color', 'old', 'amount'] : ['color', 'old'])
+    expect(saved).toMatchObject({ seenAt: 123, openedAt: 456 })
+    expect(peer.restoredImport).toMatchObject({ pages: 1, records: kind === 'parent' ? 1 : 0 })
+  })
+
+  it('adds only missing choices across delayed sends and stops after a manual edit', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Кино' })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    file.pages[0]!.props.push({ id: 'color', type: 'select', name: 'Цвет', options: [
+      { id: 'blue', name: 'Синий' }, { id: 'red', name: 'Красный' }, { id: 'green', name: 'Зелёный' }
+    ] })
+    const added = await data.addSnapshot(file)
+    const peers = await Promise.all([tab(dbName), tab(dbName), tab(dbName)])
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    await data.takeBack(added)
+    const send = async (index: number, color: string) => {
+      const sender = peers[index]!.data
+      sender.addRecord({ pageId: page.id, text: color, values: { color } })
+      await sender.flush()
+      return (await tab(dbName)).data
+    }
+    const first = await send(0, 'blue')
+    expect(first.pages[page.id]!.props[0]!.options!.map(o => o.id)).toEqual(['blue'])
+    const next = await send(1, 'red')
+    expect(next.pages[page.id]!.props[0]!.options!.map(o => o.id)).toEqual(['blue', 'red'])
+    next.removeOption(page.id, 'color', 'blue')
+    next.updatePage(page.id, { title: 'Мои фильмы' })
+    await next.flush()
+    const edited = await send(2, 'blue')
+    expect(edited.pages[page.id]!.props[0]!.options!.map(o => o.id)).toEqual(['red'])
+    expect(edited.pages[page.id]!.title).toBe('Мои фильмы')
+    expect(peers[2]!.data.restoredImport).toBeUndefined()
+  })
+
+  it('restores a required stock pair without the unused views', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Склад' })
+    const stock = enableStock(page, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    const added = await data.addSnapshot(parseSnapshot(toJSON({ ...data.snapshot(), pages: [stock], records: [] })))
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    await data.takeBack(added)
+    peer.addRecord({ pageId: page.id, text: 'Чай', stockBuy: { left: false } })
+    await peer.flush()
+    const saved = (await tab(dbName)).data.pages[page.id]!
+    expect(saved.props.map(p => p.id)).toEqual(['left', 'norm'])
+    expect(saved.stocks).toEqual([{ amountProp: 'left', normProp: 'norm' }])
+    expect(saved.views).toEqual(page.views)
   })
 
   it('keeps new options, properties and templates in use, and later word choices', async () => {

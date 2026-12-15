@@ -9,7 +9,7 @@ import { nextRepeatDate } from '~/domain/dates'
 import { KINDS, plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
 import { TabSync, type Change } from '~/db/sync'
 import { mergeSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
-import { receipt, undoImport, type Added, type ImportData, type Retained } from '~/domain/importUndo'
+import { neededSchema, receipt, undoImport, type Added, type ImportData, type Retained } from '~/domain/importUndo'
 import { firstMerge, mergeSides, noneGone, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings } from '~/domain/bucket'
 import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
 import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
@@ -356,7 +356,7 @@ export const useDataStore = defineStore('data', () => {
     start?: number
   }
 
-  type UndoMarks = Record<string, [version: number, removed: number]>
+  type UndoMarks = Record<string, [version: number, afterUndo: number]>
 
   interface Staged extends Publication {
     gone: Gone
@@ -403,6 +403,7 @@ export const useDataStore = defineStore('data', () => {
         missing.push({ kind: 'sections', value: group })
       }
       // A surviving parent already has its own path, possibly moved since the snapshot.
+      const restored = [child]
       let ancestor = child.parentId
       for (const [saved] of rows) {
         if (saved) {
@@ -411,24 +412,32 @@ export const useDataStore = defineStore('data', () => {
         }
         const value = parents.get(ancestor!)!
         missing.push({ kind: 'records', value })
+        restored.push(value)
         ancestor = value.parentId
       }
       if (ancestor) throw new Error('Missing parent')
-      if (missing.length) {
-        const [marks, deleted] = await Promise.all([
-          getMeta('importUndo') as Promise<UndoMarks | undefined>, getMeta('gone') as Promise<Gone | undefined>
-        ])
-        if (!marks || !deleted) throw new Error('Destination was removed')
+      const schema = savedPage && host && savedPage.updatedAt !== host.updatedAt && neededSchema(savedPage, host, restored)
+      if (missing.length || schema) {
+        const marks = (await getMeta('importUndo') as UndoMarks | undefined) ?? {}
+        const deleted = missing.length ? await getMeta('gone') as Gone | undefined : undefined
         for (const { kind, value } of missing) {
           const key = `${kind}:${value.id}`
           const mark = marks[key]
-          if (!mark || mark[0] !== value.updatedAt || mark[1] !== deleted[kind][value.id]) throw new Error('Destination was removed')
+          if (!mark || mark[0] !== value.updatedAt || mark[1] !== deleted?.[kind][value.id]) throw new Error('Destination was removed')
           see(mark[1])
           saveMany(kind, [value], { writer, publish, start })
           kept[kind]++
           delete marks[key]
         }
-        writer.setMeta('importUndo', marks)
+        // A later manual change to the page ends recovery, even if an old tab still has the choice.
+        const mark = marks[`schema:${child.pageId}`]
+        if (schema && mark && mark[0] === host.updatedAt && mark[1] === schema.updatedAt) {
+          see(mark[1])
+          saveMany('pages', [schema], { writer, publish, start })
+          mark[1] = schema.updatedAt!
+          kept.pages++
+        }
+        if (publish.length) writer.setMeta('importUndo', marks)
       }
       writer.putMany('records', [child])
     }, undefined, { kinds: ['records'], ids: [child.id] })
@@ -2212,8 +2221,9 @@ export const useDataStore = defineStore('data', () => {
         drop(kind, ids, batch.writer, batch)
         for (const id of ids) batch.marks[`${kind}:${id}`] = [added.versions.get(id)!, batch.gone[kind][id]!]
       }
-      if (batch.meta.has('gone')) batch.writer.setMeta('importUndo', batch.marks)
       saveMany('pages', undo.changed, batch)
+      for (const page of undo.changed) batch.marks[`schema:${page.id}`] = [added.versions.get(page.id)!, page.updatedAt!]
+      if (batch.meta.has('gone') || undo.changed.length) batch.writer.setMeta('importUndo', batch.marks)
       return { result: undo.kept, learned: undo.learned }
     })
   }

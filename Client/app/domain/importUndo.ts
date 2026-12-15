@@ -53,14 +53,25 @@ export function receipt(here: ImportData, merged: Merge, datasetId?: string): Ad
   }
 }
 
-/** Restoring the old schema must not orphan a value, including zero, false or a new choice on an old property. */
-function usesImport(rec: Rec, before: Page, page: Page) {
-  return page.props.some((prop) => {
+/** Only bring back definitions needed by surviving values, including zero and false. */
+export function neededSchema(before: Page, imported: Page, records: Rec[]): Page | undefined {
+  const used = (id: Id) => records.some(r => id in r.values || id in (r.stockBuy ?? {}) || id in (r.stockUnits ?? {}))
+  const pairs = imported.stocks?.filter(s => !before.stocks?.some(old => old.amountProp === s.amountProp)
+    && (used(s.amountProp) || used(s.normProp)))
+  let props = before.props
+  for (const prop of imported.props) {
     const old = before.props.find(p => p.id === prop.id)
-    if (!old) return prop.id in rec.values || prop.id in (rec.stockBuy ?? {}) || prop.id in (rec.stockUnits ?? {})
-    const value = rec.values[prop.id]
-    return prop.options?.some(o => o.id === value) && !old.options?.some(o => o.id === value)
-  })
+    const options = prop.options?.filter(o => records.some(r => r.values[prop.id] === o.id) && !old?.options?.some(x => x.id === o.id))
+    if (old) {
+      if (options?.length) props = props.map(p => p === old ? { ...p, options: [...(p.options ?? []), ...options] } : p)
+    } else if (used(prop.id) || pairs?.some(s => s.amountProp === prop.id || s.normProp === prop.id)) {
+      props = [...props, { ...prop, options }]
+    }
+  }
+  if (props === before.props) return
+  const page = { ...before, props }
+  if (pairs?.length) page.stocks = [...(before.stocks ?? []), ...pairs.map(({ amountProp, normProp }) => ({ amountProp, normProp }))]
+  return page
 }
 
 export function undoImport(here: ImportData, added: Added) {
@@ -118,7 +129,7 @@ export function undoImport(here: ImportData, added: Added) {
   for (const rec of here.records) {
     const old = restore.get(rec.pageId)
     const page = pages.get(rec.pageId)
-    if (old && page && !candidates.has(rec.id) && usesImport(rec, old, page)) restore.delete(rec.pageId)
+    if (old && page && !candidates.has(rec.id) && neededSchema(old, page, [rec])) restore.delete(rec.pageId)
   }
   const changed: Page[] = []
   for (const old of added.before) {
