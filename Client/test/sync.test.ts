@@ -9,6 +9,7 @@ import { DATA_KEY, emptySide, fileOf, firstMerge, mergeSides, noneGone, parseFil
 import { parseSnapshot, toJSON } from '~/domain/export'
 import { firstRun } from '~/domain/seed'
 import { newRecord } from '~/domain/factory'
+import { TabSync } from '~/db/sync'
 import { fakeS3, type FakeS3 } from './fakeS3'
 
 const KEY = { keyId: 'YCAJEtestkey', secret: 'YCPtestsecret0042' }
@@ -23,6 +24,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', s3.fetch)
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const d of devices) {
     await d.cloud.roundTrip()
     d.cloud.disconnect()
@@ -32,11 +34,12 @@ afterEach(async () => {
 })
 
 /** One device: its own browser (database) and its own app */
-async function device(opts: { demo?: boolean } = {}) {
+async function device(opts: { demo?: boolean, dbName?: string } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const data = useDataStore(pinia)
-  await data.init({ ...opts, dbName: `sync-${++n}` })
+  const dbName = opts.dbName ?? `sync-${++n}`
+  await data.init({ ...opts, dbName })
   // Another device's round trip may have run meanwhile
   const cloud = useCloudStore(pinia)
   cloud.start()
@@ -45,7 +48,7 @@ async function device(opts: { demo?: boolean } = {}) {
     return fn()
   }
   devices.push({ cloud })
-  return { data, cloud, on }
+  return { data, cloud, on, dbName }
 }
 
 const bucketFile = () => JSON.parse(s3.objects.get(`cerulean-test/${DATA_KEY}`)!.body) as Side & { format: number }
@@ -198,6 +201,139 @@ describe('what Настройки say', () => {
 })
 
 describe('two devices on one bucket', () => {
+  it('checks old trash against the bucket before purging after a month offline', async () => {
+    const a = await device()
+    const page = a.data.createPage({ title: 'Plans' })
+    const child = a.data.addRecord({ pageId: page.id, text: 'Child' })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    const old = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Expired' })
+    await a.cloud.connect(FORM)
+    const b = await device()
+    await b.cloud.connect(FORM)
+    a.data.removePage(page.id)
+    a.data.removeRecords([x.id, old.id])
+    await a.cloud.roundTrip()
+    await b.cloud.roundTrip()
+    b.cloud.online = false
+    const local = b.data.addRecord({ pageId: b.data.inbox.id, text: 'Offline' })
+    await b.data.flush()
+    a.data.restorePage(page.id)
+    a.data.restoreRecords([x.id])
+    a.data.updateRecord(x.id, { text: 'Restored' })
+    await a.cloud.roundTrip()
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 86400000)
+    const reopened = await device({ dbName: b.dbName })
+    expect(reopened.data.records[x.id]?.deletedAt).toBeTruthy()
+    reopened.data.hold(x.id)
+    await reopened.cloud.roundTrip()
+    expect(reopened.data.waiting[x.id]?.text).toBe('Restored')
+    expect(bucketFile().gone.records[old.id]).toBeTruthy()
+    expect(bucketFile().records.map(r => r.id)).toEqual(expect.arrayContaining([x.id, child.id, local.id]))
+    await a.cloud.roundTrip()
+    expect(a.data.pages[page.id]?.deletedAt).toBeNull()
+    expect(a.data.records[x.id]?.text).toBe('Restored')
+    expect(a.data.records[child.id]?.text).toBe('Child')
+  })
+
+  it('purges expired trash on a 304 and on local-only startup', async () => {
+    const a = await device()
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Old' })
+    a.data.removeRecords([x.id])
+    await a.cloud.connect(FORM)
+    await a.cloud.roundTrip()
+    a.cloud.online = false
+    await a.data.flush()
+    const local = await device()
+    const y = local.data.addRecord({ pageId: local.data.inbox.id, text: 'Local' })
+    local.data.removeRecords([y.id])
+    await local.data.flush()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 86400000)
+    const reopened = await device({ dbName: a.dbName })
+    expect(reopened.data.records[x.id]?.deletedAt).toBeTruthy()
+    s3.log.length = 0
+    await reopened.cloud.roundTrip()
+    expect(s3.log[0]?.headers['if-none-match']).toBeTruthy()
+    expect(bucketFile().gone.records[x.id]).toBeTruthy()
+    expect((await device({ dbName: local.dbName })).data.records[y.id]).toBeUndefined()
+  })
+
+  it('a wipe in another tab clears all metadata even after the former leader syncs', async () => {
+    const a = await device()
+    a.data.setSettings({ homeRows: 'compact' })
+    a.data.purgeRecords(['removed'])
+    await a.cloud.connect(FORM)
+    await a.cloud.roundTrip()
+    await a.data.flush()
+    const b = await device({ dbName: a.dbName })
+    await b.data.wipe()
+    await vi.waitFor(() => expect(a.data.inbox.id).toBe(b.data.inbox.id))
+    await a.cloud.roundTrip()
+    await a.data.flush()
+    expect(a.cloud.on).toBe(false)
+    expect(a.data.side().gone).toEqual(noneGone())
+    expect(a.data.side().settings?.at).toBe(0)
+    expect((await device({ dbName: a.dbName })).cloud.on).toBe(false)
+  })
+
+  it.each(['edit', 'purge'])('an open record keeps a remote %s in the next upload and on reopen', async (action) => {
+    const a = await device()
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    await a.cloud.connect(FORM)
+    const b = await device()
+    await b.cloud.connect(FORM)
+    await a.cloud.roundTrip()
+    a.data.hold(x.id)
+    if (action === 'edit') b.data.updateRecord(x.id, { text: 'Remote' })
+    else b.data.purgeRecords([x.id])
+    await b.cloud.roundTrip()
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'Y' })
+    await a.cloud.roundTrip()
+    const expected = action === 'edit' ? 'Remote' : undefined
+    const uploaded = () => bucketFile().records.find(r => r.id === x.id)?.text
+    expect(a.data.records[x.id]?.text).toBe('X')
+    expect(a.data.waiting[x.id]).toEqual(action === 'edit' ? b.data.records[x.id] : null)
+    expect(uploaded()).toBe(expected)
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'Another' })
+    await a.cloud.roundTrip()
+    expect(uploaded()).toBe(expected)
+    await a.data.flush()
+    expect((await device({ dbName: a.dbName })).data.records[x.id]?.text).toBe(expected)
+    a.data.release(x.id)
+    expect(a.data.records[x.id]?.text).toBe(expected)
+  })
+
+  it.each(['wipe', 'import'])('an aborted %s changes neither memory, disk, peers nor the bucket', async (operation) => {
+    const a = await device()
+    const file = parseSnapshot(toJSON(a.data.snapshot()))
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Keep' })
+    await a.cloud.connect(FORM)
+    await a.cloud.roundTrip()
+    await a.data.flush()
+    const post = vi.spyOn(TabSync.prototype, 'post')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const clear = IDBObjectStore.prototype.clear
+    vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementationOnce(function (this: IDBObjectStore) {
+      const request = clear.call(this)
+      request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    const result = operation === 'wipe' ? a.data.wipe() : a.data.importSnapshot(file)
+    expect(a.data.records[x.id]?.text).toBe('Keep')
+    await expect(result).rejects.toThrow()
+    expect(post).not.toHaveBeenCalledWith({ all: true })
+    expect(a.cloud.on).toBe(true)
+    expect(a.data.records[x.id]?.text).toBe('Keep')
+    await a.cloud.roundTrip()
+    expect(bucketFile().records.find(r => r.id === x.id)?.text).toBe('Keep')
+    const y = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Next' })
+    await a.data.flush()
+    const reopened = await device({ dbName: a.dbName })
+    expect(reopened.cloud.on).toBe(true)
+    expect(reopened.data.records[x.id]?.text).toBe('Keep')
+    expect(reopened.data.records[y.id]?.text).toBe('Next')
+  })
+
   it('«Подключить» checks first: a wrong key, no access and an unreachable bucket save nothing', async () => {
     const a = await device()
     expect(await a.cloud.connect({ ...FORM, secret: 'YCPbad' })).toEqual({ ok: false, reason: 'key' })
@@ -290,6 +426,7 @@ describe('two devices on one bucket', () => {
   it('a round trip with nothing new reads only the ETag and writes nothing', async () => {
     const a = await device()
     await a.cloud.connect(FORM)
+    await new Promise(resolve => setTimeout(resolve, 0)) // let the scheduled connect run start
     await a.cloud.roundTrip()
     s3.log.length = 0
     await a.cloud.roundTrip()
@@ -303,6 +440,7 @@ describe('two devices on one bucket', () => {
     await a.cloud.roundTrip()
     await a.cloud.connect(FORM)
     // The round trip connecting schedules, then one asked here
+    await new Promise(resolve => setTimeout(resolve, 0))
     await a.cloud.roundTrip()
     s3.log.length = 0
     await a.cloud.roundTrip()

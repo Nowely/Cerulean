@@ -119,7 +119,7 @@ export default [
     await p.waitForSelector('main')
     const data = p.getByRole('region', { name: 'Данные' })
     // Sync (28 Oct, item 1) is the first row of «Данные» now; the shield row comes right after it
-    const rows = (await data.locator(':scope > button, :scope > div').allInnerTexts()).filter(t => !/^Синхронизация/.test(t))
+    const rows = (await data.locator(':scope > div > button, :scope > div > div').allInnerTexts()).filter(t => !/^Синхронизация/.test(t))
     expect(/^Не удалять при нехватке места/.test(rows[0] ?? ''), `the first row of «Данные» after «Синхронизация» is «${rows[0]?.split('\n')[0]}»`)
     expect(/Включить/.test(rows[0] ?? ''), 'no «Включить»')
     // v23 (M11): before the first copy line 2 is just «JSON или Markdown»; the status line says «копии нет»

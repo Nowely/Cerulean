@@ -148,6 +148,32 @@ const go = async (p, path) => {
 }
 
 export default [
+  // A second tab shares the leader's database and lock queue. Wiping it must also stop the leader.
+  { id: 's3-16-tabs', device: MOBILE, run: async (p) => {
+    const b = fakeBucket()
+    await device(p, b)
+    await connect(p)
+    await p.waitForURL(/\/settings$/)
+    await store(p, data => data.flush())
+    const q = await p.context().newPage()
+    await open(q, '/settings', false)
+    expect(await cloud(q, c => c.on), 'second tab did not share the connection')
+    const locks = await p.evaluate(async () => {
+      const { held, pending } = await navigator.locks.query()
+      return [held, pending].map(list => list.filter(lock => lock.name === 'cerulean-sync').length)
+    })
+    expect(locks[0] === 1 && locks[1] === 1, 'expected a leader and a waiting tab')
+    const before = b.writes
+    await q.getByRole('button', { name: /^Удалить всё/ }).click()
+    await q.getByRole('button', { name: 'Удалить всё', exact: true }).last().click()
+    await row(p).getByText('Подключить').waitFor({ timeout: 5000 })
+    await round(p)
+    await store(p, data => data.flush())
+    await q.reload()
+    await q.waitForSelector('main')
+    expect(!await cloud(q, c => c.on), 'the leader put the connection back')
+    expect(b.writes === before, 'a browser wipe changed the bucket')
+  } },
   // 1 (С1). The row is the first of «Данные»; the other rows are as they were
   { id: 's3-1-row', device: MOBILE, run: async (p) => {
     await device(p, fakeBucket())

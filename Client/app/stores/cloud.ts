@@ -151,6 +151,8 @@ export const useCloudStore = defineStore('cloud', () => {
       if (quiet) synced = data.clockNow()
       ahead = merged.ahead
     }
+    // A device returning after a month offline must see restorations before expiring trash.
+    if (!newer && data.purgeOld()) ahead = true
     // A newer format is only read: changes here stay on the device (item 14)
     if (ahead && !newer) {
       const at = data.clockNow()

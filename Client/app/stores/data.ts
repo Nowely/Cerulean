@@ -39,6 +39,7 @@ export interface WriteFailure {
 
 /** «Добавить к текущим»: what was added and what it changed, so that «Отменить» takes exactly that back */
 export interface Added {
+  changed: boolean
   pages: Id[]
   records: Id[]
   sections: Id[]
@@ -122,6 +123,16 @@ export const useDataStore = defineStore('data', () => {
   const holding = ref<Id | null>(null)
   /** Another tab's version of the held record (null when purged elsewhere), until «Обновить» or a local write */
   const waiting = ref<Record<Id, Rec | null>>({})
+  /** While the editor holds an older copy, sync and trash use the version written to storage. */
+  const storedRecords = computed(() => {
+    const id = holding.value
+    if (!id || !(id in waiting.value)) return records.value
+    const result = { ...records.value }
+    const rec = waiting.value[id]
+    if (rec) result[id] = rec
+    else delete result[id]
+    return result
+  })
   const storage = shallowRef<Storage | null>(null)
   /** Sync through a bucket: its key and its state, this browser only (`stores/cloud.ts`); null while it is off */
   const cloud = ref<CloudMeta | null>(null)
@@ -383,7 +394,7 @@ export const useDataStore = defineStore('data', () => {
     if (change.all) {
       const loaded = await db.load()
       apply(loaded)
-      readMeta(loaded.meta)
+      readMeta(loaded.meta, true)
       waiting.value = {}
       if (!change.remote) changed()
       return
@@ -435,12 +446,12 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
-  function readMeta(meta: Map<string, unknown>) {
-    if (meta.has('settings')) settings.value = { ...DEFAULT_SETTINGS, ...(meta.get('settings') as Partial<Settings> | undefined) }
-    if (meta.has('learned')) learned.value = (meta.get('learned') as Learned | undefined) ?? {}
-    if (meta.has('cloud')) cloud.value = (meta.get('cloud') as CloudMeta | undefined) ?? null
-    if (meta.has('gone')) gone.value = { ...noneGone(), ...(meta.get('gone') as Gone | undefined) }
-    if (meta.has('stamps')) stamps.value = { settings: 0, learned: 0, ...(meta.get('stamps') as Stamps | undefined) }
+  function readMeta(meta: Map<string, unknown>, all = false) {
+    if (all || meta.has('settings')) settings.value = { ...DEFAULT_SETTINGS, ...(meta.get('settings') as Partial<Settings> | undefined) }
+    if (all || meta.has('learned')) learned.value = (meta.get('learned') as Learned | undefined) ?? {}
+    if (all || meta.has('cloud')) cloud.value = (meta.get('cloud') as CloudMeta | undefined) ?? null
+    if (all || meta.has('gone')) gone.value = { ...noneGone(), ...(meta.get('gone') as Gone | undefined) }
+    if (all || meta.has('stamps')) stamps.value = { settings: 0, learned: 0, ...(meta.get('stamps') as Stamps | undefined) }
     see(Math.max(stamps.value.settings, stamps.value.learned))
   }
 
@@ -464,7 +475,10 @@ export const useDataStore = defineStore('data', () => {
     into(records.value, id, rec ?? undefined)
   }
 
+  let startupPurge = false
+
   function apply(data: Dataset) {
+    startupPurge = false
     // Stored pages read as today's shape, with lossless migration of legacy structures
     pages.value = Object.fromEntries(data.pages.map(p => [p.id, migratePage(p).page]))
     records.value = Object.fromEntries(data.records.map(r => [r.id, migrateRecord(r).rec]))
@@ -477,9 +491,7 @@ export const useDataStore = defineStore('data', () => {
     try {
       storage.value = await Storage.open(name, failed)
       const loaded = await storage.value.load()
-      settings.value = { ...DEFAULT_SETTINGS, ...(loaded.meta.get('settings') as Partial<Settings> | undefined) }
-      learned.value = (loaded.meta.get('learned') as Learned | undefined) ?? {}
-      readMeta(new Map([...loaded.meta].filter(([k]) => k === 'cloud' || k === 'gone' || k === 'stamps')))
+      readMeta(loaded.meta, true)
       for (const kind of SYNC_KINDS) {
         for (const x of loaded[kind]) see(x.updatedAt)
         for (const at of Object.values(gone.value[kind])) see(at)
@@ -491,7 +503,8 @@ export const useDataStore = defineStore('data', () => {
         if (migrated.changedPages.length) void storage.value.putMany('pages', migrated.changedPages)
         if (migrated.changedRecords.length) void storage.value.putMany('records', migrated.changedRecords)
         if (storedVersion !== MIGRATION_VERSION) void storage.value.setMeta('schemaVersion', MIGRATION_VERSION)
-        purgeOld()
+        startupPurge = true
+        if (!cloud.value) purgeOld()
       } else {
         const data = opts.demo ? demo() : firstRun(Date.now(), madeOnDesk())
         apply(data)
@@ -976,9 +989,9 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** Walk all descendants, including trash, independently of object insertion order. */
-  function descendants(ids: Id[]): Rec[] {
+  function descendants(ids: Id[], source = records.value): Rec[] {
     const children = new Map<Id, Rec[]>()
-    for (const rec of Object.values(records.value)) {
+    for (const rec of Object.values(source)) {
       if (!rec.parentId) continue
       const list = children.get(rec.parentId) ?? []
       list.push(rec)
@@ -991,7 +1004,7 @@ export const useDataStore = defineStore('data', () => {
       const id = queue[i]!
       if (seen.has(id)) continue
       seen.add(id)
-      const rec = records.value[id]
+      const rec = source[id]
       if (!rec) continue
       result.push(rec)
       for (const child of children.get(id) ?? []) queue.push(child.id)
@@ -1610,13 +1623,15 @@ export const useDataStore = defineStore('data', () => {
 
   /** Gone for good: used by «Отменить» in a receipt and by emptying the trash */
   function purgeRecords(ids: Id[]) {
-    const all = new Set([...ids, ...descendants(ids).map(r => r.id)])
+    if (!ids.length) return
+    const all = new Set([...ids, ...descendants(ids, storedRecords.value).map(r => r.id)])
     for (const id of all) delete records.value[id]
     drop('records', [...all])
   }
 
   function purgePages(ids: Id[]) {
-    const recs = Object.values(records.value).filter(r => ids.includes(r.pageId)).map(r => r.id)
+    if (!ids.length) return
+    const recs = Object.values(storedRecords.value).filter(r => ids.includes(r.pageId)).map(r => r.id)
     for (const id of ids) delete pages.value[id]
     drop('pages', ids)
     purgeRecords(recs)
@@ -1627,11 +1642,16 @@ export const useDataStore = defineStore('data', () => {
     purgeRecords(Object.values(records.value).filter(r => r.deletedAt).map(r => r.id))
   }
 
-  /** The trash keeps things for 30 days */
+  /** One startup cleanup, deferred for connected browsers until the first successful bucket read. */
   function purgeOld() {
+    if (!startupPurge) return false
+    startupPurge = false
     const limit = Date.now() - TRASH_DAYS * 86400000
-    purgePages(Object.values(pages.value).filter(p => p.deletedAt && p.deletedAt < limit).map(p => p.id))
-    purgeRecords(Object.values(records.value).filter(r => r.deletedAt && r.deletedAt < limit).map(r => r.id))
+    const pagesDue = Object.values(pages.value).filter(p => p.deletedAt && p.deletedAt < limit)
+    purgePages(pagesDue.map(p => p.id))
+    const recordsDue = Object.values(storedRecords.value).filter(r => r.deletedAt && r.deletedAt < limit)
+    purgeRecords(recordsDue.map(r => r.id))
+    return pagesDue.length > 0 || recordsDue.length > 0
   }
 
   // record templates (v24, И9, И7): kept on their page, never records
@@ -1850,6 +1870,7 @@ export const useDataStore = defineStore('data', () => {
 
   /** Everything is replaced; sync's own meta (its key, tombstones, stamps) only when `sync` hands it on */
   async function replaceAll(data: Dataset, keep: Partial<Settings> = {}, words: Learned = {}, kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps } | null = null) {
+    if (!storage.value || storageError.value) throw new Error('Storage unavailable')
     const safePages = data.pages.map(p => (p.kind === 'inbox' || p.kind === 'today') && p.deletedAt ? { ...p, deletedAt: null } : p)
     if (!safePages.some(p => p.kind === 'inbox') || !safePages.some(p => p.kind === 'today')) {
       const fallback = firstRun(Date.now(), madeOnDesk()).pages
@@ -1861,20 +1882,16 @@ export const useDataStore = defineStore('data', () => {
       }
     }
     const safeData = { ...data, pages: safePages }
-    apply(safeData)
-    learned.value = words
-    settings.value = { ...DEFAULT_SETTINGS, ...keep }
-    waiting.value = {}
-    cloud.value = kept?.cloud ?? null
-    gone.value = kept?.gone ?? noneGone()
-    stamps.value = kept?.stamps ?? { settings: 0, learned: 0 }
     const meta = new Map<string, unknown>([
-      ['settings', settings.value],
+      ['settings', { ...DEFAULT_SETTINGS, ...keep }],
       ['learned', words],
       ['schemaVersion', MIGRATION_VERSION]
     ])
     if (kept) for (const [k, v] of Object.entries(kept)) meta.set(k, v)
-    await storage.value?.replaceAll(safeData, meta)
+    await storage.value.replaceAll(safeData, meta)
+    apply(safeData)
+    readMeta(meta, true)
+    waiting.value = {}
     sync?.post({ all: true })
   }
 
@@ -1925,7 +1942,10 @@ export const useDataStore = defineStore('data', () => {
       learned.value = { ...m.learned, ...words }
       saveLearned()
     }
-    return { pages: m.pages.map(p => p.id), records: m.records.map(r => r.id), sections: m.sections.map(x => x.id), before, learned: words }
+    return {
+      changed: !!(m.pages.length || m.records.length || m.sections.length || before.length || learned.value !== words),
+      pages: m.pages.map(p => p.id), records: m.records.map(r => r.id), sections: m.sections.map(x => x.id), before, learned: words
+    }
   }
 
   /** «Отменить» after «Добавить к текущим»: exactly what was added goes, the pages it changed are as they were */
@@ -1963,7 +1983,7 @@ export const useDataStore = defineStore('data', () => {
   function side(): Side {
     return {
       pages: Object.values(pages.value),
-      records: Object.values(records.value),
+      records: Object.values(storedRecords.value),
       sections: Object.values(sections.value),
       entries: entries.value,
       gone: gone.value,
@@ -1985,7 +2005,7 @@ export const useDataStore = defineStore('data', () => {
       first = first === null ? at : Math.min(first, at)
     }
     for (const x of Object.values(pages.value)) add(stampOf(x))
-    for (const x of Object.values(records.value)) add(stampOf(x))
+    for (const x of Object.values(storedRecords.value)) add(stampOf(x))
     for (const x of Object.values(sections.value)) add(stampOf(x))
     if (journal) for (const x of entries.value) add(stampOf(x))
     for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) add(at)
@@ -2082,7 +2102,7 @@ export const useDataStore = defineStore('data', () => {
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,
     snapshot, importSnapshot, addSnapshot, takeBack, wipe,
-    cloud, setCloud, side, pendingAfter, clockNow, takeRemote, adopt, onChange, touchSettings,
+    cloud, setCloud, side, pendingAfter, clockNow, takeRemote, adopt, onChange, touchSettings, purgeOld,
     flush: () => storage.value?.flush() ?? Promise.resolve()
   }
 })

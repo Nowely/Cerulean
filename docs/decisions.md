@@ -354,6 +354,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Keep the original page and the composer's note.** «Открыть» on a matching title navigates to the other page. Only an untouched placeholder from «+» can be discarded. Check its contents again after navigation, including non-text blocks, settings and records in the trash. A record created with a template keeps the typed note as separate paragraphs above the template's formatted body.
 
+- **2026-12-15 · Protect data across tabs and devices.** Connected browsers expire trash only after checking the bucket. A held editor keeps its preview while sync uses the saved version, including deletions. Permanent deletion rechecks the trash item. Import and wipe switch data and notify other tabs only after IndexedDB commits, including clearing the connection on wipe. An import that adds only properties or sections still offers undo. A first connection returns to Settings, while editing a connection keeps a Back step to its status. Source: Josh's approved client audit fixes. Code: `db/idb.ts`, `stores/data.ts`, `stores/cloud.ts`, `pages/settings/`, `components/settings/`.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

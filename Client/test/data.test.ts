@@ -170,7 +170,22 @@ describe('«Загрузить копию»', () => {
     const { data } = await tab(undefined, { demo: true })
     const file = parseSnapshot(toJSON(data.snapshot()))
     const added = data.addSnapshot(file)
+    expect(added.changed).toBe(false)
     expect([added.pages, added.records, added.sections]).toEqual([[], [], []])
+  })
+
+  it.each(['property', 'section'])('reports and undoes a %s without new pages or records', async (kind) => {
+    const { data } = await tab()
+    const before = state(data)
+    const file = parseSnapshot(toJSON(data.snapshot()))
+    if (kind === 'property') file.pages.find(p => p.title === 'Задачи')!.props.push({ id: 'project', type: 'text', name: 'Проект' })
+    else file.sections.push({ id: 'section', name: 'Проекты', order: 0, collapsed: false })
+    const added = data.addSnapshot(file)
+    expect(added.changed).toBe(true)
+    expect([added.pages, added.records]).toEqual([[], []])
+    expect(state(data)).not.toEqual(before)
+    data.takeBack(added)
+    expect(state(data)).toEqual(before)
   })
 
   it('rejects independent conflicting stock data without changing the store', async () => {
@@ -275,9 +290,37 @@ describe('two tabs', () => {
     await a.data.importSnapshot(fileFrom(d => d.pages.splice(d.pages.findIndex(p => p.title === 'Книги'), 1)))
     await vi.waitFor(() => expect(b.data.livePages.some(p => p.title === 'Книги')).toBe(false))
   })
+
+  it('counts a held change from a second tab until a newer local write wins', async () => {
+    const a = await tab()
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    await a.data.flush()
+    const b = await tab(a.dbName)
+    const since = b.data.clockNow()
+    b.data.hold(x.id)
+    a.data.updateRecord(x.id, { text: 'Other tab' })
+    await vi.waitFor(() => expect(b.data.waiting[x.id]?.text).toBe('Other tab'))
+    expect(b.data.pendingAfter(since).count).toBe(1)
+    b.data.updateRecord(x.id, { text: 'New local edit' })
+    expect(b.data.side().records.find(r => r.id === x.id)?.text).toBe('New local edit')
+    b.data.release(x.id)
+    expect(b.data.records[x.id]?.text).toBe('New local edit')
+  })
 })
 
 describe('a refused write', () => {
+  it('a synchronous put error rolls back the clears in a whole-database write', async () => {
+    const { data, dbName } = await tab()
+    const id = data.inbox.id
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+      throw new DOMException('Refused', 'QuotaExceededError')
+    })
+    await expect(data.wipe()).rejects.toThrow('Refused')
+    expect(data.inbox.id).toBe(id)
+    expect((await tab(dbName)).data.inbox.id).toBe(id)
+  })
+
   it('is reported with what it was about, and memory keeps the change', async () => {
     const { data } = await tab(undefined, { demo: true })
     vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
@@ -302,7 +345,10 @@ describe('a refused write', () => {
     const { data } = await tab(undefined, { demo: true })
     expect(data.storageError).toBeTruthy()
     expect(data.livePages.some(p => p.title === 'Покупки')).toBe(true)
-    data.addRecord({ pageId: data.inbox.id, text: 'хлеб' })
+    const rec = data.addRecord({ pageId: data.inbox.id, text: 'хлеб' })
     expect(data.writeFailed).toBeNull()
+    await expect(data.wipe()).rejects.toThrow()
+    await expect(data.importSnapshot(fileFrom())).rejects.toThrow()
+    expect(data.records[rec.id]?.text).toBe('хлеб')
   })
 })

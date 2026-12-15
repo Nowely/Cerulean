@@ -174,7 +174,12 @@ function wipe() {
       : `Удалятся ${size}${key.value ? ' и ключ' : ''}, вернуть их будет нельзя. Сначала можно сохранить копию.`,
     action: 'Удалить всё',
     run: async () => {
-      await data.wipe()
+      try {
+        await data.wipe()
+      } catch {
+        notify('Не удалось удалить данные. Попробуйте ещё раз', undefined, 5000)
+        return
+      }
       void router.push('/')
       notify('Всё удалено', undefined, 3000)
     }

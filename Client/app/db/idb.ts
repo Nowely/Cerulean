@@ -1,5 +1,5 @@
 // IndexedDB: the only storage. Everything is read into memory once; every change is written through.
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import { openDB, unwrap, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Entry, Page, Rec, Section } from '~/domain/types'
 
 interface Schema extends DBSchema {
@@ -67,10 +67,10 @@ export class Storage {
   }
 
   /** Writes run one after another, in the order they were made; a refused one is reported with what it was about */
-  private run(task: () => Promise<unknown>, what: Touched): Promise<void> {
-    const next = this.queue.then(task).catch(e => this.onError(e, what))
-    this.queue = next
-    return next.then(() => undefined)
+  private run(task: () => Promise<unknown>, what: Touched, propagate = false): Promise<void> {
+    const next = this.queue.then(task)
+    this.queue = next.catch(e => this.onError(e, what))
+    return (propagate ? next : this.queue).then(() => undefined)
   }
 
   put(kind: Kind, value: Page | Rec | Section | Entry): Promise<void> {
@@ -114,17 +114,25 @@ export class Storage {
     const copy = plain(data)
     const metaCopy = [...meta].map(([k, v]) => [k, plain(v)] as const)
     return this.run(async () => {
-      const tx = this.db.transaction(['pages', 'records', 'sections', 'entries', 'meta'], 'readwrite')
-      await Promise.all([
-        ...(['pages', 'records', 'sections', 'entries', 'meta'] as const).map(s => tx.objectStore(s).clear()),
-        ...copy.pages.map(v => tx.objectStore('pages').put(v)),
-        ...copy.records.map(v => tx.objectStore('records').put(v)),
-        ...copy.sections.map(v => tx.objectStore('sections').put(v)),
-        ...copy.entries.map(v => tx.objectStore('entries').put(v)),
-        ...metaCopy.map(([k, v]) => tx.objectStore('meta').put(v, k)),
-        tx.done
-      ])
-    }, { kinds: [...KINDS, 'meta'], ids: [] })
+      const tx = this.db.transaction([...KINDS, 'meta'], 'readwrite')
+      // Observe the whole transaction. A synchronous put error must also roll back earlier clears.
+      const raw = unwrap(tx)
+      try {
+        for (const kind of KINDS) {
+          const store = raw.objectStore(kind)
+          store.clear()
+          for (const value of copy[kind]) store.put(value)
+        }
+        const store = raw.objectStore('meta')
+        store.clear()
+        for (const [k, v] of metaCopy) store.put(v, k)
+      } catch (e) {
+        tx.abort()
+        await tx.done.catch(() => {})
+        throw e
+      }
+      await tx.done
+    }, { kinds: [...KINDS, 'meta'], ids: [] }, true)
   }
 
   /** Resolves when every write made so far has finished (tests, before reload) */

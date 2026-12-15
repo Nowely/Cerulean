@@ -71,13 +71,16 @@ const nameOf = (i: Item) => i.kind === 'page' ? i.page.title || 'Без назв
 /** After the confirm the row goes and one plain line says so: nothing to take back, the confirm said it */
 function purge(i: Item) {
   const name = nameOf(i)
+  const id = keyOf(i)
   ui.confirm({
     title: `Удалить «${name}» навсегда?`,
     text: purgeText(i),
     action: 'Удалить навсегда',
     run: () => {
-      if (i.kind === 'page') data.purgePages([i.page.id])
-      else data.purgeRecords([i.rec.id])
+      // Another tab may have restored this item while the question was open.
+      if (!items.value.some(item => item.kind === i.kind && keyOf(item) === id && item.at === i.at)) return
+      if (i.kind === 'page') data.purgePages([id])
+      else data.purgeRecords([id])
       notify(`«${name}» удалено навсегда`, undefined, 4000)
     }
   })

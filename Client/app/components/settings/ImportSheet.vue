@@ -20,6 +20,9 @@ const { isDesktop } = useScreen()
 
 const step = ref<'choose' | 'confirm'>('choose')
 const conflict = ref('')
+watch(step, () => {
+  conflict.value = ''
+})
 watch(open, (v) => {
   if (v) {
     step.value = 'choose'
@@ -44,14 +47,23 @@ function add() {
   conflict.value = ''
   open.value = false
   const n = { pages: added.pages.length, records: added.records.length }
-  if (n.pages || n.records) notify(addedText(n), { label: 'Отменить', run: () => data.takeBack(added) }, 8000)
-  else notify('Всё из файла уже есть здесь', undefined, 4000)
+  if (!added.changed) {
+    notify('Всё из файла уже есть здесь', undefined, 4000)
+    return
+  }
+  const text = n.pages || n.records ? addedText(n) : 'Изменения из копии применены'
+  notify(text, { label: 'Отменить', run: () => data.takeBack(added) }, 8000)
 }
 
 async function replace() {
   if (!props.file) return
   saveCopy('json')
-  await data.importSnapshot(props.file.snap)
+  try {
+    await data.importSnapshot(props.file.snap)
+  } catch {
+    conflict.value = 'Не удалось заменить данные. Попробуйте ещё раз'
+    return
+  }
   open.value = false
   void router.push('/')
   notify(`Загружено ${there.value}`, undefined, 4000)
@@ -75,7 +87,7 @@ async function replace() {
         </template>
       </p>
       <p
-        v-if="conflict && step === 'choose'"
+        v-if="conflict"
         role="alert"
         class="pb-2 text-body text-warn-ink"
       >
