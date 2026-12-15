@@ -182,6 +182,68 @@ export default [
     await open(p, `/p/${ids.pageId}`, false)
     expect((await pages()).every(id => id === ids.pageId), 'incomplete move undo after reload')
   } },
+  { id: 'move-picker-branch', device: MOBILE, run: async (p) => {
+    const { ids, bar, all } = await selectBoard(p)
+    const peer = await p.context().newPage()
+    await open(peer, '/', false)
+    await all.click()
+    const move = bar.locator('[data-bulk-move]')
+    const picker = p.getByRole('dialog')
+    const inbox = picker.getByText('Входящие', { exact: true })
+    await move.click()
+    await picker.getByText('3 записи', { exact: true }).waitFor()
+    const extra = await store(peer, async (data, { pageId, branch }) => {
+      const child = data.addRecord({ pageId, parentId: branch[0], text: 'Билеты' })
+      await data.flush()
+      return child.id
+    }, ids)
+    // Let the real tab notification reach the selection behind the open picker.
+    await bar.getByText(/ещё 3 подпункта/).waitFor()
+    await inbox.click()
+    const notice = p.locator('[data-notice]')
+    expect(await shows(notice.filter({ hasText: /изменил/i })), 'the picker moved an unannounced child')
+    const branch = [...ids.branch, extra]
+    const onPage = (page, id) => store(page, (data, { branch, id }) => branch.every(key => data.records[key]?.pageId === id), { branch, id })
+    expect(await onPage(p, ids.pageId), 'a changed branch was partially moved')
+    await move.click()
+    await picker.getByText('4 записи', { exact: true }).waitFor()
+    await inbox.click()
+    expect(await shows(notice.filter({ hasText: '4 записи → Входящие' })), 'a fresh selection could not move')
+    expect(await onPage(p, await store(p, data => data.inbox.id)), 'the confirmed move missed part of the branch')
+    await notice.getByRole('button', { name: 'Отменить' }).click()
+    await store(p, data => data.flush())
+    await open(peer, '/', false)
+    expect(await onPage(peer, ids.pageId), 'undo did not restore the full branch')
+  } },
+  { id: 'move-picker-deleted', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const row = data.addRecord({ pageId: data.inbox.id, text: 'Проверить маршрут' })
+      await data.flush()
+      return row.id
+    })
+    const peer = await p.context().newPage()
+    await open(peer, '/', false)
+    await open(p, `/r/${id}`, false)
+    await p.getByRole('button', { name: 'Действия с записью' }).click()
+    await p.getByText('Переместить на другую страницу', { exact: true }).click()
+    await p.getByPlaceholder('Найти страницу').fill('Архив сборов')
+    // The disk has the deletion but the open card has yet to receive it.
+    await peer.evaluate(() => {
+      BroadcastChannel.prototype.postMessage = () => {}
+    })
+    await store(peer, async (data, id) => {
+      data.purgeRecords([id])
+      await data.flush()
+    }, id)
+    expect(await store(p, (data, id) => !!data.records[id], id), 'the deletion was not delayed')
+    await p.getByRole('button', { name: 'Новая страница «Архив сборов»' }).click()
+    const notice = p.locator('[data-notice]')
+    expect(await shows(notice.filter({ hasText: /изменил|удален|удалён/i })) && !await notice.getByRole('button', { name: 'Отменить' }).count(), 'false move success')
+    await open(peer, '/', false)
+    expect(await store(peer, (data, id) => !data.records[id] && !data.livePages.some(page => page.title === 'Архив сборов'), id),
+      'a stale picker revived the record or left an empty page')
+  } },
   { id: 'bulk-undo-repeat', device: MOBILE, run: async (p) => {
     const ids = await selectBulkRecords(p)
     await p.locator('[data-bulk-done]').click()

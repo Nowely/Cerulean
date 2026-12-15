@@ -48,7 +48,7 @@ describe('page selection undo before a peer notification arrives', () => {
     const old = data.addRecord({ text: 'Зелёный', pageId, parentId: root.id, deletedAt: 12 })
     actions.move([root.id])
     expect(ui.picker?.subtitle).toBe('2 записи, из них 1 в корзине')
-    ui.picker!.run({ newPage: 'Покупки' })
+    await ui.picker!.run({ newPage: 'Покупки' })
     expect(ui.notice?.title).toBe('2 записи → Покупки')
     expect(old).toMatchObject({ pageId: root.pageId, deletedAt: 12 })
     ui.notice!.action!.run()
@@ -66,13 +66,173 @@ describe('page selection undo before a peer notification arrives', () => {
     const leaf = data.addRecord({ text: 'Ассам', pageId, parentId: child.id })
     actions.move([here.id, root.id, child.id])
     expect(ui.picker?.subtitle).toBe('4 записи')
-    ui.picker!.run({ pageId: dest.id })
+    const before = here.updatedAt
+    await ui.picker!.run({ pageId: dest.id })
     expect(ui.notice?.title).toBe('3 записи → Покупки')
     expect(leaf.pageId).toBe(dest.id)
+    expect(here.updatedAt).toBe(before)
+    expect(root.order).toBeLessThan(here.order)
     expect(child.parentId).toBe(root.id)
     ui.notice!.action!.run()
     await data.flush()
     expect([here.pageId, root.pageId, child.pageId, leaf.pageId]).toEqual([dest.id, pageId, pageId, pageId])
+  })
+
+  it('refuses the whole selection if even a trashed child changes while choosing', async () => {
+    const { data, actions, ui } = await tab()
+    const pageId = data.inbox.id
+    const root = data.addRecord({ text: 'Чай', pageId })
+    const child = data.addRecord({ text: 'Чёрный', pageId, parentId: root.id, deletedAt: Date.now() })
+    const other = data.addRecord({ text: 'Хлеб', pageId })
+    const onMoved = vi.fn()
+    actions.move([root.id, other.id], { onMoved })
+    data.updateRecord(child.id, { parentId: other.id })
+    await ui.picker!.run({ newPage: 'Новая' })
+    expect(onMoved).not.toHaveBeenCalled()
+    expect(ui.notice?.title).toBe('Записи изменились. Проверьте выбор')
+    expect(ui.notice?.action).toBeUndefined()
+    expect([root.pageId, child.pageId, other.pageId]).toEqual([pageId, pageId, pageId])
+    expect(data.livePages.some(p => p.title === 'Новая')).toBe(false)
+  })
+
+  it.each(['add', 'swap', 'purge'])('detects an unannounced %s and refreshes the branch for another attempt', async (change) => {
+    const { data, actions, ui, dbName } = await tab()
+    const pageId = data.inbox.id
+    const root = data.addRecord({ text: 'Чай', pageId })
+    const child = data.addRecord({ text: 'Чёрный', pageId, parentId: root.id })
+    actions.move([root.id])
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    if (change === 'purge') peer.purgeRecords([root.id])
+    else {
+      if (change === 'swap') peer.purgeRecords([child.id])
+      peer.addRecord({ text: 'Зелёный', pageId, parentId: root.id })
+    }
+    await peer.flush()
+    await ui.picker!.run({ newPage: 'Новая' })
+    expect(ui.notice?.title).toContain('Проверьте выбор')
+    expect(ui.notice?.action).toBeUndefined()
+    const { data: saved } = await tab(dbName)
+    for (const store of [data, saved]) {
+      expect(store.livePages.some(p => p.title === 'Новая')).toBe(false)
+      expect(store.records).toEqual(peer.records)
+      expect(store.learned).toEqual(peer.learned)
+    }
+    if (change === 'add') {
+      actions.move([root.id])
+      expect(ui.picker?.subtitle).toBe('3 записи')
+      await ui.picker!.run({ newPage: 'Новая' })
+      expect(ui.notice?.title).toBe('3 записи → Новая')
+    }
+  })
+
+  it('preserves a delayed peer edit on a held card even with the same stamp', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const pageId = data.inbox.id
+    const root = data.addRecord({ text: 'Чай', pageId })
+    const dest = data.createPage({ title: 'Другая' })
+    await data.flush()
+    data.hold(root.id)
+    actions.move([root.id])
+    const db = await Storage.open(dbName)
+    const edited = { ...root, text: 'Чёрный чай' }
+    await db.putMany('records', [edited])
+    await ui.picker!.run({ pageId: dest.id })
+    expect(ui.notice?.title).toBe('Запись изменилась. Проверьте выбор')
+    expect(data.waiting[root.id]).toEqual(edited)
+    expect(root).toMatchObject({ pageId, text: 'Чай' })
+    expect(await db.getMany('records', [root.id])).toEqual([edited])
+    db.close()
+  })
+
+  it('refuses a move after full replacement even when all selected rows still match', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const root = data.addRecord({ text: 'Чай', pageId: data.inbox.id })
+    actions.move([root.id])
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    await peer.importSnapshot({ ...peer.snapshot(), app: 'cerulean', version: 1, exportedAt: Date.now() })
+    await ui.picker!.run({ newPage: 'Новая' })
+    expect(ui.notice?.title).toBe('Данные изменились. Обновите страницу')
+    expect((await tab(dbName)).data.records[root.id]).toEqual(root)
+  })
+
+  it.each(['delete', 'schema'])('refuses an unavailable or incompatible destination after a peer %s', async (change) => {
+    const { data, actions, ui, dbName } = await tab()
+    const root = data.addRecord({ text: 'Чай', pageId: data.inbox.id })
+    const dest = data.createPage({ title: 'Другая' })
+    actions.move([root.id])
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    if (change === 'delete') peer.removePage(dest.id)
+    else peer.addProp(dest.id, { name: 'Штук', type: 'number' })
+    await peer.flush()
+    await ui.picker!.run({ pageId: dest.id })
+    expect(ui.notice?.title).toBe(change === 'delete' ? 'Не удалось переместить: страница не найдена.' : 'Страница изменилась. Выберите её заново')
+    expect(data.pages[dest.id]).toEqual(peer.pages[dest.id])
+    expect(root.pageId).toBe(data.inbox.id)
+    expect((await tab(dbName)).data.records[root.id]).toEqual(root)
+  })
+
+  it('does not publish a new page or learn words if the record write fails', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const root = data.addRecord({ text: 'Чай', pageId: data.inbox.id })
+    await data.flush()
+    actions.move([root.id])
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.name === 'records') throw new DOMException('Refused', 'QuotaExceededError')
+      return put.call(this, value, key)
+    })
+    await ui.picker!.run({ newPage: 'Новая' })
+    expect(ui.notice?.title).toContain('Не удалось переместить')
+    expect(ui.notice?.action).toBeUndefined()
+    expect(data.writeFailed?.reason).toBe('quota')
+    for (const store of [data, (await tab(dbName)).data]) {
+      expect(store.records[root.id]?.pageId).toBe(store.inbox.id)
+      expect(store.livePages.some(p => p.title === 'Новая')).toBe(false)
+      expect(store.learned).toEqual({})
+    }
+  })
+
+  it('aborts the move if a local edit queues behind the pending write', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const root = data.addRecord({ text: 'Чай', pageId: data.inbox.id })
+    await data.flush()
+    actions.move([root.id])
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      request.onsuccess = () => data.updateRecord(root.id, { text: 'Зелёный чай' })
+      return request
+    })
+    await ui.picker!.run({ newPage: 'Новая' })
+    await data.flush()
+    expect(ui.notice?.action).toBeUndefined()
+    for (const store of [data, (await tab(dbName)).data]) {
+      expect(store.records[root.id]).toMatchObject({ pageId: data.inbox.id, text: 'Зелёный чай' })
+      expect(store.livePages.some(p => p.title === 'Новая')).toBe(false)
+    }
+  })
+
+  it('uses the latest target order and learned words despite unrelated edits', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const root = data.addRecord({ text: 'Чай', pageId: data.inbox.id })
+    const dest = data.createPage({ title: 'Другая' })
+    actions.move([root.id])
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    const old = peer.addRecord({ text: 'Яблоки', pageId: dest.id, order: -10 })
+    peer.teach(old.text, dest.id)
+    await peer.flush()
+    await ui.picker!.run({ pageId: dest.id })
+    expect(root.order).toBeLessThan(old.order)
+    expect(root.pageId).toBe(dest.id)
+    expect(data.learned).toMatchObject(peer.learned)
+    expect(Object.keys(data.learned).length).toBeGreaterThan(Object.keys(peer.learned).length)
+    expect((await tab(dbName)).data.learned).toEqual(data.learned)
   })
 
   it('undoes a repeat and an ordinary tick independently, preserving the later amount and a newer repeat rule', async () => {
@@ -187,7 +347,7 @@ describe('page selection undo before a peer notification arrives', () => {
     const rec = data.addRecord({ text: 'Чай', pageId })
     data.hold(rec.id)
     actions.move([rec.id])
-    ui.picker!.run({ newPage: 'Список' })
+    await ui.picker!.run({ newPage: 'Список' })
     const target = rec.pageId
     expect(target).not.toBe(pageId)
     ui.notice!.action!.run()
@@ -228,7 +388,7 @@ describe('page selection undo before a peer notification arrives', () => {
     const child = data.addRecord({ text: 'Чёрный', pageId, parentId: root.id })
     const other = data.addRecord({ text: 'Хлеб', pageId })
     actions.move([root.id, other.id, child.id])
-    ui.picker!.run({ newPage: 'Покупки сегодня' })
+    await ui.picker!.run({ newPage: 'Покупки сегодня' })
     const target = root.pageId
     expect(target).not.toBe(pageId)
     await data.flush()
@@ -251,7 +411,7 @@ describe('page selection undo before a peer notification arrives', () => {
     const pageId = data.inbox.id
     const rec = data.addRecord({ text: 'Чай', pageId })
     actions.move([rec.id])
-    ui.picker!.run({ newPage: 'Список' })
+    await ui.picker!.run({ newPage: 'Список' })
     const target = rec.pageId
     await data.flush()
     const { data: peer } = await tab(dbName)
@@ -298,7 +458,7 @@ describe('page selection undo before a peer notification arrives', () => {
     const one = data.addRecord({ text: 'Чай', pageId })
     const two = data.addRecord({ text: 'Сок', pageId })
     actions.move([one.id, two.id])
-    ui.picker!.run({ pageId: dest.id })
+    await ui.picker!.run({ pageId: dest.id })
     data.updateRecord(one.id, { values: { n: 77 } })
     const third = data.createPage({ title: 'Ещё' })
     data.moveRecords([two.id], third.id)

@@ -39,40 +39,35 @@ export function useRecordActions() {
     const first = list.length ? data.records[list[0]!] : undefined
     if (!first) return
     const allSamePage = list.every(id => data.records[id]?.pageId === first.pageId)
-    // Skip descendants already covered by a selected ancestor so moves never detach subitems
-    const picked = new Set(list)
-    const roots = list.filter((id) => {
-      let p = data.records[id]?.parentId ?? null
-      const seen = new Set<Id>([id])
-      while (p && !seen.has(p)) {
-        seen.add(p)
-        if (picked.has(p)) return false
-        p = data.records[p]?.parentId ?? null
-      }
-      return true
-    })
-    const { total, trashed } = data.recordScope(roots)
+    const { roots, total, trashed, run } = data.prepareMove(list)
+    if (!total) return
     const summary = total === 1 ? first.text : count(total, RECORD_FORMS)
     ui.pick({
       title: 'Переместить',
       subtitle: trashed ? `${summary}, из них ${trashed} в корзине` : summary,
       current: allSamePage ? first.pageId : undefined,
-      run: (choice) => {
+      run: async (choice) => {
         const plan = journal.planMove(roots, choice)
-        if (!plan.ok) {
-          journal.moveRefused()
+        if (!plan.ok) return journal.moveRefused()
+        let result
+        try {
+          result = await run(plan.target)
+        } catch {
+          notify('Не удалось переместить. Попробуйте ещё раз')
           return
         }
-        const target = journal.commitTarget(plan.target)
-        const toMove = roots.filter(id => data.records[id]?.pageId !== target.id)
-        if (!toMove.length) return
-        const moved = data.recordScope(toMove).total
-        const undo = data.moveSelected(toMove, target, plan.target.create)
-        if (!undo) return journal.moveRefused()
+        if (typeof result === 'string') {
+          if (result === 'missing') journal.moveRefused()
+          if (result === 'schema') notify('Страница изменилась. Выберите её заново')
+          if (result === 'replaced') notify('Данные изменились. Обновите страницу')
+          if (result === 'stale') notify(total === 1 ? 'Запись изменилась. Проверьте выбор' : 'Записи изменились. Проверьте выбор')
+          return
+        }
+        const { moved, title, undo } = result
         opts?.onMoved?.()
         // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)
-        const what = moved === 1 && list.length === 1 ? first.text : count(moved, RECORD_FORMS)
-        undoNotice(`${what} → ${target.title || 'Без названия'}`, undo)
+        const what = moved === 1 && list.length === 1 ? summary : count(moved, RECORD_FORMS)
+        undoNotice(`${what} → ${title || 'Без названия'}`, undo)
       }
     })
   }

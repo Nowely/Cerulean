@@ -48,10 +48,10 @@ describe('move preflight and graceful stock stripping', () => {
     expect(child.stockUnits).toBeUndefined()
   })
 
-  it('moves a selected record and its subtree via useRecordActions and undo restores stock metadata verbatim', () => {
+  it('moves a selected record and its subtree via useRecordActions and undo restores stock metadata verbatim', async () => {
     const { source, target, root, child, ui } = setup()
     useRecordActions().move([root.id])
-    ui.picker!.run({ pageId: target.id })
+    await ui.picker!.run({ pageId: target.id })
     expect(root.pageId).toBe(target.id)
     expect(child.pageId).toBe(target.id)
     expect(child.values.left).toBeUndefined()
@@ -73,11 +73,28 @@ describe('move preflight and graceful stock stripping', () => {
     expect(state()).toBe(before)
   })
 
-  it('moves only the explicitly chosen records via useRecordActions and undo restores them', () => {
+  it('keeps a same-page selection unchanged and refuses a stale picker without storage', async () => {
+    const { data, source, root, child, ui, state } = setup()
+    const actions = useRecordActions()
+    const before = state()
+    actions.move([child.id, root.id])
+    await ui.picker!.run({ pageId: source.id })
+    expect(ui.notice).toBeNull()
+    expect(state()).toBe(before)
+
+    actions.move([root.id])
+    data.updateRecord(child.id, { note: 'Правка' })
+    const edited = state()
+    await ui.picker!.run({ newPage: 'Новая' })
+    expect(ui.notice?.title).toContain('Проверьте выбор')
+    expect(state()).toBe(edited)
+  })
+
+  it('moves only the explicitly chosen records via useRecordActions and undo restores them', async () => {
     const { data, source, safe, root, child, ui } = setup()
     const target = data.createPage({ title: 'Без запасов' })
     useRecordActions().move([safe.id])
-    ui.picker!.run({ pageId: target.id })
+    await ui.picker!.run({ pageId: target.id })
     expect(safe.pageId).toBe(target.id)
     expect(root.pageId).toBe(source.id)
     expect(child.pageId).toBe(source.id)

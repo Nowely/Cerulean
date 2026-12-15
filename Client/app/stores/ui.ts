@@ -17,7 +17,7 @@ export interface Picker {
   current?: Id
   /** Desktop: the button it opens at, as a popover (without one, a dialog). By default the one that was just pressed */
   anchor?: HTMLElement | null
-  run: (choice: PageChoice) => void
+  run: (choice: PageChoice) => Promise<void>
 }
 
 /** The one notice: an inverted line with at most one action (useNotify) */
