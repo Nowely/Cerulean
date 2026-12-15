@@ -354,6 +354,7 @@ export const useDataStore = defineStore('data', () => {
     writer: SyncWriter
     publish: (() => void)[]
     start?: number
+    publishHeld?: (row: Rec) => void
   }
 
   type UndoMarks = Record<string, [version: number, afterUndo: number]>
@@ -457,7 +458,9 @@ export const useDataStore = defineStore('data', () => {
       mode.writer.putMany(kind, values)
       mode.publish.push(() => {
         for (const v of values) {
-          if (mode.start === undefined || (touched.get(`${kind}:${v.id}`) ?? 0) <= mode.start) take(kind, v.id, v)
+          if (mode.start !== undefined && (touched.get(`${kind}:${v.id}`) ?? 0) > mode.start) continue
+          if (kind === 'records' && v.id === holding.value && mode.publishHeld) mode.publishHeld(v as Rec)
+          else take(kind, v.id, v)
         }
         tell(kind, ids)
       })
@@ -1486,7 +1489,14 @@ export const useDataStore = defineStore('data', () => {
           skipped.delete(row.id)
           see(row.updatedAt)
         }
-        saveMany('records', updates, { writer, publish, start })
+        saveMany('records', updates, {
+          writer, publish, start,
+          // A local undo belongs on the open card before its old page disappears.
+          // A real peer edit still waits for «Обновить».
+          publishHeld(row) {
+            if (editable(byId[row.id])) refill(records.value[row.id]!, row)
+          }
+        })
         if (dropId) {
           const saved = { ...noneGone(), ...deleted }
           see(saved.pages[dropId])
@@ -1760,14 +1770,16 @@ export const useDataStore = defineStore('data', () => {
     if (!target) return { ok: false, reason: 'missing-target' }
     const order = topOrder(recordsOf(pageId))
     const selected = new Set(ids)
-    const covered = new Set(ids.flatMap(id => descendants([id]).slice(1).map(r => r.id)).filter(id => selected.has(id)))
+    const children = allChildren(records.value)
+    const branch = (id: Id) => descendants([id], records.value, children)
+    const covered = new Set(ids.flatMap(id => branch(id).slice(1).map(r => r.id)).filter(id => selected.has(id)))
     const roots = [...selected].filter(id => !covered.has(id))
     const targetStockIds = new Set((target.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]))
     const prevLearned = learned.value
     roots.forEach((id, i) => {
       const rec = records.value[id]
       if (!rec) return
-      const moved = descendants([id]).map((record) => {
+      const moved = branch(id).map((record) => {
         const from = pages.value[record.pageId]
         const values: Rec['values'] = { ...record.values }
         const matchedStockIds = new Set(

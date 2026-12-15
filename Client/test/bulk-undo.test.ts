@@ -111,6 +111,46 @@ describe('page selection undo before a peer notification arrives', () => {
     expect((await tab(dbName)).data.records[rec.id]?.due).toEqual(due)
   })
 
+  it('returns an open card to its live page before removing the new destination', async () => {
+    const { data, actions, ui, dbName } = await tab()
+    const pageId = data.inbox.id
+    const rec = data.addRecord({ text: 'Чай', pageId })
+    data.hold(rec.id)
+    actions.move([rec.id])
+    ui.picker!.run({ newPage: 'Список' })
+    const target = rec.pageId
+    expect(target).not.toBe(pageId)
+    ui.notice!.action!.run()
+    await data.flush()
+    expect(data.pages[target]).toBeUndefined()
+    expect(data.pages[rec.pageId]).toBe(data.inbox)
+    expect(data.waiting).not.toHaveProperty(rec.id)
+    data.updateRecord(rec.id, { text: 'Зелёный чай' })
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    expect(saved.records[rec.id]).toMatchObject({ pageId, text: 'Зелёный чай' })
+  })
+
+  it('shows local field undo on the open card but keeps a peer edit waiting for refresh', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Кофе', pageId: data.inbox.id })
+    const undo = data.bulkSetDue([rec], due)
+    data.hold(rec.id)
+    expect(await undo()).toBe(true)
+    expect(rec.due).toBeNull()
+    expect(data.waiting).not.toHaveProperty(rec.id)
+    const again = data.bulkSetDue([rec], due)
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    peer.updateRecord(rec.id, { text: 'Новый кофе' })
+    await peer.flush()
+    expect(await again()).toBe(false)
+    expect(rec).toMatchObject({ text: 'Кофе', due })
+    expect(data.waiting[rec.id]).toMatchObject({ text: 'Новый кофе', due })
+    data.release(rec.id)
+    expect(rec.text).toBe('Новый кофе')
+  })
+
   it('moves back only intact branches, preserving other fields, new children and the edited destination', async () => {
     const { data, actions, ui, dbName } = await tab()
     const pageId = data.inbox.id
