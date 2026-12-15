@@ -354,7 +354,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     ],
     [
       ...(rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(rec) }]),
-      { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(rec) }
+      { label: 'Скопировать название', icon: 'i-lucide-copy', onSelect: () => actions.copy(rec) }
     ],
     [{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => actions.remove([rec.id]) }]
   ]

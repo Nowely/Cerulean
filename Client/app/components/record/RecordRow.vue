@@ -216,7 +216,7 @@ const menu = computed(() => {
   ]
   const tools = [
     ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
-    { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
+    { label: 'Скопировать название', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
   ]
   return [
     ...(tree.length ? [tree] : []),

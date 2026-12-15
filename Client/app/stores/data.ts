@@ -1231,8 +1231,11 @@ export const useDataStore = defineStore('data', () => {
     return children
   }
 
+  // Selection previews and the action share the same index, including children in trash.
+  const childrenByParent = computed(() => allChildren(records.value))
+
   /** Walk all descendants, including trash, independently of object insertion order. */
-  function descendants(ids: Id[], source = records.value, children = allChildren(source)): Rec[] {
+  function descendants(ids: Id[], source = records.value, children = source === records.value ? childrenByParent.value : allChildren(source)): Rec[] {
     const seen = new Set<Id>()
     const result: Rec[] = []
     const queue = [...ids]
@@ -1246,6 +1249,11 @@ export const useDataStore = defineStore('data', () => {
       for (const child of children.get(id) ?? []) queue.push(child.id)
     }
     return result
+  }
+
+  function recordScope(ids: Id[]) {
+    const rows = descendants(ids)
+    return { total: rows.length, trashed: rows.filter(r => r.deletedAt).length }
   }
 
   /** Uses cached `byParent` index (O(subtree) instead of O(all records)) so ListLayout renders stay O(rows). */
@@ -1727,8 +1735,7 @@ export const useDataStore = defineStore('data', () => {
   function moveSelected(ids: Id[], target: Page, created: boolean) {
     const placement = ({ pageId, parentId, order, tags, guesses, values, stockUnits, stockBuy, deletedAt }: Rec) =>
       ({ pageId, parentId, order, tags, guesses, values, stockUnits, stockBuy, deletedAt })
-    const children = allChildren(records.value)
-    const branches = ids.map(id => descendants([id], records.value, children).map(r => ({ id: r.id, before: plain(placement(r)) })))
+    const branches = ids.map(id => descendants([id]).map(r => ({ id: r.id, before: plain(placement(r)) })))
     const schema = (page?: Page) => page ? { props: page.props, stocks: page.stocks } : null
     const sources = new Map<Id, ReturnType<typeof schema>>()
     for (const branch of branches) {
@@ -1773,7 +1780,7 @@ export const useDataStore = defineStore('data', () => {
     if (!target) return { ok: false, reason: 'missing-target' }
     const order = topOrder(recordsOf(pageId))
     const selected = new Set(ids)
-    const children = allChildren(records.value)
+    const children = childrenByParent.value
     const branch = (id: Id) => descendants([id], records.value, children)
     const covered = new Set(ids.flatMap(id => branch(id).slice(1).map(r => r.id)).filter(id => selected.has(id)))
     const roots = [...selected].filter(id => !covered.has(id))
@@ -2678,7 +2685,7 @@ export const useDataStore = defineStore('data', () => {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
     unsaved, editConflict, retryEdits, canReload,
     livePages, liveRecords, inbox, sectionList, recentlyMade, homePages, favorites, trash, recent,
-    recordsOf, subitemsOf, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
+    recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, createFromTemplate, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,

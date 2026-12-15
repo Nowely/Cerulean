@@ -97,7 +97,91 @@ async function selectBulkRecords(p) {
   return ids
 }
 
+async function selectBoard(p) {
+  await open(p, '/', false)
+  const ids = await store(p, async (data) => {
+    const { id: pageId, views } = data.createPage({ title: 'Переезд', props: [
+      { id: 'stage', name: 'Этап', type: 'select', options: [{ id: 'plan', name: 'В планах' }, { id: 'doing', name: 'В работе' }] }
+    ] })
+    data.updateView(pageId, views[0].id, { layout: 'board', groupBy: 'stage' })
+    const root = data.addRecord({ pageId, text: 'Собрать вещи', values: { stage: 'plan' } })
+    const child = data.addRecord({ pageId, text: 'Книги', parentId: root.id })
+    const leaf = data.addRecord({ pageId, text: 'Атласы', parentId: child.id })
+    const other = data.addRecord({ pageId, text: 'Заказать машину', values: { stage: 'doing' } })
+    await data.flush()
+    return { pageId, branch: [root.id, child.id, leaf.id], other: other.id }
+  })
+  await open(p, `/p/${ids.pageId}`, false)
+  await p.locator('header').getByRole('button', { name: 'Действия со страницей' }).click()
+  await p.getByText('Выбрать записи', { exact: true }).click()
+  const bar = p.locator('[data-bulk-bar]')
+  const all = bar.locator('[data-bulk-toggle-all]')
+  return { ids, bar, all }
+}
+
 export default [
+  { id: 'bulk-scope-board', device: MOBILE, run: async (p) => {
+    const { ids, bar, all } = await selectBoard(p)
+    expect(await all.innerText() === 'Все в колонке', 'select all must name the current column')
+    await all.click()
+    expect(await shows(bar.getByText('Выбрано: 1')), 'selected records outside this column')
+    expect(await shows(bar.getByText('Удаление и перенос затронут ещё 2 подпункта')), 'missing nested scope')
+    for (const width of [320, 390]) {
+      await p.setViewportSize({ width, height: 844 })
+      expect(await bar.evaluate(el => [el, ...el.querySelectorAll('span, button')].every(e => e.scrollWidth <= e.clientWidth)), `clipped label at ${width}px`)
+    }
+    await p.getByRole('tab', { name: /В работе/ }).click()
+    expect(await shows(bar.getByText('Выбрано: 0')), 'selection carried over to a different column')
+    await p.getByRole('tab', { name: /В планах/ }).click()
+    await all.click()
+    await bar.locator('[data-bulk-delete]').click()
+    const notice = p.locator('[data-notice]')
+    expect(await shows(notice.getByText('3 записи в корзине')), 'wrong deletion total')
+    const deleted = () => store(p, (data, { branch, other }) => [...branch, other].map(id => !!data.records[id].deletedAt), ids)
+    expect((await deleted()).join() === 'true,true,true,false', 'wrong records in trash')
+    await notice.getByRole('button', { name: 'Отменить' }).click()
+    await store(p, data => data.flush())
+    await open(p, `/p/${ids.pageId}`, false)
+    expect(!(await deleted()).some(Boolean), 'incomplete undo after reload')
+  } },
+  { id: 'bulk-scope-page', device: { ...MOBILE, colorScheme: 'dark' }, run: async (p) => {
+    await open(p, '/', false)
+    const pageId = await store(p, async (data) => {
+      const { id: pageId } = data.createPage({ title: 'Поручения' })
+      for (let i = 0; i < 101; i++) data.addRecord({ pageId, text: `Поручение ${i + 1}` })
+      data.addRecord({ pageId, text: 'Уже сделано', done: true })
+      await data.flush()
+      return pageId
+    })
+    await open(p, `/p/${pageId}`, false)
+    await p.getByRole('button', { name: 'Действия со страницей' }).click()
+    await p.getByText('Выбрать записи', { exact: true }).click()
+    const bar = p.locator('[data-bulk-bar]')
+    await bar.getByRole('button', { name: 'Все видимые' }).click()
+    expect(await shows(bar.getByText('Выбрано: 100', { exact: true })), 'selected hidden or filtered records')
+    expect(!await bar.locator('p').count(), 'no subitems should need disclosure')
+    await p.getByRole('button', { name: 'Показать ещё 1', exact: true }).click()
+    await bar.getByRole('button', { name: 'Все видимые' }).click()
+    expect(await shows(bar.getByText('Выбрано: 101', { exact: true })), 'newly shown records missing')
+  } },
+  { id: 'bulk-scope-desktop', device: DESKTOP, run: async (p) => {
+    const { ids, bar, all } = await selectBoard(p)
+    expect(await all.innerText() === 'Все видимые', 'desktop board selection spans columns')
+    await all.click()
+    expect(await shows(bar.getByText('Выбрано: 2')), 'both columns must be selected')
+    await bar.getByRole('button', { name: 'Переместить' }).click()
+    expect(await shows(p.getByText('4 записи', { exact: true })), 'picker missed nested records')
+    await p.getByRole('dialog').getByText('Входящие', { exact: true }).click()
+    const notice = p.locator('[data-notice]')
+    expect(await shows(notice.filter({ hasText: '4 записи → Входящие' })), 'wrong move total')
+    const pages = () => store(p, (data, { branch, other }) => [...branch, other].map(id => data.records[id].pageId), ids)
+    const target = await store(p, data => data.inbox.id)
+    expect((await pages()).every(id => id === target), 'incomplete move')
+    await notice.getByRole('button', { name: 'Отменить' }).click()
+    await store(p, data => data.flush())
+    await open(p, `/p/${ids.pageId}`, false)
+    expect((await pages()).every(id => id === ids.pageId), 'incomplete move undo after reload')
+  } },
   { id: 'bulk-undo-repeat', device: MOBILE, run: async (p) => {
     const ids = await selectBulkRecords(p)
     await p.locator('[data-bulk-done]').click()

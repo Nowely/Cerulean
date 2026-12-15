@@ -26,6 +26,55 @@ describe('page selection undo before a peer notification arrives', () => {
 
   const due = { date: '2099-12-16', time: '10:00', repeat: { every: 1, unit: 'week' as const } }
 
+  it('counts hidden descendants once and leaves existing trash out of the deletion and its undo', async () => {
+    const { data, actions, ui } = await tab()
+    const pageId = data.inbox.id
+    const root = data.addRecord({ text: 'Чай', pageId })
+    const child = data.addRecord({ text: 'Чёрный', pageId, parentId: root.id })
+    const leaf = data.addRecord({ text: 'Ассам', pageId, parentId: child.id })
+    const old = data.addRecord({ text: 'Зелёный', pageId, parentId: root.id, deletedAt: 12 })
+    actions.remove([child.id, root.id, old.id])
+    expect(ui.notice?.title).toBe('3 записи в корзине')
+    expect(leaf.deletedAt).toBeTruthy()
+    ui.notice!.action!.run()
+    await data.flush()
+    expect([root.deletedAt, child.deletedAt, leaf.deletedAt, old.deletedAt]).toEqual([null, null, null, 12])
+  })
+
+  it('includes trashed descendants in a move without restoring them', async () => {
+    const { data, actions, ui } = await tab()
+    const pageId = data.inbox.id
+    const root = data.addRecord({ text: 'Чай', pageId })
+    const old = data.addRecord({ text: 'Зелёный', pageId, parentId: root.id, deletedAt: 12 })
+    actions.move([root.id])
+    expect(ui.picker?.subtitle).toBe('2 записи, из них 1 в корзине')
+    ui.picker!.run({ newPage: 'Покупки' })
+    expect(ui.notice?.title).toBe('2 записи → Покупки')
+    expect(old).toMatchObject({ pageId: root.pageId, deletedAt: 12 })
+    ui.notice!.action!.run()
+    await data.flush()
+    expect(old).toMatchObject({ pageId, deletedAt: 12 })
+  })
+
+  it('shows the full selection in the picker and counts only branches that change page in the notice', async () => {
+    const { data, actions, ui } = await tab()
+    const pageId = data.inbox.id
+    const dest = data.createPage({ title: 'Покупки' })
+    const here = data.addRecord({ text: 'Сок', pageId: dest.id })
+    const root = data.addRecord({ text: 'Чай', pageId })
+    const child = data.addRecord({ text: 'Чёрный', pageId, parentId: root.id })
+    const leaf = data.addRecord({ text: 'Ассам', pageId, parentId: child.id })
+    actions.move([here.id, root.id, child.id])
+    expect(ui.picker?.subtitle).toBe('4 записи')
+    ui.picker!.run({ pageId: dest.id })
+    expect(ui.notice?.title).toBe('3 записи → Покупки')
+    expect(leaf.pageId).toBe(dest.id)
+    expect(child.parentId).toBe(root.id)
+    ui.notice!.action!.run()
+    await data.flush()
+    expect([here.pageId, root.pageId, child.pageId, leaf.pageId]).toEqual([dest.id, pageId, pageId, pageId])
+  })
+
   it('undoes a repeat and an ordinary tick independently, preserving the later amount and a newer repeat rule', async () => {
     const { data, dbName } = await tab()
     const pageId = data.inbox.id

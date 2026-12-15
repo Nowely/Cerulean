@@ -34,6 +34,11 @@ function link() {
 }
 
 const items = computed<MenuItem[][]>(() => {
+  const body = bodyOf(props.rec)
+  const parts = ['Название']
+  if (body) parts.push('заметка в Markdown')
+  if (data.subitemsOf(props.rec.id).length) parts.push('подпункты первого уровня (названия и отметки)')
+  const titleOnly = parts.length === 1
   const org: MenuItem[] = [
     { label: 'Связать', icon: 'i-lucide-link', value: data.linksOf(props.rec.id).length ? String(data.linksOf(props.rec.id).length) : undefined, opens: true, onSelect: link },
     { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
@@ -43,10 +48,15 @@ const items = computed<MenuItem[][]>(() => {
   ]
   const tools: MenuItem[] = [
     ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
-    ...(!props.rec.parentId && canDistill(bodyOf(props.rec))
+    ...(!props.rec.parentId && canDistill(body)
       ? [{ label: 'Разложить заметку на подпункты', icon: 'i-lucide-list-checks', opens: true, onSelect: () => { distilling.value = true } }]
       : []),
-    { label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: () => actions.copyAsText(props.rec) }
+    {
+      label: titleOnly ? 'Скопировать название' : 'Скопировать текст записи',
+      hint: titleOnly ? undefined : parts.join(', '),
+      icon: 'i-lucide-copy',
+      onSelect: () => titleOnly ? actions.copy(props.rec) : actions.copyAsText(props.rec)
+    }
   ]
   return [
     org,

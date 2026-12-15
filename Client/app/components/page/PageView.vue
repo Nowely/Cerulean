@@ -842,9 +842,17 @@ function isCompletable(r: Rec): boolean {
 }
 
 const bulkCompletable = computed(() => selectedRecords.value.filter(isCompletable))
+const extraSubitems = computed(() => {
+  const selected = selectedRecords.value
+  if (!selected.length) return 0
+  const { total, trashed } = data.recordScope(selected.map(r => r.id))
+  return total - trashed - selected.length
+})
 const bulk = computed(() => ({
   count: selectedRecords.value.length,
   total: visibleIds.value.length,
+  extraSubitems: extraSubitems.value,
+  columnOnly: layout.value === 'board' && !isDesktop.value,
   canDone: selectedRecords.value.length
     ? bulkCompletable.value.length > 0
     : (view.value.stock?.mode !== 'stock' && (props.page.hasDone || collecting.value)),

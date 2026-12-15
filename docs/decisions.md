@@ -405,6 +405,12 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Board card fields.** Cards always show an assigned deadline for quick editing. A column such as «На неделе» can contain several dates, times and repeat schedules. Notes stay inside records. «Показывать на карточке» counts only optional fields and leaves list preferences intact. Source: mobile UX review requested by Josh.
 
+- **2026-12-15 · Selection and subitems.** Select all covers the visible rows or the current board column on a phone. The bar shows how many extra subitems deletion and moving will affect across all levels. Dates and completion still apply to the selection alone. Deletion counts only new removals. The move picker includes children already in the trash and identifies their count. The notice counts only records that changed page.
+
+- **2026-12-15 · Copying a record.** «Скопировать название» copies just the title from a row, a card or a title-only record. «Скопировать текст записи» also includes the record’s own note as Markdown and the titles and checkmarks of its direct subitems. Child notes and deeper levels stay out of the clipboard. Page export keeps its full outline.
+
+- **2026-12-15 · Board stages and completion.** A new starter status field ends with «На проверке». The checkbox completes the task in any column. Moving a card changes its stage alone. Completed tasks remain available through the «Сделано» filter in their own columns. Existing status options keep their names and colours.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

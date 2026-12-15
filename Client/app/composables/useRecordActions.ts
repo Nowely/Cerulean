@@ -27,8 +27,10 @@ export function useRecordActions() {
   function remove(ids: Id[]) {
     const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
     if (!list.length) return
+    const { total, trashed } = data.recordScope(list)
+    const removed = total - trashed
     const undo = data.removeRecords(list)
-    undoNotice(list.length === 1 ? 'Запись в корзине' : `${count(list.length, RECORD_FORMS)} в корзине`, undo)
+    undoNotice(removed === 1 ? 'Запись в корзине' : `${count(removed, RECORD_FORMS)} в корзине`, undo)
   }
 
   /** «Переместить»: only the chosen records and their subitems move. */
@@ -49,9 +51,11 @@ export function useRecordActions() {
       }
       return true
     })
+    const { total, trashed } = data.recordScope(roots)
+    const summary = total === 1 ? first.text : count(total, RECORD_FORMS)
     ui.pick({
       title: 'Переместить',
-      subtitle: list.length === 1 ? first.text : count(list.length, RECORD_FORMS),
+      subtitle: trashed ? `${summary}, из них ${trashed} в корзине` : summary,
       current: allSamePage ? first.pageId : undefined,
       run: (choice) => {
         const plan = journal.planMove(roots, choice)
@@ -62,34 +66,35 @@ export function useRecordActions() {
         const target = journal.commitTarget(plan.target)
         const toMove = roots.filter(id => data.records[id]?.pageId !== target.id)
         if (!toMove.length) return
+        const moved = data.recordScope(toMove).total
         const undo = data.moveSelected(toMove, target, plan.target.create)
         if (!undo) return journal.moveRefused()
         opts?.onMoved?.()
         // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)
-        undoNotice(`${list.length === 1 ? first.text : count(list.length, RECORD_FORMS)} → ${target.title || 'Без названия'}`, undo)
+        const what = moved === 1 && list.length === 1 ? first.text : count(moved, RECORD_FORMS)
+        undoNotice(`${what} → ${target.title || 'Без названия'}`, undo)
       }
     })
   }
 
-  async function copy(rec: Rec) {
+  async function copyText(text: string, success: string) {
     try {
-      await navigator.clipboard.writeText(rec.text)
-      notify('Текст скопирован', undefined, 3000)
+      await navigator.clipboard.writeText(text)
+      notify(success, undefined, 3000)
     } catch {
       notify('Не удалось скопировать', undefined, 3000)
     }
   }
 
-  /** «Скопировать как текст» of a record page: its name, its body as Markdown and its subitems */
-  async function copyAsText(rec: Rec) {
+  function copy(rec: Rec) {
+    return copyText(rec.text, 'Название скопировано')
+  }
+
+  /** Only the record's own note and its direct children's checklist belong in the text. */
+  function copyAsText(rec: Rec) {
     const subs = data.subitemsOf(rec.id).map(s => `- [${s.done ? 'x' : ' '}] ${s.text}`).join('\n')
     const text = [rec.text, bodyMarkdown(bodyOf(rec), data.nameOf), subs].filter(Boolean).join('\n\n')
-    try {
-      await navigator.clipboard.writeText(text)
-      notify('Запись скопирована как текст', undefined, 3000)
-    } catch {
-      notify('Не удалось скопировать', undefined, 3000)
-    }
+    return copyText(text, 'Текст записи скопирован')
   }
 
   function favorite(rec: Rec) {

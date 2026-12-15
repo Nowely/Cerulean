@@ -10,6 +10,129 @@ function enteredRows(p, pageId) {
 }
 
 export default [
+  ...[MOBILE, DESKTOP].map(device => ({
+    id: `cbn-record-copy-${device === MOBILE ? 'phone' : 'desktop'}`,
+    device,
+    run: async (p) => {
+      await p.addInitScript(() => {
+        const writeText = async (text) => {
+          window.copied = text
+        }
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText } })
+      })
+      await open(p, '/', false)
+      const { pageId, collection, board, rec, mockup, code, plain } = await store(p, (data) => {
+        const pageId = data.createPage({ title: 'План' }).id
+        const overview = data.createPage({ title: 'Сводка' })
+        data.updateView(overview.id, overview.views[0].id, { from: 'pick', pages: [pageId] })
+        const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Детали', marks: [{ type: 'bold' }] }] }] }
+        const rec = data.addRecord({ pageId, text: 'Релиз', body }).id
+        const mockup = data.addRecord({ pageId, parentId: rec, text: 'Макет', done: true, note: 'Замечания' })
+        const code = data.addRecord({ pageId, parentId: rec, text: 'Код' })
+        const plain = data.addRecord({ pageId, parentId: code.id, text: 'Сборка' }).id
+        const board = data.createPage({ title: 'Архив', props: [
+          { id: 'stage', name: 'Этап', type: 'select', options: [{ id: 'finished', name: 'Готово', color: 'green' }] }
+        ] })
+        data.updateView(board.id, board.views[0].id, { layout: 'board', groupBy: 'stage' })
+        data.addRecord({ pageId: board.id, text: 'Релиз', body, values: { stage: 'finished' } })
+        return { pageId, collection: overview.id, board: board.id, rec, mockup: mockup.id, code: code.id, plain }
+      })
+      await flush(p)
+      const copy = async (label) => {
+        const command = p.getByText(/^Скопировать /)
+        const actual = await command.innerText()
+        expect(actual === label, `expected «${label}», got «${actual}»`)
+        await command.click()
+        await p.waitForFunction(() => window.copied !== undefined)
+        return p.evaluate(() => window.copied)
+      }
+      for (const id of [pageId, collection, board]) {
+        await open(p, `/p/${id}`, false)
+        if (id === board) {
+          await p.getByRole('region', { name: 'Готово, 1' }).waitFor()
+          expect(!await p.locator('[data-board-card]').getByRole('checkbox').isChecked(), 'custom stage triggered completion')
+        }
+        await p.getByRole('button', { name: 'Действия: Релиз', exact: true }).press('Enter')
+        expect(await copy('Скопировать название') === 'Релиз', 'row copy included more than the title')
+        await p.getByText('Название скопировано', { exact: true }).waitFor()
+      }
+      await open(p, `/r/${rec}`, false)
+      await p.getByRole('button', { name: 'Действия с записью' }).click()
+      const hint = p.getByText('Название, заметка в Markdown, подпункты первого уровня (названия и отметки)', { exact: true })
+      await hint.waitFor()
+      if (device === MOBILE) {
+        await p.setViewportSize({ width: 320, height: 640 })
+        await p.emulateMedia({ colorScheme: 'dark' })
+        await p.locator('html.dark').waitFor()
+      }
+      for (const line of [p.getByText('Скопировать текст записи', { exact: true }), hint]) {
+        expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), 'copy label or hint clipped')
+      }
+      expect(await copy('Скопировать текст записи') === 'Релиз\n\n**Детали**\n\n- [x] Макет\n- [ ] Код', 'wrong note, checklist depth or child details')
+      await p.getByText('Текст записи скопирован', { exact: true }).waitFor()
+      for (const [id, scope, text] of [
+        [mockup, 'Название, заметка в Markdown', 'Макет\n\nЗамечания'],
+        [code, 'Название, подпункты первого уровня (названия и отметки)', 'Код\n\n- [ ] Сборка'],
+        [plain, '', 'Сборка']
+      ]) {
+        await open(p, `/r/${id}`, false)
+        await p.getByRole('button', { name: 'Действия с записью' }).click()
+        if (scope) await p.getByText(scope, { exact: true }).waitFor()
+        expect(await copy(scope ? 'Скопировать текст записи' : 'Скопировать название') === text, 'wrong subitem text')
+      }
+      await open(p, `/p/${pageId}`, false)
+      await p.locator('main header').getByRole('button', { name: 'Действия со страницей' }).click()
+      const pageText = await copy('Скопировать как текст')
+      expect(pageText.startsWith('### План') && pageText.includes('Замечания') && pageText.includes('    - [ ] Сборка'), 'page export lost nested details')
+    }
+  })),
+
+  { id: 'cbn-board-starter-stage', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
+    await open(p, '/', false)
+    const { pageId, today } = await store(p, data => ({
+      pageId: data.createPage({ title: 'Проект' }).id, today: data.livePages.find(page => page.kind === 'today').id
+    }))
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    await p.locator('[data-starters]').getByRole('button', { name: 'Доска' }).tap()
+    await p.locator('[data-board-pill]').first().waitFor()
+    const status = await store(p, (data, id) => data.pages[id].props[0], pageId)
+    const [todo, active, review] = status.options
+    expect(todo.name === 'К выполнению' && active.name === 'В работе' && review.name === 'На проверке' && review.color === 'yellow',
+      `starter suggested completion: ${review.name}, ${review.color}`)
+    await store(p, (data, { pageId, status, active }) => {
+      data.addRecord({ pageId, text: 'Проверить', due: { date: '2026-12-15' }, values: { [status.id]: active.id } })
+    }, { pageId, status, active })
+    await p.locator(`[data-board-pill="${active.id}"]`).tap()
+    const card = p.locator('[data-board-card]', { hasText: 'Проверить' })
+    await card.getByRole('button', { name: 'В «На проверке»' }).tap()
+    await p.locator(`[data-board-pill="${review.id}"]`).tap()
+    await card.waitFor()
+    await flush(p)
+    await open(p, `/p/${today}`, false)
+    const todayRow = p.locator('[data-rows]').getByText('Проверить', { exact: true })
+    await todayRow.waitFor()
+    await open(p, `/p/${pageId}`, false)
+    const checkbox = card.getByRole('checkbox')
+    expect(!await checkbox.isChecked(), 'moving between stages completed the task')
+    await checkbox.tap()
+    await card.waitFor({ state: 'hidden' })
+    await flush(p)
+    await open(p, `/p/${today}`, false)
+    expect(!await todayRow.isVisible(), 'completed card still listed as due today')
+    await p.getByRole('button', { name: /Выполнено сегодня/ }).tap()
+    await todayRow.waitFor()
+    await open(p, `/p/${pageId}`, false)
+    await p.getByRole('button', { name: 'Фильтр и сортировка' }).tap()
+    await p.getByRole('button', { name: /^Сделано/ }).tap()
+    await p.getByRole('radio', { name: 'Сделано', exact: true }).tap()
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    await p.locator(`[data-board-pill="${review.id}"]`).tap()
+    expect(await checkbox.isChecked(), 'completed filter lost the card or changed its stage')
+  } },
+
   { id: 'cbn-page-capture-quantity', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     const [litres, flag] = await store(p, data => ['number', 'checkbox'].map((type) => {
