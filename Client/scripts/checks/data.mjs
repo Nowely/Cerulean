@@ -81,7 +81,68 @@ const fingerprint = page => store(page, data => JSON.stringify({
   sections: Object.keys(data.sections).sort()
 }))
 
+async function selectBulkRecords(p) {
+  await open(p, '/', false)
+  const ids = await store(p, async (data) => {
+    const { id: pageId } = data.createPage({ title: 'Платежи', hasDone: true, props: [{ id: 'amount', name: 'Сумма', type: 'number' }] })
+    const bill = data.addRecord({ pageId, text: 'Связь', values: { amount: 1 }, due: { date: '2099-01-01', repeat: { every: 1, unit: 'day' } } })
+    const other = data.addRecord({ pageId, text: 'Аренда', due: { date: '2099-01-03' } })
+    await data.flush()
+    return { pageId, bill: bill.id, other: other.id }
+  })
+  await open(p, `/p/${ids.pageId}`, false)
+  await p.getByRole('button', { name: 'Действия со страницей' }).click()
+  await p.getByText('Выбрать записи', { exact: true }).click()
+  await p.locator('[data-bulk-toggle-all]').click()
+  return ids
+}
+
 export default [
+  { id: 'bulk-undo-repeat', device: MOBILE, run: async (p) => {
+    const ids = await selectBulkRecords(p)
+    await p.locator('[data-bulk-done]').click()
+    const undo = p.locator('[data-notice]').getByRole('button', { name: 'Отменить' })
+    await undo.waitFor()
+    await store(p, async (data, { bill, other }) => {
+      const rec = data.records[bill]
+      if (rec.done || rec.due?.date !== '2099-01-02' || rec.values.amount !== 1 || !data.records[other].done) throw new Error('bulk completion did not advance the repeat and finish the other bill')
+      data.updateRecord(bill, { values: { amount: 77 } })
+      await data.flush()
+    }, ids)
+    await undo.click()
+    await store(p, data => data.flush())
+    await p.reload()
+    await p.waitForSelector('main')
+    const [bill, other] = await store(p, (data, ids) => [data.records[ids.bill], data.records[ids.other]], ids)
+    expect(!bill.done && bill.due?.date === '2099-01-01' && bill.due.repeat?.unit === 'day' && !other.done, 'undo did not restore both bills')
+    expect(bill.values.amount === 77, `undo overwrote the new amount 77 with ${bill.values.amount}`)
+  } },
+  { id: 'bulk-undo-due-tabs', device: MOBILE, run: async (p) => {
+    const ids = await selectBulkRecords(p)
+    await p.locator('[data-bulk-due]').click()
+    await p.locator('[data-date-picker]').getByRole('button', { name: 'Без срока' }).click()
+    const notice = p.locator('[data-notice]')
+    const undo = notice.getByRole('button', { name: 'Отменить' })
+    await undo.waitFor()
+    await store(p, data => data.flush())
+    const peer = await p.context().newPage()
+    await open(peer, `/p/${ids.pageId}`, false)
+    await store(peer, async (data, { bill, other }) => {
+      if (data.records[bill].due || data.records[other].due) throw new Error('cleared dates did not reach the other tab')
+      data.updateRecord(bill, { due: { date: '2099-01-07' } })
+      await data.flush()
+    }, ids)
+    expect(await shows(p.getByRole('button', { name: /Срок: 7 янв/ })), 'the peer deadline did not reach the first tab')
+    await undo.click()
+    const warned = await shows(notice.filter({ hasText: 'Не всё удалось отменить' }))
+    await store(p, data => data.flush())
+    await p.reload()
+    await p.waitForSelector('main')
+    const [bill, other] = await store(p, (data, ids) => [data.records[ids.bill], data.records[ids.other]], ids)
+    expect(bill.due?.date === '2099-01-07', `undo overwrote the peer deadline with ${bill.due?.date}`)
+    expect(other.due?.date === '2099-01-03', 'undo skipped the untouched bill')
+    expect(warned, 'partial undo did not report the conflict')
+  } },
   // 27: «block site data and open the app: the block shows on Главная, «Как исправить» opens Настройки with the same words»
   { id: 'v22-27-nostore', device: MOBILE, run: async (p) => {
     await breakStorage(p)

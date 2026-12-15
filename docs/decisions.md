@@ -387,6 +387,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Keep full links when changing property types.** Changing «Ссылка» to «Текст» or «Выбор» keeps the full address in records, the trash and templates. Only identical addresses share an option, so paths that differ by case stay distinct. Link chips still show a short label.
 
+- **2026-12-15 · Keep later edits when undoing page actions.** The eight-second notice checks the latest saved data, even before another tab reports a change. It restores only matching dates, ticks or purchases and only the original deletion batch. Move undo keeps changed branches in place and removes a new page only while it is unchanged and unused. Conflicts skip just the affected records or branches. A refused write offers a retry.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

@@ -13,14 +13,25 @@ export function useRecordActions() {
   const journal = useJournalStore()
   const notify = useNotify()
 
+  function undoNotice(title: string, undo: () => Promise<boolean>) {
+    const run = async () => {
+      try {
+        if (!await undo() && !ui.notice) notify('Не всё удалось отменить. Есть новые правки')
+      } catch {
+        if (!ui.notice) notify('Не удалось отменить', { label: 'Повторить', run })
+      }
+    }
+    notify(title, { label: 'Отменить', run })
+  }
+
   function remove(ids: Id[]) {
     const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
     if (!list.length) return
-    data.removeRecords(list)
-    notify(list.length === 1 ? 'Запись в корзине' : `${count(list.length, RECORD_FORMS)} в корзине`, { label: 'Отменить', run: () => data.restoreRecords(list) })
+    const undo = data.removeRecords(list)
+    undoNotice(list.length === 1 ? 'Запись в корзине' : `${count(list.length, RECORD_FORMS)} в корзине`, undo)
   }
 
-  /** «Переместить»: pick a page; a record waiting in Входящие also settles its legacy entry */
+  /** «Переместить»: only the chosen records and their subitems move. */
   function move(ids: Id[], opts?: { onMoved?: () => void }) {
     const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
     const first = list.length ? data.records[list[0]!] : undefined
@@ -48,22 +59,14 @@ export function useRecordActions() {
           journal.moveRefused()
           return
         }
-        const { result, undo } = journal.undoable(roots, () => {
-          const target = journal.commitTarget(plan.target)
-          const toMove = roots.filter(id => data.records[id]?.pageId !== target.id)
-          if (!toMove.length) return null
-          const moved = data.moveRecords(toMove, target.id)
-          if (!moved.ok) {
-            journal.moveRefused()
-            return null
-          }
-          return { target, movedCount: toMove.length }
-        })
-        if (result) {
-          opts?.onMoved?.()
-          // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)
-          notify(`${list.length === 1 ? first.text : count(list.length, RECORD_FORMS)} → ${result.target.title || 'Без названия'}`, { label: 'Отменить', run: undo })
-        }
+        const target = journal.commitTarget(plan.target)
+        const toMove = roots.filter(id => data.records[id]?.pageId !== target.id)
+        if (!toMove.length) return
+        const undo = data.moveSelected(toMove, target, plan.target.create)
+        if (!undo) return journal.moveRefused()
+        opts?.onMoved?.()
+        // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)
+        undoNotice(`${list.length === 1 ? first.text : count(list.length, RECORD_FORMS)} → ${target.title || 'Без названия'}`, undo)
       }
     })
   }
@@ -94,5 +97,5 @@ export function useRecordActions() {
     notify(rec.favorite === null ? 'Убрано из избранного' : 'Добавлено в избранное', undefined, 3000)
   }
 
-  return { remove, move, copy, copyAsText, favorite }
+  return { remove, move, copy, copyAsText, favorite, undoNotice }
 }

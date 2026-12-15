@@ -18,12 +18,12 @@ import { useRecordActions } from '~/composables/useRecordActions'
 import { dueToday, dueThisWeek, overdue } from '~/domain/summary'
 import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
-import { dayKey, formatDue, nextRepeatDate, weekday } from '~/domain/dates'
+import { dayKey, formatDue, weekday } from '~/domain/dates'
 import { bodyOf, docText, isEmptyDoc } from '~/domain/body'
 import { filterRecords, groupByDue, matchesQuery } from '~/domain/views'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
-import { purchaseStock, removePageView, undoPageView } from '~/domain/stock'
+import { removePageView, undoPageView } from '~/domain/stock'
 import { readLine } from '~/domain/auto'
 import { pageNamed } from '~/domain/rules'
 import { pageColor, suggestedGlyphs } from '~/domain/look'
@@ -849,73 +849,25 @@ function bulkToggleDone() {
   const markDone = !bulk.value.allDone
   const targets = bulkCompletable.value.filter(r => markDone ? !r.done : r.done)
   if (!targets.length) return
-  const ts = Date.now()
-  const snaps: { id: Id, done: boolean, doneAt: number | undefined, tickedAt: number | undefined, due: Due | null, values: Rec['values'], stockBuy?: Rec['stockBuy'] }[] = []
-  let skipped = 0
-  for (const r of targets) {
-    const snap = {
-      id: r.id,
-      done: r.done,
-      doneAt: r.doneAt,
-      tickedAt: r.tickedAt,
-      due: r.due ? { ...r.due, repeat: r.due.repeat ? { ...r.due.repeat } : undefined } : null,
-      values: { ...r.values },
-      stockBuy: r.stockBuy ? { ...r.stockBuy } : undefined
-    }
-    if (markDone && !r.parentId && buyStockConfig.value && typeof r.values[buyStockConfig.value.amountProp] === 'number') {
-      const next = purchaseStock(r, buyStockConfig.value, ts)
-      if (!next) {
-        skipped++
-        continue
-      }
-      snaps.push(snap)
-      data.updateRecord(r.id, { done: next.done, doneAt: next.doneAt, tickedAt: next.tickedAt, values: next.values, stockBuy: next.stockBuy })
-    } else if (markDone && r.due?.repeat) {
-      snaps.push(snap)
-      data.updateRecord(r.id, { due: { ...r.due, date: nextRepeatDate(r.due, ts) }, done: false })
-    } else {
-      snaps.push(snap)
-      data.updateRecord(r.id, markDone ? { done: true, doneAt: ts, tickedAt: ts } : { done: false, doneAt: undefined, tickedAt: undefined })
-    }
-  }
+  const { applied, undo } = data.bulkToggleDone(targets, markDone, buyStockConfig.value)
+  const skipped = targets.length - applied
   exitSelection()
-  if (!snaps.length) {
+  if (!applied) {
     if (skipped) notify('Не удалось отметить: не задана норма запаса', undefined, 4000)
     return
   }
   const verb = markDone ? (props.page.template === 'shop' ? 'Куплено' : 'Отмечено') : 'Возвращено'
   const extra = skipped ? ` (пропущено: ${skipped})` : ''
-  notify(`${verb}: ${count(snaps.length, RECORD_FORMS)}${extra}`, {
-    label: 'Отменить',
-    run: () => {
-      for (const s of snaps) {
-        if (!data.records[s.id]) continue
-        data.updateRecord(s.id, { done: s.done, doneAt: s.doneAt, tickedAt: s.tickedAt, due: s.due, values: s.values, stockBuy: s.stockBuy })
-      }
-    }
-  }, 8000)
+  recordActions.undoNotice(`${verb}: ${count(applied, RECORD_FORMS)}${extra}`, undo)
 }
 
 function bulkSetDue(due: Due | null) {
   const targets = selectedRecords.value
   if (!targets.length) return
-  const snaps = targets.map(r => ({
-    id: r.id,
-    due: r.due ? { ...r.due, repeat: r.due.repeat ? { ...r.due.repeat } : undefined } : null
-  }))
-  for (const r of targets) {
-    data.updateRecord(r.id, { due: due ? { ...due } : null })
-  }
+  const undo = data.bulkSetDue(targets, due)
   exitSelection()
-  const label = due ? `Срок «${formatDue(due, now.value)}»: ${count(snaps.length, RECORD_FORMS)}` : `Срок убран: ${count(snaps.length, RECORD_FORMS)}`
-  notify(label, {
-    label: 'Отменить',
-    run: () => {
-      for (const s of snaps) {
-        if (data.records[s.id]) data.updateRecord(s.id, { due: s.due })
-      }
-    }
-  }, 8000)
+  const label = due ? `Срок «${formatDue(due, now.value)}»: ${count(targets.length, RECORD_FORMS)}` : `Срок убран: ${count(targets.length, RECORD_FORMS)}`
+  recordActions.undoNotice(label, undo)
 }
 
 function bulkMove() {
