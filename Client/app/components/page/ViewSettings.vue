@@ -375,7 +375,7 @@ function turnOffStocks() {
       </button>
 
       <button
-        v-if="!collecting && (page.kind === 'page' || propsSummary)"
+        v-if="!collecting && (page.kind === 'page' || shownRows.length)"
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"
@@ -738,7 +738,7 @@ function turnOffStocks() {
         :class="LIFTED"
       >
         <button
-          v-if="!r.builtin && page.kind === 'page'"
+          v-if="!r.builtin && (page.kind === 'page' || page.kind === 'inbox')"
           type="button"
           class="-ml-1.5 flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-1.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9"
           :aria-label="`Изменить свойство «${r.name}»`"

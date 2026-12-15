@@ -397,10 +397,13 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Read a page entry the same way on phone and desktop.** Without a model, the composer and «Новая запись» preview the same removable properties. «Репетиция 30 мин» adds 30 to «Время» in «Быстрый старт». Only an explicit matching unit or a single HTTP(S) link can fill a field. Ambiguous and dismissed tokens stay in the title. Stock fields, schedule words and the chosen day or column stay independent. The «Покупки» board keeps the chosen «Отдел» column without guessing a department.
 
-- **2026-12-15 · Board columns.** A board without columns offers «По сроку» or the property editor. The board and its settings use the chosen «Выбор» or the first available one unless grouped by due date. Opening a board leaves the saved grouping untouched. Lists still support «Без групп».
+- **2026-12-15 · Board columns.** A board without columns offers «По сроку» or the property editor. The board and its settings use the chosen «Выбор» or the first available one unless grouped by due date. Opening a board leaves the saved grouping untouched. Existing custom fields remain editable in «Входящие» even when the only field defines the columns. Lists still support «Без групп».
+
 - **2026-12-15 · Search on «Сегодня».** In-page search on «Сегодня» uses each record’s own property definitions and temporarily reveals matching week and completed rows without changing collapse preferences.
-- **2026-12-15 · View settings follow the layout.** A «Выбор» used for groups or columns stays editable and reorderable. Its visibility switch and count return when it stops grouping rows. Calendar rows use date order and can show that field. «Фильтр» leaves the saved list sort and grouping intact.
-- **2026-12-15 · Board card fields.** Cards always show an assigned deadline for quick editing, including in date columns. Notes stay inside records. «Показывать на карточке» counts only optional fields and leaves list preferences intact.
+
+- **2026-12-15 · View settings follow the layout.** A «Выбор» used for groups or columns stays editable and keeps its place in the property order. Its visibility switch and count return when it stops grouping rows. Calendar rows use date order and can show that field. «Фильтр» leaves the saved list sort and grouping intact.
+
+- **2026-12-15 · Board card fields.** Cards always show an assigned deadline for quick editing. A column such as «На неделе» can contain several dates, times and repeat schedules. Notes stay inside records. «Показывать на карточке» counts only optional fields and leaves list preferences intact. Source: mobile UX review requested by Josh.
 
 ## Not built on purpose
 
