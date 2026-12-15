@@ -21,6 +21,13 @@ export function matchesStock(rec: Rec, stock: NonNullable<ViewDef['stock']>): bo
   return !rec.done && (!tracked || stockLow(rec, stock) || rec.stockBuy?.[stock.amountProp] === true)
 }
 
+/** Tracked inventory has no ordinary completion action, even with its amount column hidden. */
+export function isInventoryRecord(page: Page, view: ViewDef | undefined, rec: Rec): boolean {
+  const stock = view?.stock
+  return stock?.mode === 'stock' && rec.pageId === page.id && matchesStock(rec, stock)
+    && !!page.stocks?.some(s => s.amountProp === stock.amountProp && s.normProp === stock.normProp)
+}
+
 /** Changes only submitted fields; invalid new numbers reject the whole edit. */
 export function editStock(rec: Rec, stock: StockConfig, edit: { amount?: number | null, norm?: number | null, unit?: string }): Rec | null {
   if (edit.amount != null && !validStockNumber(edit.amount)) return null
@@ -40,12 +47,21 @@ export function editStock(rec: Rec, stock: StockConfig, edit: { amount?: number 
   return next
 }
 
+export function stepStockNumber(value: number, step: -1 | 1): number | null {
+  if (!validStockNumber(value)) return null
+  const next = Math.max(0, value + step)
+  if (next === value) return null
+  // Keep the written fraction: 2.3 − 1 must equal a norm of 1.3.
+  const text = String(value)
+  if (!next || Number.isInteger(value) || text.includes('e')) return next
+  const [whole, fraction] = text.split('.')
+  return Number(`${Number(whole) + step}.${fraction}`)
+}
+
 export function stepStock(rec: Rec, stock: StockConfig, step: -1 | 1): Rec | null {
   const amount = rec.values[stock.amountProp]
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || (step === -1 && amount <= 0)) return null
-  const next = step === -1 ? Math.max(0, amount - 1) : amount + 1
-  if (!validStockNumber(next) || next === amount) return null
-  return editStock(rec, stock, { amount: next })
+  const next = typeof amount === 'number' ? stepStockNumber(amount, step) : null
+  return next === null ? null : editStock(rec, stock, { amount: next })
 }
 
 /** Returns null rather than writing a missing or invalid norm. */

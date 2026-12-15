@@ -4,7 +4,7 @@
 // that pins to the top during long-press drag so cards can drop onto any stage pill or reorder in place.
 // Supports both «Выбор» columns and «Срок» (due-date) columns.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import type { Due, Id, Page, PageColor, PropDef, Rec, ViewDef } from '~/domain/types'
+import type { Due, Id, Page, PageColor, PropDef, Rec, StockConfig, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
@@ -16,12 +16,14 @@ import { useRecordActions } from '~/composables/useRecordActions'
 import { useTemplates } from '~/composables/useTemplates'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { useBoardDrag } from '~/composables/useBoardDrag'
+import { useStockSessions } from '~/composables/useStockSessions'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
 import { filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
 import { DUE_COLUMNS, dueBucketOf, dueForBoardColumn, type DueBucket } from '~/domain/boardDrag'
 import { nb } from '~/domain/text'
 import { recordSummary } from '~/domain/summary'
 import { isNorm, optionColor } from '~/domain/props'
+import { isInventoryRecord } from '~/domain/stock'
 import RecordMark from '../../common/RecordMark.vue'
 import CheckBox from '../../common/CheckBox.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -29,6 +31,7 @@ import AddRow from '../../common/AddRow.vue'
 import ActionMenu, { type MenuItem } from '../../overlay/ActionMenu.vue'
 import DueButton from '../../record/DueButton.vue'
 import InlinePropChip from '../../record/InlinePropChip.vue'
+import StockStepper from '../../record/StockStepper.vue'
 
 interface BoardColumn {
   id: string
@@ -81,12 +84,13 @@ const prop = computed<PropDef | undefined>(() => {
 
 /** The column a phone shows */
 const stage = ref<string | null>(null)
+const { stockOpen, stockRecords, liveRecords } = useStockSessions(props)
 const columns = computed<BoardColumn[]>(() => {
-  const list = sortRecords(
-    filterRecords(props.records, props.view, data.leaving, now.value, props.page),
+  const list = liveRecords(sortRecords(
+    filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page),
     props.view.sort,
     { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
-  )
+  ))
   if (byDue.value) {
     const buckets: Record<DueBucket, Rec[]> = { late: [], today: [], tomorrow: [], week: [], later: [], none: [] }
     for (const r of list) buckets[dueBucketOf(r.due, now.value)].push(r)
@@ -142,12 +146,12 @@ const shown = computed(() => isDesktop.value ? columns.value : columns.value.fil
 
 /** Shown custom properties (excluding the grouping select column itself and stock norms) */
 const shownProps = computed(() => {
-  const out: PropDef[] = []
+  const out: { field: PropDef, stock?: StockConfig }[] = []
   for (const key of props.view.shown) {
     if (key === 'due' || key === 'note') continue
     const p = props.page.props.find(x => x.id === key)
     if (!p || p.id === prop.value?.id || isNorm(props.page, p)) continue
-    out.push(p)
+    out.push({ field: p, stock: props.page.stocks?.find(s => s.amountProp === p.id && s.normProp === p.normProp) })
   }
   return out
 })
@@ -494,7 +498,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               />
             </span>
             <span
-              v-else
+              v-else-if="!isInventoryRecord(page, view, r)"
               data-board-no-drag
               class="mt-0.5 shrink-0"
             >
@@ -505,6 +509,10 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                 @toggle="toggle(r)"
               />
             </span>
+            <span
+              v-else
+              class="w-2.5 shrink-0 lg:w-2"
+            />
             <div class="flex min-w-0 flex-1 flex-col py-1.25 pr-1 lg:py-1.5">
               <button
                 type="button"
@@ -534,14 +542,27 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                   variant="line"
                   :readonly="readonly || selecting"
                 />
-                <InlinePropChip
-                  v-for="p in shownProps"
-                  :key="p.id"
-                  :page="page"
-                  :rec="r"
-                  :prop="p"
-                  :readonly="readonly || selecting"
-                />
+                <template
+                  v-for="{ field, stock } in shownProps"
+                  :key="field.id"
+                >
+                  <StockStepper
+                    v-if="stock"
+                    class="mt-1.5 mb-1 lg:mt-1 lg:mb-0"
+                    :page="page"
+                    :rec="r"
+                    :stock="stock"
+                    :readonly="readonly || selecting || (view.stock?.mode === 'buy' && r.id in data.leaving)"
+                    @open-change="stockOpen"
+                  />
+                  <InlinePropChip
+                    v-else
+                    :page="page"
+                    :rec="r"
+                    :prop="field"
+                    :readonly="readonly || selecting"
+                  />
+                </template>
               </div>
             </div>
             <span
@@ -558,7 +579,8 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             <!-- Quick 1-tap next-column action on phone (where only one column is visible); desktop uses direct drag-and-drop & «⋯» -->
             <div
               v-if="!readonly && !selecting && nextOf(c.id)"
-              class="order-2 basis-full pb-1 pl-9.5 lg:hidden"
+              class="order-2 basis-full pb-1 lg:hidden"
+              :class="isInventoryRecord(page, view, r) ? 'pl-2.5' : 'pl-9.5'"
             >
               <button
                 type="button"

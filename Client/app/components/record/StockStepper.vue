@@ -6,9 +6,10 @@ import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { stepperPatch, stepperText } from './stock-stepper'
 import StockEditor from './StockEditor.vue'
+import QuantityChip from './QuantityChip.vue'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig }>()
+const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean }>()
 const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean] }>()
 const data = useDataStore()
 const notify = useNotify()
@@ -68,15 +69,29 @@ function step(direction: -1 | 1) {
   }
 }
 
-watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId], close, { flush: 'sync' })
+watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly], close, { flush: 'sync' })
 onBeforeUnmount(close)
 </script>
 
 <template>
+  <QuantityChip
+    v-if="!text"
+    class="mb-1 lg:mb-0"
+    :page="page"
+    :rec="rec"
+    :stock="stock"
+    :readonly="readonly"
+  />
   <span
-    v-if="text"
+    v-else-if="readonly"
     v-bind="$attrs"
-    class="mt-2 inline-flex shrink-0 items-center gap-0.5 tabular-nums lg:mt-1.75"
+    class="inline-flex h-7 shrink-0 items-center rounded-item px-2 text-13 font-medium tabular-nums"
+    :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
+  >{{ text }}</span>
+  <span
+    v-else
+    v-bind="$attrs"
+    class="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
     :class="low ? 'text-warn-ink' : 'text-toned'"
     @click.stop
     @pointerdown.stop="touch"
@@ -98,7 +113,7 @@ onBeforeUnmount(close)
         @click="openEditor"
       >
         <span
-          class="max-w-20 truncate text-11 text-accent-ink"
+          class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
           :title="amountName"
         >{{ amountName }}</span>
         <span>{{ text }}</span>

@@ -8,6 +8,7 @@ import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { useNotify } from '~/composables/useNotify'
 import { computeViewSummary, filterRecords, sortRecords } from '~/domain/views'
+import { isInventoryRecord } from '~/domain/stock'
 import { propList, TYPE_ICONS } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
@@ -480,11 +481,15 @@ function width(col: ListedProp): number {
                 @toggle="e => emit('toggle-select', r.id, e.shiftKey)"
               />
               <RecordMark
-                v-else
+                v-else-if="!isInventoryRecord(page, view, r)"
                 :rec="r"
                 :page="page"
                 area="tight"
                 @toggle="toggle(r)"
+              />
+              <span
+                v-else
+                class="w-3 shrink-0"
               />
               <button
                 type="button"
@@ -506,7 +511,7 @@ function width(col: ListedProp): number {
               :page="page"
               :rec="r"
               :column="c"
-              :readonly="readonly || selecting"
+              :readonly="readonly || selecting || (view.stock?.mode === 'buy' && c.key === view.stock.amountProp && r.id in data.leaving)"
             />
           </td>
           <td

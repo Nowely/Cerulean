@@ -33,8 +33,11 @@ const stockText = computed(() => {
   if (!stock.value) return ''
   const amount = props.rec.values[stock.value.amountProp]
   const norm = props.rec.values[stock.value.normProp]
-  if (typeof amount !== 'number' || typeof norm !== 'number') return prop.value ? formatValue(prop.value, value.value, now.value) : ''
   const unit = stockUnit(props.rec, props.page, stock.value.amountProp)
+  if (typeof amount !== 'number' || typeof norm !== 'number') {
+    if (!prop.value) return ''
+    return formatValue(stockConfig.value ? { ...prop.value, unit } : prop.value, amount, now.value)
+  }
   return `${String(amount).replace('.', ',')}/${String(norm).replace('.', ',')}${unit === 'шт' ? '' : ` ${unit}`}`
 })
 const text = computed(() => prop.value ? formatRecordProp(prop.value, props.rec, now.value) : '')

@@ -391,6 +391,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · Edit each part of a deadline independently.** Removing the time keeps the day and repeat rule. Choosing «Нет» for repeat keeps the day and time. A bulk day change preserves each record's own time and repeat rule. Records without a deadline get just the day. «Без срока» clears all three.
 
+- **2026-12-15 · Use the same stock rules in every layout.** Lists, boards and calendars keep the current row in place while its stock controls are open. Tables and records keep the same unit even without a norm. Steps preserve decimal amounts and stop at zero. «Запасы» hides completion for tracked items even with the amount hidden. In «Купить» a tick refills to the norm, and dropping below it brings the item back.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

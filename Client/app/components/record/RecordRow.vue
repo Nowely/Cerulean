@@ -22,9 +22,9 @@ import { usePlaces } from '~/composables/usePlaces'
 import { useNotify } from '~/composables/useNotify'
 import { isOverdue } from '~/domain/dates'
 import { into, nb } from '~/domain/text'
-import { hasValue, isSystemPropType, optionOf } from '~/domain/props'
+import { hasValue, isNorm, isStockProperty, isSystemPropType, optionOf } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
-import { stockLow } from '~/domain/stock'
+import { isInventoryRecord } from '~/domain/stock'
 import RecordMark from '../common/RecordMark.vue'
 import CheckBox from '../common/CheckBox.vue'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
@@ -32,7 +32,6 @@ import PlacesPopover from '../composer/PlacesPopover.vue'
 import StockStepper from './StockStepper.vue'
 import InlinePropChip from './InlinePropChip.vue'
 import QuantityChip from './QuantityChip.vue'
-import { stepperText } from './stock-stepper'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -61,7 +60,6 @@ const props = withDefaults(defineProps<{
   treeFold?: boolean
   treeActions?: boolean
   nestUnder?: Rec
-  stockStepper?: boolean
   purchase?: boolean
   dropTarget?: boolean
 }>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
@@ -128,8 +126,8 @@ onMounted(() => {
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const inbox = computed(() => props.page.kind === 'inbox')
 /** Quantity property («Количество») when visible in the current view */
-const qtyProp = computed(() => props.page.props.find(p => p.name === 'Количество' && (props.view?.shown ?? []).includes(p.id)))
-const primaryStock = computed(() => (props.page.stocks ?? [])[0])
+const qtyProp = computed(() => props.page.props.find(p => p.name === 'Количество' && (props.view?.shown ?? []).includes(p.id) && !isStockProperty(props.page, p.id)))
+const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
 
 /** Interactive properties shown on the right of the row */
@@ -146,7 +144,7 @@ const right = computed(() => {
     if (key === 'note' || key === qtyProp.value?.id) continue
     const prop = props.page.props.find(p => p.id === key)
     if (!prop) continue
-    if (prop.type === 'number' && prop.normProp) continue // shown via StockStepper
+    if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
     if (isSystemPropType(prop.type)) {
       out.push({ key, prop })
       continue
@@ -173,19 +171,20 @@ const right = computed(() => {
 
 const stock = computed(() => {
   const prop = props.page.props.find(p => p.type === 'number' && p.normProp && (props.view?.shown ?? []).includes(p.id)
-    && (!props.stockStepper || !(props.page.stocks ?? []).some(s => s.amountProp === p.id)))
+    && !props.page.stocks?.some(s => s.amountProp === p.id))
   if (!prop) return null
   const value = props.rec.values[prop.id]
   if (typeof value !== 'number') return null
   const norm = props.rec.values[prop.normProp!]
   return { prop, value, norm: typeof norm === 'number' ? norm : null, low: typeof norm === 'number' && value < norm }
 })
-const configuredStocks = computed(() => (props.stockStepper ? props.page.stocks ?? [] : []).filter((s) => {
+const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => {
   const prop = props.page.props.find(p => p.id === s.amountProp)
   return (props.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
     && typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp])
 }))
 const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
+const inventory = computed(() => isInventoryRecord(props.page, props.view, props.rec))
 const showQtyChip = computed(() => !hasStock.value && (
   (!!qtyProp.value && hasValue(props.rec.values[qtyProp.value.id]))
   || (!props.readonly && !props.rec.done && !props.rec.parentId && (!!qtyProp.value || !!primaryStockShown.value))
@@ -286,6 +285,7 @@ function onKey(e: KeyboardEvent) {
 
 const toggleRec = useToggleDone()
 function toggle() {
+  if (inventory.value) return
   toggleRec(props.rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: props.purchase })
 }
 const allPlaces = usePlaces()
@@ -433,7 +433,7 @@ function moveTo(to: Id | { name: string }) {
         />
         <!-- Запасы (MobileStock): no tick, the text on the gutter and the norm under it -->
         <RecordMark
-          v-else-if="!hasStock || (purchase && view?.stock?.mode === 'buy')"
+          v-else-if="!inventory && (!hasStock || (purchase && view?.stock?.mode === 'buy'))"
           :rec="rec"
           :page="page"
           :tabbable="readonly"
@@ -524,24 +524,16 @@ function moveTo(to: Id | { name: string }) {
           :readonly="readonly || selecting"
         />
 
-        <template
+        <StockStepper
           v-for="config in configuredStocks"
           :key="config.amountProp"
-        >
-          <span
-            v-if="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
-            class="mt-2 ml-1.5 inline-flex h-6.5 shrink-0 items-center rounded-item px-2 text-13 font-medium tabular-nums lg:mt-1.75"
-            :class="stockLow(rec, config) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
-          >{{ stepperText(rec, page, config, false) }}</span>
-          <StockStepper
-            v-else
-            class="ml-1.5 self-start"
-            :page="page"
-            :rec="rec"
-            :stock="config"
-            @open-change="(id, open) => emit('stock-open', id, open)"
-          />
-        </template>
+          class="mt-2 ml-1.5 self-start lg:mt-1.75"
+          :page="page"
+          :rec="rec"
+          :stock="config"
+          :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
+          @open-change="(id, open) => emit('stock-open', id, open)"
+        />
 
         <!-- Older pages without an explicit stock configuration keep their existing stepper. -->
         <span

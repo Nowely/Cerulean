@@ -56,6 +56,20 @@ describe('stock domain', () => {
     expect(stepStock(rec(Number.MAX_VALUE, 1), config, 1)).toBeNull()
   })
 
+  it('preserves fractional stock across steps without crossing an equal norm', () => {
+    const equal = stepStock(rec(2.3, 1.3, { done: true }), config, -1)!
+    expect(equal.values.left).toBe(1.3)
+    expect(equal.done).toBe(true)
+    const restored = stepStock(rec(0.57, 1.57), config, 1)!
+    expect(restored.values.left).toBe(1.57)
+    expect(stockLow(restored, config)).toBe(false)
+    for (const amount of [0.1234, 1e-7, 12]) {
+      const raised = stepStock(rec(amount, 3), config, 1)!
+      expect(stepStock(raised, config, -1)?.values.left).toBe(amount)
+    }
+    expect(stepStock(rec(-0.5, 1), config, 1)).toBeNull()
+  })
+
   it('reopens on entering low and refills on purchase', () => {
     const full = rec(5, 5, { done: true, stockUnits: { left: 'уп' } })
     const low = stepStock(full, config, -1)!

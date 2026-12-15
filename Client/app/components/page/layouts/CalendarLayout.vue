@@ -7,6 +7,7 @@ import type { Due, Page, Rec, ViewDef } from '~/domain/types'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useCalendarDay } from '~/composables/useCalendarDay'
+import { useStockSessions } from '~/composables/useStockSessions'
 import { useDataStore } from '~/stores/data'
 import { filterRecords, sortRecords } from '~/domain/views'
 import { addDays, dayKey, isOverdue, keyToDate } from '~/domain/dates'
@@ -46,7 +47,11 @@ onBeforeUnmount(() => {
   if (aim.value?.pageId === props.page.id) aim.value = null
 })
 
-const list = computed(() => sortRecords(filterRecords(props.records, props.view, data.leaving, now.value, props.page), 'due'))
+const { stockOpen, stockRecords, liveRecords } = useStockSessions(props)
+const list = computed(() => {
+  const filtered = filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page)
+  return liveRecords(sortRecords(filtered, 'due'))
+})
 const byDay = computed(() => {
   const m = new Map<string, Rec[]>()
   for (const r of list.value) {
@@ -185,7 +190,9 @@ const dayLabel = (d: string) => {
         :view="view"
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
+        :leaving="r.id in data.leaving"
         day
+        @stock-open="stockOpen"
         @open="emit('open', r)"
       />
       <p
@@ -287,7 +294,9 @@ const dayLabel = (d: string) => {
           :view="view"
           :readonly="readonly"
           :purchase="!readonly && (!view.from || view.from === 'self')"
+          :leaving="r.id in data.leaving"
           day
+          @stock-open="stockOpen"
           @open="daySheet = null; emit('open', r)"
         />
         <p
@@ -317,6 +326,8 @@ const dayLabel = (d: string) => {
         :view="view"
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
+        :leaving="r.id in data.leaving"
+        @stock-open="stockOpen"
         @open="emit('open', r)"
       />
     </template>

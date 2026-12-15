@@ -3,7 +3,7 @@ import { computed, nextTick, reactive, ref, useId, useTemplateRef, watch } from 
 import type { Page, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { COMMON_UNITS } from '~/domain/quantity'
-import { stockView } from '~/domain/stock'
+import { stepStockNumber, stockView } from '~/domain/stock'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import { stockDraft, stockEditorPatch, type StockDraft } from './stock-editor'
 
@@ -56,9 +56,8 @@ watch(open, async (value) => {
 
 function bump(field: 'amount' | 'norm', delta: -1 | 1) {
   const raw = draft[field].trim().replace(',', '.')
-  const current = raw === '' ? 0 : Number(raw)
-  if (!Number.isFinite(current) || current < 0) return
-  const next = Math.max(0, Math.round((current + delta) * 1000) / 1000)
+  const next = raw === '' ? Math.max(0, delta) : stepStockNumber(Number(raw), delta)
+  if (next === null) return
   draft[field] = String(next).replace('.', ',')
   error.value = ''
 }

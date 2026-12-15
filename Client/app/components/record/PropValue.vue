@@ -39,7 +39,11 @@ const stock = computed(() => page.value?.stocks?.find(s => s.amountProp === prop
 const system = computed(() => isSystemPropType(props.prop?.type))
 const value = computed(() => props.prop ? props.rec.values[props.prop.id] ?? null : null)
 const checked = computed(() => value.value === true)
-const text = computed(() => props.prop ? formatRecordProp(props.prop, props.rec, now.value) : '')
+const text = computed(() => {
+  if (!props.prop) return ''
+  const prop = stock.value && page.value ? { ...props.prop, unit: stockUnit(props.rec, page.value, props.prop.id) } : props.prop
+  return formatRecordProp(prop, props.rec, now.value)
+})
 const href = computed(() => props.prop?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
 /** A «Выбор» value reads as its pill, here as on the row */
 const pill = computed(() => optionOf(props.prop, value.value))

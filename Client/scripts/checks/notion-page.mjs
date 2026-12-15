@@ -192,6 +192,85 @@ export default [
     await editor.getByRole('button', { name: 'Отмена' }).click()
   } },
 
+  { id: 'np-stock-board-calendar', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    const id = await store(p, async (data) => {
+      const apple = data.liveRecords.find(r => r.text === 'Яблоки')
+      const { amountProp, buyViewId, stockViewId } = data.pages[apple.pageId].stocks[0]
+      data.updateRecord(apple.id, { stockUnits: { [amountProp]: 'кг' } })
+      data.updateView(apple.pageId, buyViewId, { layout: 'board', shown: [amountProp] })
+      data.updateView(apple.pageId, stockViewId, { layout: 'calendar' })
+      await data.flush()
+      return apple.pageId
+    })
+    await open(p, `/p/${id}`, false)
+    const card = p.locator('[data-board-card]', { hasText: 'Яблоки' })
+    const button = name => p.getByRole('button', { name, exact: true })
+    const step = direction => button(`${direction} остаток: Яблоки`).click()
+    const center = button('Настроить остаток и норму: Яблоки')
+    const height = (await card.boundingBox()).height
+    await button('Осталось 0/3 кг: Яблоки').click()
+    // The move action below the stock controls must not intercept the bottom of the minus button.
+    const minus = button('Уменьшить остаток: Яблоки')
+    const box = await minus.boundingBox()
+    await minus.click({ position: { x: box.width / 2, y: box.height - 2 } })
+    expect((await center.innerText()).includes('0/3 кг'), 'board decremented below zero')
+    expect((await card.boundingBox()).height === height, 'opening stock changed the card height')
+    await center.click()
+    const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
+    await editor.getByLabel('Осталось', { exact: true }).fill('0,5')
+    await editor.getByRole('button', { name: 'Готово' }).click()
+    await editor.waitFor({ state: 'hidden' })
+    await step('Уменьшить')
+    expect((await center.innerText()).includes('0/3 кг'), 'fractional stock did not stop at zero')
+    for (let i = 0; i < 3; i++) await step('Увеличить')
+    expect(await center.isVisible() && (await center.innerText()).includes('3/3 кг'), 'board lost the open stepper at the norm')
+    await step('Уменьшить')
+    await card.getByRole('checkbox').click()
+    expect((await card.innerText()).includes('3/3 кг') && !await center.count(), 'purchase must refill and lock the leaving stock')
+    await card.waitFor({ state: 'detached' })
+    await p.getByRole('tab', { name: 'Запасы' }).click()
+    const row = rowOf(p, 'Яблоки')
+    await row.waitFor()
+    expect(!await row.getByRole('checkbox').count(), 'inventory has an ordinary completion mark')
+    await button('Осталось 3/3 кг: Яблоки').click()
+    await step('Уменьшить')
+    await store(p, data => data.flush())
+    await p.reload()
+    await p.getByRole('tab', { name: 'Купить' }).click()
+    await button('Осталось 2/3 кг: Яблоки').waitFor()
+  } },
+
+  { id: 'np-stock-table-record', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    const { id, pageId } = await store(p, async (data) => {
+      const apple = data.liveRecords.find(r => r.text === 'Яблоки')
+      const { stockViewId } = data.pages[apple.pageId].stocks[0]
+      data.updateView(apple.pageId, stockViewId, { layout: 'table' })
+      await data.flush()
+      return { id: apple.id, pageId: apple.pageId }
+    })
+    await open(p, `/p/${pageId}`, false)
+    await p.getByRole('tab', { name: 'Запасы' }).click()
+    const row = p.getByRole('row').filter({ hasText: 'Яблоки' })
+    await row.getByRole('button', { name: /Осталось/ }).click()
+    const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
+    const amount = editor.getByLabel('Осталось', { exact: true })
+    await amount.fill('0,1234')
+    await editor.getByRole('button', { name: 'Увеличить остаток' }).click()
+    expect(await amount.inputValue() === '1,1234', 'stock editor rounded the amount')
+    await editor.getByLabel('Норма', { exact: true }).fill('')
+    await editor.getByRole('button', { name: 'кг', exact: true }).click()
+    await editor.getByRole('button', { name: 'Готово' }).click()
+    await editor.waitFor({ state: 'hidden' })
+    expect(!await row.getByRole('checkbox').count(), 'inventory table still has an ordinary tick')
+    expect((await row.innerText()).includes('1,1234 кг'), 'table lost the unit without a norm')
+    await store(p, data => data.flush())
+    await open(p, `/r/${id}`, false)
+    const fields = p.locator('[data-record-values]')
+    expect((await fields.innerText()).includes('1,1234 кг'), 'record lost the unit without a norm')
+  } },
+
   // 6. Notion-style 2-column RecordView with inline stock/number stepper and separated note canvas
   { id: 'np-6-notion-record-view', device: MOBILE, run: async (p) => {
     await open(p, '/', true)
