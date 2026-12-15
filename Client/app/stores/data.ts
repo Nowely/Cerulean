@@ -306,8 +306,8 @@ export const useDataStore = defineStore('data', () => {
   const editConflict = computed(() => unsaved.value && [...edits.values()].every(e => e.conflict))
   let retrying = false
 
-  function hasUnsaved(ids: Id[]) {
-    return ids.some(id => edits.has(`records:${id}`) || edits.has(`pages:${id}`))
+  function hasUnsavedRecords(ids: Id[]) {
+    return ids.some(id => edits.has(`records:${id}`))
   }
 
   async function retryEdits() {
@@ -3064,7 +3064,7 @@ export const useDataStore = defineStore('data', () => {
 
   return {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
-    unsaved, hasUnsaved, editConflict, retryEdits, canReload,
+    unsaved, hasUnsavedRecords, editConflict, retryEdits, canReload,
     livePages, liveRecords, inbox, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,

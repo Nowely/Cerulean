@@ -701,6 +701,35 @@ export default [
   { id: 'template-retry-send', device: MOBILE, run: p => refusedBatch(p, 'composer') },
   { id: 'distill-retry-child', device: MOBILE, run: p => refusedBatch(p, 'record') },
   { id: 'distill-retry-row', device: DESKTOP, run: p => refusedBatch(p, 'page') },
+  { id: 'distill-retry-undo', device: MOBILE, run: async (p) => {
+    await fillStorage(p)
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Планы', note: 'Заказать билеты' })
+      await data.flush()
+      return page.id
+    })
+    await open(p, `/p/${id}`, false)
+    await store(p, async (data, id) => {
+      window.__storageFull = true
+      data.updatePage(id, { title: 'Поездки' })
+      await data.flush()
+      window.__storageFull = false
+    }, id)
+    const retry = p.locator('[data-notice]').getByRole('button', { name: 'Повторить' })
+    await retry.waitFor()
+    await p.locator('main header').getByRole('button', { name: 'Действия со страницей' }).click()
+    await p.getByText('Разложить заметку на записи', { exact: true }).click()
+    await p.locator('[data-distill-apply]').click()
+    const undo = p.locator('[data-notice]').getByRole('button', { name: 'Отменить' })
+    expect(await shows(undo), 'a refused page edit hid undo for a successful breakdown')
+    await undo.click()
+    await retry.click()
+    await retry.waitFor({ state: 'hidden' })
+    await open(p, `/p/${id}`, false)
+    expect(await store(p, (data, id) => data.pages[id].title === 'Поездки' && data.pages[id].note === 'Заказать билеты'
+      && !data.recordsOf(id).length, id), 'undo or retry changed the source note or left a row behind')
+  } },
   { id: 'v22-9-late-edit', device: MOBILE, run: async (p) => {
     await fillStorage(p)
     await open(p, '/')

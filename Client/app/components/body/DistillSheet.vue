@@ -117,7 +117,7 @@ async function apply() {
   const previous = ui.notice
   open.value = false
   await data.flush()
-  if (ui.notice !== previous || data.hasUnsaved([...created, pageId])) return
+  if ((ui.notice && ui.notice !== previous) || data.hasUnsavedRecords(created)) return
   const label = parentId
     ? `Добавлено подпунктов: ${created.length}`
     : `Добавлено: ${count(created.length, RECORD_FORMS)}`

@@ -809,8 +809,9 @@ function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, temp
   void data.flush().then(() => {
     stop()
     // A missing subitem retries in place. Only a failed root gets the whole draft back.
-    if (children.length && sendNotice?.entryId === filed.entryId && ui.notice?.id === sendNotice.id
-      && data.hasUnsaved([...children, ...filed.pages])) ui.notice = null
+    if (sendNotice?.entryId === filed.entryId && ui.notice?.id === sendNotice.id && data.hasUnsavedRecords(children)) {
+      ui.notice = null
+    }
   })
   return filed
 }
