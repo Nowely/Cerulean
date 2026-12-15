@@ -31,7 +31,7 @@ export interface Loaded {
 export interface SyncWriter {
   putMany: (kind: Kind, values: (Page | Rec | Section | Entry)[]) => void
   delete: (kind: Kind, ids: string[]) => void
-  setMeta: (key: string, value: unknown, current?: () => boolean) => void
+  setMeta: (key: string, value: unknown) => void
 }
 
 type ReadMeta = (key: string) => Promise<unknown>
@@ -148,15 +148,13 @@ export class Storage {
         delete(kind, ids) {
           for (const id of ids) last = tx.objectStore(kind).delete(id)
         },
-        setMeta(key, value, check) {
+        setMeta(key, value) {
           last = tx.objectStore('meta').put(plain(value), key)
-          if (check) current = check
         }
       }, readMeta, readAll)
       // A local edit may queue behind this batch while its writes are still running.
-      const check = current
-      if (check) last?.addEventListener('success', () => {
-        if (!check()) tx.abort()
+      if (current) last?.addEventListener('success', () => {
+        if (!current()) tx.abort()
       })
       return result
     })

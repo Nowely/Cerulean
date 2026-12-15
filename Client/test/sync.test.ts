@@ -285,6 +285,34 @@ describe('two devices on one bucket', () => {
     for (const id of [x.id, local.id, y.id]) expect(reopened.data.records[id]?.pageId).toBe(a.data.inbox.id)
   })
 
+  it('keeps a record added while first connect reads metadata in the live Inbox after reopening', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    const b = await device({ manual: true })
+    const get = IDBObjectStore.prototype.get
+    let id = ''
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+      const request = get.call(this, key)
+      if (this.name === 'meta' && key === 'cloud' && !id) {
+        request.onsuccess = () => {
+          id = b.data.addRecord({ pageId: b.data.inbox.id, text: 'During connect' }).id
+        }
+      }
+      return request
+    })
+    const result = await b.cloud.connect(FORM)
+    await b.data.flush()
+    expect(id).toBeTruthy()
+    const reopened = await device({ dbName: b.dbName, manual: true })
+    expect.soft(reopened.data.records[id]?.pageId).toBe(reopened.data.inbox.id)
+    expect.soft(reopened.data.liveRecords.some(r => r.id === id)).toBe(true)
+    expect(result.ok).toBe(false)
+    expect((await reopened.cloud.connect(FORM)).ok).toBe(true)
+    expect(bucketFile().records.find(r => r.id === id)?.pageId).toBe(a.data.inbox.id)
+    const synced = await device({ dbName: b.dbName, manual: true })
+    expect(synced.data.liveRecords.find(r => r.id === id)?.pageId).toBe(a.data.inbox.id)
+  })
+
   it('keeps an edit made during first connect when the Inbox is being remapped', async () => {
     const a = await device({ manual: true })
     await a.cloud.connect(FORM)

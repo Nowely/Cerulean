@@ -2188,9 +2188,12 @@ export const useDataStore = defineStore('data', () => {
     const previous = identity(cloud.value)
     return async (connection: Omit<CloudMeta, 'synced'>, there: Side) => {
       if (!storage.value || storageError.value) return null
+      // A write queued behind this batch may already hold a copy with the old Inbox id.
+      const start = seq
+      const current = () => seq === start && !replacing && datasetId === initial
       const result = await storage.value.batch(async (writer, getMeta) => {
         const [saved, id] = await Promise.all([getMeta('cloud'), getMeta('datasetId')])
-        if (replacing || id !== initial || datasetId !== initial) return null
+        if (!current() || id !== initial) return null
         if (!same(previous, identity(cloud.value)) || !same(previous, identity(saved as CloudMeta | undefined))) return null
 
         const first = firstMerge({ ...side(), gone: plain(gone.value) }, there)
@@ -2206,11 +2209,9 @@ export const useDataStore = defineStore('data', () => {
         const publish = writeRemote(merged, writer, first)
         const at = Math.max(clock, merged.top)
         const next = { ...connection, synced: upload ? 0 : at }
-        // A concurrent edit can still point at an Inbox being renamed. Abort before commit in that case.
-        const start = seq
-        writer.setMeta('cloud', next, () => seq === start)
+        writer.setMeta('cloud', next)
         return { publish, next, upload, at, added: first.added }
-      })
+      }, current)
       if (!result) return null
       const theme = result.publish()?.theme
       cloud.value = result.next
