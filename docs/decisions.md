@@ -360,6 +360,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-15 · First steps, lists and search.** New «Быстрый старт» examples point to the phone field or the desktop list’s «Новая запись» and start with help and sample children folded. Home invites the first action on the untouched three-view example and summarises collecting views by deadline. Open counters name the edited property above its value. The new-view button stays beside the scrolling tabs with separate touch targets. Decimal quantities with a unit keep their value in preview and on send. «Сделано» follows the active filters when listing and clearing completed records. Global search names its scope, links the selected result to the desktop field and applies the current query before Enter opens a result. Previewing a page keeps result order stable until the page actually opens.
 
+- **2026-12-15 · Ignore obsolete bucket replies and keep typed dates.** A pull and its writes check the saved connection in one IndexedDB transaction, even before a wipe reaches other tabs. Local replacements also invalidate pending reads. Sync acknowledges an upload only after its metadata commits. A single model result keeps the date typed in the field, including when it arrives after sending. Only real quantity units exclude decimal dates, so «1.5 банки» and «1.5 банкет» stay distinct.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

@@ -6,7 +6,7 @@ import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
 import { bodyOf, isEmptyDoc, mentionIds, mentionReason, unmention, type BodyOwner } from '~/domain/body'
 import { nextRepeatDate } from '~/domain/dates'
-import { KINDS, plain, Storage, type Kind, type Touched } from '~/db/idb'
+import { KINDS, plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
 import { TabSync, type Change } from '~/db/sync'
 import { mergeSnapshot, type Snapshot } from '~/domain/export'
 import { noneGone, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings } from '~/domain/bucket'
@@ -326,19 +326,19 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** Gone for good: a tombstone remembers when, for the bucket */
-  function drop(kind: Kind, ids: Id[]) {
+  function drop(kind: Kind, ids: Id[], writer: SyncWriter | null = storage.value) {
     if (!ids.length) return
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
     const at = stamp()
     for (const id of ids) gone.value[kind][id] = at
-    void storage.value?.delete(kind, ids)
+    writer?.delete(kind, ids)
     tell(kind, ids)
-    saveMeta('gone', gone.value)
+    saveMeta('gone', gone.value, false, writer)
     changed()
   }
 
-  function saveMeta(key: string, value: unknown, remote = false) {
-    void storage.value?.setMeta(key, value)
+  function saveMeta(key: string, value: unknown, remote = false, writer: SyncWriter | null = storage.value) {
+    writer?.setMeta(key, value)
     tell('meta', [key], remote)
   }
 
@@ -1628,19 +1628,19 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** Gone for good: used by «Отменить» in a receipt and by emptying the trash */
-  function purgeRecords(ids: Id[]) {
+  function purgeRecords(ids: Id[], writer?: SyncWriter) {
     if (!ids.length) return
     const all = new Set([...ids, ...descendants(ids, storedRecords.value).map(r => r.id)])
     for (const id of all) delete records.value[id]
-    drop('records', [...all])
+    drop('records', [...all], writer)
   }
 
-  function purgePages(ids: Id[]) {
+  function purgePages(ids: Id[], writer?: SyncWriter) {
     if (!ids.length) return
     const recs = Object.values(storedRecords.value).filter(r => ids.includes(r.pageId)).map(r => r.id)
     for (const id of ids) delete pages.value[id]
-    drop('pages', ids)
-    purgeRecords(recs)
+    drop('pages', ids, writer)
+    purgeRecords(recs, writer)
   }
 
   function emptyTrash() {
@@ -1649,14 +1649,14 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** One startup cleanup, deferred for connected browsers until the first successful bucket read. */
-  function purgeOld() {
+  function purgeOld(writer?: SyncWriter) {
     if (!startupPurge) return false
     startupPurge = false
     const limit = Date.now() - TRASH_DAYS * 86400000
     const pagesDue = Object.values(pages.value).filter(p => p.deletedAt && p.deletedAt < limit)
-    purgePages(pagesDue.map(p => p.id))
+    purgePages(pagesDue.map(p => p.id), writer)
     const recordsDue = Object.values(storedRecords.value).filter(r => r.deletedAt && r.deletedAt < limit)
-    purgeRecords(recordsDue.map(r => r.id))
+    purgeRecords(recordsDue.map(r => r.id), writer)
     return pagesDue.length > 0 || recordsDue.length > 0
   }
 
@@ -1874,6 +1874,8 @@ export const useDataStore = defineStore('data', () => {
     return { copiedAt, copyHiddenAt, startedAt, persistAsked }
   }
 
+  let replacing = false
+
   /** Everything is replaced; sync's own meta (its key, tombstones, stamps) only when `sync` hands it on */
   async function replaceAll(data: Dataset, keep: Partial<Settings> = {}, words: Learned = {}, kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps } | null = null) {
     if (!storage.value || storageError.value) throw new Error('Storage unavailable')
@@ -1894,7 +1896,12 @@ export const useDataStore = defineStore('data', () => {
       ['schemaVersion', MIGRATION_VERSION]
     ])
     if (kept) for (const [k, v] of Object.entries(kept)) meta.set(k, v)
-    await storage.value.replaceAll(safeData, meta)
+    replacing = true
+    try {
+      await storage.value.replaceAll(safeData, meta)
+    } finally {
+      replacing = false
+    }
     apply(safeData)
     readMeta(meta, true)
     waiting.value = {}
@@ -1981,6 +1988,23 @@ export const useDataStore = defineStore('data', () => {
     saveMeta('cloud', meta, true)
   }
 
+  /** A local import keeps the same key but replaces the in-memory connection object. A peer can wipe
+   * the persisted key before this tab receives its notification. Check both at the point of writing. */
+  async function syncIfCurrent(expected: CloudMeta, write: (writer: SyncWriter) => void) {
+    const current = () => !replacing && cloud.value === expected
+    if (!current() || !storage.value) return false
+    const applied = await storage.value.syncIf(saved => current() && same(saved, expected), write)
+    return applied && current()
+  }
+
+  async function patchCloud(expected: CloudMeta, patch: Partial<CloudMeta>) {
+    const next = { ...expected, ...patch }
+    if (await syncIfCurrent(expected, writer => writer.setMeta('cloud', next))) {
+      cloud.value = next
+      tell('meta', ['cloud'], true)
+    }
+  }
+
   /** Settings that follow the person, as this browser has them (the theme is the cloud store's to add) */
   function syncedSettings(): SyncedSettings {
     return Object.fromEntries(Object.entries(settings.value).filter(([k]) => !LOCAL_SETTINGS.has(k))) as SyncedSettings
@@ -2029,38 +2053,38 @@ export const useDataStore = defineStore('data', () => {
    * told to other tabs, never stamped again. A record open on its page waits for «Обновить», as for another tab.
    * Returns the bucket's settings when they won (the theme is the caller's to apply)
    */
-  function takeRemote(m: Merged): SyncedSettings | null {
+  function takeRemote(m: Merged, writer: SyncWriter | null = storage.value): SyncedSettings | null {
     see(m.top)
     for (const kind of SYNC_KINDS) {
       const values = m.take[kind]
       if (values.length) {
-        void storage.value?.putMany(kind, values)
+        writer?.putMany(kind, values)
         for (const v of values) take(kind, v.id, plain(v))
         tell(kind, values.map(v => v.id), true)
       }
       const ids = m.drop[kind]
       if (ids.length) {
-        void storage.value?.delete(kind, ids)
+        writer?.delete(kind, ids)
         for (const id of ids) take(kind, id, undefined)
         tell(kind, ids, true)
       }
     }
     if (!same(gone.value, m.gone)) {
       gone.value = m.gone
-      saveMeta('gone', gone.value, true)
+      saveMeta('gone', gone.value, true, writer)
     }
     if (m.settings) {
       const value = Object.fromEntries(Object.entries(m.settings.value).filter(([k]) => !LOCAL_SETTINGS.has(k) && k !== 'theme'))
       settings.value = { ...settings.value, ...value }
-      saveMeta('settings', settings.value, true)
+      saveMeta('settings', settings.value, true, writer)
       stamps.value = { ...stamps.value, settings: m.settings.at }
     }
     if (m.learned) {
       learned.value = m.learned.value
-      saveMeta('learned', learned.value, true)
+      saveMeta('learned', learned.value, true, writer)
       stamps.value = { ...stamps.value, learned: m.learned.at }
     }
-    if (m.settings || m.learned) saveMeta('stamps', stamps.value, true)
+    if (m.settings || m.learned) saveMeta('stamps', stamps.value, true, writer)
     return m.settings?.value ?? null
   }
 
@@ -2109,7 +2133,7 @@ export const useDataStore = defineStore('data', () => {
     createSection, updateSection, moveSection, removeSection,
     addEntry, updateEntry,
     snapshot, importSnapshot, addSnapshot, takeBack, wipe,
-    cloud, setCloud, side, pendingAfter, clockNow, takeRemote, adopt, onChange, touchSettings, purgeOld,
+    cloud, setCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, adopt, onChange, touchSettings, purgeOld,
     flush: () => storage.value?.flush() ?? Promise.resolve()
   }
 })

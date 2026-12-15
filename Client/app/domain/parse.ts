@@ -31,8 +31,20 @@ function monthIndex(word: string): number {
   return MONTH_STEMS.findIndex((s, i) => i !== 4 && w.startsWith(s))
 }
 
-// Skip «1.5 л» and keep looking for a date without shifting the preview spans.
-const QUANTITY_UNIT = /(?:л|литр[аов]*|мл|г|гр|грамм[аов]*|кг|кило|килограмм[аов]*|шт|штук[аи]?|уп|упаков[а-я]*|пач[а-я]*|бут[а-я]*|бан[а-я]*)/.source
+// Only actual units can exclude a date: «1.5 банки» is an amount, «1.5 банкет» is dated.
+const UNITS: [RegExp, string][] = [
+  [/л|литр(?:а|ов)?/, 'л'],
+  [/мл/, 'мл'],
+  [/г|гр|грамм(?:а|ов)?/, 'г'],
+  [/кг|кило|килограмм(?:а|ов)?/, 'кг'],
+  [/шт|штук[аи]?/, 'шт'],
+  [/уп|упак|упаков(?:к[аиу]|ок)/, 'уп'],
+  [/пач(?:к[аиу]|ек)?/, 'пач'],
+  [/бут(?:ыл(?:к[аиу]|ок))?/, 'бут'],
+  [/бан(?:к[аиу]|ок)?/, 'бан']
+]
+const QUANTITY_UNIT = `(?:${UNITS.map(([re]) => re.source).join('|')})`
+const NORMALIZED_UNITS = UNITS.map(([re, unit]) => [new RegExp(`^(?:${re.source})$`, 'i'), unit] as const)
 const QUANTITY = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(${QUANTITY_UNIT})\.?(?=[\s,]|$)`, 'i')
 const DAY_MONTH = new RegExp(String.raw`\s(до\s+|к\s+)?(?!\d+\.\d+\s*${QUANTITY_UNIT}\.?(?=[\s,]|$))(\d{1,2})[.\s](\d{1,2}|январ[яь]|феврал[яь]|марта?|апрел[яь]|ма[йя]|июн[яь]|июл[яь]|августа?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь]|янв|фев|мар|апр|июн|июл|авг|сен|окт|ноя|дек)\.?(?:[.\s](\d{4}))?(?=[\s,.!]|$)`, 'i')
 
@@ -223,23 +235,11 @@ export function dueWords(text: string, spans: Span[]): string {
   return spans.map(([a, b]) => text.slice(a, b)).join(' ')
 }
 
-const UNITS: [RegExp, string][] = [
-  [/^(л|литр[аов]*)$/, 'л'],
-  [/^мл$/, 'мл'],
-  [/^(г|гр|грамм[аов]*)$/, 'г'],
-  [/^(кг|кило|килограмм[аов]*)$/, 'кг'],
-  [/^(шт|штук[аи]?)$/, 'шт'],
-  [/^(уп|упаков[а-я]*)$/, 'уп'],
-  [/^(пач[а-я]*)$/, 'пач'],
-  [/^(бут[а-я]*)$/, 'бут'],
-  [/^(бан[а-я]*)$/, 'бан']
-]
-
 /** «молоко 2 л» → «Молоко», «2 л» */
 export function parseQty(text: string): { qty: string | null, rest: string } {
   const m = text.match(QUANTITY)
   if (!m) return { qty: null, rest: text }
-  const unit = UNITS.find(([re]) => re.test(m[2]!.toLowerCase()))?.[1] ?? m[2]!
+  const unit = NORMALIZED_UNITS.find(([re]) => re.test(m[2]!))?.[1] ?? m[2]!
   const rest = (text.slice(0, m.index) + text.slice(m.index! + m[0].length)).replace(/\s+/g, ' ').trim()
   return { qty: `${m[1]!.replace('.', ',')} ${unit}`, rest }
 }

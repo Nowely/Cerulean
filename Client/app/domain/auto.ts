@@ -227,7 +227,7 @@ function retarget(d: LineDraft, pageId: Id, ctx: LineContext): Pick<Draft, 'valu
  */
 export function readModel(result: ModelResult, title: string, note: string, ctx: LineContext): LineDraft[] {
   if (result.kind !== 'record' || !result.items.length) return []
-  const undated = parseFieldDate(title, ctx.now, ctx.noDate).dropped
+  const { date, dropped } = parseFieldDate(title, ctx.now, ctx.noDate)
   const page = (id: Id | null) => id ? ctx.pages.find(p => p.id === id) : undefined
   const inbox = page(ctx.inboxId)!
   const chosen = page(ctx.place?.pageId ?? null)
@@ -251,7 +251,9 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
     const to = fixed || page(item.pageId) || inbox
     const by: PlaceBy = fixed && chosen ? ctx.place!.by : 'auto'
     const d = fromModel(item, to, ctx.department !== false)
-    return d ? { ...d, due: undated ? null : d.due, pageId: to.id, by, note: item.note?.trim() ?? '' } : null
+    if (!d) return null
+    const due = dropped ? null : one && date ? { ...d.due, ...date.due } : d.due
+    return { ...d, due, pageId: to.id, by, note: item.note?.trim() ?? '' }
   }).filter((d): d is LineDraft => !!d)
   // A dismissed token belongs to one item. Another split item can have a price of its own.
   if (skip?.size && drafts.length) {

@@ -48,6 +48,16 @@ describe('the field without a model (Josh 28 Oct, 4 and 9)', () => {
       expect(dated.date?.words).toBe('2.5')
       expect(dated.drafts).toMatchObject([{ text: 'Молоко', values: { [qty.id]: '1,5 л' }, due: { date: '2027-05-02' } }])
       expect(readLine('Встреча 1.5', '', place).drafts[0]?.due).toEqual({ date: '2027-05-01' })
+      for (const word of ['Бутово', 'банкет', 'баня', 'бутерброды']) {
+        const line = readLine(`Встреча 1.5 ${word}`, '', place)
+        expect(line.date?.words).toBe('1.5')
+        expect(line.drafts).toMatchObject([{ text: `Встреча ${word}`, due: { date: '2027-05-01' } }])
+      }
+      for (const [word, unit] of [['бан.', 'бан'], ['банки', 'бан'], ['бут.', 'бут'], ['бутылки', 'бут'], ['пачки', 'пач'], ['упак.', 'уп'], ['упаковки', 'уп']]) {
+        const line = readLine(`Сок 1.5 ${word}`, '', place)
+        expect(line.date).toBeNull()
+        expect(line.drafts).toMatchObject([{ text: 'Сок', values: { [qty.id]: `1,5 ${unit}` }, due: null }])
+      }
     }
   })
 
@@ -190,6 +200,18 @@ describe('the field with a model (main flow, items 23–25)', () => {
     const title = 'Позвонить маме завтра в 10'
     const d = readModel({ kind: 'record', items: [item('Позвонить маме', todo.id, { date: TOMORROW, time: '10:00' })] }, title, '', ctx({ noDate: 'завтра в 10' }))
     expect(d[0]!.due).toBeNull()
+  })
+
+  it('keeps the typed date of one item without spreading it to a split or losing model-only dates', () => {
+    const { ctx } = day()
+    const one = item('Позвонить', null)
+    const dated = item('Позвонить', null, { date: TOMORROW })
+    const title = 'Позвонить завтра'
+    expect(readModel({ kind: 'record', items: [one] }, title, '', ctx())[0]?.due).toEqual({ date: TOMORROW })
+    expect(readModel({ kind: 'record', items: [{ ...dated, time: '10:00' }] }, title, '', ctx())[0]?.due).toEqual({ date: TOMORROW, time: '10:00' })
+    expect(readModel({ kind: 'record', items: [dated] }, 'Позвонить', '', ctx())[0]?.due).toEqual({ date: TOMORROW })
+    expect(readModel({ kind: 'record', items: [one] }, 'Позвонить', '', ctx())[0]?.due).toBeNull()
+    expect(readModel({ kind: 'record', items: [one, item('Письмо', null)] }, title + ', письмо', '', ctx()).map(d => d.due)).toEqual([null, null])
   })
 })
 

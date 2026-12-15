@@ -120,50 +120,41 @@ export const useCloudStore = defineStore('cloud', () => {
   let fails: { reason: S3Fail | null, n: number } = { reason: null, n: 0 }
   let again = false
 
-  function patch(p: Partial<CloudMeta>) {
-    if (data.cloud) data.setCloud({ ...data.cloud, ...p })
-  }
-
-  const sameBucket = (m: CloudMeta) => !!data.cloud
-    && data.cloud.bucket === m.bucket
-    && data.cloud.endpoint === m.endpoint
-    && data.cloud.keyId === m.keyId
-    && data.cloud.secret === m.secret
-
   async function once(m: CloudMeta, mine: number) {
     const cfg = config(m)
     const mark = data.clockNow()
     const got = await getObject(cfg, DATA_KEY, m.etag)
-    if (mine !== session || !sameBucket(m)) return
-    let newer = m.newer
+    if (mine !== session || data.cloud !== m) return
+    const there = got.status === 304 ? null : read(got)
+    const newer = there?.newer ?? m.newer
     let etag = got.etag
     let synced = mark
-    let ahead: boolean
-    if (got.status === 304) {
-      ahead = data.pendingAfter(m.synced, true).count > 0
-    } else {
-      const there = read(got)
-      newer = there.newer
-      const quiet = data.clockNow() === mark
-      const merged = mergeSides(here(), there.side)
-      applyTheme(data.takeRemote(merged)?.theme)
-      // Nothing was changed here meanwhile: what the bucket brought is in, whatever the other device's clock said
-      if (quiet) synced = data.clockNow()
-      ahead = merged.ahead
-    }
-    // A device returning after a month offline must see restorations before expiring trash.
-    if (!newer && data.purgeOld()) ahead = true
+    let ahead = false
+    const applied = await data.syncIfCurrent(m, (writer) => {
+      if (there) {
+        const quiet = data.clockNow() === mark
+        const merged = mergeSides(here(), there.side)
+        applyTheme(data.takeRemote(merged, writer)?.theme)
+        if (quiet) synced = data.clockNow()
+        ahead = merged.ahead
+      } else {
+        ahead = data.pendingAfter(m.synced, true).count > 0
+      }
+      // A device returning after a month offline must see restorations before expiring trash.
+      if (!newer && data.purgeOld(writer)) ahead = true
+    })
+    if (!applied || mine !== session) return
     // A newer format is only read: changes here stay on the device (item 14)
     if (ahead && !newer) {
       const at = data.clockNow()
       etag = (await write(cfg, JSON.stringify(fileOf(here())), got.status === 404 ? { ifNoneMatch: true } : { ifMatch: etag })).etag
-      if (mine !== session || !sameBucket(m)) return
+      if (mine !== session) return
       synced = at
     }
-    patch({ etag, at: Date.now(), synced, error: null, newer })
+    await data.patchCloud(m, { etag, at: Date.now(), synced, error: null, newer })
   }
 
-  function failed(e: unknown) {
+  async function failed(e: unknown, m: CloudMeta) {
     const reason: S3Fail = e instanceof S3Error ? e.reason : 'reach'
     if (reason === 'offline') {
       online.value = false
@@ -175,9 +166,9 @@ export const useCloudStore = defineStore('cloud', () => {
       return
     }
     fails = fails.reason === reason ? { reason, n: fails.n + 1 } : { reason, n: 1 }
-    if (fails.n >= STOP_AFTER && data.cloud?.error === null) {
+    if (fails.n >= STOP_AFTER && m.error === null) {
       const error: SyncError = reason === 'key' || reason === 'access' ? reason : 'reach'
-      patch({ error })
+      await data.patchCloud(m, { error })
     }
   }
 
@@ -202,7 +193,7 @@ export const useCloudStore = defineStore('cloud', () => {
           await once(m, mine)
           fails = { reason: null, n: 0 }
         } catch (e) {
-          if (mine === session) failed(e)
+          if (mine === session && data.cloud === m) await failed(e, m)
         }
       } while (again)
     }
@@ -305,15 +296,16 @@ export const useCloudStore = defineStore('cloud', () => {
     const at = data.clockNow()
     fails = { reason: null, n: 0 }
     data.setCloud({ ...cfg, device, etag: got.etag, at: Date.now(), synced: merged.ahead && !there.newer ? 0 : at, error: null, newer: there.newer })
+    const m = data.cloud!
     if (merged.ahead && !there.newer) {
       try {
         const put = await write(cfg, JSON.stringify(fileOf(here())), got.status === 404 ? { ifNoneMatch: true } : { ifMatch: got.etag })
-        if (mine === session) patch({ etag: put.etag, synced: at, at: Date.now() })
+        if (mine === session) await data.patchCloud(m, { etag: put.etag, synced: at, at: Date.now() })
       } catch (e) {
         if (mine === session) {
           // The check passed a moment ago: the next round trips send it
-          failed(e)
-          patch({ etag: null })
+          await failed(e, m)
+          await data.patchCloud(m, { etag: null })
           schedule()
         }
       }

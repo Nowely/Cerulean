@@ -27,6 +27,13 @@ export interface Loaded {
   meta: Map<string, unknown>
 }
 
+/** The writes of one pull, scoped to the transaction that checked its connection. */
+export interface SyncWriter {
+  putMany: (kind: Kind, values: (Page | Rec | Section | Entry)[]) => void
+  delete: (kind: Kind, ids: string[]) => void
+  setMeta: (key: string, value: unknown) => void
+}
+
 /**
  * Reactive objects are proxies, and structured clone refuses them (the DataCloneError on main).
  * Writes go through JSON, which reads through proxies and keeps only plain data.
@@ -109,30 +116,56 @@ export class Storage {
     return Promise.all(keys.map(k => tx.store.get(k)))
   }
 
-  /** Replaces everything (import, «Удалить всё») in one transaction */
-  replaceAll(data: Omit<Loaded, 'meta'>, meta: Map<string, unknown>): Promise<void> {
-    const copy = plain(data)
-    const metaCopy = [...meta].map(([k, v]) => [k, plain(v)] as const)
+  /** Serialize local work with full replacements here and in other tabs. No network calls inside. */
+  private atomic(write: (raw: IDBTransaction) => void, check?: (cloud: unknown) => boolean): Promise<void> {
     return this.run(async () => {
       const tx = this.db.transaction([...KINDS, 'meta'], 'readwrite')
-      // Observe the whole transaction. A synchronous put error must also roll back earlier clears.
-      const raw = unwrap(tx)
       try {
-        for (const kind of KINDS) {
-          const store = raw.objectStore(kind)
-          store.clear()
-          for (const value of copy[kind]) store.put(value)
-        }
-        const store = raw.objectStore('meta')
-        store.clear()
-        for (const [k, v] of metaCopy) store.put(v, k)
+        if (!check || check(await tx.objectStore('meta').get('cloud'))) write(unwrap(tx))
       } catch (e) {
-        tx.abort()
+        // A synchronous put error must also roll back earlier writes.
+        if (!tx.error) tx.abort()
         await tx.done.catch(() => {})
         throw e
       }
       await tx.done
     }, { kinds: [...KINDS, 'meta'], ids: [] }, true)
+  }
+
+  /** Check the persisted connection and write the response in the same transaction. */
+  async syncIf(check: (cloud: unknown) => boolean, write: (writer: SyncWriter) => void): Promise<boolean> {
+    let applied = false
+    await this.atomic((tx) => {
+      write({
+        putMany(kind, values) {
+          for (const value of values) tx.objectStore(kind).put(plain(value))
+        },
+        delete(kind, ids) {
+          for (const id of ids) tx.objectStore(kind).delete(id)
+        },
+        setMeta(key, value) {
+          tx.objectStore('meta').put(plain(value), key)
+        }
+      })
+      applied = true
+    }, check)
+    return applied
+  }
+
+  /** Replaces everything (import, «Удалить всё») in one transaction */
+  replaceAll(data: Omit<Loaded, 'meta'>, meta: Map<string, unknown>): Promise<void> {
+    const copy = plain(data)
+    const metaCopy = [...meta].map(([k, v]) => [k, plain(v)] as const)
+    return this.atomic((raw) => {
+      for (const kind of KINDS) {
+        const store = raw.objectStore(kind)
+        store.clear()
+        for (const value of copy[kind]) store.put(value)
+      }
+      const store = raw.objectStore('meta')
+      store.clear()
+      for (const [k, v] of metaCopy) store.put(v, k)
+    })
   }
 
   /** Resolves when every write made so far has finished (tests, before reload) */

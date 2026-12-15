@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { LineContext, LineDraft } from '~/domain/auto'
+import { readLine, type LineContext, type LineDraft } from '~/domain/auto'
 import type { ModelResult } from '~/domain/model'
 import { askModel } from '~/domain/model'
 import { useDataStore } from '~/stores/data'
@@ -63,6 +63,23 @@ describe('mf3-ai-journal', () => {
     expect(record.text.toLowerCase()).toContain('звонок')
     expect(record.values[shop.props.find(p => p.type === 'select')!.id]).toBeUndefined()
     expect(data.liveRecords.filter(r => filed.ids.includes(r.id))).toHaveLength(1)
+  })
+
+  it('keeps a typed date in the desktop Inbox when a late reply omits it', async () => {
+    const { data, journal, todo } = await fresh()
+    const title = 'Позвонить завтра'
+    const ctx = { ...context(data), route: false, place: { pageId: data.inbox.id, by: 'page' as const } }
+    const { drafts, date } = readLine(title, '', ctx)
+    const filed = journal.write(title, drafts, { here: () => false })
+    const id = filed.ids[0]!
+    expect(date?.due).toBeTruthy()
+    expect(data.records[id]?.due).toEqual(date!.due)
+    const resolve = deferred()
+    const reading = journal.lateRead(filed, title, '', ctx, { here: () => false, keepTitle: d => d }, () => {})
+    resolve(response([{ text: 'Позвонить', pageId: todo.id }]))
+    await reading
+    expect(askModel).toHaveBeenCalledOnce()
+    expect(data.records[id]).toMatchObject({ pageId: data.inbox.id, text: 'Позвонить', due: date!.due })
   })
 
   it('keeps a destination chosen by hand when the late response splits the line', async () => {

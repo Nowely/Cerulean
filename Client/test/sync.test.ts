@@ -34,7 +34,7 @@ afterEach(async () => {
 })
 
 /** One device: its own browser (database) and its own app */
-async function device(opts: { demo?: boolean, dbName?: string } = {}) {
+async function device(opts: { demo?: boolean, dbName?: string, manual?: boolean } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const data = useDataStore(pinia)
@@ -42,7 +42,7 @@ async function device(opts: { demo?: boolean, dbName?: string } = {}) {
   await data.init({ ...opts, dbName })
   // Another device's round trip may have run meanwhile
   const cloud = useCloudStore(pinia)
-  cloud.start()
+  if (!opts.manual) cloud.start()
   const on = <T>(fn: () => T): T => {
     setActivePinia(pinia)
     return fn()
@@ -274,6 +274,73 @@ describe('two devices on one bucket', () => {
     expect(a.data.side().gone).toEqual(noneGone())
     expect(a.data.side().settings?.at).toBe(0)
     expect((await device({ dbName: a.dbName })).cloud.on).toBe(false)
+  })
+
+  it.each([
+    ['wipe', 304], ['wipe', 200], ['peer wipe', 304], ['peer wipe', 200], ['import', 200]
+  ] as const)('%s racing a GET %i cannot restore the old connection or records', async (action, status) => {
+    const a = await device({ manual: true })
+    const file = parseSnapshot(toJSON(a.data.snapshot()))
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Before' })
+    await a.cloud.connect(FORM)
+    await a.data.flush()
+    const owner = action === 'peer wipe' ? await device({ dbName: a.dbName }) : a
+    // The leader still sees the old connection until the notification arrives.
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    if (status === 200) {
+      const remote = bucketFile()
+      const record = remote.records.find(r => r.id === x.id)!
+      record.text = 'Remote'
+      record.updatedAt = a.data.clockNow() + 1
+      s3.objects.set(`cerulean-test/${DATA_KEY}`, { body: JSON.stringify(remote), etag: '"changed"' })
+    }
+
+    // Return the waiting response inside the replacement transaction, before it commits.
+    const clear = IDBObjectStore.prototype.clear
+    let replaced!: Promise<void>
+    let received = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (...args) => {
+      const result = await s3.fetch(...args)
+      received = result.status
+      await new Promise<void>((release) => {
+        vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementationOnce(function (this: IDBObjectStore) {
+          release()
+          return clear.call(this)
+        })
+        replaced = action === 'import' ? owner.data.importSnapshot(file) : owner.data.wipe()
+      })
+      return result
+    })
+    await a.cloud.roundTrip()
+    expect(received).toBe(status)
+    await replaced
+    await a.data.flush()
+    const reopened = await device({ dbName: a.dbName })
+    expect(reopened.cloud.on).toBe(action === 'import')
+    expect(reopened.data.records[x.id]).toBeUndefined()
+    expect(a.data.records[x.id]?.text).toBe(a === owner ? undefined : 'Before')
+  })
+
+  it('does not acknowledge an upload when the metadata transaction aborts', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    const before = a.data.cloud!
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'Upload' })
+    await a.data.flush()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    await a.cloud.roundTrip()
+    expect(s3.objects.get(`cerulean-test/${DATA_KEY}`)?.etag).not.toBe(before.etag)
+    expect(a.data.cloud?.etag).toBe(before.etag)
+    expect(a.data.cloud?.synced).toBe(before.synced)
+    expect(a.cloud.pending.count).toBe(1)
+    await a.cloud.roundTrip()
+    expect(a.cloud.pending.count).toBe(0)
   })
 
   it.each(['edit', 'purge'])('an open record keeps a remote %s in the next upload and on reopen', async (action) => {
