@@ -2376,6 +2376,26 @@ export const useDataStore = defineStore('data', () => {
     return writeRemote(m, writer)()
   }
 
+  /** A peer may have committed before its notification arrived. Catch up under the merge lock,
+   * keeping live references and the editor's held version just as for a tab notification. */
+  function catchUpForConnect(saved: Dataset, meta: Map<string, unknown>) {
+    const here = side()
+    for (const kind of SYNC_KINDS) {
+      const local = new Map<Id, Page | Rec | Section | Entry>(here[kind].map(x => [x.id, x]))
+      for (const value of saved[kind]) {
+        if (!same(local.get(value.id), value)) take(kind, value.id, value)
+        local.delete(value.id)
+      }
+      for (const id of local.keys()) take(kind, id, undefined)
+    }
+    const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value }
+    for (const [key, value] of Object.entries(localMeta)) {
+      if (meta.get(key) === undefined || same(meta.get(key), value)) meta.delete(key)
+    }
+    readMeta(meta)
+    for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) see(at)
+  }
+
   /** Capture the dataset before the network probe. A wipe changes it even if sync was already off. */
   function beginConnect() {
     const initial = datasetId
@@ -2387,11 +2407,18 @@ export const useDataStore = defineStore('data', () => {
       // A write queued behind this batch may already hold a copy with the old Inbox id.
       const start = seq
       const current = () => seq === start && !replacing && !unsaved.value && datasetId === initial
-      const result = await storage.value.batch(async (writer, getMeta) => {
-        const [saved, id] = await Promise.all([getMeta('cloud'), getMeta('datasetId')])
+      const result = await storage.value.batch(async (writer, getMeta, getAll) => {
+        const [saved, id, version, pages, records, sections, entries, meta] = await Promise.all([
+          getMeta('cloud'), getMeta('datasetId'), getMeta('schemaVersion'),
+          getAll('pages'), getAll('records'), getAll('sections'), getAll('entries'),
+          Promise.all(['settings', 'learned', 'gone', 'stamps'].map(async key => [key, await getMeta(key)] as const))
+        ])
         if (!current() || id !== initial) return null
         if (!same(previous, identity(cloud.value)) || !same(previous, identity(saved as CloudMeta | undefined))) return null
 
+        const data = { pages, records, sections, entries }
+        // A refused startup migration left the old shape on disk and the upgraded one in memory.
+        catchUpForConnect(version === MIGRATION_VERSION ? data : migrateDataset(data, Number(version ?? 0)).data, new Map(meta))
         const first = firstMerge({ ...side(), gone: plain(gone.value) }, there)
         // Retire the bucket's duplicate starters without changing local tombstones before commit.
         for (const kind of SYNC_KINDS) {

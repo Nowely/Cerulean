@@ -9,6 +9,7 @@ import { DATA_KEY, emptySide, fileOf, firstMerge, mergeSides, noneGone, parseFil
 import { parseSnapshot, toJSON } from '~/domain/export'
 import { firstRun } from '~/domain/seed'
 import { newRecord } from '~/domain/factory'
+import { Storage } from '~/db/idb'
 import { TabSync } from '~/db/sync'
 import { fakeS3, type FakeS3 } from './fakeS3'
 
@@ -310,6 +311,83 @@ describe('two devices on one bucket', () => {
     const reopened = await device({ dbName: b.dbName, manual: true })
     expect(reopened.cloud.on).toBe(true)
     for (const id of [x.id, local.id, y.id]) expect(reopened.data.records[id]?.pageId).toBe(a.data.inbox.id)
+  })
+
+  it.each([false, true])('first connect remaps a peer’s saved Inbox edits before its notification (held: %s)', async (held) => {
+    const remote = await device({ manual: true })
+    await remote.cloud.connect(FORM)
+    const a = await device({ manual: true })
+    const existing = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Before' })
+    await a.data.flush()
+    if (held) a.data.hold(existing.id)
+    const peer = await device({ dbName: a.dbName, manual: true })
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    peer.data.updateRecord(existing.id, { text: 'Edited' })
+    const added = peer.data.addRecord({ pageId: peer.data.inbox.id, text: 'New' })
+    await peer.data.flush()
+    expect(a.data.records[existing.id]?.text).toBe('Before')
+    expect(a.data.records[added.id]).toBeUndefined()
+
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    const pageId = remote.data.inbox.id
+    for (const list of [reopened.data.liveRecords, bucketFile().records, a.data.side().records]) {
+      expect.soft(list.find(r => r.id === added.id)).toMatchObject({ pageId, text: 'New' })
+      expect.soft(list.find(r => r.id === existing.id)).toMatchObject({ pageId, text: 'Edited' })
+    }
+    if (held) {
+      expect(existing.text).toBe('Before')
+      a.data.release(existing.id)
+    }
+    expect(existing.text).toBe('Edited')
+  })
+
+  it('first connect includes peer settings, learned words, quiet visits and permanent deletions before notification', async () => {
+    const a = await device({ manual: true })
+    const page = a.data.createPage({ title: 'Plans' })
+    const deleted = a.data.addRecord({ pageId: page.id, text: 'Remove' })
+    await a.data.flush()
+    const peer = await device({ dbName: a.dbName, manual: true })
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    peer.data.setSettings({ homeRows: 'compact', copiedAt: 123 })
+    peer.data.teach('Билеты в театр', page.id)
+    peer.data.purgeRecords([deleted.id])
+    peer.data.visitPage(page.id)
+    await peer.data.flush()
+    expect(Object.values(peer.data.learned)).toContain(page.id)
+
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    expect(a.data.settings.copiedAt).toBe(123)
+    expect(reopened.data.settings.copiedAt).toBe(123)
+    expect(bucketFile().settings?.value).not.toHaveProperty('copiedAt')
+    for (const side of [bucketFile(), a.data.side(), reopened.data.side()]) {
+      expect(side.settings).toEqual(peer.data.side().settings)
+      expect(side.learned).toEqual(peer.data.side().learned)
+      expect(side.gone.records[deleted.id]).toBe(peer.data.side().gone.records[deleted.id])
+      expect(side.records.some(r => r.id === deleted.id)).toBe(false)
+      expect(side.pages.find(p => p.id === page.id)).toMatchObject({ seenAt: peer.data.pages[page.id]!.seenAt, updatedAt: page.updatedAt })
+    }
+  })
+
+  it('first connect keeps the migrated view when startup could not persist the upgrade', async () => {
+    const a = await device({ manual: true })
+    const shop = pageNamed(a.data, 'Покупки')[0]!
+    const dep = shop.props.find(p => p.name === 'Отдел')!
+    a.data.updateView(shop.id, shop.views[0]!.id, { groupBy: dep.id })
+    await a.data.flush()
+    const db = await Storage.open(a.dbName)
+    await db.setMeta('schemaVersion', 2)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    afterNextPut(tx => tx.abort())
+    const b = await device({ dbName: a.dbName, manual: true })
+    expect(b.data.writeFailed).toBeTruthy()
+    expect(b.data.pages[shop.id]?.views[0]?.groupBy).toBeNull()
+    expect((await b.cloud.connect(FORM)).ok).toBe(true)
+    expect(b.data.pages[shop.id]?.views[0]?.groupBy).toBeNull()
+    expect(bucketFile().pages.find(p => p.id === shop.id)?.views[0]?.groupBy).toBeNull()
+    expect((await db.load()).meta.get('schemaVersion')).toBe(2)
+    db.close()
   })
 
   it('keeps a record added while first connect reads metadata in the live Inbox after reopening', async () => {
