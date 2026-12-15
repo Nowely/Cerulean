@@ -228,14 +228,18 @@ export function formatRecordProp(prop: PropDef, rec: Rec, now: number): string {
 /** A number as written, only the number: «2,5» reads, «2 л» does not */
 export function readNumber(text: string): number | null {
   const t = text.trim()
-  return /^-?\d+([.,]\d+)?$/.test(t) ? Number(t.replace(',', '.')) : null
+  if (!/^-?\d+([.,]\d+)?$/.test(t)) return null
+  const value = Number(t.replace(',', '.'))
+  return Number.isFinite(value) ? value : null
 }
 
 /** Only an empty counter starts from zero. A malformed stored value needs an explicit edit. */
 export function stepNumberValue(value: Value | undefined, direction: -1 | 1): number | null {
   if (value == null || value === '') return direction
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
-  return Math.round((value + direction) * 1000) / 1000
+  const next = value + direction
+  if (next === value) return null
+  return Math.round(next * 1000) / 1000
 }
 
 /** A date in the app's own words («завтра», «25 октября», «сб») or as YYYY-MM-DD; the whole text must be the date */

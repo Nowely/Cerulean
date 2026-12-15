@@ -7,7 +7,7 @@ import { pageSubline, recordSummary } from '~/domain/summary'
 import { classify, guessOption, pageNamed } from '~/domain/rules'
 import { recent } from '~/domain/search'
 import { applyView, boardProp, noValueLabel } from '~/domain/views'
-import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber } from '~/domain/props'
+import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber, stepNumberValue } from '~/domain/props'
 import { findGlyphs, pageColor } from '~/domain/look'
 import { applyTemplate, DONE_VIEW, listView, readPage, TEMPLATES } from '~/domain/templates'
 import { GLYPH_WORDS, GLYPHS, PAGE_COLORS } from '~/domain/types'
@@ -281,6 +281,17 @@ describe('properties (v22 item 30)', () => {
     expect(again.prop.options).toEqual(toSelect.prop.options)
     expect(again.prop.stash).toBeUndefined()
     expect(again.values.get('a')).toBe(lenta!.id)
+  })
+
+  it('accepts only finite decimal property values', () => {
+    expect(readNumber(' -2,5 ')).toBe(-2.5)
+    expect(readNumber(' 0.25 ')).toBe(0.25)
+    for (const invalid of ['0x10', '1e3', '9'.repeat(309)]) expect(readNumber(invalid)).toBeNull()
+  })
+
+  it('does not overflow when stepping a large finite counter', () => {
+    expect(stepNumberValue(1e308, 1)).toBeNull()
+    expect(stepNumberValue(-1e308, -1)).toBeNull()
   })
 
   it('keeps numbers and dates that read as such and drops the rest', () => {

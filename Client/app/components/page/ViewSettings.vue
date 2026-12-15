@@ -7,7 +7,6 @@ import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { boardProp, groupOptions } from '~/domain/views'
-import { LAYOUT_NAMES, nameForLayout } from '~/domain/templates'
 import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
 import { collects, doneChoice, filterWords, onlyCollects, SOURCES, togglePicked } from '~/domain/collect'
 import { fold } from '~/domain/text'
@@ -15,6 +14,7 @@ import { uid } from '~/domain/ids'
 import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
 import CheckBox from '../common/CheckBox.vue'
 import PageTile from '../common/PageTile.vue'
+import { layoutPatch, LAYOUTS } from './viewTabsModel'
 
 export type ViewSettingsScreen = 'main' | 'group' | 'props' | 'summary' | 'layout' | 'rename-view' | 'page-options' | 'source'
 
@@ -37,34 +37,19 @@ const emit = defineEmits<{
 const data = useDataStore()
 const notify = useNotify()
 
-/** By ids, from the store: «Отменить» may run after this sheet has gone */
-function patchView(pageId: Id, viewId: Id, p: Partial<ViewDef>) {
-  const page = data.pages[pageId]
-  if (page) data.updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, ...p } : v) })
-}
 function patch(p: Partial<ViewDef>) {
-  patchView(props.page.id, props.view.id, p)
+  data.updateView(props.page.id, props.view.id, p)
 }
 
 // ---------- Layout ----------
 
-const LAYOUTS: { value: Layout, label: string, hint: string, icon: string }[] = [
-  { value: 'list', label: 'Список', hint: 'Компактные строки с быстрым вводом', icon: 'i-lucide-list' },
-  { value: 'table', label: 'Таблица', hint: 'Колонки свойств и быстрые ячейки', icon: 'i-lucide-table-2' },
-  { value: 'board', label: 'Доска', hint: 'Карточки по колонкам и статусам', icon: 'i-lucide-columns-3' },
-  { value: 'calendar', label: 'Календарь', hint: 'Записи со сроком по дням месяца', icon: 'i-lucide-calendar' }
-]
 const availableLayouts = computed(() =>
-  collecting.value ? LAYOUTS.filter(l => l.value === 'list' || l.value === 'calendar') : LAYOUTS
+  collecting.value ? LAYOUTS.filter(l => l.canCollect) : LAYOUTS
 )
 const currentLayoutMeta = computed(() => LAYOUTS.find(l => l.value === props.view.layout) ?? LAYOUTS[0]!)
 
-const GENERIC_LAYOUT_RE = new RegExp(`^(${Object.values(LAYOUT_NAMES).join('|')})(?: \\d+)?$`)
-
-/** Only auto-rename when the view currently wears a generic layout name — never clobber semantic names like «Купить». */
 function setLayout(v: Layout) {
-  const generic = !props.view.named && GENERIC_LAYOUT_RE.test(props.view.name.trim())
-  patch({ layout: v, ...(generic ? { name: nameForLayout(props.page.views, v, props.view.id) } : {}) })
+  patch(layoutPatch(props.page.views, props.view, v))
 }
 
 function onLayoutKey(e: KeyboardEvent, index: number) {
@@ -201,10 +186,17 @@ function setFrom(v: ViewSource) {
   const before: Partial<ViewDef> = { from: props.view.from, pages: props.view.pages, layout: props.view.layout }
   const own = data.liveRecords.some(r => r.pageId === pageId)
   const first = v === 'pick' && !props.view.pages?.length
-  // Collecting views support List and Calendar cleanly across heterogeneous pages
-  const fixLayout = v !== 'self' && (props.view.layout === 'board' || props.view.layout === 'table') ? { layout: 'list' as const } : {}
+  const fixLayout = v !== 'self' && !currentLayoutMeta.value.canCollect ? layoutPatch(props.page.views, props.view, 'list') : {}
   patch({ from: v, ...fixLayout, ...(first ? { pages: own ? [pageId] : [] } : {}) })
-  notify(`Вид «${name}»: ${SOURCES.find(s => s.value === v)!.notice}`, { label: 'Отменить', run: () => patchView(pageId, viewId, before) })
+  notify(`Вид «${fixLayout.name ?? name}»: ${SOURCES.find(s => s.value === v)!.notice}`, {
+    label: 'Отменить',
+    run: () => {
+      const current = data.pages[pageId]?.views.find(view => view.id === viewId)
+      if (!current) return
+      if (fixLayout.name && current.name === fixLayout.name && !current.named) before.name = name
+      data.updateView(pageId, viewId, before)
+    }
+  })
 }
 
 // ---------- Properties visibility & order ----------

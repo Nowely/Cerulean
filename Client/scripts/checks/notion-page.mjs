@@ -312,6 +312,53 @@ export default [
     await p.locator('[data-phone-table]').waitFor()
   } },
 
+  { id: 'np-option-undo-after-choice', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id: pageId } = data.createPage({ title: 'Чтение', props: [{
+        id: 'shelf', name: 'Полка', type: 'select', display: 'always',
+        options: [{ id: 'a', name: 'Проза' }, { id: 'b', name: 'Эссе' }]
+      }] })
+      const rec = data.addRecord({ pageId, text: 'Сборник', values: { shelf: 'a' } })
+      await data.flush()
+      return rec.id
+    })
+    await open(p, `/r/${id}`, false)
+    await p.getByRole('button', { name: 'Полка: Проза' }).tap()
+    await p.getByRole('button', { name: 'Параметры варианта' }).first().tap()
+    const name = p.getByRole('textbox', { name: 'Название варианта' })
+    expect(await name.evaluate(el => document.activeElement === el), 'the active option did not receive focus')
+    await p.getByRole('button', { name: 'Удалить вариант «Проза»' }).tap()
+    await p.getByText('Эссе', { exact: true }).tap()
+    const notice = p.locator('[data-notice]')
+    await notice.getByRole('button', { name: 'Отменить' }).tap()
+    expect(await shows(notice.filter({ hasText: 'Есть новые правки' })), 'missing partial undo notice')
+    await open(p, `/r/${id}`, false)
+    await p.getByRole('button', { name: 'Полка: Эссе' }).tap()
+    expect(await shows(p.getByText('Проза', { exact: true })), 'undo did not restore the option')
+  } },
+
+  { id: 'np-source-layout-name', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    await p.locator('[data-home] [data-name]', { hasText: /^Идеи$/ }).first().tap()
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('dialog').getByRole('button', { name: 'Новый вид' }).tap()
+    await p.getByRole('dialog', { name: 'Новый вид' }).getByRole('button', { name: 'Таблица' }).tap()
+    const active = p.locator('[data-page-bar] [role="tab"][aria-selected="true"]')
+    await p.locator('[data-phone-table]').waitFor()
+    await active.tap()
+    await p.getByRole('button', { name: /^Источник записей/ }).tap()
+    await p.getByRole('radio', { name: 'Все страницы' }).tap()
+    const notice = p.locator('[data-notice]')
+    await notice.waitFor()
+    expect(await active.innerText() === 'Список 2', 'collecting list kept the table title or duplicated the first list')
+    expect((await notice.innerText()).includes('«Список 2»'), 'source notice names the wrong view')
+    await notice.getByRole('button', { name: 'Отменить' }).tap()
+    await p.getByRole('radio', { name: 'Эта страница', checked: true }).waitFor()
+    await p.locator('[data-phone-table]').waitFor()
+    expect(await active.innerText() === 'Таблица', 'source undo lost the original tab name')
+  } },
+
   // 2. Completed items fold into collapsible «Сделано» / «Куплено» at the bottom instead of a permanent tab
   { id: 'np-2-collapsible-done', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
