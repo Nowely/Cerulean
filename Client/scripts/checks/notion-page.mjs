@@ -4,6 +4,29 @@ import { BASE, DESKTOP, MOBILE, expect, open, shows, store } from './lib.mjs'
 
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
+async function openCounterPage(p, layout) {
+  await open(p, '/', false)
+  const id = await store(p, async (data, layout) => {
+    const { id, views } = data.createPage({
+      title: 'Мастерская', hasDone: true,
+      props: [
+        { id: 'boxes', type: 'number', name: 'Коробки' },
+        { id: 'sets', type: 'number', name: 'Наборы' },
+        { id: 'left', type: 'number', name: 'На складе', normProp: 'norm' },
+        { id: 'norm', type: 'number', name: 'Норма 2' }
+      ],
+      stocks: [{ amountProp: 'left', normProp: 'norm' }]
+    })
+    data.updateView(id, views[0].id, { layout, groupBy: layout === 'board' ? 'due' : null, shown: layout === 'board' ? ['boxes', 'left'] : ['boxes', 'sets'] })
+    data.addRecord({ pageId: id, text: 'Кисти', values: { boxes: 2, sets: 2, left: 1, norm: 3 } })
+    data.addRecord({ pageId: id, text: 'Мел' })
+    await data.flush()
+    return id
+  }, layout)
+  await open(p, `/p/${id}`, false)
+  return id
+}
+
 export default [
   { id: 'np-cut-child', device: MOBILE, run: p => cutNote(p, true) },
   { id: 'np-cut-page', device: MOBILE, run: p => cutNote(p, false) },
@@ -388,6 +411,49 @@ export default [
     await editor.waitFor()
     expect(await editor.getByRole('button', { name: 'кг', exact: true }).isVisible(), 'quick unit chips missing in StockEditor')
     await editor.getByRole('button', { name: 'Отмена' }).click()
+  } },
+
+  { id: 'np-counter-fields', device: MOBILE, run: async (p) => {
+    await p.setViewportSize({ width: 320, height: 844 })
+    const id = await openCounterPage(p, 'list')
+    const row = rowOf(p, 'Кисти')
+    const height = (await row.boundingBox()).height
+    expect(!await row.getByText('Наборы', { exact: true }).count(), 'counter label visible at rest')
+    await row.getByRole('button', { name: /Наборы: 2/ }).tap()
+    const center = row.getByRole('button', { name: /Изменить «Наборы»/ })
+    expect(await center.getByText('Наборы', { exact: true }).isVisible(), 'open counter did not name the edited field')
+    expect((await row.boundingBox()).height === height, 'counter changed row height')
+    await store(p, (data, id) => data.updateView(id, data.pages[id].views[0].id, { shown: ['left'] }), id)
+    await row.getByRole('button', { name: 'На складе 1/3: Кисти' }).tap()
+    const stock = row.getByRole('button', { name: /Настроить остаток/ })
+    expect(await stock.getByText('На складе', { exact: true }).isVisible(), 'stock counter lost the property name')
+    await stock.tap()
+    const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
+    await editor.waitFor()
+    expect(await editor.getByLabel('На складе').isVisible() && await editor.getByLabel('Норма 2').isVisible(), 'stock editor lost the property names')
+    await editor.getByRole('button', { name: 'Отмена' }).tap()
+    await editor.waitFor({ state: 'hidden' })
+    const check = row.getByRole('checkbox')
+    expect(await check.isVisible(), 'showing stock removed completion in a regular list')
+    await store(p, (data, id) => data.updateView(id, data.pages[id].views[0].id, { layout: 'calendar' }), id)
+    await p.getByRole('button', { name: 'Свернуть до недели' }).waitFor()
+    await row.getByText('1/3', { exact: true }).waitFor()
+    expect(await check.isVisible(), 'showing stock removed completion in a regular calendar')
+    await check.tap()
+    expect(await check.isChecked() && await row.getByText('1/3', { exact: true }).isVisible(), 'ordinary tick refilled stock')
+  } },
+
+  { id: 'np-counter-hover', device: DESKTOP, run: async (p) => {
+    await openCounterPage(p, 'board')
+    const card = p.locator('[data-board-card]', { hasText: 'Мел' })
+    const height = (await card.boundingBox()).height
+    const starters = card.locator('[data-row-count-start]')
+    const opacity = () => starters.evaluateAll(els => els.map(el => getComputedStyle(el).opacity).join())
+    expect(await opacity() === '0,0', 'empty counters should stay quiet at rest')
+    await card.locator('[data-board-open]').hover()
+    await starters.evaluateAll(els => Promise.all(els.flatMap(el => el.getAnimations().map(a => a.finished))))
+    expect(await opacity() === '1,1', 'hovering the card did not reveal both counter starters')
+    expect((await card.boundingBox()).height === height, 'hover changed the card height')
   } },
 
   { id: 'np-stock-board-calendar', device: MOBILE, run: async (p) => {

@@ -41,7 +41,7 @@ export const useJournalStore = defineStore('journal', () => {
   /** Pages Авто files to: never one whose every view collects (v24), nothing is filed there by words */
   const targets = () => data.livePages.filter(p => !onlyCollects(p))
   const endOf = (pageId: Id) => data.recordsOf(pageId).reduce((last, r) => Math.max(last, r.order), -1) + 1
-  const autoDepartment = () => hasModel() && data.settings.aiDepartment !== false
+  const autoDepartment = () => hasModel() && isOnline() && data.settings.aiDepartment !== false
 
   function departmentValues(page: Page, text: string, values: Rec['values']) {
     if (autoDepartment()) return applyDepartment(page, text, values)

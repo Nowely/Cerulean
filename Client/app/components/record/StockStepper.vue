@@ -132,7 +132,7 @@ onBeforeUnmount(close)
       type="button"
       class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
       :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
-      :aria-label="`Осталось ${text}: ${rec.text}`"
+      :aria-label="`${amountName} ${text}: ${rec.text}`"
       :aria-expanded="false"
       @click="show"
     >

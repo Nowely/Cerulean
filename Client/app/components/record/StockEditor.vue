@@ -28,6 +28,8 @@ const amountId = useId()
 const normId = useId()
 const unitId = useId()
 
+const amountName = computed(() => props.page.props.find(p => p.id === props.stock.amountProp)?.name || 'Осталось')
+const normName = computed(() => props.page.props.find(p => p.id === props.stock.normProp)?.name || 'Норма')
 const hasTracked = computed(() => initial.value.amount !== '' || initial.value.norm !== '')
 const buyViewName = computed(() => {
   const s = session.value
@@ -130,8 +132,9 @@ function save() {
         <div class="flex flex-col gap-1.5">
           <label
             :for="amountId"
-            class="text-cap text-toned"
-          >Осталось</label>
+            class="truncate text-cap text-toned"
+            :title="amountName"
+          >{{ amountName }}</label>
           <div class="flex items-center gap-1">
             <button
               type="button"
@@ -164,8 +167,9 @@ function save() {
         <div class="flex flex-col gap-1.5">
           <label
             :for="normId"
-            class="text-cap text-toned"
-          >Норма</label>
+            class="truncate text-cap text-toned"
+            :title="normName"
+          >{{ normName }}</label>
           <div class="flex items-center gap-1">
             <button
               type="button"

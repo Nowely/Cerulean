@@ -427,6 +427,14 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Longer Inbox lists.** «Разобрать» shows open top-level entries in their saved order, 25 at a time. «Показать ещё» adds up to 25 more and keeps the choices already made. Only checked, visible entries move, together with their subitems, with one undo across batches. The move checks the branches as they were when the sheet opened. Any optional model request covers only the first batch. Later suggestions use local rules.
 
+- **2026-12-16 · Keep the last saved version safe.** After a write fails, subsequent edits to the same entry or page check the saved version just like «Повторить». A newer version in another tab stays on disk and the local version remains available for export. A new subitem checks its parent and page on the first attempt as well as on retry. Both import commands report failures even after dismissal and keep their messages tied to the original file.
+
+- **2026-12-16 · Check saved data before cleanup.** A regular sync reads changes already saved by other tabs before merging or expiring trash, including when the remote file is unchanged. Manual permanent deletion checks the confirmed set, its descendants and their versions in the write transaction. A mismatch cancels the operation and asks the person to check the list again.
+
+- **2026-12-16 · Undo shortcuts.** «Перенести на сегодня», undoing a recurring tick and clearing completed or purchased items use the same guarded undo as other page actions. They keep later deadlines and new deletion batches. A second tap on the recurring task uses the same check.
+
+- **2026-12-16 · Consistent counters.** Editing a number reveals its property name. The stock editor uses the actual amount and norm names. Showing stock on an ordinary list or calendar preserves its completion checkbox. On a desktop board an empty counter appears on hover or focus within that card. Offline, the chosen shopping column takes precedence over remembered departments.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

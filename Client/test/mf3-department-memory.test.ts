@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { readLine, readModel, type LineContext } from '~/domain/auto'
 import { applyDepartment, departmentStem } from '~/domain/departmentMemory'
@@ -109,6 +109,27 @@ describe('mf3 department memory', () => {
     if ('undo' in second && second.undo) second.undo()
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(grocery)
     expect(rec.values[prop.id]).toBe(other)
+  })
+
+  it('keeps the selected shopping column and skips remembered departments offline with a model configured', ({ onTestFinished }) => {
+    vi.stubGlobal('navigator', { onLine: false })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const { data, shop, prop, rec, other, grocery, change, ctx } = setup()
+    data.setSettings({ apiKey: 'test-only' })
+    const journal = useJournalStore()
+    expect(journal.hasModel()).toBe(true)
+    change(rec.id, other)
+    const title = 'Кофе в зёрнах'
+    const { drafts } = readLine(title, '', ctx({ sort: false, department: false }))
+    const here = () => true
+    const column = { pageId: shop.id, propId: prop.id, optionId: grocery }
+    const selected = journal.write(title, drafts, { here, column })
+    const ordinary = journal.write(title, drafts, { here })
+    expect(data.records[selected.ids[0]!]!.values[prop.id]).toBe(grocery)
+    expect(data.records[ordinary.ids[0]!]!.values[prop.id]).toBeUndefined()
+    expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(other)
   })
 
   it('applies the final title at write/refile when AI is connected and leaves a bought record unchanged', () => {

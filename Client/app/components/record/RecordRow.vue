@@ -430,7 +430,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
         />
         <!-- Запасы (MobileStock): no tick, the text on the gutter and the norm under it -->
         <RecordMark
-          v-else-if="!inventory && (!hasStock || (purchase && view?.stock?.mode === 'buy'))"
+          v-else-if="!inventory && (!stock || (purchase && view?.stock?.mode === 'buy'))"
           :rec="rec"
           :page="page"
           :tabbable="readonly"
@@ -442,12 +442,12 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           class="w-2.5 shrink-0 lg:w-2"
         />
         <!-- The name and its interactive inline values. Titles wrap naturally up to 3 lines -->
-        <div class="flex min-w-0 flex-1 items-start gap-x-2 max-lg:flex-wrap">
+        <div class="group/fields flex min-w-0 flex-1 items-start gap-x-2 max-lg:flex-wrap">
           <button
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
+            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left max-lg:basis-40 max-lg:group-has-[[data-counter-open]]/fields:basis-16 lg:min-h-10 lg:py-2"
             @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
             @keydown="onKey"
           >
