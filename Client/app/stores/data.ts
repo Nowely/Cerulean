@@ -474,6 +474,12 @@ export const useDataStore = defineStore('data', () => {
     const base = stampOf(row)
     const old = edit?.path
     const path = old && old.pageId === row.pageId && old.parentId === row.parentId ? old : recordPath(row)
+    // A parent still waiting for its first save has no row on disk or import undo marker.
+    const parent = row.parentId ? edits.get(`records:${row.parentId}`) : undefined
+    if (parent?.path) {
+      edits.set(key, { kind: 'records', id: row.id, path, conflict: parent.conflict })
+      return
+    }
     creating.set(row.id, path)
     try {
       await writeNewRecord(db, row, path, !!edit)

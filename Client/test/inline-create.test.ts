@@ -32,6 +32,7 @@ it('keeps new inline rows and their edits across failed retries and a newer succ
   const first = data.addRecord({ pageId, parentId, text: 'Tickets' }, 'inline')
   const second = data.addRecord({ pageId, text: 'Towels', values: { count: 2 }, due: { date: '2026-09-10' } }, 'inline')
   expect(await data.canReload()).toBe(false)
+  const child = data.addRecord({ pageId, parentId: second.id, text: 'Beach towel' }, 'inline')
   data.updateRecord(first.id, { text: 'Train tickets' })
   await data.flush()
   await data.retryEdits()
@@ -47,6 +48,7 @@ it('keeps new inline rows and their edits across failed retries and a newer succ
   const next = await tab('inline')
   expect(next.subitemsOf(parentId)).toEqual([first, third])
   expect(next.records[second.id]).toEqual(second)
+  expect(next.subitemsOf(second.id)).toEqual([child])
 })
 
 it('does not replace another tab’s row with the same id when retrying a refused addition', async () => {
