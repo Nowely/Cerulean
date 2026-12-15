@@ -487,6 +487,40 @@ describe('two devices on one bucket', () => {
     expect(reopened.data.records[x.id]?.text).toBe('X')
   })
 
+  it.each([200, 304])('a %i pull keeps a peer’s saved change before its notification', async (status) => {
+    const a = await device({ manual: true })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Before' })
+    if (status === 304) a.data.removeRecords([x.id])
+    await a.cloud.connect(FORM)
+    await a.data.flush()
+    const etag = a.data.cloud!.etag
+    const remoteAt = a.data.clockNow() + 1
+    if (status === 200) remoteEdit(x.id, remoteAt)
+
+    vi.spyOn(Date, 'now').mockReturnValue(remoteAt + 31 * 86400000)
+    const leader = await device({ dbName: a.dbName, manual: true })
+    leader.data.hold(x.id)
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    if (status === 304) a.data.restoreRecords([x.id])
+    else a.data.updateRecord(x.id, { text: 'Peer' })
+    await a.data.flush()
+    expect(x.updatedAt).toBeGreaterThan(remoteAt)
+    expect(leader.data.records[x.id]!.updatedAt).toBeLessThan(remoteAt)
+
+    s3.log.length = 0
+    await leader.cloud.roundTrip()
+    expect(s3.log[0]?.headers['if-none-match']).toBe(etag)
+    expect(leader.data.records[x.id]!.updatedAt).toBeLessThan(remoteAt)
+    expect(leader.data.waiting[x.id]?.updatedAt).toBe(x.updatedAt)
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    for (const side of [reopened.data.side(), leader.data.side(), bucketFile()]) {
+      expect.soft(side.records.find(r => r.id === x.id)).toMatchObject({ text: x.text, updatedAt: x.updatedAt, deletedAt: null })
+      expect.soft(side.gone.records[x.id]).toBeUndefined()
+    }
+    leader.data.release(x.id)
+    expect(leader.data.records[x.id]?.updatedAt).toBe(x.updatedAt)
+  })
+
   it('checks old trash against the bucket before purging after a month offline', async () => {
     const a = await device()
     const page = a.data.createPage({ title: 'Plans' })
