@@ -46,7 +46,7 @@ const canAi = computed(() => journal.hasModel() && online.value)
 
 function loadOffline() {
   usedAi.value = false
-  rows.value = distillOffline(props.doc, data.nameOf, now.value).map((c, i) => ({
+  rows.value = distillOffline(props.doc, data.nameOf).map((c, i) => ({
     key: `off-${i}`,
     text: c.text,
     due: c.due,

@@ -150,9 +150,18 @@ export default [
     expect(!(await noteBox(p).count()) && !(await tray(p).count()), 'note field or adaptive footer stayed open after send')
   } },
 
-  // 4. Adaptive interior footer shows detected due date without guessing department when no AI model is connected
+  // 4. Without a model, schedule words stay in the title. Only an explicit date opens the date chip.
   { id: 'ag-4-adaptive-tray-dept', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
+    const train = 'Поезд завтра в 07:30'
+    await titleBox(p).click()
+    await titleBox(p).fill(train)
+    expect(!(await p.locator('[data-date-chip], .date-mark').count()), 'unexpected automatic schedule')
+    await p.getByRole('button', { name: 'Записать', exact: true }).click()
+    await store(p, data => data.flush())
+    await open(p, '/', false)
+    await titleBox(p).waitFor()
+    expect((await recs(p, 'Входящие')).some(r => r.text === train && !r.due), 'train title or date changed on reload')
     await titleBox(p).click()
     await p.waitForTimeout(120)
     await mainChip(p).click()
@@ -160,11 +169,12 @@ export default [
     await p.waitForTimeout(120)
     await p.keyboard.type('молоко завтра в 10')
     await p.waitForTimeout(200)
-    expect(await tray(p).isVisible(), 'adaptive footer not shown for dated shopping item')
-    expect((await text(p.locator('[data-date-chip]'))).includes('завтра, 10:00'), `date chip: ${await text(p.locator('[data-date-chip]'))}`)
+    expect(!(await p.locator('[data-date-chip]').count()), 'shopping item acquired a date')
     expect(!(await p.locator('[data-tray-dept]').count()), 'department should not auto-guess without AI model')
-    // Dropping date leaves typed words intact
-    await p.locator('[data-date-chip]').click()
+    await p.locator('[data-composer-add]').click()
+    await p.locator('[data-composer-add-menu]').getByRole('menuitem', { name: 'Завтра' }).click()
+    expect(await text(p.locator('[data-date-chip]')) === 'завтра', 'manual date not shown')
+    await p.locator('[data-date-chip-clear]').click()
     await p.waitForTimeout(120)
     expect(!(await p.locator('[data-date-chip]').count()), 'date chip did not clear')
     expect((await text(titleBox(p))).includes('завтра в 10'), 'dropping date erased typed words')
@@ -243,10 +253,10 @@ export default [
     await p.waitForFunction(() => document.title.startsWith('Идеи ·'))
     await p.waitForTimeout(200)
     await p.locator('[data-add-row]').filter({ hasText: 'Новая запись' }).first().click()
-    await p.getByRole('textbox', { name: 'Новая запись', exact: true }).fill('Добавлено справа')
+    await p.getByRole('textbox', { name: 'Новая запись', exact: true }).fill('Позвонить через 2 часа')
     await p.keyboard.press('Enter')
     await p.keyboard.press('Escape')
-    expect((await recs(p, 'Идеи')).some(r => r.text === 'Добавлено справа'), 'right-hand add missed its page')
+    expect((await recs(p, 'Идеи')).some(r => r.text === 'Позвонить через 2 часа' && !r.due), 'right-hand add changed the text, date or destination')
     // Search outbox writes standalone inbox record without stealing draft note/due or wiping draft
     await p.getByRole('button', { name: 'Найти', exact: true }).first().click()
     await p.getByRole('combobox', { name: 'Найти' }).fill('изолированнаямысль')

@@ -4,7 +4,9 @@ Read this first. The product is the client in `Client/`, a Notion-like browser a
 
 ## Product principle
 
-Build a [«компактное инженерное чудо»](docs/decisions.md#product-principle). Keep everyday tasks as simple as a to-do list, reveal tools in context, and make the same action on the same data predictable across views and devices.
+**Mobile first.** Design, implement and verify the phone experience first. Then adapt the same workflow to larger screens, keeping the underlying logic shared.
+
+Build a [«компактное инженерное чудо»](docs/decisions.md#product-principle). Keep everyday tasks as simple as a to-do list, reveal tools in context, and make the same action on the same data predictable across views. Fit useful detail into precisely aligned rows without shrinking touch targets.
 
 ## Where the design lives
 
@@ -41,6 +43,6 @@ See [docs/design-workflow.md](docs/design-workflow.md) for the broader product w
 - Every write of a synced object goes through the data store's `save`, `saveMany` or `drop`, which stamp `updatedAt` and tell sync; a field that is not the person's change (a visit) is saved quiet. Keys never go into the bucket, a copy, a log or a screenshot; tests and shots use made-up keys and the fake bucket of `scripts/checks/sync.mjs`.
 - Code, commits and PRs are in English. UI copy is Russian (polite «вы»). Talk to Josh in Russian.
 - The live site (cerulean-nine.vercel.app) is not reachable from cloud containers, so test against local `pnpm dev` (or local build when config/PWA/routing changed) only when targeted UI verification is needed.
-- Without a model nothing is sorted or split: `readLine` sorts only with `LineContext.sort`, which `FlowField.vue` sets from `journal.hasModel()`.
+- Without an active model, keep free-text schedule words in the title. Do not infer a deadline, route or split the line. Manual dates and dates supplied by the view still apply.
 - Phone top safe-area (`env(safe-area-inset-top)`) is owned by `AppScreen.vue` via a dedicated opaque cap above its auto-hiding overlay header (`--header-h` / `--sticky-top`); full-screen overlays outside `AppScreen` (`FindScreen.vue`, `spa-loading-template.html`) keep `pt-[env(safe-area-inset-top)]`.
 - Do not build from a guess. Anything listed under «Not built on purpose» in [`docs/decisions.md`](docs/decisions.md) stays unbuilt until Josh says otherwise.

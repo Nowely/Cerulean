@@ -15,11 +15,14 @@ Sources:
 
 **2026-12-15 · «Компактное инженерное чудо».** Josh chose this as the guiding principle for Cerulean. Use it when designing a feature, reviewing its implementation and deciding what to keep.
 
-- **A simple to-do list is the baseline.** A person can write down a thought, find it and mark it done without setting up a page, a model or sync.
-- **Take restraint from Notion.** Keep content and the next action easy to see. Reveal richer tools where they are useful. When a view is empty, make the next step clear.
-- **Compactness comes from precision.** Remove unnecessary steps, keep text readable and preserve touch targets. Controls should stay in place as their state changes. The same action on the same data should give the same result across views and devices.
+**Mobile first.** Design, implement and verify the complete task on the phone first. Account for touch input, the on-screen keyboard and the available space. Then adapt that working flow to desktop, keeping the same rules for the data.
 
-For review, walk through one ordinary task on phone and desktop. Check what the person typed, what the interface promised and what was saved after reopening.
+1. **A simple to-do list is the baseline.** A person can write down a thought, find it and mark it done without setting up a page, a model or sync.
+2. **Take restraint from Notion.** Keep content and the next action easy to see. Reveal richer tools where they are useful. When a view is empty, make the next step clear.
+3. **Engineering precision.** Preserve the person's words and explicit choices. The same action on the same data should give the same result across views and devices, including after reopening.
+4. **Compactness through useful detail and precise alignment.** A stock row shows `0/3` at rest and reveals the property name above the value during editing. Keep the row height stable, the text legible and the touch targets generous.
+
+For review, compare what the person typed, what the interface promised and what was saved after reopening.
 
 ## Product and stack
 
@@ -371,6 +374,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 - **2026-12-15 · First steps, lists and search.** New «Быстрый старт» examples point to the phone field or the desktop list’s «Новая запись» and start with help and sample children folded. Home invites the first action on the untouched three-view example and summarises collecting views by deadline. Open counters name the edited property above its value. The new-view button stays beside the scrolling tabs with separate touch targets. Decimal quantities with a unit keep their value in preview and on send. «Сделано» follows the active filters when listing and clearing completed records. Global search names its scope, links the selected result to the desktop field and applies the current query before Enter opens a result. Previewing a page keeps result order stable until the page actually opens.
 
 - **2026-12-15 · Ignore obsolete bucket replies and keep typed dates.** A pull and its writes check the saved connection in one IndexedDB transaction, even before a wipe reaches other tabs. Local replacements also invalidate pending reads. Sync acknowledges an upload only after its metadata commits. A single model result keeps the date typed in the field, including when it arrives after sending. Only real quantity units exclude decimal dates, so «1.5 банки» and «1.5 банкет» stay distinct.
+
+- **2026-12-15 · Keep schedule words in free text without an active model.** Josh superseded the date-reading part of the October writing rules. A line such as «Поезд завтра в 07:30» keeps those words with no automatic deadline, time, repeat or highlighting. This applies to quick capture, page rows, writing from search and offline note distillation. Explicit choices and the day supplied by «Сегодня», a calendar or another dated view still apply. Existing records and explicit property conversions stay unchanged. Josh deferred changes to model-assisted input. See `domain/auto.ts`, `domain/distill.ts` and `PageView.vue`.
 
 ## Not built on purpose
 

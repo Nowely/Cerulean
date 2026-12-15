@@ -53,7 +53,7 @@ function linesFor(text: string, page: Page, live = false): string[] {
 }
 
 /** One line as a record on a page: its date (unless `dates` is off), the quantity and the department */
-function draftOf(line: string, page: Page, now: number, dates = true, department = true): Draft | null {
+function draftOf(line: string, page: Page, now: number, dates: boolean, department: boolean): Draft | null {
   const qtyProp = page.props.find(p => p.name === 'Количество')
   const select = departmentProp(page)
   const { due, rest } = dates ? parseDue(line, now) : { due: null, rest: line }
@@ -112,8 +112,8 @@ export interface LineContext {
   /** The preview while typing: the word being typed is not read as a detail word yet (acceptance 1). Off on send */
   live?: boolean
   /**
-   * The rules may choose the place and split the line: only with a model (Josh 28 Oct, 4 and 9). Without one a line is
-   * one record and goes where the chip says
+   * Model available for this input. Without it, keep schedule words in the title,
+   * create one record and use the selected destination.
    */
   sort?: boolean
   /** Independent field capabilities; omitted by older callers to preserve their behaviour. */
@@ -157,8 +157,8 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
   if (!text) return { drafts: [], date: null }
   // A space after the last word finishes it: the reading below sees the trimmed text, so it is told here
   const live = !!ctx.live && !/\s$/.test(title)
-  const { date, dropped: undated } = parseFieldDate(title, ctx.now, ctx.noDate)
-  const dates = !undated
+  const schedule = ctx.sort ? parseFieldDate(title, ctx.now, ctx.noDate) : null
+  const dates = schedule !== null && !schedule.dropped
   const page = (id: Id | null | undefined) => id ? ctx.pages.find(p => p.id === id) : undefined
   const inbox = page(ctx.inboxId)!
   const out: LineDraft[] = []
@@ -195,7 +195,7 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
       }
     }
   }
-  return { drafts: finish(out, note, ctx), date }
+  return { drafts: finish(out, note, ctx), date: schedule?.date ?? null }
 }
 
 /** The places picked on rows, Сегодня's date and the note: the same for the rules and a model's reading */

@@ -68,7 +68,7 @@ describe('mf3-ai-journal', () => {
   it('keeps a typed date in the desktop Inbox when a late reply omits it', async () => {
     const { data, journal, todo } = await fresh()
     const title = 'Позвонить завтра'
-    const ctx = { ...context(data), route: false, place: { pageId: data.inbox.id, by: 'page' as const } }
+    const ctx = { ...context(data), sort: journal.hasModel(), route: false, place: { pageId: data.inbox.id, by: 'page' as const } }
     const { drafts, date } = readLine(title, '', ctx)
     const filed = journal.write(title, drafts, { here: () => false })
     const id = filed.ids[0]!

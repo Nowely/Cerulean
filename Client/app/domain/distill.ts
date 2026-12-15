@@ -1,8 +1,7 @@
-// Explicit note distillation: converts a record or page note (bullet lists, numbered lines, paragraphs)
-// into clean, reviewable task/record candidates with parsed due dates — zero silent magic, 100% offline capable.
+// Offline distillation keeps schedule words in the text of each candidate.
 import type { BodyDoc, Due } from './types'
 import { docText, isEmptyDoc, linesOf, inlineText, plainName, type NameOf } from './body'
-import { cleanRecordText, parseDue } from './parse'
+import { cleanRecordText } from './parse'
 
 export interface DistillCandidate {
   text: string
@@ -16,7 +15,7 @@ export function canDistill(doc: BodyDoc | null | undefined): boolean {
   return !isEmptyDoc(doc) && !!docText(doc).trim()
 }
 
-export function distillOffline(doc: BodyDoc | null | undefined, nameOf: NameOf = plainName, now = Date.now()): DistillCandidate[] {
+export function distillOffline(doc: BodyDoc | null | undefined, nameOf: NameOf = plainName): DistillCandidate[] {
   if (!doc) return []
   const out: DistillCandidate[] = []
   const seen = new Set<string>()
@@ -29,13 +28,12 @@ export function distillOffline(doc: BodyDoc | null | undefined, nameOf: NameOf =
     for (const seg of raw.split(/\n+/)) {
       const stripped = seg.trim().replace(LEAD_MARK, '').trim()
       if (!stripped || DONE_MARK.test(stripped)) continue
-      const { due, rest } = parseDue(stripped, now)
-      const text = cleanRecordText(rest || stripped)
+      const text = cleanRecordText(stripped)
       if (!text) continue
       const key = text.toLowerCase()
       if (seen.has(key)) continue
       seen.add(key)
-      out.push({ text, due })
+      out.push({ text, due: null })
     }
   }
   return out

@@ -260,7 +260,7 @@ export default [
         body: {
           type: 'doc',
           content: [
-            { type: 'paragraph', content: [{ type: 'text', text: '- Купить билеты' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: '- Купить билеты завтра в 07:30' }] },
             { type: 'paragraph', content: [{ type: 'text', text: '- Забронировать отель' }] }
           ]
         }
@@ -309,8 +309,9 @@ export default [
     await distill.waitFor()
     await distill.locator('[data-distill-apply]').click()
     await p.waitForTimeout(250)
-    const subCount = await store(p, (data, id) => data.subitemsOf(id).length, recId)
-    expect(subCount === 2, `expected 2 distilled subitems, got ${subCount}`)
+    const subs = await store(p, (data, id) => data.subitemsOf(id).map(r => ({ text: r.text, due: r.due })), recId)
+    expect(subs.length === 2, `expected 2 distilled subitems, got ${subs.length}`)
+    expect(subs.some(r => r.text === 'Купить билеты завтра в 07:30' && !r.due), 'offline distillation changed a typed schedule')
 
     // D) Retired /journal route redirects cleanly off /journal (to / or desktop's open /p/ page) with one unified FlowField
     await open(p, '/journal', false)

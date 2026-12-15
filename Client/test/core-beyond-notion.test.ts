@@ -253,10 +253,9 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
       ]
     }
     expect(canDistill(doc)).toBe(true)
-    const items = distillOffline(doc, undefined, NOW)
+    const items = distillOffline(doc)
     expect(items).toHaveLength(2)
-    expect(items[0]!.text).toBe('Позвонить врачу')
-    expect(items[0]!.due).toEqual({ date: '2026-10-20', time: '11:00' })
+    expect(items[0]).toEqual({ text: 'Позвонить врачу завтра в 11', due: null })
     expect(items[1]!.text).toBe('Купить лампочку')
   })
 

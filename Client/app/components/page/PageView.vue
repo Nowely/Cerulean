@@ -931,12 +931,7 @@ function bulkRemove() {
   recordActions.remove(ids)
 }
 
-/** On the page, at the end of its list; on Сегодня into Задачи, due today, so it shows where it was written */
-/**
- * «+ Новая запись» reads the line as the field does (acceptance 1): the date becomes Срок, a quantity the quantity, a
- * thing to buy gets its department, and with a model a list splits. The place is always this page; on Сегодня, Задачи
- * with today
- */
+/** The page fixes the destination of «Новая запись». «Сегодня» also supplies the day explicitly. */
 function addHere(text: string, seed?: { values?: Rec['values'], due?: Due }) {
   const to = today.value ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)) ?? data.inbox : props.page
   const now = Date.now()
@@ -950,6 +945,8 @@ function addHere(text: string, seed?: { values?: Rec['values'], due?: Due }) {
     place: { pageId: to.id, by: 'page' },
     today: today.value,
     day: seed?.due?.date ?? null,
+    sort: modelOn,
+    route: false,
     split: modelOn && data.settings.aiSplit !== false,
     department: modelOn && data.settings.aiDepartment !== false
   })
