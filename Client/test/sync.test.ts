@@ -361,6 +361,63 @@ describe('two devices on one bucket', () => {
     }
   })
 
+  it('keeps both independent Inboxes and their records on a regular pull and the next upload', async () => {
+    const a = await device({ manual: true })
+    const b = await device({ manual: true })
+    const local = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Here' })
+    const other = b.data.addRecord({ pageId: b.data.inbox.id, text: 'There' })
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    const peer = await device({ dbName: a.dbName, manual: true })
+    // Two first connections read an empty bucket. The next GET finds the other device's file.
+    s3.objects.set(`cerulean-test/${DATA_KEY}`, { body: JSON.stringify(fileOf(b.data.side())), etag: '"other"' })
+    await a.cloud.roundTrip()
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    await vi.waitFor(() => expect(peer.data.records[other.id]).toBeDefined())
+    for (const row of [local, other]) {
+      for (const { data } of [a, peer, reopened]) {
+        expect.soft(data.liveRecords.some(r => r.id === row.id)).toBe(true)
+      }
+      expect.soft(bucketFile().records.find(r => r.id === row.id)?.pageId).toBe(row.pageId)
+      expect.soft(bucketFile().pages.find(p => p.id === row.pageId)?.kind).toBe('inbox')
+    }
+  })
+
+  it.each([false, true])('saves an edit between the Inbox switch and its notification (conflicting edit: %s)', async (conflict) => {
+    const phone = await device({ manual: true })
+    expect((await phone.cloud.connect(FORM)).ok).toBe(true)
+    const desktop = await device({ manual: true })
+    const old = desktop.data.inbox.id
+    const row = desktop.data.addRecord({ pageId: old, text: 'Open', links: [old] })
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    peer.data.hold(row.id)
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    try {
+      if (conflict) desktop.data.updateRecord(row.id, { text: 'Other edit' })
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      expect(peer.data.inbox.id).toBe(old)
+      peer.data.updateRecord(row.id, { text: 'Saved in gap' })
+      await peer.data.flush()
+      expect(peer.data.writeFailed).toBeNull()
+      expect.soft(peer.data.editConflict).toBe(conflict)
+      post(sent.mock.calls.find(([message]) => message.pages?.includes(old))![0])
+      await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+      peer.data.release(row.id)
+      const pageId = phone.data.inbox.id
+      expect.soft(peer.data.records[row.id]).toMatchObject({ pageId, text: 'Saved in gap' })
+      expect.soft(peer.data.editConflict).toBe(conflict)
+      const reopened = await device({ dbName: desktop.dbName, manual: true })
+      const saved = { pageId, links: [pageId], text: conflict ? 'Other edit' : 'Saved in gap' }
+      expect.soft(reopened.data.liveRecords.find(r => r.id === row.id)).toMatchObject(saved)
+      await reopened.cloud.roundTrip()
+      expect(bucketFile().records.find(r => r.id === row.id)).toMatchObject(saved)
+    } finally {
+      sender.close()
+    }
+  })
+
   it('retries first connect from the bucket after a record transaction aborts and the app reopens', async () => {
     const a = await device({ manual: true })
     const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })

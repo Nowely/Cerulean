@@ -523,7 +523,10 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
-  function saveMany(kind: Kind, values: (Page | Rec | Section | Entry)[], mode: Save | Publication = 'edit') {
+  function saveMany(
+    kind: Kind, values: (Page | Rec | Section | Entry)[], mode: Save | Publication = 'edit',
+    systemEdit?: { host: Page, fields: (keyof Rec)[] }
+  ) {
     const db = storage.value
     // A plain put would bypass the checks for refused edits and inline additions.
     const editing = mode === 'edit' || mode === 'enableSubitems'
@@ -602,16 +605,28 @@ export const useDataStore = defineStore('data', () => {
       creating.set(rec.id, null)
       const done = () => creating.delete(rec.id)
       void writeNewRecord(db, rec).then(done, done)
-    } else if (db && kind === 'records' && ids.some(id => creating.has(id))) {
+    } else if (db && kind === 'records' && (systemEdit || ids.some(id => creating.has(id)))) {
       // Filling a template or linking words can queue more writes before the initial put settles.
       const pending = ids.filter(id => creating.has(id))
-      const copy = plain(values)
+      const copy = plain(values as Rec[])
       const dataset = datasetId
       void db.batch(async (writer, getMeta, getAll) => {
         if (await getMeta('datasetId') !== dataset) throw new Error('Data replaced before edit')
         for (const id of pending) if (!(await getAll('records', id)).length) throw new Error('Creation was refused')
+        // First connect can replace the Inbox before this tab receives its notification.
+        // Only follow the same record's committed remap. Keep any links rewritten by firstMerge.
+        if (systemEdit && !(await getAll('pages', systemEdit.host.id)).length) {
+          const row = copy[0]!
+          const [saved] = await getAll('records', row.id)
+          if (!saved || saved.deletedAt || stampOf(saved) !== bases[0]) return false
+          const [current] = await getAll('pages', saved.pageId)
+          if (!current || current.deletedAt || current.kind !== systemEdit.host.kind) return false
+          const fields = Object.fromEntries(systemEdit.fields.map(k => [k, row[k]]))
+          copy[0] = { ...saved, ...fields, pageId: current.id, updatedAt: row.updatedAt }
+        }
         writer.putMany(kind, copy)
-      }, undefined, { kinds: [kind], ids }).then(() => settled(true), () => settled(false))
+        return true
+      }, undefined, { kinds: [kind], ids }, (ok, written) => settled(ok && !!written, written === false)).catch(() => {})
     } else void db?.putMany(kind, values, settled)
     tell(kind, ids)
     if (mode !== 'visit') changed()
@@ -734,21 +749,17 @@ export const useDataStore = defineStore('data', () => {
   function publishPages(next: Record<Id, Page>) {
     for (const kind of systemKinds) {
       const before = livePages.value.find(p => p.kind === kind)
-      if (!before) continue
-      const after = Object.values(next).find(p => p.kind === kind && !p.deletedAt && p.id !== before.id)
-      // A late visit message may contain only one half of a committed switch. Wait for the pair.
-      if (!after) next[before.id] = before
-      else if (next[before.id]) delete next[after.id]
-      else {
-        previousIds[kind] = before.id
-        const held = holding.value && records.value[holding.value]
-        if (held && held.pageId === before.id) {
-          // Keep the editor mounted. Only the host identity follows immediately, not a peer's edits.
-          held.pageId = after.id
-          const pending = waiting.value[held.id]
-          if (pending?.pageId === before.id) pending.pageId = after.id
-          if (pending && same(held, pending, true)) take('records', held.id, pending)
-        }
+      if (!before || next[before.id]) continue
+      const after = Object.values(next).find(p => p.kind === kind && !p.deletedAt)
+      if (!after) continue
+      previousIds[kind] = before.id
+      const held = holding.value && records.value[holding.value]
+      if (held && held.pageId === before.id) {
+        // Keep the editor mounted. Only the host identity follows immediately, not a peer's edits.
+        held.pageId = after.id
+        const pending = waiting.value[held.id]
+        if (pending?.pageId === before.id) pending.pageId = after.id
+        if (pending && same(held, pending, true)) take('records', held.id, pending)
       }
     }
     pages.value = next
@@ -780,7 +791,8 @@ export const useDataStore = defineStore('data', () => {
           applied = true
         }
       })
-      if (nextPages) publishPages(nextPages)
+      // A single visit can reveal only one half of a committed switch. Wait for the pair.
+      if (nextPages && (change.remote || ids.length > 1)) publishPages(nextPages)
     }
     const keys = change.meta
     if (keys?.length) {
@@ -1352,7 +1364,11 @@ export const useDataStore = defineStore('data', () => {
     const was = rec.text
     const oldPage = rec.pageId
     Object.assign(rec, patch)
-    save('records', rec)
+    const host = pages.value[oldPage]
+    const systemEdit = oldPage === rec.pageId && host && host.kind !== 'page'
+      ? { host, fields: Object.keys(patch) as (keyof Rec)[] }
+      : undefined
+    saveMany('records', [rec], 'edit', systemEdit)
     if (patch.pageId !== undefined && patch.pageId !== oldPage) {
       const children = descendants([id]).slice(1).filter(r => r.pageId !== rec.pageId)
       for (const child of children) child.pageId = rec.pageId
