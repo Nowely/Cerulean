@@ -51,7 +51,7 @@ function pick(s: Starter) {
         options: [
           { id: uid('o'), name: 'К выполнению', color: 'gray' },
           { id: uid('o'), name: 'В работе', color: 'blue' },
-          { id: uid('o'), name: 'Готово', color: 'green' }
+          { id: uid('o'), name: 'На проверке', color: 'yellow' }
         ]
       })
       data.updateView(p.id, first.id, {

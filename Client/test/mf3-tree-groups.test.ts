@@ -94,10 +94,10 @@ describe('tree moves in grouped and sorted views', () => {
     expect(moved).toMatchObject({ parentId: null, values: { group: null, extra: 'later' } })
   })
 
-  it('does not restore an option removed after the drop', () => {
+  it('does not restore an option removed after the drop', async () => {
     const { data, page, parent, moved, groups } = setup()
     const result = data.placeTreeRecord(page.id, 'view', groups(), moved.id, parent.id, 'b', 0, NOW)
-    data.removeOption(page.id, 'group', 'a')
+    await data.removeOption(page.id, 'group', 'a')
     if (result.ok) expect(result.undo()).toBe('partial')
     expect(moved.parentId).toBeNull()
     expect(moved.values.group).toBe('b')

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
-import { useJournalStore } from '~/stores/journal'
+import { useRecordActions } from '~/composables/useRecordActions'
 
 describe('nested record trees', () => {
   beforeEach(() => setActivePinia(createPinia()))
@@ -16,19 +16,19 @@ describe('nested record trees', () => {
     return { data, page, other, root, child, grandchild }
   }
 
-  it('moves and undoes a whole tree regardless of insertion order', () => {
+  it('moves and undoes a whole tree regardless of insertion order', async () => {
     const { data, page, other, root, child, grandchild } = tree()
     data.records = Object.fromEntries([grandchild, child, root].map(r => [r.id, r]))
-    const journal = useJournalStore()
-    const { undo } = journal.undoable([root.id], () => data.moveRecords([root.id], other.id))
+    const result = await data.prepareMove([root.id]).run({ page: other, create: false })
+    if (typeof result === 'string') throw new Error(result)
     expect([root, child, grandchild].map(r => data.records[r.id]!.pageId)).toEqual([other.id, other.id, other.id])
-    undo()
+    expect(await result.undo()).toBe(true)
     expect([root, child, grandchild].map(r => data.records[r.id]!.pageId)).toEqual([page.id, page.id, page.id])
     expect(data.records[child.id]!.parentId).toBe(root.id)
     expect(data.records[grandchild.id]!.parentId).toBe(child.id)
   })
 
-  it('preserves and restores every descendant across different property schemas', () => {
+  it('preserves and restores every descendant across different property schemas', async () => {
     const { data, page, other, root, child, grandchild } = tree()
     data.updatePage(page.id, { props: [
       { id: 'source-choice', name: 'Комната', type: 'select', options: [{ id: 'source-kitchen', name: 'Кухня' }] },
@@ -55,18 +55,15 @@ describe('nested record trees', () => {
       })
     }
     const unrelated = data.addRecord({ pageId: other.id, text: 'untouched', values: { 'target-number': 9 } })
-    const entry = data.addEntry({ id: 'nesting-entry', at: 1, text: 'grandchild', kind: 'ask', pageId: page.id, recordIds: [grandchild.id], note: 'slow' })
+    const entry = data.addEntry({ id: 'nesting-entry', at: 1, text: 'grandchild', kind: 'ask', pageId: page.id, recordIds: [grandchild.id, root.id], note: 'slow' })
     data.records = Object.fromEntries([grandchild, child, root, unrelated].map(r => [r.id, r]))
     const plain = (value: unknown) => JSON.parse(JSON.stringify(value, (key, v) => key === 'updatedAt' ? undefined : v))
     const before = plain(data.records)
     const pages = plain(data.pages)
     const pageStamps = Object.fromEntries(Object.values(data.pages).map(p => [p.id, p.updatedAt]))
     const unrelatedStamp = unrelated.updatedAt
-    const journal = useJournalStore()
-    const { undo } = journal.undoable([root.id], () => {
-      data.moveRecords([root.id], other.id, { teach: false })
-      data.updateEntry(entry.id, { kind: 'routed', pageId: other.id, note: undefined })
-    })
+    const result = (await useRecordActions().prepareInboxMove(root.id)({ pageId: other.id }))!
+    expect(entry.kind).toBe('routed')
 
     for (const [i, rec] of [root, child, grandchild].entries()) {
       expect(data.records[rec.id]).toMatchObject({ pageId: other.id, values: {
@@ -78,7 +75,7 @@ describe('nested record trees', () => {
     expect(plain(data.pages)).toEqual(pages)
     expect(Object.fromEntries(Object.values(data.pages).map(p => [p.id, p.updatedAt]))).toEqual(pageStamps)
     expect(unrelated.updatedAt).toBe(unrelatedStamp)
-    undo()
+    expect(await result.undo()).toBe(true)
     expect(plain(data.records)).toEqual(before)
     expect(plain(data.pages)).toEqual(pages)
     expect(entry).toMatchObject({ kind: 'ask', pageId: page.id, note: 'slow' })
@@ -86,16 +83,33 @@ describe('nested record trees', () => {
     expect(unrelated.updatedAt).toBe(unrelatedStamp)
   })
 
-  it('restores ancestors before explicitly selected descendants', () => {
+  it('restores ancestors before explicitly selected descendants', async () => {
     const { data, page, other, root, child, grandchild } = tree()
-    const journal = useJournalStore()
-    const { undo } = journal.undoable([grandchild.id, root.id], () => data.moveRecords([root.id], other.id, { teach: false }))
-    undo()
+    const result = await data.prepareMove([grandchild.id, root.id]).run({ page: other, create: false })
+    if (typeof result === 'string') throw new Error(result)
+    expect(await result.undo()).toBe(true)
     expect([root, child, grandchild].map(r => r.pageId)).toEqual([page.id, page.id, page.id])
     expect(grandchild.parentId).toBe(child.id)
   })
 
-  it('does not overwrite an existing value when property ids collide', () => {
+  it('prepends only incoming branches in selection order above the first live root', async () => {
+    const { data, page, other, root, child } = tree()
+    const second = data.addRecord({ pageId: page.id, text: 'Чай' })
+    const anchor = data.addRecord({ pageId: other.id, text: 'Вода', order: -10 })
+    data.addRecord({ pageId: other.id, parentId: anchor.id, text: 'nested', order: -20 })
+    data.addRecord({ pageId: other.id, text: 'trashed', order: -30, deletedAt: 42 })
+    const move = data.prepareMove([root.id, anchor.id, second.id])
+    const result = await move.run({ page: other, create: false })
+    if (typeof result === 'string') throw new Error(result)
+    expect(result).toMatchObject({ moved: 4, roots: 2 })
+    expect([root.order, second.order, anchor.order]).toEqual([-12, -11, -10])
+    expect(child.parentId).toBe(root.id)
+    expect(data.learned).toEqual({ root: other.id, чай: other.id })
+    expect(await result.undo()).toBe(true)
+    expect([root.pageId, second.pageId, anchor.pageId]).toEqual([page.id, page.id, other.id])
+  })
+
+  it('does not overwrite an existing value when property ids collide', async () => {
     const { data, page, other, root } = tree()
     data.updatePage(page.id, { props: [
       { id: 'source-number', name: 'Количество', type: 'number' },
@@ -103,9 +117,10 @@ describe('nested record trees', () => {
     ] })
     data.updatePage(other.id, { props: [{ id: 'collision', name: 'Количество', type: 'number' }] })
     data.updateRecord(root.id, { values: { 'source-number': 3, 'collision': 'не перезаписывать' } })
-    const { undo } = useJournalStore().undoable([root.id], () => data.moveRecords([root.id], other.id, { teach: false }))
+    const result = await data.prepareMove([root.id]).run({ page: other, create: false })
+    if (typeof result === 'string') throw new Error(result)
     expect(root.values).toEqual({ 'source-number': 3, 'collision': 'не перезаписывать' })
-    undo()
+    expect(await result.undo()).toBe(true)
     expect(root.values).toEqual({ 'source-number': 3, 'collision': 'не перезаписывать' })
   })
 
@@ -121,9 +136,9 @@ describe('nested record trees', () => {
     expect(data.trash.some(item => item.kind === 'record' && item.rec.id === grandchild.id)).toBe(true)
   })
 
-  it('keeps selected descendants attached when their parent is moved too', () => {
+  it('keeps selected descendants attached when their parent is moved too', async () => {
     const { data, other, root, child, grandchild } = tree()
-    data.moveRecords([child.id, root.id, grandchild.id], other.id)
+    await data.prepareMove([child.id, root.id, grandchild.id]).run({ page: other, create: false })
     expect(child.parentId).toBe(root.id)
     expect(grandchild.parentId).toBe(child.id)
     expect([root, child, grandchild].every(r => r.pageId === other.id)).toBe(true)

@@ -3,10 +3,12 @@
 // the time on its rows, the caption says the day), desktop writes the records into the days with accessible
 // buttons, a clickable «+N» day popover listing all records for that day, and inline quick-add on any day.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { Due, Page, Rec, ViewDef } from '~/domain/types'
+import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useCalendarDay } from '~/composables/useCalendarDay'
+import type { CapturePreview } from '~/composables/useInlineCapture'
+import { useStockSessions } from '~/composables/useStockSessions'
 import { useDataStore } from '~/stores/data'
 import { filterRecords, sortRecords } from '~/domain/views'
 import { addDays, dayKey, isOverdue, keyToDate } from '~/domain/dates'
@@ -14,8 +16,8 @@ import RecordRow from '../../record/RecordRow.vue'
 import AddRow from '../../common/AddRow.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 
-const props = withDefaults(defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean, canAdd?: boolean }>(), { canAdd: true })
-const emit = defineEmits<{ open: [rec: Rec], add: [text: string, due?: Due] }>()
+const props = withDefaults(defineProps<{ page: Page, view: ViewDef, records: Rec[], readonly?: boolean, canAdd?: boolean, preview?: CapturePreview }>(), { canAdd: true })
+const emit = defineEmits<{ open: [rec: Rec], add: [text: string, skippedProps?: ReadonlySet<Id>, seed?: { due?: Due }] }>()
 const now = useNow()
 const data = useDataStore()
 const { isDesktop } = useScreen()
@@ -46,7 +48,13 @@ onBeforeUnmount(() => {
   if (aim.value?.pageId === props.page.id) aim.value = null
 })
 
-const list = computed(() => sortRecords(filterRecords(props.records, props.view, data.leaving, now.value, props.page), 'due'))
+const { stockOpen, stockRecords, liveRecords } = useStockSessions(props)
+// Calendar rows can show the field that labels groups in the list.
+const rowView = computed(() => props.view.groupBy ? { ...props.view, groupBy: null } : props.view)
+const list = computed(() => {
+  const filtered = filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page)
+  return liveRecords(sortRecords(filtered, 'due'))
+})
 const byDay = computed(() => {
   const m = new Map<string, Rec[]>()
   for (const r of list.value) {
@@ -182,10 +190,12 @@ const dayLabel = (d: string) => {
         :key="r.id"
         :rec="r"
         :page="data.pages[r.pageId] ?? page"
-        :view="view"
+        :view="rowView"
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
+        :leaving="r.id in data.leaving"
         day
+        @stock-open="stockOpen"
         @open="emit('open', r)"
       />
       <p
@@ -284,10 +294,12 @@ const dayLabel = (d: string) => {
           :key="r.id"
           :rec="r"
           :page="data.pages[r.pageId] ?? page"
-          :view="view"
+          :view="rowView"
           :readonly="readonly"
           :purchase="!readonly && (!view.from || view.from === 'self')"
+          :leaving="r.id in data.leaving"
           day
+          @stock-open="stockOpen"
           @open="daySheet = null; emit('open', r)"
         />
         <p
@@ -299,8 +311,9 @@ const dayLabel = (d: string) => {
         <AddRow
           v-if="!readonly && canAdd && daySheet"
           label="Новая запись"
+          :preview="preview"
           class="px-1 pt-1"
-          @add="text => emit('add', text, { date: daySheet! })"
+          @add="(text, skipped) => emit('add', text, skipped, { due: { date: daySheet! } })"
         />
       </div>
     </AdaptiveOverlay>
@@ -314,9 +327,11 @@ const dayLabel = (d: string) => {
         :key="r.id"
         :rec="r"
         :page="data.pages[r.pageId] ?? page"
-        :view="view"
+        :view="rowView"
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
+        :leaving="r.id in data.leaving"
+        @stock-open="stockOpen"
         @open="emit('open', r)"
       />
     </template>

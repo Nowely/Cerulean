@@ -5,7 +5,14 @@ import { useDataStore } from '~/stores/data'
 import { demo } from '~/domain/seed'
 import { addedText, measure, mergeSnapshot, sizeText, toJSON, parseSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
 import { copyDue } from '~/domain/keep'
-import { DEFAULT_SETTINGS, newRecord } from '~/domain/factory'
+import { retainedText } from '~/domain/importUndo'
+import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/factory'
+import { TabSync } from '~/db/sync'
+import { noteDoc } from '~/domain/body'
+import { enableStock } from '~/domain/stock'
+import { groupRecords } from '~/domain/views'
+import { listView } from '~/domain/templates'
+import { emptySide, mergeSides } from '~/domain/bucket'
 
 const DAY = 86400000
 let n = 0
@@ -150,14 +157,14 @@ describe('«Загрузить копию»', () => {
       d.pages.push({ ...d.pages.find(p => p.title === 'Книги')!, id: 'p-films', title: 'Фильмы', favorite: null })
       d.records.push(newRecord({ pageId: 'p-films', text: 'Дюна' }))
     }, data.snapshot())
-    const added = data.addSnapshot(file)
+    const added = await data.addSnapshot(file)
     expect(addedText({ pages: added.pages.length, records: added.records.length })).toBe('Добавлена 1 страница и 2 записи')
     const products = data.livePages.find(p => p.title === 'Покупки')!
     expect(products.props.map(p => p.name)).toContain('Магазин')
     expect(data.livePages.filter(p => p.title === 'Покупки')).toHaveLength(1)
     expect(data.recordsOf(products.id).some(r => r.text === 'Кефир')).toBe(true)
 
-    data.takeBack(added)
+    await data.takeBack(added)
     expect(state(data)).toEqual(before)
     await data.flush()
     setActivePinia(createPinia())
@@ -169,8 +176,385 @@ describe('«Загрузить копию»', () => {
   it('a copy of the same data adds nothing', async () => {
     const { data } = await tab(undefined, { demo: true })
     const file = parseSnapshot(toJSON(data.snapshot()))
-    const added = data.addSnapshot(file)
+    const added = await data.addSnapshot(file)
+    expect(added.changed).toBe(false)
     expect([added.pages, added.records, added.sections]).toEqual([[], [], []])
+  })
+
+  it('rolls back a refused add before notifying anyone and can retry the same file', async () => {
+    const { data, dbName } = await tab()
+    const before = state(data)
+    const section = newSection('Каталог', 0)
+    const page = newPage({ title: 'Кино', sectionId: section.id })
+    const rec = newRecord({ pageId: page.id, text: 'Дюна' })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), sections: [section], pages: [page], records: [rec], learned: { кино: page.id } }))
+    const change = vi.fn()
+    data.onChange(change)
+    const post = vi.spyOn(TabSync.prototype, 'post')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      if (this.name === 'records' && value.id === rec.id) request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    await expect(data.addSnapshot(file)).rejects.toThrow()
+    expect(state((await tab(dbName)).data)).toEqual(before)
+    expect(state(data)).toEqual(before)
+    expect(change).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    fail.mockRestore()
+    await data.addSnapshot(file)
+    expect(change).toHaveBeenCalledOnce()
+    expect(data.learned.кино).toBe(page.id)
+    expect((await tab(dbName)).data.records[rec.id]?.text).toBe('Дюна')
+  })
+
+  it('aborts undo if a new child is queued as its parent is deleted, then retries safely', async () => {
+    const { data, dbName } = await tab()
+    const page = newPage({ title: 'Кино' })
+    const rec = newRecord({ pageId: page.id, text: 'Дюна' })
+    const added = await data.addSnapshot(parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [rec] })))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const remove = IDBObjectStore.prototype.delete
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(function (this: IDBObjectStore, key) {
+      const request = remove.call(this, key)
+      request.onsuccess = () => data.addRecord({ pageId: page.id, parentId: rec.id, text: 'Часть 2' })
+      return request
+    })
+    await expect(data.takeBack(added)).rejects.toThrow()
+    await data.flush()
+    expect(data.records[rec.id]).toBeDefined()
+    expect(data.side().gone.records[rec.id]).toBeUndefined()
+    const again = (await tab(dbName)).data
+    expect(again.subitemsOf(rec.id).map(r => r.text)).toEqual(['Часть 2'])
+    expect(again.records[rec.id]).toBeDefined()
+    expect(await data.takeBack(added)).toMatchObject({ pages: 1, records: 1 })
+  })
+
+  it.each(['new page', 'existing page', 'top level', 'existing section'])('restores just the path for a queued peer creation on %s', async (kind) => {
+    const { data, dbName } = await tab()
+    const section = kind === 'existing section' ? data.createSection('Каталог') : newSection('Каталог', 0)
+    const page = kind === 'existing page' ? data.inbox : newPage({ title: 'Кино', sectionId: section.id })
+    const root = newRecord({ pageId: page.id, text: 'Список' })
+    const parent = newRecord({ pageId: page.id, parentId: root.id, text: 'Дюна' })
+    const unused = newRecord({ pageId: page.id, text: 'Другое' })
+    const added = await data.addSnapshot(parseSnapshot(toJSON({
+      ...data.snapshot(), sections: [section], pages: [page], records: [root, parent, unused]
+    })))
+    const peer = (await tab(dbName)).data
+    const nested = kind !== 'top level'
+    let child = ''
+    const remove = IDBObjectStore.prototype.delete
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(function (this: IDBObjectStore, key) {
+      const request = remove.call(this, key)
+      request.onsuccess = () => {
+        peer.visitPage(page.id)
+        child = peer.addRecord({ pageId: page.id, parentId: nested ? parent.id : null, text: 'Часть 2' }).id
+        peer.updateRecord(child, { text: 'Новое название' })
+        peer.visitPage(page.id)
+      }
+      return request
+    })
+    await data.takeBack(added)
+    await Promise.all([data.flush(), peer.flush()])
+    const again = (await tab(dbName)).data
+    expect(again.records[child]?.text).toBe('Новое название')
+    expect(again.pages[page.id]).toBeDefined()
+    expect(peer.pages[page.id]?.updatedAt).toBe(again.pages[page.id]?.updatedAt)
+    if (kind !== 'existing page') {
+      expect(again.pages[page.id]!.sectionId).toBe(section.id)
+      expect(again.sections[section.id]).toBeDefined()
+    }
+    expect(again.recordsOf(page.id).map(r => r.id)).toContain(nested ? root.id : child)
+    if (nested) {
+      expect(again.subitemsOf(root.id).map(r => r.id)).toContain(parent.id)
+      expect(again.subitemsOf(parent.id).map(r => r.id)).toContain(child)
+    } else expect(again.records[root.id]).toBeUndefined()
+    expect(again.records[unused.id]).toBeUndefined()
+    expect(again.side().gone.records[unused.id]).toBeGreaterThan(0)
+    const merged = mergeSides(again.side(), { ...emptySide(), gone: again.side().gone })
+    expect(merged.drop.pages).not.toContain(page.id)
+    expect(merged.drop.sections).not.toContain(section.id)
+    expect(merged.drop.records).toEqual([])
+    expect(peer.restoredImport).toMatchObject({
+      pages: kind === 'existing page' ? 0 : 1,
+      records: nested ? 2 : 0,
+      sections: kind === 'existing page' || kind === 'existing section' ? 0 : 1
+    })
+  })
+
+  it('publishes the recovery only after the new record commits and preserves the newer page', async () => {
+    const { data, dbName } = await tab()
+    const page = newPage({ title: 'Кино' })
+    const parent = newRecord({ pageId: page.id, text: 'Фильм' })
+    const added = await data.addSnapshot(parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [parent] })))
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    data.updatePage(page.id, { title: 'Фильмы' })
+    data.visitPage(page.id)
+    await data.takeBack(added)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const abort = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      if (this.name === 'records' && value.text === 'Часть 2') request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    const init = { pageId: page.id, parentId: parent.id, text: 'Часть 2' }
+    const failed = peer.addRecord(init)
+    await peer.flush()
+    expect(peer.writeFailed?.ids).toContain(failed.id)
+    expect(peer.restoredImport).toBeUndefined()
+    expect((await tab(dbName)).data.records[parent.id]).toBeUndefined()
+    abort.mockRestore()
+    const retry = peer.addRecord(init)
+    await peer.flush()
+    expect(peer.restoredImport).toMatchObject({ pages: 0, records: 1, sections: 0 })
+    const again = (await tab(dbName)).data
+    expect(again.pages[page.id]?.title).toBe('Фильмы')
+    expect(again.subitemsOf(parent.id).map(r => r.id)).toEqual([retry.id])
+  })
+
+  it.each(['purge', 'wipe', 'replace'])('does not restore a stale chain after %s, even with a queued edit', async (action) => {
+    const { data, dbName } = await tab()
+    const page = newPage({ title: 'Кино' })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    const added = await data.addSnapshot(file)
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await data.takeBack(added)
+    if (action === 'purge') {
+      await data.addSnapshot(file)
+      data.purgePages([page.id])
+    } else if (action === 'wipe') await data.wipe()
+    else await data.importSnapshot(parseSnapshot(toJSON(data.snapshot())))
+    await data.flush()
+    peer.visitPage(page.id)
+    const child = peer.addRecord({ pageId: page.id, text: 'Часть 2' })
+    peer.updateRecord(child.id, { text: 'Новое название' })
+    await peer.flush()
+    const again = (await tab(dbName)).data
+    expect(again.pages[page.id]).toBeUndefined()
+    expect(again.records[child.id]).toBeUndefined()
+    expect(peer.writeFailed?.ids).toContain(child.id)
+    expect(peer.restoredImport).toBeUndefined()
+  })
+
+  it('merges with a peer edit before notification and cannot undo across full replacement', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Кино' })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    peer.updatePage(page.id, { description: 'Позже' })
+    await peer.flush()
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    file.pages[0]!.props.push({ id: 'release', type: 'number', name: 'Год' })
+    const added = await data.addSnapshot(file)
+    expect(data.pages[page.id]?.description).toBe('Позже')
+    await peer.importSnapshot(parseSnapshot(toJSON(data.snapshot())))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(data.takeBack(added)).rejects.toThrow()
+    const again = (await tab(dbName)).data
+    expect(again.pages[page.id]?.props[0]?.id).toBe('release')
+  })
+
+  it.each([false, true])('undo keeps peer edits and their remapped parents, dropping only unused siblings (notified: %s)', async (notify) => {
+    const { data, dbName } = await tab()
+    const section = newSection('Каталог', 0)
+    const page = newPage({ title: 'Кино', sectionId: section.id, id: data.inbox.id })
+    const record = (text: string) => newRecord({ pageId: page.id, text })
+    const parent = record('Список')
+    const child = { ...record('Фильм'), parentId: parent.id }
+    const edited = record('Правка')
+    const linked = record('Ссылка')
+    const unused = record('Лишнее')
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), sections: [section], pages: [page], records: [parent, child, edited, linked, unused] }))
+    if (!notify) vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const added = await data.addSnapshot(file)
+    const pageId = added.pages[0]!
+    expect(pageId).not.toBe(page.id)
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    data.hold(edited.id)
+    const later = peer.addRecord({ pageId, parentId: child.id, text: 'Новый' })
+    peer.updateRecord(edited.id, { text: 'Исправлено' })
+    peer.addRecord({ pageId: peer.inbox.id, text: 'К просмотру', links: [linked.id] })
+    await peer.flush()
+    if (notify) {
+      await vi.waitFor(() => expect(data.waiting[edited.id]?.text).toBe('Исправлено'))
+      expect(data.records[later.id]?.text).toBe('Новый')
+    } else expect(data.records[later.id]).toBeUndefined()
+    expect(data.records[edited.id]?.text).toBe('Правка')
+    const kept = await data.takeBack(added)
+    await data.flush()
+    const again = (await tab(dbName)).data
+    expect(again.records[later.id]?.parentId).toBe(child.id)
+    expect(again.records[child.id]?.parentId).toBe(parent.id)
+    expect(again.records[parent.id]?.pageId).toBe(pageId)
+    expect(again.pages[pageId]?.sectionId).toBe(section.id)
+    expect(again.sections[section.id]).toBeDefined()
+    expect(again.records[edited.id]?.text).toBe('Исправлено')
+    expect(again.records[linked.id]).toBeDefined()
+    expect(again.records[unused.id]).toBeUndefined()
+    expect(again.side().gone.records[unused.id]).toBeGreaterThan(0)
+    expect(again.side().gone.records[later.id]).toBeUndefined()
+    expect(kept).toMatchObject({ pages: 1, records: 4, sections: 1 })
+  })
+
+  it.each(['parent', 'group'])('keeps only the imported schema needed by a delayed %s after undo', async (kind) => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Кино', props: [
+      { id: 'color', type: 'select', name: 'Цвет', options: [{ id: 'red', name: 'Красный' }] },
+      { id: 'old', type: 'text', name: 'Описание' }
+    ] })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    const source = file.pages[0]!
+    source.props[0]!.options!.push({ id: 'blue', name: 'Синий' }, { id: 'green', name: 'Зелёный' })
+    source.props.push({ id: 'amount', type: 'number', name: 'Объём' }, { id: 'unused', type: 'text', name: 'Лишнее' })
+    const parent = newRecord({ pageId: page.id, text: 'Дюна', values: { color: 'blue', amount: 0 } })
+    if (kind === 'parent') file.records.push(parent)
+    const added = await data.addSnapshot(file)
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    if (kind === 'parent') peer.hold(parent.id)
+    await data.takeBack(added)
+    expect(page.props[0]!.options!.map(o => o.id)).toEqual(['red'])
+    data.updatePage(page.id, { seenAt: 123, openedAt: 456 })
+    await data.flush()
+    const child = peer.addRecord({ pageId: page.id, text: 'Часть 2',
+      ...(kind === 'parent' ? { parentId: parent.id } : { values: { color: 'blue' } }) })
+    await peer.flush()
+    const again = (await tab(dbName)).data
+    const saved = again.pages[page.id]!
+    const record = again.records[kind === 'parent' ? parent.id : child.id]!
+    expect(record.values.color).toBe('blue')
+    expect(groupRecords([record], 'color', saved, Date.now())[0]!.label).toBe('Синий')
+    expect(saved.props[0]!.options!.map(o => o.id)).toEqual(['red', 'blue'])
+    expect(saved.props.map(p => p.id)).toEqual(kind === 'parent' ? ['color', 'old', 'amount'] : ['color', 'old'])
+    expect(saved).toMatchObject({ seenAt: 123, openedAt: 456 })
+    expect(peer.restoredImport).toMatchObject({ pages: 0, records: kind === 'parent' ? 1 : 0 })
+    expect(retainedText(peer.restoredImport!).replaceAll('\u00a0', ' ')).toBe(kind === 'parent'
+      ? 'Сохранено в «Дюна». Вернули запись, 1 поле и 1 вариант'
+      : 'Сохранено в «Кино». Вернули вариант «Синий»')
+  })
+
+  it('adds only missing choices across delayed sends and stops after a manual edit', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Кино' })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    file.pages[0]!.props.push({ id: 'color', type: 'select', name: 'Цвет', options: [
+      { id: 'blue', name: 'Синий' }, { id: 'red', name: 'Красный' }, { id: 'green', name: 'Зелёный' }
+    ] })
+    const added = await data.addSnapshot(file)
+    const peers = await Promise.all([tab(dbName), tab(dbName), tab(dbName)])
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    await data.takeBack(added)
+    const send = async (index: number, color: string) => {
+      const sender = peers[index]!.data
+      sender.addRecord({ pageId: page.id, text: color, values: { color } })
+      await sender.flush()
+      return (await tab(dbName)).data
+    }
+    const first = await send(0, 'blue')
+    expect(first.pages[page.id]!.props[0]!.options!.map(o => o.id)).toEqual(['blue'])
+    const next = await send(1, 'red')
+    expect(next.pages[page.id]!.props[0]!.options!.map(o => o.id)).toEqual(['blue', 'red'])
+    await next.removeOption(page.id, 'color', 'blue')
+    next.updatePage(page.id, { title: 'Мои фильмы' })
+    await next.flush()
+    const edited = await send(2, 'blue')
+    expect(edited.pages[page.id]!.props[0]!.options!.map(o => o.id)).toEqual(['red'])
+    expect(edited.pages[page.id]!.title).toBe('Мои фильмы')
+    expect(peers[2]!.data.restoredImport).toBeUndefined()
+  })
+
+  it('restores a required stock pair without the unused views', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Склад' })
+    const stock = enableStock(page, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    const added = await data.addSnapshot(parseSnapshot(toJSON({ ...data.snapshot(), pages: [stock], records: [] })))
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    await data.takeBack(added)
+    peer.addRecord({ pageId: page.id, text: 'Чай', stockBuy: { left: false } })
+    await peer.flush()
+    const saved = (await tab(dbName)).data.pages[page.id]!
+    expect(saved.props.map(p => p.id)).toEqual(['left', 'norm'])
+    expect(saved.stocks).toEqual([{ amountProp: 'left', normProp: 'norm' }])
+    expect(saved.views).toEqual(page.views)
+  })
+
+  it('keeps new options, properties and templates in use, and later word choices', async () => {
+    const { data, dbName } = await tab()
+    const a = data.createPage({ title: 'А', props: [{ id: 'color', type: 'select', name: 'Цвет', options: [] }] })
+    const b = data.createPage({ title: 'Б' })
+    const c = data.createPage({ title: 'В' })
+    data.teach('дом', a.id)
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [a, b, c], records: [], learned: { дом: b.id, сад: a.id, зал: c.id } }))
+    file.pages[0]!.props[0]!.options!.push({ id: 'blue', name: 'Синий' })
+    for (const p of file.pages.slice(1)) p.props.push({ id: 'amount', type: 'number', name: 'Объём' })
+    const added = await data.addSnapshot(file)
+    data.addRecord({ pageId: a.id, text: 'Цвет', values: { color: 'blue' } })
+    data.addRecord({ pageId: b.id, text: 'Размер', values: { amount: 0 } })
+    data.updatePage(c.id, { templates: [{ id: 'tpl', name: 'Пример', values: { amount: 1 }, body: null, subs: [] }] })
+    data.teach('сад', b.id)
+    data.teach('лес', c.id)
+    const kept = await data.takeBack(added)
+    await data.flush()
+    const again = (await tab(dbName)).data
+    expect(again.pages[a.id]?.props[0]?.options?.[0]?.id).toBe('blue')
+    expect(again.pages[b.id]?.props[0]?.id).toBe('amount')
+    expect(again.pages[c.id]?.templates?.[0]?.values?.amount).toBe(1)
+    expect(again.learned).toEqual({ дом: a.id, сад: b.id, лес: c.id })
+    expect(kept).toMatchObject({ pages: 0, words: 1 })
+    expect(retainedText(kept).replaceAll('\u00a0', ' ')).toBe('Оставили 1 слово и правки на 3 страницах')
+  })
+
+  it.each([
+    { names: ['Полка'], expected: 'поле «Полка»' },
+    { names: ['Полка', 'Тираж'], expected: 'поля «Полка» и «Тираж»' },
+    { names: ['Место хранения издания'], expected: '1 поле' }
+  ])('reports all imported fields ($names) when only one is used, excluding later additions', async ({ names, expected }) => {
+    const { data } = await tab()
+    const page = data.createPage({ title: 'Чтение' })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    for (const [i, name] of names.entries()) file.pages[0]!.props.push({ id: `field-${i}`, type: 'text', name })
+    const added = await data.addSnapshot(file)
+    data.addRecord({ pageId: page.id, text: 'Сборник', values: { 'field-0': 'Эссе' } })
+    data.addProp(page.id, { type: 'text', name: 'Автор' })
+    const kept = await data.takeBack(added)
+    expect(kept.pages).toBe(0)
+    expect(retainedText(kept).replaceAll('\u00a0', ' ')).toBe(`На странице «Чтение» оставили ${expected}`)
+  })
+
+  it('reports the current name of a retained choice without counting removed fields', async () => {
+    const { data } = await tab()
+    const page = data.createPage({ title: 'Чтение', props: [{ id: 'color', type: 'select', name: 'Цвет', options: [] }] })
+    const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
+    file.pages[0]!.props[0]!.options!.push({ id: 'blue', name: 'Синий' })
+    file.pages[0]!.props.push({ id: 'size', type: 'number', name: 'Тираж' })
+    const added = await data.addSnapshot(file)
+    await data.removeProp(page.id, 'size')
+    data.updateProp(page.id, 'color', { options: [{ id: 'blue', name: 'Лазурный' }, { id: 'red', name: 'Красный' }] })
+    expect(retainedText(await data.takeBack(added))).toBe('На странице «Чтение» оставили вариант «Лазурный»')
+  })
+
+  it.each(['property', 'section', 'word'])('reports and undoes a %s without new pages or records', async (kind) => {
+    const { data } = await tab()
+    const before = state(data)
+    const file = parseSnapshot(toJSON(data.snapshot()))
+    if (kind === 'property') file.pages.find(p => p.title === 'Задачи')!.props.push({ id: 'project', type: 'text', name: 'Проект' })
+    else if (kind === 'word') file.learned.план = file.pages.find(p => p.title === 'Задачи')!.id
+    else file.sections.push({ id: 'section', name: 'Проекты', order: 0, collapsed: false })
+    const added = await data.addSnapshot(file)
+    expect(added.changed).toBe(true)
+    expect([added.pages, added.records]).toEqual([[], []])
+    expect(state(data)).not.toEqual(before)
+    expect(retainedText(await data.takeBack(added))).toBe('')
+    expect(state(data)).toEqual(before)
   })
 
   it('rejects independent conflicting stock data without changing the store', async () => {
@@ -192,7 +576,7 @@ describe('«Загрузить копию»', () => {
     const products = file.pages.find(p => p.title === 'Покупки')!
     expect(products.id).not.toBe(data.livePages.find(p => p.title === 'Покупки')!.id)
 
-    expect(() => data.addSnapshot(file)).toThrow(StockImportConflict)
+    await expect(data.addSnapshot(file)).rejects.toThrow(StockImportConflict)
     expect(contents(data)).toEqual(before)
     await data.flush()
     setActivePinia(createPinia())
@@ -275,9 +659,220 @@ describe('two tabs', () => {
     await a.data.importSnapshot(fileFrom(d => d.pages.splice(d.pages.findIndex(p => p.title === 'Книги'), 1)))
     await vi.waitFor(() => expect(b.data.livePages.some(p => p.title === 'Книги')).toBe(false))
   })
+
+  it('counts a held change from a second tab until a newer local write wins', async () => {
+    const a = await tab()
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    await a.data.flush()
+    const b = await tab(a.dbName)
+    const since = b.data.clockNow()
+    b.data.hold(x.id)
+    a.data.updateRecord(x.id, { text: 'Other tab' })
+    await vi.waitFor(() => expect(b.data.waiting[x.id]?.text).toBe('Other tab'))
+    expect(b.data.pendingAfter(since).count).toBe(1)
+    b.data.updateRecord(x.id, { text: 'New local edit' })
+    expect(b.data.side().records.find(r => r.id === x.id)?.text).toBe('New local edit')
+    b.data.release(x.id)
+    expect(b.data.records[x.id]?.text).toBe('New local edit')
+  })
 })
 
 describe('a refused write', () => {
+  function fullDisk() {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError')
+    })
+  }
+
+  it('keeps late edits recoverable across a new send, a failed retry and a blocked import', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Weekly', views: [listView('Initial')] })
+    const rec = data.addRecord({ text: 'Before', pageId: page.id })
+    await data.flush()
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'After' })
+    data.setBody({ kind: 'record', id: rec.id }, noteDoc('New note'))
+    data.updateView(page.id, page.views[0]!.id, { name: 'Changed' })
+    await data.flush()
+    expect(data.unsaved).toBe(true)
+    expect((await tab(dbName)).data.records[rec.id]!.text).toBe('Before')
+    await data.retryEdits()
+    expect(data.unsaved).toBe(true)
+    disk.mockRestore()
+    data.clearWriteFailed()
+    data.addRecord({ text: 'Unrelated', pageId: page.id })
+    await data.flush()
+    await expect(data.addSnapshot(fileFrom())).rejects.toThrow()
+    expect(data.unsaved).toBe(true)
+    expect(data.snapshot().records.find(r => r.id === rec.id)?.body).toEqual(noteDoc('New note'))
+    await data.retryEdits()
+    expect(data.unsaved).toBe(false)
+    const next = (await tab(dbName)).data
+    expect(next.records[rec.id]).toMatchObject({ text: 'After', body: noteDoc('New note'), updatedAt: rec.updatedAt })
+    expect(next.pages[page.id]!.views[0]!.name).toBe('Changed')
+  })
+
+  it('retires only the edit saved again or superseded by deletion or replacement', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Before' })
+    const rec = data.addRecord({ text: 'First', pageId: page.id })
+    await data.flush()
+    const disk = fullDisk()
+    data.visitPage(page.id)
+    await data.flush()
+    expect(data.unsaved).toBe(false)
+    data.updateRecord(rec.id, { text: 'Refused' })
+    data.updatePage(page.id, { title: 'Refused' })
+    await data.flush()
+    disk.mockRestore()
+    data.updatePage(page.id, { title: 'Saved' })
+    await data.flush()
+    expect(data.unsaved).toBe(true)
+    data.purgeRecords([rec.id])
+    await data.flush()
+    expect(data.unsaved).toBe(false)
+    await data.retryEdits()
+    const next = (await tab(dbName)).data
+    expect(next.records[rec.id]).toBeUndefined()
+    expect(next.pages[page.id]!.title).toBe('Saved')
+    const again = fullDisk()
+    data.updatePage(page.id, { title: 'Failed' })
+    await data.flush()
+    again.mockRestore()
+    await data.wipe()
+    await data.retryEdits()
+    expect(data.unsaved).toBe(false)
+    expect((await tab(dbName)).data.pages[page.id]).toBeUndefined()
+  })
+
+  it('protects both copies when a peer writes before the retry and its notification is delayed', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    await data.flush()
+    disk.mockRestore()
+    peer.updateRecord(rec.id, { text: 'There' })
+    await peer.flush()
+    await data.retryEdits()
+    expect(data.editConflict).toBe(true)
+    expect(data.snapshot().records.find(r => r.id === rec.id)?.text).toBe('Here')
+    expect((await tab(dbName)).data.records[rec.id]!.text).toBe('There')
+  })
+
+  it.each([false, true])('guards later changes to refused edits (peer notified: %s)', async (notified) => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Before' })
+    const rec = data.addRecord({ text: 'Before', pageId: page.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    data.hold(rec.id)
+    if (!notified) vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    data.updatePage(page.id, { title: 'Here' })
+    await data.flush()
+    disk.mockRestore()
+    peer.updateRecord(rec.id, { text: 'There' })
+    peer.updatePage(page.id, { title: 'There' })
+    await peer.flush()
+    if (notified) await vi.waitFor(() => expect(data.editConflict).toBe(true))
+    data.toggleFavorite({ kind: 'record', id: rec.id })
+    data.updatePage(page.id, { title: 'Still here' })
+    await data.flush()
+    await data.retryEdits()
+    const next = (await tab(dbName)).data
+    expect(next.records[rec.id]).toMatchObject({ text: 'There', favorite: null })
+    expect(next.pages[page.id]!.title).toBe('There')
+    expect(data.editConflict).toBe(true)
+    expect(await data.canReload()).toBe(false)
+    const copy = parseSnapshot(toJSON(data.snapshot()))
+    expect(copy.records.find(r => r.id === rec.id)).toMatchObject({ text: 'Here', favorite: expect.any(Number) })
+    expect(copy.pages.find(p => p.id === page.id)?.title).toBe('Still here')
+    expect(data.waiting[rec.id]?.text).toBe('There')
+  })
+
+  it('saves corrections made before and during a successful write after a refusal', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    await data.flush()
+    disk.mockRestore()
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      request.onsuccess = () => data.updateRecord(rec.id, { text: 'Final' })
+      return request
+    })
+    data.updateRecord(rec.id, { text: 'Correction' })
+    data.toggleFavorite({ kind: 'record', id: rec.id })
+    expect(await data.canReload()).toBe(true)
+    const next = (await tab(dbName)).data
+    expect(next.records[rec.id]).toMatchObject({ text: 'Final', favorite: expect.any(Number), updatedAt: rec.updatedAt })
+  })
+
+  it('drains edits queued after a reload request and respects an abort after put succeeds', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
+    await data.flush()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const disk = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    const ready = data.canReload()
+    data.updateRecord(rec.id, { text: 'First edit' })
+    expect(await ready).toBe(false)
+    const retry = data.retryEdits()
+    data.updateRecord(rec.id, { text: 'Second edit' })
+    await retry
+    expect(await data.canReload()).toBe(false)
+    disk.mockRestore()
+    await data.retryEdits()
+    expect(await data.canReload()).toBe(true)
+    expect((await tab(dbName)).data.records[rec.id]!.text).toBe('Second edit')
+  })
+
+  it('keeps a failed held edit until the person accepts the peer version', async () => {
+    const { data, dbName } = await tab()
+    const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    data.hold(rec.id)
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    await data.flush()
+    disk.mockRestore()
+    peer.updateRecord(rec.id, { text: 'There' })
+    await vi.waitFor(() => expect(data.editConflict).toBe(true))
+    data.release(rec.id)
+    expect(data.records[rec.id]!.text).toBe('Here')
+    data.hold(rec.id)
+    data.takeWaiting(rec.id)
+    expect(data.records[rec.id]!.text).toBe('There')
+    expect(await data.canReload()).toBe(true)
+  })
+
+  it('a synchronous put error rolls back the clears in a whole-database write', async () => {
+    const { data, dbName } = await tab()
+    const id = data.inbox.id
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+      throw new DOMException('Refused', 'QuotaExceededError')
+    })
+    await expect(data.wipe()).rejects.toThrow('Refused')
+    expect(data.inbox.id).toBe(id)
+    expect((await tab(dbName)).data.inbox.id).toBe(id)
+  })
+
   it('is reported with what it was about, and memory keeps the change', async () => {
     const { data } = await tab(undefined, { demo: true })
     vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
@@ -293,6 +888,7 @@ describe('a refused write', () => {
     expect(data.records[rec.id]?.text).toBe('купить батарейки')
     data.clearWriteFailed()
     expect(data.writeFailed).toBeNull()
+    expect(data.unsaved).toBe(false)
   })
 
   it('storage that cannot open leaves the app working in memory', async () => {
@@ -302,7 +898,11 @@ describe('a refused write', () => {
     const { data } = await tab(undefined, { demo: true })
     expect(data.storageError).toBeTruthy()
     expect(data.livePages.some(p => p.title === 'Покупки')).toBe(true)
-    data.addRecord({ pageId: data.inbox.id, text: 'хлеб' })
+    const rec = data.addRecord({ pageId: data.inbox.id, text: 'хлеб' })
     expect(data.writeFailed).toBeNull()
+    await expect(data.wipe()).rejects.toThrow()
+    await expect(data.importSnapshot(fileFrom())).rejects.toThrow()
+    await expect(data.addSnapshot(fileFrom())).rejects.toThrow()
+    expect(data.records[rec.id]?.text).toBe('хлеб')
   })
 })

@@ -1,4 +1,4 @@
-import { editStock, validStockNumber } from '../../domain/stock'
+import { editStock, stepStockNumber, validStockNumber } from '../../domain/stock'
 import type { Rec, StockConfig } from '../../domain/types'
 
 export interface StockDraft {
@@ -22,6 +22,12 @@ function numberInput(text: string): number | null | undefined {
   if (!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(value)) return undefined
   const number = Number(value.replace(',', '.'))
   return validStockNumber(number) ? number : undefined
+}
+
+export function stepStockInput(text: string, delta: -1 | 1): number | null {
+  const value = numberInput(text)
+  if (value === undefined) return null
+  return value === null ? Math.max(0, delta) : stepStockNumber(value, delta)
 }
 
 /** Null means invalid input; an empty patch means nothing was edited. */

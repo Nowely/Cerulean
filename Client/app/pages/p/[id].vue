@@ -97,6 +97,8 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
           v-if="selecting && view"
           :count="view.bulk.count"
           :total="view.bulk.total"
+          :extra-subitems="view.bulk.extraSubitems"
+          :column-only="view.bulk.columnOnly"
           :can-done="view.bulk.canDone"
           :all-done="view.bulk.allDone"
           :shop="page.template === 'shop'"

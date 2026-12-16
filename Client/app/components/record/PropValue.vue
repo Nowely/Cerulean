@@ -4,7 +4,7 @@ import type { PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
-import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, TYPE_ICONS } from '~/domain/props'
+import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue, TYPE_ICONS } from '~/domain/props'
 import { stockUnit, stockView } from '~/domain/stock'
 import { stepperPatch } from './stock-stepper'
 import DueButton from './DueButton.vue'
@@ -39,7 +39,11 @@ const stock = computed(() => page.value?.stocks?.find(s => s.amountProp === prop
 const system = computed(() => isSystemPropType(props.prop?.type))
 const value = computed(() => props.prop ? props.rec.values[props.prop.id] ?? null : null)
 const checked = computed(() => value.value === true)
-const text = computed(() => props.prop ? formatRecordProp(props.prop, props.rec, now.value) : '')
+const text = computed(() => {
+  if (!props.prop) return ''
+  const prop = stock.value && page.value ? { ...props.prop, unit: stockUnit(props.rec, page.value, props.prop.id) } : props.prop
+  return formatRecordProp(prop, props.rec, now.value)
+})
 const href = computed(() => props.prop?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
 /** A «Выбор» value reads as its pill, here as on the row */
 const pill = computed(() => optionOf(props.prop, value.value))
@@ -75,8 +79,9 @@ function stepNumber(direction: -1 | 1) {
     }
     return
   }
-  const cur = typeof value.value === 'number' && Number.isFinite(value.value) ? value.value : 0
-  setValue(Math.round((cur + direction) * 1000) / 1000)
+  const next = stepNumberValue(value.value, direction)
+  if (next === null) return void edit()
+  setValue(next)
 }
 
 async function edit() {

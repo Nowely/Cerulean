@@ -4,7 +4,7 @@
 // that pins to the top during long-press drag so cards can drop onto any stage pill or reorder in place.
 // Supports both «Выбор» columns and «Срок» (due-date) columns.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import type { Due, Id, Page, PageColor, PropDef, Rec, ViewDef } from '~/domain/types'
+import type { Due, Id, Page, PageColor, PropDef, Rec, StockConfig, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
@@ -15,13 +15,16 @@ import { useToggleDone } from '~/composables/useToggleDone'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useTemplates } from '~/composables/useTemplates'
 import { useBoardStage } from '~/composables/useBoardStage'
+import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useBoardDrag } from '~/composables/useBoardDrag'
+import { useStockSessions } from '~/composables/useStockSessions'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
-import { filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
+import { boardProp, filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
 import { DUE_COLUMNS, dueBucketOf, dueForBoardColumn, type DueBucket } from '~/domain/boardDrag'
 import { nb } from '~/domain/text'
 import { recordSummary } from '~/domain/summary'
 import { isNorm, optionColor } from '~/domain/props'
+import { isInventoryRecord } from '~/domain/stock'
 import RecordMark from '../../common/RecordMark.vue'
 import CheckBox from '../../common/CheckBox.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -29,6 +32,7 @@ import AddRow from '../../common/AddRow.vue'
 import ActionMenu, { type MenuItem } from '../../overlay/ActionMenu.vue'
 import DueButton from '../../record/DueButton.vue'
 import InlinePropChip from '../../record/InlinePropChip.vue'
+import StockStepper from '../../record/StockStepper.vue'
 
 interface BoardColumn {
   id: string
@@ -44,12 +48,13 @@ const props = withDefaults(defineProps<{
   records: Rec[]
   readonly?: boolean
   canAdd?: boolean
+  preview?: CapturePreview
   selecting?: boolean
   selectedIds?: Set<Id>
 }>(), { canAdd: true, selecting: false, selectedIds: undefined })
 const emit = defineEmits<{
   'open': [rec: Rec]
-  'add': [text: string, seed?: { values?: Rec['values'], due?: Due }]
+  'add': [text: string, skippedProps?: ReadonlySet<Id>, seed?: { values?: Rec['values'], due?: Due }]
   'start-select': [id: Id]
   'toggle-select': [id: Id, shiftKey: boolean]
   'visible-ids': [ids: Id[]]
@@ -73,20 +78,17 @@ function toggle(rec: Rec) {
 }
 
 const byDue = computed(() => props.view.groupBy === 'due')
-const prop = computed<PropDef | undefined>(() => {
-  if (byDue.value) return undefined
-  const chosen = props.page.props.find(p => p.id === props.view.groupBy && p.type === 'select')
-  return chosen ?? props.page.props.find(p => p.type === 'select')
-})
+const prop = computed(() => boardProp(props.page, props.view.groupBy))
 
 /** The column a phone shows */
 const stage = ref<string | null>(null)
+const { stockOpen, stockRecords, liveRecords } = useStockSessions(props)
 const columns = computed<BoardColumn[]>(() => {
-  const list = sortRecords(
-    filterRecords(props.records, props.view, data.leaving, now.value, props.page),
+  const list = liveRecords(sortRecords(
+    filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page),
     props.view.sort,
     { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
-  )
+  ))
   if (byDue.value) {
     const buckets: Record<DueBucket, Rec[]> = { late: [], today: [], tomorrow: [], week: [], later: [], none: [] }
     for (const r of list) buckets[dueBucketOf(r.due, now.value)].push(r)
@@ -142,12 +144,12 @@ const shown = computed(() => isDesktop.value ? columns.value : columns.value.fil
 
 /** Shown custom properties (excluding the grouping select column itself and stock norms) */
 const shownProps = computed(() => {
-  const out: PropDef[] = []
+  const out: { field: PropDef, stock?: StockConfig }[] = []
   for (const key of props.view.shown) {
     if (key === 'due' || key === 'note') continue
     const p = props.page.props.find(x => x.id === key)
     if (!p || p.id === prop.value?.id || isNorm(props.page, p)) continue
-    out.push(p)
+    out.push({ field: p, stock: props.page.stocks?.find(s => s.amountProp === p.id && s.normProp === p.normProp) })
   }
   return out
 })
@@ -347,12 +349,12 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     ],
     ...(moves.length ? [moves] : []),
     [
-      { label: rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(rec) },
+      actions.favoriteItem(() => rec),
       { label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([rec.id]) }
     ],
     [
       ...(rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(rec) }]),
-      { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(rec) }
+      { label: 'Скопировать название', icon: 'i-lucide-copy', onSelect: () => actions.copy(rec) }
     ],
     [{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => actions.remove([rec.id]) }]
   ]
@@ -361,31 +363,36 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
 
 <template>
   <div
-    v-if="!byDue && !prop"
+    v-if="!columns.length"
     class="mx-4 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
   >
-    Для доски нужно свойство «Выбор»: его варианты станут колонками, например «Надо», «В процессе», «Сделано».
-    <UButton
-      class="mt-3 flex"
-      aria-haspopup="dialog"
-      @click="addProp"
+    <template v-if="readonly">
+      На доске пока нет колонок.
+    </template>
+    <template v-else-if="prop">
+      У свойства «{{ prop.name }}» пока нет вариантов для колонок.
+    </template>
+    <template v-else>
+      Разделите записи на колонки по сроку или по вариантам свойства «Выбор».
+    </template>
+    <div
+      v-if="!readonly"
+      class="mt-3 flex flex-wrap gap-2"
     >
-      Добавить свойство
-    </UButton>
-  </div>
-  <div
-    v-else-if="!columns.length"
-    class="mx-4 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
-  >
-    У свойства «{{ prop?.name }}» пока нет вариантов — добавьте хотя бы один, чтобы появились колонки доски.
-    <UButton
-      v-if="!readonly && prop"
-      class="mt-3 flex"
-      aria-haspopup="dialog"
-      @click="propSheets.edit(page.id, prop.id, { from: 'view' })"
-    >
-      Добавить варианты
-    </UButton>
+      <UButton
+        class="h-11 lg:h-9"
+        @click="data.updateView(page.id, view.id, { groupBy: 'due' })"
+      >
+        По сроку
+      </UButton>
+      <UButton
+        class="h-11 lg:h-9"
+        aria-haspopup="dialog"
+        @click="prop ? propSheets.edit(page.id, prop.id, { from: 'view' }) : addProp()"
+      >
+        {{ prop ? 'Добавить варианты' : 'Добавить свойство' }}
+      </UButton>
+    </div>
   </div>
   <div
     v-else
@@ -472,7 +479,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           </div>
           <article
             :data-board-card="r.id"
-            class="raised group/card flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-[opacity,border-color,background-color] lg:min-h-0 lg:p-0"
+            class="raised group/row flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-[opacity,border-color,background-color] lg:min-h-0 lg:p-0"
             :class="[
               selecting && selectedIds?.has(r.id) ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev dark:border-line2',
               drag.active.value?.id === r.id ? 'opacity-35' : '',
@@ -494,7 +501,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               />
             </span>
             <span
-              v-else
+              v-else-if="!isInventoryRecord(page, view, r)"
               data-board-no-drag
               class="mt-0.5 shrink-0"
             >
@@ -505,6 +512,10 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                 @toggle="toggle(r)"
               />
             </span>
+            <span
+              v-else
+              class="w-2.5 shrink-0 lg:w-2"
+            />
             <div class="flex min-w-0 flex-1 flex-col py-1.25 pr-1 lg:py-1.5">
               <button
                 type="button"
@@ -534,20 +545,33 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                   variant="line"
                   :readonly="readonly || selecting"
                 />
-                <InlinePropChip
-                  v-for="p in shownProps"
-                  :key="p.id"
-                  :page="page"
-                  :rec="r"
-                  :prop="p"
-                  :readonly="readonly || selecting"
-                />
+                <template
+                  v-for="{ field, stock } in shownProps"
+                  :key="field.id"
+                >
+                  <StockStepper
+                    v-if="stock"
+                    class="mt-1.5 mb-1 lg:mt-1 lg:mb-0"
+                    :page="page"
+                    :rec="r"
+                    :stock="stock"
+                    :readonly="readonly || selecting || (view.stock?.mode === 'buy' && r.id in data.leaving)"
+                    @open-change="stockOpen"
+                  />
+                  <InlinePropChip
+                    v-else
+                    :page="page"
+                    :rec="r"
+                    :prop="field"
+                    :readonly="readonly || selecting"
+                  />
+                </template>
               </div>
             </div>
             <span
               v-if="!readonly && !selecting"
               data-board-no-drag
-              class="order-1 pt-0.5 lg:pt-1 lg:pr-1 lg:opacity-0 lg:transition-opacity lg:group-hover/card:opacity-100 lg:group-focus-within/card:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
+              class="order-1 pt-0.5 lg:pt-1 lg:pr-1 lg:opacity-0 lg:transition-opacity lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
             >
               <ActionMenu
                 :items="menuFor(r, c.id)"
@@ -558,7 +582,8 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             <!-- Quick 1-tap next-column action on phone (where only one column is visible); desktop uses direct drag-and-drop & «⋯» -->
             <div
               v-if="!readonly && !selecting && nextOf(c.id)"
-              class="order-2 basis-full pb-1 pl-9.5 lg:hidden"
+              class="order-2 basis-full pb-1 lg:hidden"
+              :class="isInventoryRecord(page, view, r) ? 'pl-2.5' : 'pl-9.5'"
             >
               <button
                 type="button"
@@ -604,8 +629,9 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         <AddRow
           v-if="!readonly && !selecting && canAdd && isDesktop && (prop || (byDue && c.id !== 'late'))"
           label="Новая запись"
+          :preview="preview"
           class="pt-0.5"
-          @add="text => emit('add', text, columnSeed(c))"
+          @add="(text, skipped) => emit('add', text, skipped, columnSeed(c))"
         />
       </section>
     </div>

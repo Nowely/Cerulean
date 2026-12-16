@@ -50,7 +50,7 @@ function stepMonth(delta: number) {
   month.value = dayKey(d).slice(0, 7)
 }
 
-function buildDue(date: string, time = props.time, repeat = props.repeat): Due {
+function buildDue(date: string, time: string | undefined, repeat: RepeatRule | undefined): Due {
   return {
     date,
     ...(props.showTime && time ? { time } : {}),
@@ -59,7 +59,7 @@ function buildDue(date: string, time = props.time, repeat = props.repeat): Due {
 }
 
 function pickDate(key: string) {
-  emit('change', buildDue(key))
+  emit('change', buildDue(key, props.time, props.repeat))
   if (!props.showTime && !props.showRepeat) emit('close')
 }
 

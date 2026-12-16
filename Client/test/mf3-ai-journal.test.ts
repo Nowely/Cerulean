@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { LineContext, LineDraft } from '~/domain/auto'
+import { readLine, type LineContext, type LineDraft } from '~/domain/auto'
 import type { ModelResult } from '~/domain/model'
 import { askModel } from '~/domain/model'
 import { useDataStore } from '~/stores/data'
@@ -65,6 +65,23 @@ describe('mf3-ai-journal', () => {
     expect(data.liveRecords.filter(r => filed.ids.includes(r.id))).toHaveLength(1)
   })
 
+  it('keeps a typed date in the desktop Inbox when a late reply omits it', async () => {
+    const { data, journal, todo } = await fresh()
+    const title = 'Позвонить завтра'
+    const ctx = { ...context(data), sort: journal.hasModel(), route: false, place: { pageId: data.inbox.id, by: 'page' as const } }
+    const { drafts, date } = readLine(title, '', ctx)
+    const filed = journal.write(title, drafts, { here: () => false })
+    const id = filed.ids[0]!
+    expect(date?.due).toBeTruthy()
+    expect(data.records[id]?.due).toEqual(date!.due)
+    const resolve = deferred()
+    const reading = journal.lateRead(filed, title, '', ctx, { here: () => false, keepTitle: d => d }, () => {})
+    resolve(response([{ text: 'Позвонить', pageId: todo.id }]))
+    await reading
+    expect(askModel).toHaveBeenCalledOnce()
+    expect(data.records[id]).toMatchObject({ pageId: data.inbox.id, text: 'Позвонить', due: date!.due })
+  })
+
   it('keeps a destination chosen by hand when the late response splits the line', async () => {
     const { data, journal, shop, todo } = await fresh()
     const filed = journal.write('молоко и звонок', [line(shop.id, 'Молоко и звонок')], { here: () => false })
@@ -87,7 +104,7 @@ describe('mf3-ai-journal', () => {
     const id = filed.ids[0]!
     if (change === 'text') data.updateRecord(id, { text: 'Мой текст' })
     if (change === 'values') data.updateRecord(id, { values: { custom: 'manual' } })
-    if (change === 'move') data.moveRecords([id], todo.id)
+    if (change === 'move') await data.prepareMove([id]).run({ page: todo, create: false })
     if (change === 'delete') data.purgeRecords([id])
     const before = JSON.stringify(data.records[id])
     resolve(response([{ text: 'Модель', pageId: todo.id }]))

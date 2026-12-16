@@ -17,6 +17,7 @@ import { useBackHistory } from '~/composables/useBackLayer'
 import { useNotify } from '~/composables/useNotify'
 import { useUiStore } from '~/stores/ui'
 import { useDataStore } from '~/stores/data'
+import { retainedText } from '~/domain/importUndo'
 import SideColumn from './SideColumn.vue'
 
 // Only the screen itself is in the first download; the overlays come with the menus and sheets (useLater), after the
@@ -36,6 +37,9 @@ const colorMode = useColorMode()
 const ui = useUiStore()
 const data = useDataStore()
 const notify = useNotify()
+watch(() => data.restoredImport, (kept) => {
+  if (kept) notify(retainedText(kept))
+})
 useViewport()
 // «Открыто недавно» in Поиск follows what is opened, from anywhere (v24, item 16)
 useOpenedTracking()

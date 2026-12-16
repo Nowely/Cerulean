@@ -4,16 +4,21 @@
 // (where Enter often fires `key: 'Unidentified'` / `isComposing: true`) and iOS Safari always
 // submit reliably without dropping keystrokes.
 import { nextTick, ref, useTemplateRef } from 'vue'
+import { useInlineCapture, type CapturePreview } from '~/composables/useInlineCapture'
 import { capitalize } from '~/domain/text'
+import type { Id } from '~/domain/types'
+import CaptureChips from './CaptureChips.vue'
 
-defineProps<{
+const props = defineProps<{
   label: string
+  preview?: CapturePreview
 }>()
-const emit = defineEmits<{ add: [text: string], open: [boolean] }>()
+const emit = defineEmits<{ add: [text: string, skippedProps?: ReadonlySet<Id>], open: [boolean] }>()
 
 const open = ref(false)
 const text = ref('')
 const input = useTemplateRef<HTMLInputElement>('input')
+const { chips, skippedProps, drop, staysInside } = useInlineCapture(() => props.preview, text, input)
 /** Guards against firing submit twice when both keydown/beforeinput and form submit trigger on the same Enter */
 let submitting = false
 
@@ -29,7 +34,8 @@ function add(): boolean {
   const t = text.value.replace(/\s+/g, ' ').trim()
   text.value = ''
   if (!t) return false
-  emit('add', capitalize(t))
+  if (props.preview) emit('add', t, skippedProps.value)
+  else emit('add', capitalize(t))
   return true
 }
 
@@ -77,8 +83,8 @@ function key(e: KeyboardEvent) {
   }
 }
 
-function blur() {
-  if (!open.value) return
+function blur(event: FocusEvent) {
+  if (!open.value || staysInside(event)) return
   add()
   close()
 }
@@ -106,11 +112,12 @@ defineExpose({ start, isOpen: open })
       </span><span class="pl-0.5">{{ label }}</span>
     </button>
     <form
-      class="mx-1 flex min-h-10.5 items-center rounded-chip pr-1.5 lg:mx-0 lg:min-h-10"
+      class="mx-1 flex min-h-10.5 flex-wrap items-center rounded-chip pr-1.5 lg:mx-0 lg:min-h-10"
       :class="open ? '' : 'pointer-events-none absolute inset-x-0 top-0 opacity-0'"
       :aria-hidden="open ? undefined : 'true'"
       data-add-line
       @submit.prevent="submit"
+      @focusout="blur"
     >
       <span
         class="flex size-9.5 shrink-0 items-center justify-center lg:size-9"
@@ -132,8 +139,12 @@ defineExpose({ start, isOpen: open })
         @focus="!open && start()"
         @beforeinput="beforeInput"
         @keydown="key"
-        @blur="blur"
       >
+      <CaptureChips
+        :chips="chips"
+        class="order-last w-full pb-2 pl-9.5"
+        @drop="drop"
+      />
       <button
         v-if="open && text.trim()"
         type="submit"

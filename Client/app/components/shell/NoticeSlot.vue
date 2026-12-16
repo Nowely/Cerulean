@@ -6,6 +6,8 @@
 // over a dialog's scrim (computer delta, items 11, 23).
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useUiStore } from '~/stores/ui'
+import { useDataStore } from '~/stores/data'
+import { useCopy } from '~/composables/useCopy'
 import { useNoticeSlot } from '~/composables/useNotify'
 import { useNoticeSwipe } from '~/composables/useNoticeSwipe'
 
@@ -16,15 +18,24 @@ const props = withDefaults(defineProps<{
 }>(), { place: 'dock', active: true })
 
 const ui = useUiStore()
+const data = useDataStore()
+const { saveCopy } = useCopy()
 const slot = useNoticeSlot(props.place === 'sheet' ? 1 : 0, () => props.active)
-const notice = computed(() => slot.shows.value ? ui.notice : null)
+// An undo or a refused send gets its usual time. A refused edit is still here afterwards.
+const notice = computed(() => {
+  if (!slot.shows.value) return null
+  if (ui.notice || !data.unsaved) return ui.notice
+  return data.editConflict
+    ? { id: 0, title: 'Правки не сохранены. Версии расходятся', action: { label: 'Скачать копию', run: () => saveCopy('json') } }
+    : { id: 0, title: 'Изменения не сохранены', action: { label: 'Повторить', run: data.retryEdits } }
+})
 const noticeBox = ref<HTMLElement>()
 const swipe = useNoticeSwipe(noticeBox, () => notice.value?.id, (id) => {
   if (ui.notice?.id === id) ui.notice = null
 })
 // The notice left this slot or was replaced: what held it here lets go
 watch(() => notice.value?.id, (now, before) => {
-  if (before) slot.release()
+  if (before !== undefined) slot.release()
 })
 onBeforeUnmount(() => {
   if (notice.value) slot.release()
@@ -107,7 +118,7 @@ defineExpose({ showing: computed(() => !!notice.value) })
             class="pointer-events-auto relative flex min-h-12 min-w-0 flex-1 touch-pan-y items-center gap-1 overflow-hidden rounded-card bg-inverted py-0.5 text-sm text-canvas shadow-float"
             :class="[notice.action ? 'pr-1 pl-3.5' : 'px-3.5', { 'motion-safe:transition-[transform,opacity] motion-safe:duration-150': !swipe.dragging.value }]"
             :style="swipe.style.value"
-            @pointerdown="swipe.down"
+            @pointerdown="notice.id && swipe.down($event)"
             @pointermove="swipe.move"
             @pointerup="swipe.up"
             @pointercancel="swipe.cancel"

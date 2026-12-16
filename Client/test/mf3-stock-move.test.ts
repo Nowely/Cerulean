@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
-import { useJournalStore } from '~/stores/journal'
 import type { Page } from '~/domain/types'
 
 function stockPage(prefix: string): Partial<Page> {
@@ -19,7 +18,7 @@ function stockPage(prefix: string): Partial<Page> {
 describe('moving stock records', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('moves gracefully across incompatible stock pages by stripping source stock metadata, preserves identical pairs, and undoes cleanly', () => {
+  it('moves gracefully across incompatible stock pages by stripping source stock metadata, preserves identical pairs, and undoes cleanly', async () => {
     const data = useDataStore()
     const source = data.createPage(stockPage('from'))
     const target = data.createPage(stockPage('to'))
@@ -32,8 +31,9 @@ describe('moving stock records', () => {
     const originalExisting = JSON.stringify(existing)
 
     // Cross-page move to a different stock schema succeeds without blocking and strips incompatible source stock fields
-    const movedOther = useJournalStore().undoable([root.id], () => data.moveRecords([root.id], target.id, { teach: false }))
-    expect(movedOther.result).toEqual({ ok: true })
+    const movedOther = await data.prepareMove([root.id]).run({ page: target, create: false })
+    if (typeof movedOther === 'string') throw new Error(movedOther)
+    expect(movedOther.moved).toBe(2)
     for (const rec of [root, child]) {
       expect(rec.pageId).toBe(target.id)
       expect(rec.values['from-amount']).toBeUndefined()
@@ -44,7 +44,7 @@ describe('moving stock records', () => {
     }
     expect(JSON.stringify(existing)).toBe(originalExisting)
     expect(JSON.stringify(data.pages[target.id])).toBe(originalPage)
-    movedOther.undo()
+    expect(await movedOther.undo()).toBe(true)
     for (const rec of [root, child]) {
       expect(rec.pageId).toBe(source.id)
       expect(rec.values).toEqual(init.values)
@@ -53,20 +53,21 @@ describe('moving stock records', () => {
     }
 
     // Identical stock pair preserves values, units, and buy flags verbatim
-    const { result, undo } = useJournalStore().undoable([root.id], () => data.moveRecords([root.id], compatible.id, { teach: false }))
-    expect(result).toEqual({ ok: true })
+    const result = await data.prepareMove([root.id]).run({ page: compatible, create: false })
+    if (typeof result === 'string') throw new Error(result)
+    expect(result.moved).toBe(2)
     for (const rec of [root, child]) {
       expect(rec.pageId).toBe(compatible.id)
       expect(rec.values).toEqual(init.values)
       expect(rec.stockUnits).toEqual(init.stockUnits)
       expect(rec.stockBuy).toEqual(init.stockBuy)
     }
-    undo()
+    expect(await result.undo()).toBe(true)
     expect([root, child].every(r => r.pageId === source.id)).toBe(true)
     expect(child.parentId).toBe(root.id)
   })
 
-  it('moves records with unconfigured legacy stock metadata cleanly without mapping into target stock properties by name', () => {
+  it('moves records with unconfigured legacy stock metadata cleanly without mapping into target stock properties by name', async () => {
     const data = useDataStore()
     const source = data.createPage({ props: [
       { id: 'ordinary', name: 'Осталось', type: 'number' },
@@ -74,18 +75,18 @@ describe('moving stock records', () => {
     ] })
     const target = data.createPage(stockPage('to'))
     const rec = data.addRecord({ pageId: source.id, text: 'x', values: { ordinary: 2, legacy: 9 }, stockUnits: { legacy: 'уп' }, stockBuy: { legacy: true } })
-    expect(data.moveRecords([rec.id], target.id, { teach: false })).toEqual({ ok: true })
+    expect(await data.prepareMove([rec.id]).run({ page: target, create: false })).toMatchObject({ moved: 1 })
     expect(rec.pageId).toBe(target.id)
     expect(rec.values['to-amount']).toBeUndefined()
     expect(rec.values['to-norm']).toBeUndefined()
     expect(rec.stockUnits).toBeUndefined()
     expect(rec.stockBuy).toBeUndefined()
     const ordinary = data.addRecord({ pageId: source.id, text: 'ordinary', values: { ordinary: 2, legacy: 9 } })
-    expect(data.moveRecords([ordinary.id], target.id, { teach: false })).toEqual({ ok: true })
+    expect(await data.prepareMove([ordinary.id]).run({ page: target, create: false })).toMatchObject({ moved: 1 })
     expect(ordinary.pageId).toBe(target.id)
   })
 
-  it('moves cleanly to a destination without stock, stripping source stock metadata and preserving regular fields', () => {
+  it('moves cleanly to a destination without stock, stripping source stock metadata and preserving regular fields', async () => {
     const data = useDataStore()
     const source = data.createPage(stockPage('from'))
     const target = data.createPage({ props: [
@@ -94,7 +95,7 @@ describe('moving stock records', () => {
       { id: 'ordinary-shop', name: 'Магазин', type: 'text' }
     ] })
     const rec = data.addRecord({ pageId: source.id, text: 'x', values: { 'from-amount': 1, 'from-norm': 3, 'from-ordinary': 'рынок' }, stockUnits: { 'from-amount': 'л' } })
-    expect(data.moveRecords([rec.id], target.id, { teach: false })).toEqual({ ok: true })
+    expect(await data.prepareMove([rec.id]).run({ page: target, create: false })).toMatchObject({ moved: 1 })
     expect(rec.pageId).toBe(target.id)
     expect(rec.values['from-amount']).toBeUndefined()
     expect(rec.values['from-norm']).toBeUndefined()
@@ -102,16 +103,16 @@ describe('moving stock records', () => {
     expect(rec.stockUnits).toBeUndefined()
   })
 
-  it('keeps identical explicit stock IDs available without creating aliases', () => {
+  it('keeps identical explicit stock IDs available without creating aliases', async () => {
     const data = useDataStore()
     const source = data.createPage(stockPage('shared'))
     const target = data.createPage(stockPage('shared'))
     const rec = data.addRecord({ pageId: source.id, text: 'x', values: { 'shared-amount': 1, 'shared-norm': 2 }, stockUnits: { 'shared-amount': 'л' }, stockBuy: { 'shared-amount': true } })
-    data.moveRecords([rec.id], target.id, { teach: false })
+    await data.prepareMove([rec.id]).run({ page: target, create: false })
     expect(rec).toMatchObject({ pageId: target.id, values: { 'shared-amount': 1, 'shared-norm': 2 }, stockUnits: { 'shared-amount': 'л' }, stockBuy: { 'shared-amount': true } })
   })
 
-  it('strips stock metadata on partial ID collision when normProp differs', () => {
+  it('strips stock metadata on partial ID collision when normProp differs', async () => {
     const data = useDataStore()
     const source = data.createPage(stockPage('from'))
     const target = data.createPage({
@@ -121,7 +122,7 @@ describe('moving stock records', () => {
     const root = data.addRecord({ pageId: source.id, text: 'parent' })
     const child = data.addRecord({ pageId: source.id, parentId: root.id, text: 'child', values: { 'from-amount': 2, 'from-norm': 4 } })
     const another = data.addRecord({ pageId: source.id, text: 'another' })
-    expect(data.moveRecords([another.id, root.id], target.id, { teach: false })).toEqual({ ok: true })
+    expect(await data.prepareMove([another.id, root.id]).run({ page: target, create: false })).toMatchObject({ moved: 3 })
     expect(child.pageId).toBe(target.id)
     expect(another.pageId).toBe(target.id)
     expect(child.values['from-amount']).toBeUndefined()

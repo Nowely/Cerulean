@@ -56,6 +56,8 @@ const open = computed({
 })
 
 const mode = ref<PanelMode>('form')
+// The first connection switches cloud.on before its PUT finishes. Only an existing status has a Back step.
+const fromStatus = ref(false)
 const bucket = ref('')
 const keyId = ref('')
 const secret = ref('')
@@ -161,6 +163,7 @@ watch(open, (isOpen) => {
     replacingCurrent.value = false
     return
   }
+  fromStatus.value = cloud.on
   if (consumeIncomingIfAny()) return
   resetShare()
   resetDecrypt()
@@ -404,7 +407,7 @@ const overlayBack = computed<(() => void) | undefined>(() => {
       mode.value = cloud.on ? 'status' : 'form'
     }
   }
-  if (mode.value === 'form' && cloud.on) {
+  if (mode.value === 'form' && fromStatus.value && cloud.on) {
     return () => {
       replacingCurrent.value = false
       mode.value = 'status'
@@ -649,6 +652,13 @@ defineExpose({ open: () => open.value = true })
         role="alert"
       >
         Нет сети: подключить получится, когда она появится.
+      </p>
+      <p
+        v-else-if="answer === 'storage'"
+        class="text-13 leading-snug text-warn-ink"
+        role="alert"
+      >
+        Не удалось сохранить подключение на устройстве. Попробуйте ещё раз.
       </p>
       <p
         v-else

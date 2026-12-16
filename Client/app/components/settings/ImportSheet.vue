@@ -8,6 +8,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
 import { useCopy } from '~/composables/useCopy'
 import { addedText, measure, sizeText, StockImportConflict, type Snapshot } from '~/domain/export'
+import { retainedText } from '~/domain/importUndo'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 
 const props = defineProps<{ file: { name: string, snap: Snapshot } | null }>()
@@ -20,6 +21,10 @@ const { isDesktop } = useScreen()
 
 const step = ref<'choose' | 'confirm'>('choose')
 const conflict = ref('')
+const busy = ref(false)
+watch(step, () => {
+  conflict.value = ''
+})
 watch(open, (v) => {
   if (v) {
     step.value = 'choose'
@@ -31,30 +36,63 @@ const here = computed(() => sizeText(measure({ pages: Object.values(data.pages),
 const there = computed(() => props.file ? sizeText(measure(props.file.snap)) : '')
 const MERGE = 'Страницы с тем же названием объединятся, одинаковые записи не задвоятся'
 
-function add() {
-  if (!props.file) return
-  let added: ReturnType<typeof data.addSnapshot>
+function reportFailure(file: NonNullable<typeof props.file>, message: string) {
+  if (open.value && props.file === file) conflict.value = message
+  else notify(message)
+}
+
+async function add() {
+  if (!props.file || busy.value) return
+  const file = props.file
+  busy.value = true
+  conflict.value = ''
+  let added: Awaited<ReturnType<typeof data.addSnapshot>>
   try {
-    added = data.addSnapshot(props.file.snap)
+    added = await data.addSnapshot(file.snap)
   } catch (error) {
-    if (!(error instanceof StockImportConflict)) throw error
-    conflict.value = error.message
+    reportFailure(file, error instanceof StockImportConflict ? error.message : 'Не удалось добавить копию. Попробуйте ещё раз')
+    return
+  } finally {
+    busy.value = false
+  }
+  if (props.file === file) open.value = false
+  const n = { pages: added.pages.length, records: added.records.length }
+  if (!added.changed) {
+    notify('Всё из файла уже есть здесь', undefined, 4000)
     return
   }
-  conflict.value = ''
-  open.value = false
-  const n = { pages: added.pages.length, records: added.records.length }
-  if (n.pages || n.records) notify(addedText(n), { label: 'Отменить', run: () => data.takeBack(added) }, 8000)
-  else notify('Всё из файла уже есть здесь', undefined, 4000)
+  const text = n.pages || n.records ? addedText(n) : 'Изменения из копии применены'
+  const undo = async () => {
+    try {
+      const message = retainedText(await data.takeBack(added))
+      if (message) notify(message)
+    } catch {
+      notify('Не удалось отменить добавление', { label: 'Повторить', run: undo })
+    }
+  }
+  notify(text, { label: 'Отменить', run: undo }, 8000)
 }
 
 async function replace() {
-  if (!props.file) return
-  saveCopy('json')
-  await data.importSnapshot(props.file.snap)
-  open.value = false
-  void router.push('/')
-  notify(`Загружено ${there.value}`, undefined, 4000)
+  if (!props.file || busy.value) return
+  const file = props.file
+  const size = there.value
+  busy.value = true
+  conflict.value = ''
+  try {
+    saveCopy('json')
+    await data.importSnapshot(file.snap)
+  } catch {
+    reportFailure(file, 'Не удалось заменить данные. Попробуйте ещё раз')
+    return
+  } finally {
+    busy.value = false
+  }
+  if (props.file === file && open.value) {
+    open.value = false
+    void router.push('/')
+  }
+  notify(`Загружено ${size}`, undefined, 4000)
 }
 </script>
 
@@ -75,7 +113,7 @@ async function replace() {
         </template>
       </p>
       <p
-        v-if="conflict && step === 'choose'"
+        v-if="conflict"
         role="alert"
         class="pb-2 text-body text-warn-ink"
       >
@@ -95,6 +133,7 @@ async function replace() {
             color="error"
             variant="ghost"
             class="-ml-3 h-9 text-sm"
+            :disabled="busy"
             @click="step = 'confirm'"
           >
             Заменить всё
@@ -102,6 +141,7 @@ async function replace() {
           <span class="flex-1" />
           <UButton
             class="h-9 text-sm"
+            :disabled="busy"
             @click="open = false"
           >
             Отмена
@@ -111,6 +151,7 @@ async function replace() {
             color="primary"
             variant="solid"
             class="h-9 text-sm"
+            :disabled="busy"
             @click="add"
           >
             Добавить к текущим
@@ -120,6 +161,7 @@ async function replace() {
             color="error"
             variant="solid"
             class="h-9 text-sm"
+            :disabled="busy"
             @click="replace"
           >
             Заменить
@@ -133,6 +175,7 @@ async function replace() {
             variant="solid"
             size="xl"
             block
+            :disabled="busy"
             @click="add"
           >
             Добавить к текущим
@@ -147,6 +190,7 @@ async function replace() {
             size="xl"
             block
             class="text-warn"
+            :disabled="busy"
             @click="step = 'confirm'"
           >
             Заменить всё
@@ -158,6 +202,7 @@ async function replace() {
           variant="solid"
           size="xl"
           block
+          :disabled="busy"
           @click="replace"
         >
           Заменить
@@ -165,6 +210,7 @@ async function replace() {
         <UButton
           size="xl"
           block
+          :disabled="busy"
           @click="open = false"
         >
           Отмена

@@ -1,11 +1,243 @@
 // Core polish, unified DatePicker/repeat, universal filters/sort/summary, search/hub, capture/triage/distill & /journal.
-import { DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
+import { DESKTOP, MOBILE, expect, open, send, shows, store } from './lib.mjs'
 
 async function flush(p) {
   await store(p, data => data.flush())
 }
 
+function enteredRows(p, pageId) {
+  return store(p, (data, id) => data.recordsOf(id).filter(r => !r.seed).map(r => ({ text: r.text, values: r.values })), pageId)
+}
+
 export default [
+  ...[MOBILE, DESKTOP].map(device => ({
+    id: `cbn-record-copy-${device === MOBILE ? 'phone' : 'desktop'}`,
+    device,
+    run: async (p) => {
+      await p.addInitScript(() => {
+        const writeText = async (text) => {
+          window.copied = text
+        }
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText } })
+      })
+      await open(p, '/', false)
+      const { pageId, collection, board, rec, mockup, code, plain } = await store(p, (data) => {
+        const pageId = data.createPage({ title: 'План' }).id
+        const overview = data.createPage({ title: 'Сводка' })
+        data.updateView(overview.id, overview.views[0].id, { from: 'pick', pages: [pageId] })
+        const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Детали', marks: [{ type: 'bold' }] }] }] }
+        const rec = data.addRecord({ pageId, text: 'Релиз', body }).id
+        const mockup = data.addRecord({ pageId, parentId: rec, text: 'Макет', done: true, note: 'Замечания' })
+        const code = data.addRecord({ pageId, parentId: rec, text: 'Код' })
+        const plain = data.addRecord({ pageId, parentId: code.id, text: 'Сборка' }).id
+        const board = data.createPage({ title: 'Архив', props: [
+          { id: 'stage', name: 'Этап', type: 'select', options: [{ id: 'finished', name: 'Готово', color: 'green' }] }
+        ] })
+        data.updateView(board.id, board.views[0].id, { layout: 'board', groupBy: 'stage' })
+        data.addRecord({ pageId: board.id, text: 'Релиз', body, values: { stage: 'finished' } })
+        return { pageId, collection: overview.id, board: board.id, rec, mockup: mockup.id, code: code.id, plain }
+      })
+      await flush(p)
+      const copy = async (label) => {
+        const command = p.getByText(/^Скопировать /)
+        const actual = await command.innerText()
+        expect(actual === label, `expected «${label}», got «${actual}»`)
+        await command.click()
+        await p.waitForFunction(() => window.copied !== undefined)
+        return p.evaluate(() => window.copied)
+      }
+      for (const id of [pageId, collection, board]) {
+        await open(p, `/p/${id}`, false)
+        if (id === board) {
+          await p.getByRole('region', { name: 'Готово, 1' }).waitFor()
+          expect(!await p.locator('[data-board-card]').getByRole('checkbox').isChecked(), 'custom stage triggered completion')
+        }
+        await p.getByRole('button', { name: 'Действия: Релиз', exact: true }).press('Enter')
+        expect(await copy('Скопировать название') === 'Релиз', 'row copy included more than the title')
+        await p.getByText('Название скопировано', { exact: true }).waitFor()
+      }
+      await open(p, `/r/${rec}`, false)
+      await p.getByRole('button', { name: 'Действия с записью' }).click()
+      const hint = p.getByText('Название, заметка в Markdown, подпункты первого уровня (названия и отметки)', { exact: true })
+      await hint.waitFor()
+      if (device === MOBILE) {
+        await p.setViewportSize({ width: 320, height: 640 })
+        await p.emulateMedia({ colorScheme: 'dark' })
+        await p.locator('html.dark').waitFor()
+      }
+      for (const line of [p.getByText('Скопировать текст записи', { exact: true }), hint]) {
+        expect(await line.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), 'copy label or hint clipped')
+      }
+      expect(await copy('Скопировать текст записи') === 'Релиз\n\n**Детали**\n\n- [x] Макет\n- [ ] Код', 'wrong note, checklist depth or child details')
+      await p.getByText('Текст записи скопирован', { exact: true }).waitFor()
+      for (const [id, scope, text] of [
+        [mockup, 'Название, заметка в Markdown', 'Макет\n\nЗамечания'],
+        [code, 'Название, подпункты первого уровня (названия и отметки)', 'Код\n\n- [ ] Сборка'],
+        [plain, '', 'Сборка']
+      ]) {
+        await open(p, `/r/${id}`, false)
+        await p.getByRole('button', { name: 'Действия с записью' }).click()
+        if (scope) await p.getByText(scope, { exact: true }).waitFor()
+        expect(await copy(scope ? 'Скопировать текст записи' : 'Скопировать название') === text, 'wrong subitem text')
+      }
+      await open(p, `/p/${pageId}`, false)
+      await p.locator('main header').getByRole('button', { name: 'Действия со страницей' }).click()
+      const pageText = await copy('Скопировать как текст')
+      expect(pageText.startsWith('### План') && pageText.includes('Замечания') && pageText.includes('    - [ ] Сборка'), 'page export lost nested details')
+    }
+  })),
+
+  { id: 'cbn-board-starter-stage', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
+    await open(p, '/', false)
+    const { pageId, today } = await store(p, data => ({
+      pageId: data.createPage({ title: 'Проект' }).id, today: data.livePages.find(page => page.kind === 'today').id
+    }))
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    await p.locator('[data-starters]').getByRole('button', { name: 'Доска' }).tap()
+    await p.locator('[data-board-pill]').first().waitFor()
+    const status = await store(p, (data, id) => data.pages[id].props[0], pageId)
+    const [todo, active, review] = status.options
+    expect(todo.name === 'К выполнению' && active.name === 'В работе' && review.name === 'На проверке' && review.color === 'yellow',
+      `starter suggested completion: ${review.name}, ${review.color}`)
+    await store(p, (data, { pageId, status, active }) => {
+      data.addRecord({ pageId, text: 'Проверить', due: { date: '2026-12-15' }, values: { [status.id]: active.id } })
+    }, { pageId, status, active })
+    await p.locator(`[data-board-pill="${active.id}"]`).tap()
+    const card = p.locator('[data-board-card]', { hasText: 'Проверить' })
+    await card.getByRole('button', { name: 'В «На проверке»' }).tap()
+    await p.locator(`[data-board-pill="${review.id}"]`).tap()
+    await card.waitFor()
+    await flush(p)
+    await open(p, `/p/${today}`, false)
+    const todayRow = p.locator('[data-rows]').getByText('Проверить', { exact: true })
+    await todayRow.waitFor()
+    await open(p, `/p/${pageId}`, false)
+    const checkbox = card.getByRole('checkbox')
+    expect(!await checkbox.isChecked(), 'moving between stages completed the task')
+    await checkbox.tap()
+    await card.waitFor({ state: 'hidden' })
+    await flush(p)
+    await open(p, `/p/${today}`, false)
+    expect(!await todayRow.isVisible(), 'completed card still listed as due today')
+    await p.getByRole('button', { name: /Выполнено сегодня/ }).tap()
+    await todayRow.waitFor()
+    await open(p, `/p/${pageId}`, false)
+    await p.getByRole('button', { name: 'Фильтр и сортировка' }).tap()
+    await p.getByRole('button', { name: /^Сделано/ }).tap()
+    await p.getByRole('radio', { name: 'Сделано', exact: true }).tap()
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    await p.locator(`[data-board-pill="${review.id}"]`).tap()
+    expect(await checkbox.isChecked(), 'completed filter lost the card or changed its stage')
+  } },
+
+  { id: 'cbn-page-capture-quantity', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const [litres, flag] = await store(p, data => ['number', 'checkbox'].map((type) => {
+      const prop = { id: 'qty', name: 'Количество', type }
+      const view = { shown: ['qty'] }
+      if (type === 'number') {
+        prop.unit = 'л'
+        view.summary = { propId: 'qty', op: 'sum' }
+      }
+      const page = data.createPage({ title: type, props: [prop] })
+      data.updatePage(page.id, { views: [{ ...page.views[0], ...view }] })
+      return page.id
+    }))
+    await flush(p)
+    await open(p, `/p/${litres}`, false)
+    await send(p, 'Молоко 2 л')
+    await flush(p)
+    await open(p, `/p/${litres}`, false)
+    const milk = await enteredRows(p, litres)
+    expect(milk.length === 1 && milk[0].text === 'Молоко' && milk[0].values.qty === 2, `expected numeric litres: ${JSON.stringify(milk)}`)
+    expect((await p.locator('[data-view-summary]').innerText()).includes('2 л'), 'wrong litres total')
+    await p.locator('[data-row-qty]').tap()
+    await p.getByRole('button', { name: 'Больше: Молоко' }).tap()
+    expect((await enteredRows(p, litres))[0].values.qty === 3, 'increment did not save 3 as a number')
+    await send(p, 'Сыр 2 кг')
+    expect((await enteredRows(p, litres)).some(r => r.text === 'Сыр 2 кг' && r.values.qty === undefined), 'mismatched unit captured as litres')
+
+    await open(p, `/p/${flag}`, false)
+    await send(p, 'Молоко 2 л')
+    const before = (await enteredRows(p, flag))[0].values.qty
+    expect(before === undefined || before === false, 'quantity text stored in a checkbox')
+    const checkbox = p.getByRole('checkbox', { name: 'Количество — Молоко 2 л' })
+    expect(await checkbox.isVisible() && !(await checkbox.isChecked()), 'quantity name replaced the checkbox with a counter')
+    await checkbox.tap()
+    expect((await enteredRows(p, flag))[0].values.qty === true, 'quantity checkbox did not save a boolean')
+  } },
+
+  ...[MOBILE, DESKTOP].map(device => ({
+    id: `cbn-page-capture-${device === MOBILE ? 'phone' : 'desktop'}`,
+    device,
+    run: async (p) => {
+      await open(p, '/', false)
+      const { id, time } = await store(p, (data) => {
+        const page = data.livePages.find(page => page.title === 'Быстрый старт')
+        return { id: page.id, time: page.props.find(prop => prop.name === 'Время').id }
+      })
+      await open(p, `/p/${id}`, false)
+      const desktop = device === DESKTOP
+      const field = p.getByRole('textbox', { name: desktop ? 'Новая запись' : 'Запись', exact: true })
+      if (desktop) await p.locator('[data-add-row]').filter({ hasText: 'Новая запись' }).first().click()
+      await field.click()
+      await field.fill('Репетиция 30 мин')
+      await p.keyboard.press('Enter')
+      await flush(p)
+      await open(p, `/p/${id}`, false)
+      await p.getByRole('tab', { name: 'Таблица' }).click()
+      const total = await p.locator('[data-view-summary]').innerText()
+      const saved = await enteredRows(p, id)
+      expect(saved.length === 1 && saved[0].text === 'Репетиция' && saved[0].values[time] === 30 && total.includes('40 мин'),
+        `unexpected Quick Start capture: ${JSON.stringify(saved)}, total: ${total}`)
+
+      // Dismissing a chip must not submit the row on blur, or suppress the next row's chip.
+      const trips = await store(p, (data) => {
+        const page = data.createPage({
+          title: 'Маршруты',
+          props: [
+            { id: 'distance', name: 'Путь', type: 'number', unit: 'км' },
+            { id: 'start', name: 'Туда', type: 'number', unit: 'мин' },
+            { id: 'back', name: 'Обратно', type: 'number', unit: 'мин' },
+            { id: 'url', name: 'Ссылка', type: 'url' }
+          ]
+        })
+        data.updatePage(page.id, { views: [{ ...page.views[0], layout: 'table' }] })
+        return page.id
+      })
+      await flush(p)
+      await open(p, `/p/${trips}`, false)
+      if (desktop) await p.locator('[data-table-add-row]').click()
+      const input = desktop ? p.getByRole('textbox', { name: 'Новая запись в таблице' }) : field
+      await input.click()
+      await input.fill('Парк 2,50 км 15 мин https://map.test/park')
+      const chips = p.locator('[data-captured-chip]')
+      const distance = chips.filter({ hasText: 'Путь' })
+      await distance.waitFor()
+      expect(await chips.count() === 2 && await chips.filter({ hasText: 'Ссылка' }).isVisible(), 'expected only distance and URL chips')
+      if (desktop) await distance.click()
+      else await distance.tap()
+      expect(await chips.count() === 1 && !(await enteredRows(p, trips)).length, 'dismissing distance submitted the row or dropped another chip')
+      await p.keyboard.press('Enter')
+      await input.fill('Лес 3 км')
+      await distance.waitFor()
+      await p.keyboard.press('Enter')
+      await flush(p)
+      await open(p, `/p/${trips}`, false)
+      const records = await enteredRows(p, trips)
+      const park = records.find(r => r.text === 'Парк 2,50 км 15 мин')
+      expect(records.length === 2 && park?.values.url === 'https://map.test/park' && Object.keys(park.values).length === 1
+        && records.some(r => r.text === 'Лес' && r.values.distance === 3), `incorrect table rows: ${JSON.stringify(records)}`)
+      if (desktop) {
+        await send(p, 'Встреча 4 км')
+        expect(await store(p, data => data.recordsOf(data.inbox.id).some(r => r.text === 'Встреча 4 км')), 'quick capture followed the right pane')
+      }
+    }
+  })),
+
   // 1. Unified DatePicker + native tick-to-reschedule with 8s undo
   { id: 'cbn-datepicker-repeat', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
@@ -23,9 +255,29 @@ export default [
     await p.locator('main button', { hasText: /сегодня/i }).first().click()
     const picker = p.locator('[data-date-picker]')
     await picker.waitFor()
-    await picker.getByRole('button', { name: '10:00', exact: true }).click()
-    await picker.getByRole('button', { name: 'Каждый день', exact: true }).click()
-    await picker.getByRole('button', { name: 'Готово', exact: true }).click()
+    const pick = name => picker.getByRole('button', { name, exact: true }).click()
+    await pick('10:00')
+    await pick('Каждый день')
+    await pick('Нет')
+    const timeOnly = await store(p, (data, id) => data.records[id].due, recId)
+    await pick('Каждый день')
+    await pick('Убрать время')
+    const repeatOnly = await store(p, (data, id) => data.records[id].due, recId)
+    const custom = picker.getByLabel('Своё время')
+    await custom.fill('17:35')
+    await picker.getByText('Убрать время').waitFor()
+    await custom.fill('')
+    await pick('Готово')
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    await p.getByRole('button', { name: /^Срок:/ }).click()
+    const reopened = await store(p, (data, id) => data.records[id].due, recId)
+    const daily = due => due.date === beforeDate && !due.time && due.repeat?.unit === 'day'
+    expect(timeOnly.date === beforeDate && timeOnly.time === '10:00' && !timeOnly.repeat && daily(repeatOnly) && daily(reopened),
+      `clearing repeat, preset time and custom time: ${JSON.stringify({ timeOnly, repeatOnly, reopened })}`)
+    expect(await custom.inputValue() === '' && await picker.getByRole('button', { name: 'Каждый день', pressed: true }).count(), 'incorrect schedule in reopened picker')
+    await pick('10:00')
+    await pick('Готово')
     await p.waitForTimeout(150)
 
     const updated = await store(p, (data, id) => data.records[id]?.due, recId)
@@ -45,11 +297,45 @@ export default [
     expect(afterUndo === beforeDate, `undo did not restore ${beforeDate}, got ${afterUndo}`)
   } },
 
+  ...[MOBILE, DESKTOP].map(device => ({
+    id: `cbn-board-department-${device === MOBILE ? 'phone' : 'desktop'}`,
+    device,
+    run: async (p) => {
+      await open(p, '/', false)
+      const { id, dept, dairy, qty } = await store(p, (data) => {
+        const shop = data.livePages.find(page => page.template === 'shop')
+        const dept = shop.props.find(prop => prop.name === 'Отдел')
+        const qty = shop.props.find(prop => prop.name === 'Количество')
+        const dairy = dept.options.find(option => option.name === 'Молочное')
+        data.updatePage(shop.id, { views: [{ ...shop.views[0], layout: 'board', groupBy: dept.id }] })
+        return { id: shop.id, dept: dept.id, dairy: dairy.id, qty: qty.id }
+      })
+      await flush(p)
+      await open(p, `/p/${id}`, false)
+      const col = p.locator(`[data-board-col="${dairy}"]`)
+      if (device === MOBILE) {
+        await p.locator(`[data-board-pill="${dairy}"]`).tap()
+        await col.waitFor()
+        await send(p, 'Молоко 2 л')
+      } else {
+        await col.locator('[data-add-row]').click()
+        await col.getByRole('textbox', { name: 'Новая запись' }).fill('Молоко 2 л')
+        await p.keyboard.press('Enter')
+      }
+      await flush(p)
+      await open(p, `/p/${id}`, false)
+      const rows = await enteredRows(p, id)
+      expect(rows.length === 1 && rows[0].text === 'Молоко' && rows[0].values[qty] === '2 л' && rows[0].values[dept] === dairy,
+        `expected milk in the chosen department after reload: ${JSON.stringify(rows)}`)
+    }
+  })),
+
   // 2. Upgraded BoardLayout: InlinePropChip, clickable DueButton, desktop per-column AddRow
   { id: 'cbn-board-props', device: DESKTOP, run: async (p) => {
     await open(p, '/', true)
     await p.locator('[data-home] [data-name]', { hasText: /^Цели$/ }).first().click()
-    await p.locator('[data-page-bar]').waitFor()
+    // The previous page already has a toolbar while navigation to Цели is pending.
+    await p.locator('[data-page-bar]').getByRole('tab', { name: 'По статусу' }).waitFor()
     // Switch Цели to Board layout
     await p.locator('[data-page-customize]').click()
     const pop = p.getByRole('dialog', { name: 'Настройки страницы', exact: true })
@@ -124,28 +410,102 @@ export default [
     expect(added === day, `expected Событие 5 due on ${day}, got ${added}`)
   } },
 
-  // 4. Сегодня: 1-tap DueButton and batch «Перенести на сегодня» overdue rescue with undo
-  { id: 'cbn-today-rescue', device: DESKTOP, run: async (p) => {
+  { id: 'cbn-today-search', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
     await open(p, '/', false)
     await store(p, (data) => {
-      const p1 = data.createPage({ title: 'Дела', template: 'todo', hasDone: true })
-      data.addRecord({ pageId: p1.id, text: 'Просроченная 1', due: { date: '2026-01-10' } })
-      data.addRecord({ pageId: p1.id, text: 'Просроченная 2', due: { date: '2026-01-11' } })
+      const projectPage = id => data.createPage({
+        title: `Проекты ${id}`, hasDone: true,
+        props: [{ id, name: 'Проект', type: 'select', options: [{ id: `north-${id}`, name: 'Север' }, { id: 'south', name: 'Юг' }] }]
+      })
+      const a = projectPage('a')
+      const b = projectPage('b')
+      data.addRecord({ pageId: a.id, text: 'Текущая задача', values: { a: 'north-a' }, due: { date: '2026-12-15' } })
+      data.addRecord({ pageId: b.id, text: 'Просроченная задача', values: { b: 'north-b' }, due: { date: '2026-12-14' } })
+      data.addRecord({ pageId: b.id, text: 'Будущая задача', values: { b: 'north-b' }, due: { date: '2026-12-17' } })
+      data.addRecord({ pageId: a.id, text: 'Завершённая задача', values: { a: 'north-a' }, done: true, doneAt: Date.now() })
+      data.addRecord({ pageId: b.id, text: 'Другая задача', values: { b: 'south' }, due: { date: '2026-12-15' } })
+      data.setSettings({ folded: [...data.settings.folded, 'today-week:folded'] })
     })
     await flush(p)
-    await p.locator('[data-home] [data-name]', { hasText: /^Сегодня$/ }).first().click()
-    const rescue = p.getByRole('button', { name: 'Перенести на сегодня' })
-    await rescue.waitFor()
-    await rescue.click()
-    await p.waitForTimeout(250)
-    expect(!(await rescue.count()), 'overdue group should vanish after rescue')
-    const notice = p.locator('[data-notice]')
-    await notice.waitFor()
-    expect((await notice.innerText()).includes('Перенесено на сегодня: 2'), `unexpected rescue toast: ${await notice.innerText()}`)
-    await notice.getByRole('button', { name: 'Отменить' }).click()
-    await p.waitForTimeout(250)
-    expect(await rescue.isVisible(), 'undo did not restore overdue items')
+    await p.locator('[data-home] [data-name]', { hasText: /^Сегодня$/ }).first().tap()
+    const week = p.getByRole('button', { name: /На неделе/ })
+    const done = p.getByRole('button', { name: /Выполнено сегодня/ })
+    const row = text => p.locator('[data-rows]').getByText(text, { exact: true })
+    expect(await week.getAttribute('aria-expanded') === 'false', 'week should start folded')
+    await p.getByRole('button', { name: 'Найти на странице' }).tap()
+    const search = p.getByRole('textbox', { name: 'Найти на странице' })
+    await search.fill('Север')
+    await row('Другая задача').waitFor({ state: 'hidden' })
+    for (const text of ['Текущая задача', 'Просроченная задача', 'Будущая задача', 'Завершённая задача']) {
+      expect(await row(text).isVisible(), `owner property search missed ${text}`)
+    }
+    expect(!await week.isVisible() && !await done.isVisible(), 'search results should have static headings')
+    await search.fill('Будущая')
+    await row('Текущая задача').waitFor({ state: 'hidden' })
+    expect(await row('Будущая задача').isVisible(), 'folded week hid a title match')
+    await search.fill('')
+    await row('Другая задача').waitFor()
+    expect(await week.getAttribute('aria-expanded') === 'false' && await done.getAttribute('aria-expanded') === 'false', 'search changed the folds')
+    expect(!await row('Будущая задача').isVisible() && !await row('Завершённая задача').isVisible(), 'clearing search left folded rows visible')
   } },
+
+  // 4. Сегодня: undo only deadlines that still match, even before a tab notification arrives.
+  ...['notified', 'delayed', 'solo'].map(mode => ({
+    id: mode === 'solo' ? 'cbn-today-rescue' : `cbn-today-rescue-phone-${mode}`,
+    device: mode === 'solo' ? DESKTOP : MOBILE,
+    run: async (p) => {
+      await open(p, '/', false)
+      const ids = await store(p, (data) => {
+        const pageId = data.createPage({ title: 'Дела', template: 'todo', hasDone: true }).id
+        const first = data.addRecord({ pageId, text: 'Счёт', due: { date: '2026-01-10' } })
+        const second = data.addRecord({ pageId, text: 'Урок', due: { date: '2026-01-11', time: '10:00', repeat: { every: 1, unit: 'week' } } })
+        return [first.id, second.id]
+      })
+      await flush(p)
+      const press = locator => mode === 'solo' ? locator.click() : locator.tap()
+      await press(p.locator('[data-home] [data-name]', { hasText: /^Сегодня$/ }).first())
+      const rescue = p.getByRole('button', { name: 'Перенести на сегодня' })
+      await press(rescue)
+      await rescue.waitFor({ state: 'detached' })
+      const notice = p.locator('[data-notice]')
+      await notice.waitFor()
+      expect((await notice.innerText()).includes('Перенесено на сегодня: 2'), `unexpected rescue toast: ${await notice.innerText()}`)
+      const undo = notice.getByRole('button', { name: 'Отменить' })
+      if (mode === 'solo') {
+        await press(undo)
+        await rescue.waitFor()
+        const [first, second] = await store(p, (data, ids) => ids.map(id => data.records[id].due.date), ids)
+        expect(first === '2026-01-10' && second === '2026-01-11', 'undo did not restore both overdue items')
+        return
+      }
+
+      const delayed = mode === 'delayed'
+      await flush(p)
+      const peer = await p.context().newPage()
+      await open(peer, '/', false)
+      await store(peer, async (data, { ids, delayed }) => {
+        const [bill, lesson] = ids.map(id => data.records[id].due)
+        const today = new Date().toLocaleDateString('sv-SE')
+        if (bill.date !== today || lesson.date !== today || lesson.time !== '10:00' || lesson.repeat?.unit !== 'week')
+          throw new Error('rescue did not move both records to today with their schedules')
+        if (delayed) BroadcastChannel.prototype.postMessage = () => {}
+        data.updateRecord(ids[0], { due: { date: '2099-01-07' } })
+        await data.flush()
+      }, { ids, delayed })
+      const bill = p.locator('[data-rows]').getByText('Счёт', { exact: true })
+      await bill.waitFor({ state: delayed ? 'visible' : 'hidden' })
+      await press(undo)
+      await rescue.waitFor()
+      const warned = await shows(notice.filter({ hasText: 'Не всё удалось отменить' }))
+      await flush(p)
+      await open(p, '/', false)
+      const [saved, restored] = await store(p, (data, ids) => ids.map(id => data.records[id].due), ids)
+      expect(saved.date === '2099-01-07', `rescue undo overwrote the peer deadline with ${saved.date}`)
+      expect(restored.date === '2026-01-11' && restored.time === '10:00' && restored.repeat?.unit === 'week', 'undo did not restore the unchanged lesson')
+      expect(warned, 'partial rescue undo did not report the conflict')
+    }
+  })),
 
   // 5. Universal filters (checkbox), Table column sort, and opt-in Итого metric strip
   { id: 'cbn-filter-sort-summary', device: DESKTOP, run: async (p) => {
@@ -260,7 +620,7 @@ export default [
         body: {
           type: 'doc',
           content: [
-            { type: 'paragraph', content: [{ type: 'text', text: '- Купить билеты' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: '- Купить билеты завтра в 07:30' }] },
             { type: 'paragraph', content: [{ type: 'text', text: '- Забронировать отель' }] }
           ]
         }
@@ -273,6 +633,8 @@ export default [
     await open(p, `/p/${shopId}`, false)
     const box = p.getByRole('textbox', { name: 'Запись', exact: true })
     await box.click()
+    await p.locator('[data-chip="main"]').click()
+    await p.locator('[data-places]').getByRole('button', { name: 'Вишлист', exact: true }).click()
     await p.keyboard.type('Рюкзак 4500 ₽ https://bag.test/pro')
     await p.waitForTimeout(150)
     const chips = p.locator('[data-captured-chip]')
@@ -307,8 +669,9 @@ export default [
     await distill.waitFor()
     await distill.locator('[data-distill-apply]').click()
     await p.waitForTimeout(250)
-    const subCount = await store(p, (data, id) => data.subitemsOf(id).length, recId)
-    expect(subCount === 2, `expected 2 distilled subitems, got ${subCount}`)
+    const subs = await store(p, (data, id) => data.subitemsOf(id).map(r => ({ text: r.text, due: r.due })), recId)
+    expect(subs.length === 2, `expected 2 distilled subitems, got ${subs.length}`)
+    expect(subs.some(r => r.text === 'Купить билеты завтра в 07:30' && !r.due), 'offline distillation changed a typed schedule')
 
     // D) Retired /journal route redirects cleanly off /journal (to / or desktop's open /p/ page) with one unified FlowField
     await open(p, '/journal', false)

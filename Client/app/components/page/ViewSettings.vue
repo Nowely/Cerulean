@@ -2,12 +2,11 @@
 // Compact Notion/Antigravity-style page & view settings hub: ordered from daily slicing to rare setup,
 // with focused in-place drill-down sub-sheets (Layout, Grouping, Properties, Summary, Source, Page options).
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import type { GroupBy, Id, Layout, Page, ViewDef, ViewSource } from '~/domain/types'
+import type { Id, Layout, Page, ViewDef, ViewSource } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { groupOptions } from '~/domain/views'
-import { LAYOUT_NAMES, nameForLayout } from '~/domain/templates'
+import { boardProp, groupOptions } from '~/domain/views'
 import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
 import { collects, doneChoice, filterWords, onlyCollects, SOURCES, togglePicked } from '~/domain/collect'
 import { fold } from '~/domain/text'
@@ -15,12 +14,14 @@ import { uid } from '~/domain/ids'
 import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
 import CheckBox from '../common/CheckBox.vue'
 import PageTile from '../common/PageTile.vue'
+import { layoutPatch, LAYOUTS, undoSourcePatch } from './viewTabsModel'
 
 export type ViewSettingsScreen = 'main' | 'group' | 'props' | 'summary' | 'layout' | 'rename-view' | 'page-options' | 'source'
 
 const props = withDefaults(defineProps<{
   page: Page
   view: ViewDef
+  filterLabel: string
   multiView?: boolean
   screen?: ViewSettingsScreen
 }>(), { multiView: false, screen: 'main' })
@@ -36,34 +37,19 @@ const emit = defineEmits<{
 const data = useDataStore()
 const notify = useNotify()
 
-/** By ids, from the store: «Отменить» may run after this sheet has gone */
-function patchView(pageId: Id, viewId: Id, p: Partial<ViewDef>) {
-  const page = data.pages[pageId]
-  if (page) data.updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, ...p } : v) })
-}
 function patch(p: Partial<ViewDef>) {
-  patchView(props.page.id, props.view.id, p)
+  data.updateView(props.page.id, props.view.id, p)
 }
 
 // ---------- Layout ----------
 
-const LAYOUTS: { value: Layout, label: string, hint: string, icon: string }[] = [
-  { value: 'list', label: 'Список', hint: 'Компактные строки с быстрым вводом', icon: 'i-lucide-list' },
-  { value: 'table', label: 'Таблица', hint: 'Колонки свойств и быстрые ячейки', icon: 'i-lucide-table-2' },
-  { value: 'board', label: 'Доска', hint: 'Карточки по колонкам и статусам', icon: 'i-lucide-columns-3' },
-  { value: 'calendar', label: 'Календарь', hint: 'Записи со сроком по дням месяца', icon: 'i-lucide-calendar' }
-]
 const availableLayouts = computed(() =>
-  collecting.value ? LAYOUTS.filter(l => l.value === 'list' || l.value === 'calendar') : LAYOUTS
+  collecting.value ? LAYOUTS.filter(l => l.canCollect) : LAYOUTS
 )
 const currentLayoutMeta = computed(() => LAYOUTS.find(l => l.value === props.view.layout) ?? LAYOUTS[0]!)
 
-const GENERIC_LAYOUT_RE = new RegExp(`^(${Object.values(LAYOUT_NAMES).join('|')})(?: \\d+)?$`)
-
-/** Only auto-rename when the view currently wears a generic layout name — never clobber semantic names like «Купить». */
 function setLayout(v: Layout) {
-  const generic = !props.view.named && GENERIC_LAYOUT_RE.test(props.view.name.trim())
-  patch({ layout: v, ...(generic ? { name: nameForLayout(props.page.views, v, props.view.id) } : {}) })
+  patch(layoutPatch(props.page.views, props.view, v))
 }
 
 function onLayoutKey(e: KeyboardEvent, index: number) {
@@ -93,12 +79,12 @@ const collecting = computed(() => collects(props.view))
 // ---------- Grouping ----------
 
 const supportsGrouping = computed(() => !collecting.value && (props.view.layout === 'list' || props.view.layout === 'board'))
-const groups = computed(() => groupOptions(props.page).map(o => ({ label: o.label, value: o.value ?? 'none' })))
-const groupBy = computed(() => props.view.groupBy ?? 'none')
-const groupLabel = computed(() => groups.value.find(g => g.value === groupBy.value)?.label ?? 'Без групп')
-function setGroupBy(v: string) {
-  patch({ groupBy: (v === 'none' ? null : v) as GroupBy })
-}
+const groups = computed(() => groupOptions(props.page).filter(g => props.view.layout !== 'board' || g.value !== null))
+const groupBy = computed(() => {
+  const { layout, groupBy } = props.view
+  return layout === 'board' && groupBy !== 'due' ? boardProp(props.page, groupBy)?.id ?? null : groupBy
+})
+const groupLabel = computed(() => groups.value.find(g => g.value === groupBy.value)?.label ?? (props.view.layout === 'board' ? 'Не выбрано' : 'Без групп'))
 
 // ---------- Filter & sort summary ----------
 
@@ -126,10 +112,8 @@ const defaultDone = computed<'open' | 'all'>(() =>
   props.view.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collecting.value) ? 'open' : 'all'
 )
 const hasActiveFilterOrSort = computed(() => {
-  const nonDefaultSort = collecting.value
-    ? (props.view.sort !== 'manual' && props.view.sort !== 'due') || !!props.view.sortDir
-    : !!sortSummary.value
-  if (nonDefaultSort) return true
+  const defaultCollectSort = collecting.value && (props.view.sort === 'manual' || props.view.sort === 'due') && !props.view.sortDir
+  if (sortSummary.value && !defaultCollectSort) return true
   if (Object.values(props.view.selectFilters ?? {}).some(v => v.length)) return true
   if (props.view.dues?.length) return true
   if ((props.page.hasDone || collecting.value) && doneChoice(props.view) !== defaultDone.value) return true
@@ -198,25 +182,41 @@ function toggleSourcePage(pageId: Id) {
 function setFrom(v: ViewSource) {
   if (v === from.value) return
   const { id: pageId } = props.page
-  const { id: viewId, name } = props.view
-  const before: Partial<ViewDef> = { from: props.view.from, pages: props.view.pages, layout: props.view.layout }
+  const before = props.view
   const own = data.liveRecords.some(r => r.pageId === pageId)
   const first = v === 'pick' && !props.view.pages?.length
-  // Collecting views support List and Calendar cleanly across heterogeneous pages
-  const fixLayout = v !== 'self' && (props.view.layout === 'board' || props.view.layout === 'table') ? { layout: 'list' as const } : {}
+  const fixLayout = v !== 'self' && !currentLayoutMeta.value.canCollect ? layoutPatch(props.page.views, props.view, 'list') : {}
   patch({ from: v, ...fixLayout, ...(first ? { pages: own ? [pageId] : [] } : {}) })
-  notify(`Вид «${name}»: ${SOURCES.find(s => s.value === v)!.notice}`, { label: 'Отменить', run: () => patchView(pageId, viewId, before) })
+  notify(`Вид «${fixLayout.name ?? before.name}»: ${SOURCES.find(s => s.value === v)!.notice}`, {
+    label: 'Отменить',
+    run: () => {
+      const current = data.pages[pageId]?.views.find(view => view.id === before.id)
+      if (current) data.updateView(pageId, before.id, undoSourcePatch(before, current, fixLayout.layout))
+    }
+  })
 }
 
 // ---------- Properties visibility & order ----------
 
-const shownRows = computed(() => propList(props.page).map(p => ({
+const isBoard = computed(() => props.view.layout === 'board')
+const isTable = computed(() => props.view.layout === 'table')
+const fieldsTitle = computed(() => isTable.value ? 'Колонки таблицы' : isBoard.value ? 'Показывать на карточке' : 'Показывать в строке')
+const shownRows = computed(() => propList(props.page).map((p, index) => ({
+  index,
   key: p.key,
   name: p.name,
   type: TYPE_NAMES[p.type],
   icon: p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type],
-  builtin: p.builtin
-})))
+  builtin: p.builtin,
+  // Keep the grouping property in the editor and drag order, but its value already labels the group.
+  canToggle: !supportsGrouping.value || p.type !== 'select' || p.key !== groupBy.value
+})).filter(r => !isBoard.value || !r.builtin))
+
+const hasProperties = computed(() => !collecting.value && (props.page.kind === 'page' || shownRows.value.length > 0))
+// Returning from the editor after deleting the last Inbox column can leave this sheet empty.
+watch(() => props.screen === 'props' && !hasProperties.value, (empty) => {
+  if (empty) emit('back')
+}, { immediate: true })
 
 const propQuery = ref('')
 watch(() => props.page.id, () => {
@@ -231,15 +231,16 @@ const filteredShownRows = computed(() => {
   return shownRows.value.filter(r => fold(r.name).includes(q) || fold(r.type).includes(q))
 })
 
+const canReorder = computed(() => props.page.kind === 'page' && !isPropFiltered.value && shownRows.value.length > 1)
 const propDrag = useDragSort({
-  onDrop: (id, _group, index) => data.moveProp(props.page.id, id, index),
-  disabled: () => props.page.kind !== 'page' || isPropFiltered.value
+  // The board omits built-ins, but moveProp addresses the full property list.
+  onDrop: (id, _group, index) => data.moveProp(props.page.id, id, shownRows.value[index]!.index),
+  disabled: () => !canReorder.value
 })
-watch(isPropFiltered, (on) => {
-  if (on) propDrag.cancel()
+watch(canReorder, (on) => {
+  if (!on) propDrag.cancel()
 })
 
-const isTable = computed(() => props.view.layout === 'table')
 function isShown(key: string): boolean {
   if (key === 'note') return !props.view.noteOff
   if (isTable.value && key !== 'due') return !(props.view.hiddenCols ?? []).includes(key)
@@ -257,9 +258,10 @@ function toggleShown(key: string, on: boolean) {
 }
 
 const propsSummary = computed(() => {
-  const total = shownRows.value.length
-  const visible = shownRows.value.filter(r => isShown(r.key)).length
-  return `${visible} из ${total}`
+  const fields = shownRows.value.filter(r => r.canToggle)
+  if (!fields.length) return ''
+  const visible = fields.filter(r => isShown(r.key)).length
+  return `${visible} из ${fields.length}`
 })
 
 // ---------- Page capabilities (hasDone, hasSubitems, stocks) ----------
@@ -324,7 +326,7 @@ function turnOffStocks() {
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"
-        :aria-label="`Фильтр и сортировка: ${filterText}`"
+        :aria-label="`${filterLabel}: ${filterText}`"
         @click="emit('navigate', 'filter')"
       >
         <UIcon
@@ -332,7 +334,7 @@ function turnOffStocks() {
           class="size-4 shrink-0"
           :class="hasActiveFilterOrSort ? 'text-accent-ink' : 'text-toned'"
         />
-        <span class="shrink-0 text-highlighted">Фильтр и сортировка</span>
+        <span class="shrink-0 text-highlighted">{{ filterLabel }}</span>
         <span
           class="min-w-0 flex-1 truncate text-right text-13"
           :class="hasActiveFilterOrSort ? 'font-medium text-accent-ink' : 'text-toned'"
@@ -354,12 +356,12 @@ function turnOffStocks() {
         <UIcon
           name="i-lucide-layers"
           class="size-4 shrink-0"
-          :class="groupBy !== 'none' ? 'text-accent-ink' : 'text-toned'"
+          :class="groupBy ? 'text-accent-ink' : 'text-toned'"
         />
         <span class="flex-1 text-highlighted">Группировка</span>
         <span
           class="max-w-[45%] truncate text-right text-13"
-          :class="groupBy !== 'none' ? 'font-medium text-accent-ink' : 'text-toned'"
+          :class="groupBy ? 'font-medium text-accent-ink' : 'text-toned'"
         >{{ groupLabel }}</span>
         <UIcon
           name="i-lucide-chevron-right"
@@ -368,11 +370,11 @@ function turnOffStocks() {
       </button>
 
       <button
-        v-if="!collecting"
+        v-if="hasProperties"
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
         aria-haspopup="dialog"
-        :aria-label="`Поля и свойства: ${propsSummary}`"
+        :aria-label="propsSummary ? `Поля и свойства: ${propsSummary}` : 'Поля и свойства'"
         @click="emit('navigate', 'props')"
       >
         <UIcon
@@ -380,7 +382,10 @@ function turnOffStocks() {
           class="size-4 shrink-0 text-toned"
         />
         <span class="flex-1 text-highlighted">Поля и свойства</span>
-        <span class="shrink-0 text-13 text-toned tabular-nums">{{ propsSummary }}</span>
+        <span
+          v-if="propsSummary"
+          class="shrink-0 text-13 text-toned tabular-nums"
+        >{{ propsSummary }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -595,12 +600,12 @@ function turnOffStocks() {
   >
     <button
       v-for="g in groups"
-      :key="g.value"
+      :key="g.value ?? 'none'"
       type="button"
       role="radio"
       :aria-checked="groupBy === g.value"
       class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-      @click="setGroupBy(g.value)"
+      @click="patch({ groupBy: g.value })"
     >
       <span
         class="min-w-0 flex-1 truncate"
@@ -674,8 +679,11 @@ function turnOffStocks() {
     v-else-if="screen === 'props'"
     class="flex flex-col px-2 pb-1 text-sm"
   >
-    <div class="flex items-center justify-between px-0.5 pb-1.5">
-      <span class="text-xs text-toned">{{ isTable ? 'Колонки таблицы' : 'Показывать в строке' }}</span>
+    <div
+      v-if="propsSummary"
+      class="flex items-center justify-between px-0.5 pb-1.5"
+    >
+      <span class="text-xs text-toned">{{ fieldsTitle }}</span>
       <span class="text-xs text-dimmed tabular-nums">{{ propsSummary }}</span>
     </div>
     <div
@@ -725,7 +733,7 @@ function turnOffStocks() {
         :class="LIFTED"
       >
         <button
-          v-if="!r.builtin && page.kind === 'page'"
+          v-if="!r.builtin && (page.kind === 'page' || page.kind === 'inbox')"
           type="button"
           class="-ml-1.5 flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-1.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9"
           :aria-label="`Изменить свойство «${r.name}»`"
@@ -758,11 +766,12 @@ function turnOffStocks() {
           />
         </div>
         <USwitch
+          v-if="r.canToggle"
           :model-value="isShown(r.key)"
           :aria-label="r.name"
           @update:model-value="v => toggleShown(r.key, v)"
         />
-        <template v-if="page.kind === 'page' && !isPropFiltered">
+        <template v-if="canReorder">
           <button
             type="button"
             class="sr-only"
@@ -783,7 +792,7 @@ function turnOffStocks() {
       </li>
     </ul>
     <div
-      v-else
+      v-else-if="isPropFiltered"
       class="flex items-center justify-between gap-2 py-2.5 text-sm text-toned"
     >
       <span>Свойств не найдено</span>

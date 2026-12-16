@@ -5,12 +5,14 @@
 // its value, with «Яйца → Овощи и фрукты · Отменить». A long press that lets go without moving opens the row's
 // «⋯». A view of ticked records ends with «Очистить купленное». A long page shows its first 100 rows and «Показать
 // ещё»: 600 rows at once took seconds to open and to write to on a phone
-import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { useScreen } from '~/composables/useScreen'
+import { useStockSessions } from '~/composables/useStockSessions'
 import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { hasOpenSwipe } from '~/composables/useSwipe'
@@ -55,31 +57,13 @@ const emit = defineEmits<{
 }>()
 const data = useDataStore()
 const notify = useNotify()
+const { undoNotice } = useRecordActions()
 const now = useNow()
 const { isDesktop } = useScreen()
-const stockSessions = shallowRef(new Map<Id, { snapshot: Rec, count: number }>())
-function stockOpen(id: Id, open: boolean) {
-  const sessions = new Map(stockSessions.value)
-  const current = sessions.get(id)
-  if (open) {
-    const rec = data.records[id]
-    if (!rec) return
-    if (current) sessions.set(id, { ...current, count: current.count + 1 })
-    else sessions.set(id, {
-      snapshot: { ...rec, values: { ...rec.values }, tags: [...rec.tags], due: rec.due && { ...rec.due }, stockBuy: rec.stockBuy && { ...rec.stockBuy } }, count: 1
-    })
-  } else if (current && current.count > 1) sessions.set(id, { ...current, count: current.count - 1 })
-  else sessions.delete(id)
-  stockSessions.value = sessions
-}
-watch(() => [props.page.id, props.view.id], () => {
-  stockSessions.value = new Map()
-}, { flush: 'sync' })
+const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions(props)
 const groups = computed(() => {
-  const live = new Map(props.records.map(r => [r.id, r]))
-  const records = props.records.map(r => stockSessions.value.get(r.id)?.snapshot ?? r)
-  return applyView(props.page, records, props.view, now.value, data.leaving)
-    .map(g => ({ ...g, records: g.records.map(r => live.get(r.id) ?? r) }))
+  const result = applyView(props.page, stockRecords(props.records), props.view, now.value, data.leaving)
+  return stockSessions.value.size ? result.map(g => ({ ...g, records: liveRecords(g.records) })) : result
 })
 const summary = computed(() => computeViewSummary(props.page, groups.value.flatMap(g => g.records), props.view.summary))
 /** Moves and deletions keep their «Отменить» for 8 s */
@@ -301,7 +285,6 @@ watch(() => props.selecting, (on) => {
   if (on) {
     drag.cancel()
     tree.close()
-    stockSessions.value = new Map()
   }
 })
 useFreezeHeader('list-drag', () => Boolean(drag.lifted.value || tree.held.value))
@@ -346,15 +329,11 @@ const visibleIds = computed<Id[]>(() => {
 watch(visibleIds, ids => emit('visible-ids', ids), { immediate: true })
 
 const clears = computed(() => props.clearable && !props.readonly && !props.selecting && props.page.hasDone
-  && props.view.filter.some(r => r.field === 'done' && r.value === true) && props.records.some(r => r.done))
+  && props.view.filter.some(r => r.field === 'done' && r.value === true) && groups.value.some(g => g.records.some(r => r.done)))
 /** Instant, to Корзина, with «Отменить» (medium weight: several records at once, nothing lost) */
-function clearDone() {
-  const done = data.clearDone(props.page.id, props.view.id)
-  if (done.count) notify(`${count(done.count, RECORD_FORMS)} в Корзине`, { label: 'Отменить', run: done.undo }, UNDO_MS)
-}
-function clearInlineDone() {
-  const done = data.clearDoneIds(inlineDone.value.map(r => r.id))
-  if (done.count) notify(`${count(done.count, RECORD_FORMS)} в Корзине`, { label: 'Отменить', run: done.undo }, UNDO_MS)
+function clearDone(ids?: Id[]) {
+  const done = ids ? data.clearDoneIds(ids) : data.clearDone(props.page.id, props.view.id)
+  if (done.count) undoNotice(`${count(done.count, RECORD_FORMS)} в Корзине`, done.undo)
 }
 </script>
 
@@ -446,7 +425,6 @@ function clearInlineDone() {
               :tree-fold="row.depth < 2"
               :nest-under="previousSibling(row.rec, g.records)"
               :tree-actions="true"
-              :stock-stepper="true"
               :purchase="row.depth === 0 && !readonly && (!view.from || view.from === 'self')"
               @open="emit('open', row.rec)"
               @select="emit('start-select', row.rec.id)"
@@ -491,7 +469,7 @@ function clearInlineDone() {
       v-if="clears"
       type="button"
       class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-sm text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9"
-      @click="clearDone"
+      @click="clearDone()"
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}
     </button>
@@ -529,7 +507,7 @@ function clearInlineDone() {
           v-if="showDoneRows && clearable && !readonly && !selecting"
           type="button"
           class="hit-44 relative cursor-pointer rounded-item px-2 py-1 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          @click="clearInlineDone"
+          @click="clearDone(inlineDone.map(r => r.id))"
         >
           Очистить
         </button>
@@ -556,7 +534,6 @@ function clearInlineDone() {
               :selecting="selecting"
               :selected="Boolean(selecting && selectedIds?.has(r.id))"
               :leaving="r.id in data.leaving"
-              :stock-stepper="true"
               @open="emit('open', r)"
               @select="emit('start-select', r.id)"
               @toggle-select="s => emit('toggle-select', r.id, s)"
@@ -589,7 +566,6 @@ function clearInlineDone() {
       :page="page"
       :view="view"
       readonly
-      stock-stepper
     />
   </RecordHoldMenu>
 </template>

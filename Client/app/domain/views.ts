@@ -270,8 +270,8 @@ export function applyView(page: Page, records: Rec[], view: ViewDef, now: number
 }
 
 /** «Очистить купленное»: the ticked records a view shows (v22, N9) */
-export function doneIn(records: Rec[], view: ViewDef, page?: Page): Rec[] {
-  return filterRecords(records, view, undefined, Date.now(), page).filter(r => r.done)
+export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leaving): Rec[] {
+  return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
 }
 
 /**
@@ -314,6 +314,13 @@ export function dropPlace(
 /** New records go on top of a manually sorted list */
 export function topOrder(records: Rec[]): number {
   return records.reduce((m, r) => Math.min(m, r.order), 1) - 1
+}
+
+/** A board falls back to the first «Выбор» unless it explicitly uses due dates. */
+export function boardProp(page: Page, groupBy: GroupBy): PropDef | undefined {
+  if (groupBy === 'due') return undefined
+  return page.props.find(p => p.type === 'select' && p.id === groupBy)
+    ?? page.props.find(p => p.type === 'select')
 }
 
 /** What a view can be grouped by: «Выбор» properties and «Срок» */

@@ -105,6 +105,10 @@ export const isNorm = (page: Page, p: PropDef) => page.props.some(x => x.normPro
 export const isStockProperty = (page: Page, id: Id): boolean =>
   !!page.stocks?.some(s => s.amountProp === id || s.normProp === id)
 
+/** Quantity controls accept shopping text and ordinary numeric counters only. */
+export const isQuantityProp = (p: PropDef) =>
+  p.name === 'Количество' && (p.type === 'text' || p.type === 'number')
+
 /**
  * Every key in order: what `propOrder` knows, then a property it does not know yet right after the last own one,
  * Срок and Заметка last when missing. Old pages have no `propOrder` and read as own ones, Срок, Заметка.
@@ -211,7 +215,7 @@ export function formatValue(prop: PropDef, value: Value | undefined, now: number
   if (prop.type === 'date' && typeof value === 'string' && ISO.test(value)) return formatDueLong({ date: value }, now).split(' · ')[0]!
   if (prop.type === 'url') return typeof value === 'string' ? shortUrl(value) : String(value)
   const text = typeof value === 'number' ? String(value).replace('.', ',') : String(value)
-  return prop.type === 'number' && prop.unit ? `${text} ${prop.unit}` : text
+  return prop.type === 'number' && prop.unit && typeof value === 'number' ? `${text} ${prop.unit}` : text
 }
 
 /** Formats any property (including auto-computed `created` and `updated`) for a given record. */
@@ -224,7 +228,18 @@ export function formatRecordProp(prop: PropDef, rec: Rec, now: number): string {
 /** A number as written, only the number: «2,5» reads, «2 л» does not */
 export function readNumber(text: string): number | null {
   const t = text.trim()
-  return /^-?\d+([.,]\d+)?$/.test(t) ? Number(t.replace(',', '.')) : null
+  if (!/^-?\d+([.,]\d+)?$/.test(t)) return null
+  const value = Number(t.replace(',', '.'))
+  return Number.isFinite(value) ? value : null
+}
+
+/** Only an empty counter starts from zero. A malformed stored value needs an explicit edit. */
+export function stepNumberValue(value: Value | undefined, direction: -1 | 1): number | null {
+  if (value == null || value === '') return direction
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  const next = value + direction
+  if (next === value) return null
+  return Math.round(next * 1000) / 1000
 }
 
 /** A date in the app's own words («завтра», «25 октября», «сб») or as YYYY-MM-DD; the whole text must be the date */
@@ -249,7 +264,9 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
   const dropped: Id[] = []
   for (const [id, value] of entries) {
     if (!hasValue(value)) continue
-    const text = formatValue(prop, value, now).trim()
+    // URL chips hide parts of the address. Keep the full string and match paths case-sensitively.
+    const keepUrl = prop.type === 'url' && typeof value === 'string' && (type === 'text' || type === 'select')
+    const text = keepUrl ? value : formatValue(prop, value, now).trim()
     let next: Value = null
     if (isSystemPropType(type)) next = null
     else if (type === 'text' || type === 'url') next = text || null
@@ -257,7 +274,7 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
     else if (type === 'date') next = readDate(text, now)
     else if (type === 'checkbox') next = value === true || TRUTHY_TEXT.has(text.toLowerCase()) ? true : null
     else if (type === 'select' && text) {
-      let o = options.find(x => x.name.toLowerCase() === text.toLowerCase())
+      let o = options.find(x => keepUrl ? x.name === text : x.name.toLowerCase() === text.toLowerCase())
       if (!o) {
         o = { id: newId(), name: text, color: nextColor(options) }
         options.push(o)

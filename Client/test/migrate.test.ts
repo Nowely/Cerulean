@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { Storage } from '~/db/idb'
 import { parseSnapshot, toJSON } from '~/domain/export'
@@ -123,6 +123,49 @@ describe('startup data migration and view visibility', () => {
     expect(reloaded.meta.get('schemaVersion')).toBe(MIGRATION_VERSION)
     expect(reloaded.pages.find(p => p.id === 'p-old')?.stocks).toHaveLength(1)
     expect(reloaded.records).toHaveLength(1)
+  })
+
+  it('replays the one-time shopping migration after an aborted write without advancing the schema', async () => {
+    const dbName = 'migration-abort'
+    const db = await Storage.open(dbName)
+    const page = newPage({
+      title: 'Покупки', template: 'shop', updatedAt: 123,
+      props: [{ id: 'dep', name: 'Отдел', type: 'select', options: [] }],
+      views: [listView('Купить', { groupBy: 'dep' })]
+    })
+    const item = newRecord({ pageId: page.id, text: 'Milk', updatedAt: 456 })
+    await db.replaceAll({ pages: [page], records: [{ ...item, tags: undefined } as unknown as Rec], sections: [], entries: [] }, new Map([['schemaVersion', 2]]))
+    const open = async () => {
+      const data = useDataStore(createPinia())
+      await data.init({ dbName })
+      await data.flush()
+      return data
+    }
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      if (this.name === 'pages') request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    const first = await open().finally(() => vi.restoreAllMocks())
+    expect(first.writeFailed).toBeTruthy()
+    expect(first.records[item.id]?.text).toBe('Milk')
+    expect(first.pages[page.id]?.views[0]?.groupBy).toBeNull()
+    const original = await db.load()
+    expect(original.meta.get('schemaVersion')).toBe(2)
+    expect(original.pages[0]?.views[0]?.groupBy).toBe('dep')
+    expect(original.records[0]?.tags).toBeUndefined()
+    const second = await open()
+    expect(second.pages[page.id]?.views[0]?.groupBy).toBeNull()
+    const saved = await db.load()
+    expect(saved.meta.get('schemaVersion')).toBe(MIGRATION_VERSION)
+    expect(saved.pages[0]?.updatedAt).toBe(123)
+    expect(saved.records[0]).toMatchObject({ tags: [], updatedAt: 456 })
+    second.updateView(page.id, page.views[0]!.id, { groupBy: 'dep' })
+    await second.flush()
+    expect((await open()).pages[page.id]?.views[0]?.groupBy).toBe('dep')
+    db.close()
   })
 
   it('hides plain done-archive tabs while keeping real user views, active views, and custom done views visible', () => {

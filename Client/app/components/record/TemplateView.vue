@@ -5,7 +5,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec, RecTemplate } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { isStockProperty, isSystemPropType, optionColor, pageHasSubitems, TYPE_ICONS } from '~/domain/props'
+import { isStockProperty, isSystemPropType, optionColor, pageHasSubitems, readNumber, TYPE_ICONS } from '~/domain/props'
 import { formatDue } from '~/domain/dates'
 import { useNow } from '~/composables/useNow'
 import TitleField from '../common/TitleField.vue'
@@ -43,11 +43,11 @@ function setVal(propId: Id, val: Rec['values'][Id]) {
   data.updateTemplate(props.tpl.id, { values: Object.keys(next).length ? next : undefined })
 }
 
-function setNumber(propId: Id, raw: string) {
-  const cleaned = raw.trim().replace(',', '.')
-  if (!cleaned) return setVal(propId, null)
-  const n = Number(cleaned)
-  if (Number.isFinite(n)) setVal(propId, n)
+function setNumber(propId: Id, input: HTMLInputElement) {
+  if (!input.value.trim()) return setVal(propId, null)
+  const n = readNumber(input.value)
+  if (n === null) input.value = String(values.value[propId] ?? '')
+  else setVal(propId, n)
 }
 
 function dateLabel(prop: PropDef): string {
@@ -196,7 +196,7 @@ async function move(i: number, by: -1 | 1, text: string) {
             :placeholder="p.unit ? `0 ${p.unit}` : 'Пусто'"
             :aria-label="p.name"
             class="-ml-1.5 h-7 min-w-0 flex-1 rounded-item bg-transparent px-1.5 text-record text-highlighted outline-none placeholder:text-dimmed hover:bg-hover focus:bg-hover lg:text-sm"
-            @change="e => setNumber(p.id, (e.target as HTMLInputElement).value)"
+            @change="e => setNumber(p.id, e.target as HTMLInputElement)"
           >
           <input
             v-else

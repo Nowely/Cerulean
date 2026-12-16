@@ -6,6 +6,7 @@ import { mergeSnapshot, parseSnapshot, StockImportConflict, toJSON } from '~/dom
 import { DEFAULT_SETTINGS, newPage, newSection } from '~/domain/factory'
 import { homeOrder, type HomePosition } from '~/domain/homeOrder'
 import { enableStock } from '~/domain/stock'
+import { applyTemplate } from '~/domain/templates'
 
 async function tab(dbName: string) {
   setActivePinia(createPinia())
@@ -213,13 +214,13 @@ describe('importing Главная page order', () => {
       newPage({ title: 'Импорт вторая', sectionId: sourceSection.id, order: 1, homeOrder: { sectionId: sourceSection.id, position: 0 } })
     ]
     const snapshot = parseSnapshot(toJSON({ pages, sections: [sourceSection], records: [], entries: [], settings: DEFAULT_SETTINGS, learned: {} }))
-    const added = data.addSnapshot(snapshot)
+    const added = await data.addSnapshot(snapshot)
     expect(added.pages).toHaveLength(2)
     expect(added.before).toHaveLength(0)
     expect(names(data, section.id).filter(n => oldNames.includes(n))).toEqual(oldNames)
     expect(names(data, section.id).filter(n => n.startsWith('Импорт'))).toEqual(['Импорт вторая', 'Импорт первая'])
     expect(JSON.stringify(data.snapshot().pages.filter(p => !added.pages.includes(p.id)))).toBe(JSON.stringify(JSON.parse(before).pages))
-    data.takeBack(added)
+    await data.takeBack(added)
     expect(JSON.stringify(data.snapshot())).toBe(before)
     await data.flush()
     const reloaded = await tab('mf3-home-order-import-undo')
@@ -233,7 +234,7 @@ describe('importing Главная page order', () => {
     const remoteSection = { ...newSection('Дом', 0), id: 'remote-home' }
     const imported = newPage({ title: 'Импорт', sectionId: remoteSection.id, homeOrder: { sectionId: remoteSection.id, position: 0 } })
     const file = parseSnapshot(toJSON({ pages: [imported], sections: [remoteSection], records: [], entries: [], settings: DEFAULT_SETTINGS, learned: {} }))
-    const added = data.addSnapshot(file)
+    const added = await data.addSnapshot(file)
     expect(names(data, section.id)).toEqual(['Локальная', 'Импорт'])
     data.placeHomePage(added.pages[0]!, section.id, local.id)
     expect(names(data, section.id)).toEqual(['Импорт', 'Локальная'])
@@ -253,9 +254,9 @@ describe('importing Главная page order', () => {
       ],
       sections: [], records: [], entries: [], settings: DEFAULT_SETTINGS, learned: {}
     }))
-    const first = data.addSnapshot(makeFile('Импорт 1', Date.now() + 200_000))
+    const first = await data.addSnapshot(makeFile('Импорт 1', Date.now() + 200_000))
     expect(names(data, null)).toEqual([...local, 'Импорт 1 B', 'Импорт 1 A'])
-    const second = data.addSnapshot(makeFile('Импорт 2', Date.now() + 300_000))
+    const second = await data.addSnapshot(makeFile('Импорт 2', Date.now() + 300_000))
     expect(names(data, null)).toEqual([...local, 'Импорт 1 B', 'Импорт 1 A', 'Импорт 2 B', 'Импорт 2 A'])
     const oldIds = new Set([...first.pages, ...second.pages])
     expect(JSON.stringify(data.snapshot().pages.filter(p => !oldIds.has(p.id)))).toBe(original)
@@ -294,7 +295,7 @@ describe('importing Главная page order', () => {
     const source = homeOrder([...pages].sort((a, b) => b.createdAt - a.createdAt), null).map(p => p.title)
     expect(source).toEqual(['Упорядоченная', 'С устаревшей позицией', 'Без позиции', 'Избранная из копии'])
     const file = parseSnapshot(toJSON({ pages, sections: [], records: [], entries: [], settings: DEFAULT_SETTINGS, learned: {} }))
-    const added = data.addSnapshot(file)
+    const added = await data.addSnapshot(file)
     expect(names(data, null)).toEqual([...local, ...source])
     expect(JSON.stringify(data.snapshot().pages.filter(p => !added.pages.includes(p.id)))).toBe(localBefore)
     const imported = source.map(title => data.livePages.find(p => p.title === title)!)
@@ -358,7 +359,7 @@ describe('importing Главная page order', () => {
     const targetSection = target.createSection('Дом из копии')
     const local = target.createPage({ title: 'Здесь раньше', sectionId: targetSection.id })
     const before = JSON.stringify(target.pages[local.id])
-    const added = target.addSnapshot(file)
+    const added = await target.addSnapshot(file)
     expect(added.pages).toHaveLength(3)
     expect(names(target, targetSection.id)).toEqual(['Здесь раньше', ...expected])
     expect(JSON.stringify(target.pages[local.id])).toBe(before)
@@ -377,7 +378,7 @@ describe('importing Главная page order', () => {
       newPage({ title: 'В цели', sectionId: remoteTo.id, homeOrder: { sectionId: remoteTo.id, position: 0 } })
     ]
     const file = parseSnapshot(toJSON({ pages, sections: [remoteFrom, remoteTo], records: [], entries: [], settings: DEFAULT_SETTINGS, learned: {} }))
-    const added = data.addSnapshot(file)
+    const added = await data.addSnapshot(file)
     const moved = data.pages[added.pages.find(id => data.pages[id]?.title === 'Перенести')!]!
     const alreadyThere = data.pages[added.pages.find(id => data.pages[id]?.title === 'В цели')!]!
     const saved = JSON.stringify(alreadyThere.homeOrder)
@@ -393,7 +394,8 @@ describe('importing Главная page order', () => {
 
   it('stops a conflicting stock import before changing pages or their order', async () => {
     const data = await tab('mf3-home-order-import-conflict')
-    const base = data.createFromTemplate('shop')
+    const base = data.createPage({ title: '' })
+    data.updatePage(base.id, applyTemplate(base, 'shop'))
     const enabled = enableStock(base, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
     data.updatePage(base.id, { title: 'Тестовый магазин', props: enabled.props, views: enabled.views, stocks: enabled.stocks })
     const page = data.pages[base.id]!
@@ -405,7 +407,7 @@ describe('importing Главная page order', () => {
     }
     const file = parseSnapshot(toJSON({ pages: [source], sections: [], records: [], entries: [], settings: DEFAULT_SETTINGS, learned: {} }))
     const before = JSON.stringify(data.snapshot())
-    expect(() => data.addSnapshot(file)).toThrow(StockImportConflict)
+    await expect(data.addSnapshot(file)).rejects.toThrow(StockImportConflict)
     expect(JSON.stringify(data.snapshot())).toBe(before)
   })
 })

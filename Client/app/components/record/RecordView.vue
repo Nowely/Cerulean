@@ -11,7 +11,7 @@ import { useRouter } from '#imports'
 import type { Id, PropDef, PropDisplay, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { usePeek } from '~/composables/usePeek'
 import { useScreen } from '~/composables/useScreen'
 import { usePropSheets } from '~/composables/usePropSheets'
@@ -35,7 +35,7 @@ const props = withDefaults(defineProps<{
   container?: 'full' | 'glance'
 }>(), { container: 'full' })
 const data = useDataStore()
-const notify = useNotify()
+const { undoNotice, applyPropertyChange } = useRecordActions()
 const router = useRouter()
 const peek = usePeek()
 const toggleRec = useToggleDone()
@@ -168,13 +168,13 @@ function disableSubitems() {
   data.updatePage(page.value.id, { hasSubitems: false })
 }
 
-function deleteProperty(prop: PropDef) {
+async function deleteProperty(prop: PropDef) {
   if (!page.value) return
   labelMenuKey.value = null
-  const done = data.removeProp(page.value.id, prop.id)
+  const done = await applyPropertyChange(data.removeProp(page.value.id, prop.id))
   if (!done) return
   const what = done.count ? ` (было в ${done.count} ${plural(done.count, RECORD_FORMS)})` : ''
-  notify(`Свойство «${prop.name}» удалено${what}`, { label: 'Отменить', run: done.undo }, 8000)
+  undoNotice(`Свойство «${prop.name}» удалено${what}`, done.undo)
 }
 
 function valueClosed(key: Id) {
@@ -193,7 +193,7 @@ async function startAddSub() {
 function addSub(text: string) {
   if (!canAddSub.value) return
   subsOpen.value = true
-  data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text })
+  data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text }, 'inline')
 }
 
 function openSub(r: Rec) {

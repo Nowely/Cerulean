@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
 })
 
 // A row with a second line: the icon stays with the first line, not between the two
-const twoLines = { item: 'items-start py-2', itemLeadingIcon: 'mt-px' }
+const twoLines = { item: 'items-start py-2', itemLeadingIcon: 'mt-px', itemDescription: 'whitespace-normal' }
 
 // Reka puts focus back on the button in a timeout of its own; the action runs in the next one
 const afterClose = () => setTimeout(() => setTimeout(run))

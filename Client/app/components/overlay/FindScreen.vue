@@ -64,7 +64,7 @@ function choose(id: Id | null) {
           type="search"
           enterkeyhint="search"
           class="h-9.5 min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
-          placeholder="Найти"
+          :placeholder="section ? 'Найти' : 'Поиск по всем страницам'"
           aria-label="Найти"
         >
         <button

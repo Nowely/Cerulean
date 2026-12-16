@@ -19,12 +19,11 @@ import { useTemplates } from '~/composables/useTemplates'
 import { useLater } from '~/composables/useLater'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { usePlaces } from '~/composables/usePlaces'
-import { useNotify } from '~/composables/useNotify'
 import { isOverdue } from '~/domain/dates'
-import { into, nb } from '~/domain/text'
-import { hasValue, isSystemPropType, optionOf } from '~/domain/props'
+import { nb } from '~/domain/text'
+import { hasValue, isNorm, isQuantityProp, isStockProperty, isSystemPropType, optionOf } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
-import { stockLow } from '~/domain/stock'
+import { isInventoryRecord } from '~/domain/stock'
 import RecordMark from '../common/RecordMark.vue'
 import CheckBox from '../common/CheckBox.vue'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
@@ -32,7 +31,6 @@ import PlacesPopover from '../composer/PlacesPopover.vue'
 import StockStepper from './StockStepper.vue'
 import InlinePropChip from './InlinePropChip.vue'
 import QuantityChip from './QuantityChip.vue'
-import { stepperText } from './stock-stepper'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -61,7 +59,6 @@ const props = withDefaults(defineProps<{
   treeFold?: boolean
   treeActions?: boolean
   nestUnder?: Rec
-  stockStepper?: boolean
   purchase?: boolean
   dropTarget?: boolean
 }>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
@@ -78,7 +75,6 @@ const emit = defineEmits<{
 
 const data = useDataStore()
 const journal = useJournalStore()
-const notify = useNotify()
 const now = useNow()
 const { isDesktop } = useScreen()
 const actions = useRecordActions()
@@ -128,8 +124,9 @@ onMounted(() => {
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const inbox = computed(() => props.page.kind === 'inbox')
 /** Quantity property («Количество») when visible in the current view */
-const qtyProp = computed(() => props.page.props.find(p => p.name === 'Количество' && (props.view?.shown ?? []).includes(p.id)))
-const primaryStock = computed(() => (props.page.stocks ?? [])[0])
+const qtyProp = computed(() => props.page.props.find(p => isQuantityProp(p) && props.view?.shown.includes(p.id)
+  && !p.normProp && !isNorm(props.page, p) && !isStockProperty(props.page, p.id)))
+const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
 
 /** Interactive properties shown on the right of the row */
@@ -146,7 +143,7 @@ const right = computed(() => {
     if (key === 'note' || key === qtyProp.value?.id) continue
     const prop = props.page.props.find(p => p.id === key)
     if (!prop) continue
-    if (prop.type === 'number' && prop.normProp) continue // shown via StockStepper
+    if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
     if (isSystemPropType(prop.type)) {
       out.push({ key, prop })
       continue
@@ -173,19 +170,20 @@ const right = computed(() => {
 
 const stock = computed(() => {
   const prop = props.page.props.find(p => p.type === 'number' && p.normProp && (props.view?.shown ?? []).includes(p.id)
-    && (!props.stockStepper || !(props.page.stocks ?? []).some(s => s.amountProp === p.id)))
+    && !props.page.stocks?.some(s => s.amountProp === p.id))
   if (!prop) return null
   const value = props.rec.values[prop.id]
   if (typeof value !== 'number') return null
   const norm = props.rec.values[prop.normProp!]
   return { prop, value, norm: typeof norm === 'number' ? norm : null, low: typeof norm === 'number' && value < norm }
 })
-const configuredStocks = computed(() => (props.stockStepper ? props.page.stocks ?? [] : []).filter((s) => {
+const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => {
   const prop = props.page.props.find(p => p.id === s.amountProp)
   return (props.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
     && typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp])
 }))
 const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
+const inventory = computed(() => isInventoryRecord(props.page, props.view, props.rec))
 const showQtyChip = computed(() => !hasStock.value && (
   (!!qtyProp.value && hasValue(props.rec.values[qtyProp.value.id]))
   || (!props.readonly && !props.rec.done && !props.rec.parentId && (!!qtyProp.value || !!primaryStockShown.value))
@@ -211,12 +209,12 @@ const menu = computed(() => {
   const org = [
     { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
     ...(props.selectable && !props.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('select') }] : []),
-    { label: props.rec.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => actions.favorite(props.rec) },
+    actions.favoriteItem(() => props.rec),
     ...(props.rec.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }])
   ]
   const tools = [
     ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
-    { label: 'Скопировать текст', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
+    { label: 'Скопировать название', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
   ]
   return [
     ...(tree.length ? [tree] : []),
@@ -286,33 +284,32 @@ function onKey(e: KeyboardEvent) {
 
 const toggleRec = useToggleDone()
 function toggle() {
+  if (inventory.value) return
   toggleRec(props.rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: props.purchase })
 }
 const allPlaces = usePlaces()
 /** Every open record in Входящие ends with it; a ticked one has none, and a preview only reads */
 const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
-const movePop = ref(false)
+const movePop = ref<ReturnType<typeof actions.prepareInboxMove> | null>(null)
+function moveTo(choice: { pageId: Id } | { newList: string }) {
+  const move = movePop.value
+  movePop.value = null
+  void move?.(choice)
+}
 watch(() => props.selecting, (on) => {
   if (on) {
     swipe.close()
-    movePop.value = false
+    movePop.value = null
     menuOpen.value = false
   }
 })
 watch(() => swipe.dragging.value, (dragging) => {
-  if (dragging) movePop.value = false
+  if (dragging) movePop.value = null
 })
 /** Every page but Входящие (and never Сегодня), then «Новая страница» */
 const movePlaces = computed(() => allPlaces.value.filter(p => p.kind !== 'inbox'))
 /** With a model its place is the list's first row, tinted like the field's chip (Apple Mail's suggested mailbox) */
 const suggested = computed(() => movePop.value && journal.hasModel() ? journal.guessesFor(props.rec, false)[0] ?? null : null)
-/** The record moves at once and leaves Входящие; «Отменить» puts it back, and a page made for it goes while empty */
-function moveTo(to: Id | { name: string }) {
-  movePop.value = false
-  const { result: page, undo } = journal.undoable(journal.clarificationIds([props.rec.id]), () =>
-    journal.chooseForRecord(props.rec.id, typeof to === 'string' ? { pageId: to } : { newList: to.name }))
-  if (page && page.id !== data.inbox.id) notify(`Перемещено ${into(page.title || 'Без названия')}`, { label: 'Отменить', run: undo })
-}
 </script>
 
 <template>
@@ -433,7 +430,7 @@ function moveTo(to: Id | { name: string }) {
         />
         <!-- Запасы (MobileStock): no tick, the text on the gutter and the norm under it -->
         <RecordMark
-          v-else-if="!hasStock || (purchase && view?.stock?.mode === 'buy')"
+          v-else-if="!inventory && (!stock || (purchase && view?.stock?.mode === 'buy'))"
           :rec="rec"
           :page="page"
           :tabbable="readonly"
@@ -445,12 +442,12 @@ function moveTo(to: Id | { name: string }) {
           class="w-2.5 shrink-0 lg:w-2"
         />
         <!-- The name and its interactive inline values. Titles wrap naturally up to 3 lines -->
-        <div class="flex min-w-0 flex-1 items-start gap-x-2 max-lg:flex-wrap">
+        <div class="group/fields flex min-w-0 flex-1 items-start gap-x-2 max-lg:flex-wrap">
           <button
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left max-lg:basis-40 lg:min-h-10 lg:py-2"
+            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left max-lg:basis-40 max-lg:group-has-[[data-counter-open]]/fields:basis-16 lg:min-h-10 lg:py-2"
             @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
             @keydown="onKey"
           >
@@ -524,24 +521,16 @@ function moveTo(to: Id | { name: string }) {
           :readonly="readonly || selecting"
         />
 
-        <template
+        <StockStepper
           v-for="config in configuredStocks"
           :key="config.amountProp"
-        >
-          <span
-            v-if="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
-            class="mt-2 ml-1.5 inline-flex h-6.5 shrink-0 items-center rounded-item px-2 text-13 font-medium tabular-nums lg:mt-1.75"
-            :class="stockLow(rec, config) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
-          >{{ stepperText(rec, page, config, false) }}</span>
-          <StockStepper
-            v-else
-            class="ml-1.5 self-start"
-            :page="page"
-            :rec="rec"
-            :stock="config"
-            @open-change="(id, open) => emit('stock-open', id, open)"
-          />
-        </template>
+          class="mt-2 ml-1.5 self-start lg:mt-1.75"
+          :page="page"
+          :rec="rec"
+          :stock="config"
+          :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
+          @open-change="(id, open) => emit('stock-open', id, open)"
+        />
 
         <!-- Older pages without an explicit stock configuration keep their existing stepper. -->
         <span
@@ -595,10 +584,10 @@ function moveTo(to: Id | { name: string }) {
               :class="{ 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100': !movePop }"
               :aria-label="`Переместить «${rec.text}»`"
               aria-haspopup="dialog"
-              :aria-expanded="movePop"
+              :aria-expanded="!!movePop"
               data-places-chip
               data-move
-              @click="movePop = !movePop"
+              @click="movePop = movePop ? null : actions.prepareInboxMove(rec.id)"
             >
               <UIcon
                 name="i-lucide-folder-input"
@@ -612,9 +601,9 @@ function moveTo(to: Id | { name: string }) {
             :suggested="suggested"
             below
             label="Куда переместить"
-            @pick="id => moveTo(id)"
-            @create="name => moveTo({ name })"
-            @close="movePop = false"
+            @pick="id => moveTo({ pageId: id })"
+            @create="name => moveTo({ newList: name })"
+            @close="movePop = null"
           />
         </span>
 

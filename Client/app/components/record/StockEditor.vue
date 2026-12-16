@@ -5,7 +5,7 @@ import { useDataStore } from '~/stores/data'
 import { COMMON_UNITS } from '~/domain/quantity'
 import { stockView } from '~/domain/stock'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
-import { stockDraft, stockEditorPatch, type StockDraft } from './stock-editor'
+import { stepStockInput, stockDraft, stockEditorPatch, type StockDraft } from './stock-editor'
 
 const props = defineProps<{
   page: Page
@@ -28,6 +28,8 @@ const amountId = useId()
 const normId = useId()
 const unitId = useId()
 
+const amountName = computed(() => props.page.props.find(p => p.id === props.stock.amountProp)?.name || 'Осталось')
+const normName = computed(() => props.page.props.find(p => p.id === props.stock.normProp)?.name || 'Норма')
 const hasTracked = computed(() => initial.value.amount !== '' || initial.value.norm !== '')
 const buyViewName = computed(() => {
   const s = session.value
@@ -55,10 +57,8 @@ watch(open, async (value) => {
 }, { immediate: true, flush: 'sync' })
 
 function bump(field: 'amount' | 'norm', delta: -1 | 1) {
-  const raw = draft[field].trim().replace(',', '.')
-  const current = raw === '' ? 0 : Number(raw)
-  if (!Number.isFinite(current) || current < 0) return
-  const next = Math.max(0, Math.round((current + delta) * 1000) / 1000)
+  const next = stepStockInput(draft[field], delta)
+  if (next === null) return
   draft[field] = String(next).replace('.', ',')
   error.value = ''
 }
@@ -131,8 +131,9 @@ function save() {
         <div class="flex flex-col gap-1.5">
           <label
             :for="amountId"
-            class="text-cap text-toned"
-          >Осталось</label>
+            class="truncate text-cap text-toned"
+            :title="amountName"
+          >{{ amountName }}</label>
           <div class="flex items-center gap-1">
             <button
               type="button"
@@ -165,8 +166,9 @@ function save() {
         <div class="flex flex-col gap-1.5">
           <label
             :for="normId"
-            class="text-cap text-toned"
-          >Норма</label>
+            class="truncate text-cap text-toned"
+            :title="normName"
+          >{{ normName }}</label>
           <div class="flex items-center gap-1">
             <button
               type="button"

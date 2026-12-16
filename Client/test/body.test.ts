@@ -232,9 +232,9 @@ describe('bodies', () => {
     ].join('\n'))
 
     // Distillation skips code blocks and horizontal rules, but extracts actionable lines from callout & toggle
-    const distilled = distillOffline(rich, nameOf, Date.UTC(2026, 11, 13, 12, 0))
+    const distilled = distillOffline(rich, nameOf)
     expect(distilled.map(c => c.text)).toEqual([
-      'Купить Молоко',
+      'Купить Молоко сегодня',
       'Проверить срок годности',
       'Подробности рецепта',
       'Взбить яйца с Молоко',
@@ -284,7 +284,7 @@ describe('bodies', () => {
     expect(linesOf(toggledNested).map(l => l.checked)).toEqual([true, true, true])
 
     // Distillation skips already-checked checklist items
-    const distilled = distillOffline(checklist, nameOf, Date.UTC(2026, 11, 13, 12, 0))
+    const distilled = distillOffline(checklist, nameOf)
     expect(distilled.map(c => c.text)).toEqual(['Проверить почту', 'Ответить на письмо'])
   })
 })

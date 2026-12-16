@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import type { BodyDoc, BodyNode, PropDef } from '~/domain/types'
 import { readLine } from '~/domain/auto'
-import { applyView } from '~/domain/views'
+import { applyView, computeViewSummary } from '~/domain/views'
 import { bodyOf, docText } from '~/domain/body'
 import { newPage } from '~/domain/factory'
 
@@ -53,9 +54,12 @@ describe('data store', () => {
     // Step 2 has a weekly due date tomorrow so Сегодня stays clean on day one
     expect(steps[1]!.due?.repeat).toEqual({ every: 1, unit: 'week' })
     expect(steps[1]!.due?.time).toBe('10:00')
+    // The saved instruction must still match the control after the day or the deadline changes.
+    expect(docText(bodyOf(steps[1]))).toBe('Нажмите на срок этого задания.')
     // Step 3 carries two showcase subitems (1 done, 1 open)
     const subs = data.subitemsOf(steps[2]!.id)
     expect(subs).toHaveLength(2)
+    expect(data.settings.folded).toContain(`record:${steps[2]!.id}`)
     expect(subs.filter(r => r.done)).toHaveLength(1)
     expect(subs.every(r => r.seed)).toBe(true)
     // Step 5 cross-links live Покупки and Задачи via @mentions
@@ -83,6 +87,7 @@ describe('data store', () => {
     expect(steps).toHaveLength(7)
     expect(steps.every(r => !r.seed)).toBe(true)
     expect(data.subitemsOf(steps[2]!.id)).toHaveLength(2)
+    expect(data.settings.folded).toContain(`record:${steps[2]!.id}`)
     // Custom title typed before picking the starter is preserved
     const named = data.createPage({ title: 'Мой песочный лист' })
     data.applyQuickStart(named.id)
@@ -133,7 +138,8 @@ describe('data store', () => {
     const books = data.livePages.find(p => p.title === 'Книги')!
     data.removePage(books.id)
     expect(data.trash[0]).toMatchObject({ kind: 'page' })
-    data.emptyTrash()
+    const empty = data.preparePurge('all')
+    expect(await empty()).toBe(true)
     expect(data.pages[books.id]).toBeUndefined()
   })
 
@@ -242,6 +248,50 @@ describe('bodies', () => {
 })
 
 describe('FlowField filing and inbox moves (stores/journal)', () => {
+  it('keeps the active shopping column without guessing or learning a department', async () => {
+    const { data, journal, dbName } = await fresh()
+    const shop = data.livePages.find(p => p.template === 'shop')!
+    const dept = shop.props.find(p => p.name === 'Отдел')!
+    const dairy = dept.options!.find(o => o.name === 'Молочное')!
+    const column = { pageId: shop.id, propId: dept.id, optionId: dairy.id }
+    const title = 'Молоко 2 л'
+    const { drafts } = readLine(title, '', {
+      pages: journal.targets(), inboxId: data.inbox.id, learned: {}, recent: [], now: Date.now(),
+      place: { pageId: shop.id, by: 'page' }
+    })
+    const here = () => true
+    const selected = journal.write(title, drafts, { here, column })
+    const ordinary = journal.write(title, drafts, { here })
+    const guessed = journal.write(title, [{ ...drafts[0]!, values: { [dept.id]: dairy.id } }], { here })
+    const elsewhere = journal.write(title, drafts, { here, column: { ...column, pageId: data.inbox.id } })
+    await data.flush()
+    const again = await reload(dbName)
+    expect(again.records[selected.ids[0]!]!.values[dept.id]).toBe(dairy.id)
+    for (const filed of [ordinary, guessed, elsewhere]) expect(again.records[filed.ids[0]!]!.values[dept.id]).toBeUndefined()
+    expect(again.pages[shop.id]!.departmentMemory).toBeUndefined()
+  })
+
+  it.each([
+    ['Молоко 2 л', 'Молоко', 'Количество', 2],
+    ['Репетиция 30 мин', 'Репетиция', 'Время', 30]
+  ] as const)('persists and sums the number in «%s» after a reload', async (title, text, name, amount) => {
+    const { data, journal, dbName } = await fresh()
+    const page = name === 'Время'
+      ? data.livePages.find(p => p.title === 'Быстрый старт')!
+      : data.createPage({ title: 'Заказ', props: [{ id: 'qty', name, type: 'number', unit: 'л' }] })
+    const propId = page.props.find(p => p.name === name)!.id
+    const { drafts } = readLine(title, '', {
+      pages: journal.targets(), inboxId: data.inbox.id, learned: {}, recent: [], now: Date.now(),
+      place: { pageId: page.id, by: 'page' }
+    })
+    const filed = journal.write(title, drafts, { here: () => true })
+    await data.flush()
+    const again = await reload(dbName)
+    const rec = again.records[filed.ids[0]!]!
+    expect(rec).toMatchObject({ text, values: { [propId]: amount } })
+    expect(computeViewSummary(again.pages[page.id]!, [rec], { propId, op: 'sum' })).toMatchObject({ value: amount, filled: 1 })
+  })
+
   function file(data: ReturnType<typeof useDataStore>, journal: ReturnType<typeof useJournalStore>, text: string, sort = true) {
     const drafts = readLine(text, '', {
       pages: journal.targets(),
@@ -265,12 +315,12 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     expect(data.entries.find(e => e.id === filed.entryId)?.kind).toBe('routed')
   })
 
-  it('files an unclear line into Входящие, moves it via chooseForRecord, and remembers learned words across reload', async () => {
+  it('files an unclear line into Входящие, moves it via the Inbox row, and remembers learned words across reload', async () => {
     const { data, journal, dbName } = await fresh({ demo: true })
     const filed = file(data, journal, 'подарок маме на др')
     const rec = data.records[filed.ids[0]!]!
     expect(rec.pageId).toBe(data.inbox.id)
-    const page = journal.chooseForRecord(rec.id, { newPage: 'Подарки' })!
+    const { page } = (await useRecordActions().prepareInboxMove(rec.id)({ newPage: 'Подарки' }))!
     expect(page.title).toBe('Подарки')
     expect(data.records[rec.id]).toMatchObject({ pageId: page.id, tags: [] })
     // Subsequent similar words match the learned page
@@ -302,15 +352,15 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     expect(data.recordsOf(bread.pages[0]!)).toEqual([])
   })
 
-  it('takes a choice in Входящие back with its legacy entry via undoable', async () => {
-    const { data, journal } = await fresh({ demo: true })
+  it('takes a choice in Входящие back with its legacy entry', async () => {
+    const { data } = await fresh({ demo: true })
     const gift = data.liveRecords.find(r => r.text === 'Подарок маме на др')!
     const tasks = data.livePages.find(p => p.title === 'Задачи')!
     const entry = data.entries.find(x => x.recordIds?.includes(gift.id))!
-    const { undo } = journal.undoable([gift.id], () => journal.chooseForRecord(gift.id, { pageId: tasks.id }))
+    const { undo } = (await useRecordActions().prepareInboxMove(gift.id)({ pageId: tasks.id }))!
     expect(data.records[gift.id]).toMatchObject({ pageId: tasks.id, tags: [] })
     expect(entry.kind).toBe('routed')
-    undo()
+    expect(await undo()).toBe(true)
     expect(data.records[gift.id]).toMatchObject({ pageId: data.inbox.id, tags: [] })
     expect(entry.kind).toBe('ask')
   })
@@ -354,33 +404,33 @@ describe('properties (v22 item 30)', () => {
     const { data, id, page, rec, dept } = await shop()
     const chem = dept.options!.find(o => o.name === 'Бытовая химия')!
     expect(data.propUsage(id, [dept.id], chem.id)).toBe(1)
-    const done = data.removeOption(id, dept.id, chem.id)!
+    const done = (await data.removeOption(id, dept.id, chem.id))!
     expect(done.count).toBe(1)
     expect(page().props.find(p => p.id === dept.id)!.options!.map(o => o.name)).not.toContain('Бытовая химия')
     expect(dept.id in rec('Порошок').values).toBe(false)
-    done.undo()
+    await done.undo()
     expect(page().props.find(p => p.id === dept.id)!.options).toEqual(dept.options)
     expect(rec('Порошок').values[dept.id]).toBe(chem.id)
   })
 
   it('changes a type, converting what it can, and undoes all of it', async () => {
     const { data, id, page, rec, qty, dept } = await shop()
-    const done = data.retypeProp(id, qty.id, 'number')!
+    const done = (await data.retypeProp(id, qty.id, 'number'))!
     expect(done.dropped).toBe(4)
     expect(qty.id in rec('Молоко').values).toBe(false)
-    done.undo()
+    await done.undo()
     expect(page().props.find(p => p.id === qty.id)!.type).toBe('text')
     expect(rec('Молоко').values[qty.id]).toBe('2 л')
     // When «Купить» is grouped by Отдел: as text it loses the groups, as «Выбор» again it finds the same options
     data.updatePage(id, { views: page().views.map((v, i) => i === 0 ? { ...v, groupBy: dept.id } : v) })
-    const t = data.retypeProp(id, dept.id, 'text')!
+    const t = (await data.retypeProp(id, dept.id, 'text'))!
     expect(t.dropped).toBe(0)
     expect(page().views[0]!.groupBy).toBeNull()
     expect(rec('Молоко').values[dept.id]).toBe('Молочное')
-    data.retypeProp(id, dept.id, 'select')
+    await data.retypeProp(id, dept.id, 'select')
     expect(page().props.find(p => p.id === dept.id)!.options).toEqual(dept.options)
     expect(rec('Молоко').values[dept.id]).toBe(dept.options!.find(o => o.name === 'Молочное')!.id)
-    t.undo()
+    await t.undo()
     expect(page().views[0]!.groupBy).toBe(dept.id)
   })
 
@@ -399,12 +449,12 @@ describe('properties (v22 item 30)', () => {
     const beforeValues = values()
     const n = data.propUsage(id, [left.id, norm.id])
     expect(n).toBeGreaterThan(0)
-    const done = data.removeProp(id, left.id)!
+    const done = (await data.removeProp(id, left.id))!
     expect(done.count).toBe(n)
     expect(page().props.map(p => p.name)).toEqual(['Отдел', 'Количество'])
     expect(page().views.some(v => v.shown.includes(left.id) || v.filter.some(f => f.field === left.id))).toBe(false)
     expect(Object.values(data.records).some(r => left.id in r.values || norm.id in r.values)).toBe(false)
-    done.undo()
+    await done.undo()
     expect(content()).toEqual(before)
     expect(values()).toEqual(beforeValues)
     expect(data.propUsage(id, [left.id, norm.id])).toBe(n)
@@ -466,6 +516,25 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     expect(data.placeRecord(tasks.id, view.id, groups, groups[0]!.records[0]!.id, groups[1]!.key, 0)).toBeNull()
   })
 
+  it('clears exactly the done view including unset checkboxes, excluding pending ticks', async () => {
+    const { data } = await fresh()
+    const page = data.createPage({ title: 'Планы', props: [{ id: 'flag', type: 'checkbox', name: 'Флаг' }] })
+    const archive = page.views[1]!
+    data.updateView(page.id, archive.id, { filter: [...archive.filter, { field: 'flag', op: 'is', value: false }] })
+    const view = page.views[1]!
+    const add = (text: string, values = {}, done = true) => data.addRecord({ text, pageId: page.id, values, done })
+    const visible = [add('Unset'), add('False', { flag: false })]
+    add('True', { flag: true })
+    const pending = add('Pending', {}, false)
+    data.toggleDone(pending.id)
+    const ids = applyView(page, data.recordsOf(page.id), view, Date.now(), data.leaving).flatMap(g => g.records.map(r => r.id))
+    expect(ids.sort()).toEqual(visible.map(r => r.id).sort())
+    const cleared = data.clearDone(page.id, view.id)
+    expect(data.trash.flatMap(t => t.kind === 'record' ? [t.rec.id] : []).sort()).toEqual(ids)
+    expect(await cleared.undo()).toBe(true)
+    expect(data.trash).toEqual([])
+  })
+
   it('«Очистить купленное» sends the bought records to Корзина, and «Отменить» brings them back', async () => {
     const { data, page, rec } = await shop()
     const bought = page().views.find(v => v.name === 'Куплено')!
@@ -476,7 +545,7 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     expect(data.trash.flatMap(t => t.kind === 'record' ? [t.rec.text] : [])).toEqual(expect.arrayContaining(['Кофе в зёрнах', 'Помидоры']))
     // What is still to buy stays
     expect(rec('Молоко').deletedAt).toBeNull()
-    done.undo()
+    expect(await done.undo()).toBe(true)
     expect(ids.every(id => !data.records[id]!.deletedAt)).toBe(true)
     expect(data.recordsOf(page().id).filter(r => r.done).map(r => r.text).sort()).toEqual(['Кофе в зёрнах', 'Помидоры'])
   })
@@ -495,21 +564,21 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     expect(made.tpl.values).toEqual({ [status.id]: 'opt-a', [score.id]: '42' })
 
     // Deleting an option removes it from templates too, and undo brings it back
-    const rmOpt = data.removeOption(p.id, status.id, 'opt-a')!
+    const rmOpt = (await data.removeOption(p.id, status.id, 'opt-a'))!
     expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBeUndefined()
-    rmOpt.undo()
+    await rmOpt.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBe('opt-a')
 
     // Retyping text -> number converts template values, and undo restores the string
-    const retyped = data.retypeProp(p.id, score.id, 'number')!
+    const retyped = (await data.retypeProp(p.id, score.id, 'number'))!
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe(42)
-    retyped.undo()
+    await retyped.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
 
     // Removing a property scrubs it from templates and restores on undo
-    const rmProp = data.removeProp(p.id, score.id)!
+    const rmProp = (await data.removeProp(p.id, score.id))!
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBeUndefined()
-    rmProp.undo()
+    await rmProp.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
 
     // Instantiating a template with stale/corrupted property values skips invalid entries safely

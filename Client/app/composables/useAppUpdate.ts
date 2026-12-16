@@ -1,6 +1,7 @@
 // A new version of the app (Josh 29 Oct, option В): the service worker keeps the old build until this file says it is a
 // safe moment to switch (plugins/app-update.client.ts). What holds the switch back lives here, so components can add to it
 import { onScopeDispose, ref } from 'vue'
+import type { Due, Id } from '~/domain/types'
 
 /** A new build is downloaded and waits for a safe moment */
 export const updateWaiting = ref(false)
@@ -18,12 +19,17 @@ export const updateResult = ref<UpdateCheckResult>('idle')
 /** Timestamp of the last completed check */
 export const updateCheckedAt = ref<number | null>(null)
 
-let applyNow: () => Promise<void> = async () => window.location.reload()
-/** The plugin's way to switch at once, whatever is typed: «Обновить» keeps the field's words itself */
+let applyNow: () => Promise<void> = async () => {}
 export function setUpdateApply(fn: () => Promise<void>) {
   applyNow = fn
 }
 export const applyUpdate = () => applyNow()
+
+/** Only one field can use the handoff slot. Do not start a partial transfer. */
+export function preserveDrafts(probe: boolean) {
+  const active = [...holds].filter(([busy]) => busy())
+  return !active.length || (active.length === 1 && active[0]![1](probe))
+}
 
 let checkNow: () => Promise<UpdateCheckResult> = async () => {
   if (updateWaiting.value) return 'available'
@@ -51,19 +57,7 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
   }
 }
 
-let resetNow: () => Promise<boolean> = async () => {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return false
-  if ('serviceWorker' in navigator) {
-    const regs = await navigator.serviceWorker.getRegistrations().catch(() => [])
-    await Promise.all(regs.map(r => r.unregister().catch(() => false)))
-  }
-  if (typeof caches !== 'undefined') {
-    const keys = await caches.keys().catch(() => [])
-    await Promise.all(keys.map(k => caches.delete(k).catch(() => false)))
-  }
-  window.location.reload()
-  return true
-}
+let resetNow: () => Promise<boolean> = async () => false
 export function setCacheReset(fn: () => Promise<boolean>) {
   resetNow = fn
 }
@@ -94,11 +88,33 @@ export function waitForInstalling(worker: Pick<ServiceWorker, 'state' | 'addEven
 
 /** The field's words kept across «Обновить», for the same field (Главная, or one page) */
 const DRAFT_KEY = 'cerulean:update-draft'
-export interface UpdateDraft { where: string, title: string, note: string, links: string[], picked: string | null }
-export function keepDraft(d: UpdateDraft) {
+export interface UpdateDraft {
+  where: string
+  title: string
+  note: string
+  links: Id[]
+  picked: Id | null
+  // A previous build may have kept only the words, links and destination.
+  auto?: boolean
+  noteOpen?: boolean
+  noteBy?: 'model' | null
+  manualDue?: Due | null
+  noDate?: string | null
+  noModelDue?: string | null
+  byTemplate?: Id | null
+  skippedProps?: Id[]
+  rows?: Record<string, Id>
+}
+export function keepDraft(d: UpdateDraft, probe = false) {
   try {
+    if (sessionStorage.getItem(DRAFT_KEY) !== null) return false
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d))
-  } catch { /* private mode: the words go, as on any reload */ }
+    // Test the actual size before switching workers or clearing caches. Only a reload leaves a draft behind.
+    if (probe) sessionStorage.removeItem(DRAFT_KEY)
+    return true
+  } catch {
+    return false
+  }
 }
 export function takeDraft(where: string): UpdateDraft | null {
   try {
@@ -112,11 +128,11 @@ export function takeDraft(where: string): UpdateDraft | null {
   }
 }
 
-const holds = new Set<() => boolean>()
+const holds = new Map<() => boolean, (probe: boolean) => boolean>()
 
 /** Keeps the switch off while `busy` says something here would be lost by a reload, such as an unsent field */
-export function useUpdateHold(busy: () => boolean) {
-  holds.add(busy)
+export function useUpdateHold(busy: () => boolean, preserve: (probe: boolean) => boolean) {
+  holds.set(busy, preserve)
   onScopeDispose(() => {
     holds.delete(busy)
   })
@@ -126,6 +142,6 @@ export function useUpdateHold(busy: () => boolean) {
 export function updateBusy(): boolean {
   const el = document.activeElement
   if (el instanceof HTMLElement && (el.isContentEditable || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return true
-  for (const busy of holds) if (busy()) return true
+  for (const busy of holds.keys()) if (busy()) return true
   return false
 }

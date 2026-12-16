@@ -33,10 +33,54 @@ function day() {
 const read = (title: string, ctx: LineContext, note = '') => readLine(title, note, ctx).drafts.map(d => [d.text, ctx.pages.find(p => p.id === d.pageId)!.title, d.by, d.due])
 
 describe('the field without a model (Josh 28 Oct, 4 and 9)', () => {
-  it('sorts nothing: a line goes where the chip says, Входящие unless a place was picked, and the date is read', () => {
+  it('extracts quantities without treating other numbers as dates', () => {
+    const { by, ctx } = day()
+    const shop = by('Покупки')
+    const qty = shop.props.find(p => p.name === 'Количество')!
+    for (const live of [true, false]) {
+      const place = ctx({ place: { pageId: shop.id, by: 'page' }, live })
+      for (const amount of ['1.5 л', '1,5 л', '1.5 литра']) {
+        const line = readLine(`Молоко ${amount}`, '', place)
+        expect(line.date).toBeNull()
+        expect(line.drafts).toMatchObject([{ text: 'Молоко', values: { [qty.id]: '1,5 л' }, due: null }])
+      }
+      const dated = readLine('Молоко 1.5 л 2.5', '', place)
+      expect(dated.date).toBeNull()
+      expect(dated.drafts).toMatchObject([{ text: 'Молоко 2.5', values: { [qty.id]: '1,5 л' }, due: null }])
+      expect(readLine('Встреча 1.5', '', place).drafts[0]).toMatchObject({ text: 'Встреча 1.5', due: null })
+      for (const word of ['Бутово', 'банкет', 'баня', 'бутерброды']) {
+        const line = readLine(`Встреча 1.5 ${word}`, '', place)
+        expect(line.date).toBeNull()
+        expect(line.drafts).toMatchObject([{ text: `Встреча 1.5 ${word}`, values: {}, due: null }])
+      }
+      for (const [word, unit] of [['бан.', 'бан'], ['банки', 'бан'], ['бут.', 'бут'], ['бутылки', 'бут'], ['пачки', 'пач'], ['упак.', 'уп'], ['упаковки', 'уп']]) {
+        const line = readLine(`Сок 1.5 ${word}`, '', place)
+        expect(line.date).toBeNull()
+        expect(line.drafts).toMatchObject([{ text: 'Сок', values: { [qty.id]: `1,5 ${unit}` }, due: null }])
+      }
+    }
+  })
+
+  it.each(['Поезд завтра в 07:30', 'Позвонить через 2 часа', 'Зарядка каждый день в 8', 'Встреча 20 декабря'])('keeps schedule words in "%s" during preview and send', (title) => {
+    const { ctx } = day()
+    for (const live of [true, false]) {
+      const line = readLine(title, '', ctx({ live, sort: false }))
+      expect(line.date).toBeNull()
+      expect(line.drafts).toMatchObject([{ text: title, due: null }])
+    }
+  })
+
+  it('keeps the selected day or Today without rewriting a conflicting title', () => {
+    const { ctx } = day()
+    const title = 'Поезд завтра в 07:30'
+    expect(readLine(title, '', ctx({ today: true })).drafts[0]).toMatchObject({ text: title, due: { date: '2026-10-19' } })
+    expect(readLine(title, '', ctx({ day: '2026-10-24' })).drafts[0]).toMatchObject({ text: title, due: { date: '2026-10-24' } })
+  })
+
+  it('files the line to the chosen place or Входящие without inferring a date', () => {
     const { by, ctx } = day()
     expect(read('Купить молоко', ctx())).toEqual([['Купить молоко', 'Входящие', 'auto', null]])
-    expect(read('Позвонить маме завтра в 10', ctx())).toEqual([['Позвонить маме', 'Входящие', 'auto', { date: TOMORROW, time: '10:00' }]])
+    expect(read('Позвонить маме завтра в 10', ctx())).toEqual([['Позвонить маме завтра в 10', 'Входящие', 'auto', null]])
     // Learned words are not used
     const learned = learnWord({}, 'Подарок Оле', by('Идеи').id)
     expect(read('Подарок Пете', ctx({ learned }))).toEqual([['Подарок Пете', 'Входящие', 'auto', null]])
@@ -55,6 +99,20 @@ describe('the field without a model (Josh 28 Oct, 4 and 9)', () => {
 })
 
 describe('the field\'s rules with a model, before it answers (main flow, items 4–8)', () => {
+  it('still distinguishes dates from quantities in model-assisted previews', () => {
+    const { by, ctx } = day()
+    const shop = by('Покупки')
+    const place = ctx({ sort: true, place: { pageId: shop.id, by: 'page' } })
+    const line = readLine('Молоко 1.5 л 2.5', '', place)
+    expect(line.date?.words).toBe('2.5')
+    expect(line.drafts).toMatchObject([{ text: 'Молоко', due: { date: '2027-05-02' } }])
+    for (const word of ['Бутово', 'банкет', 'баня', 'бутерброды']) {
+      expect(readLine(`Встреча 1.5 ${word}`, '', place).drafts[0]).toMatchObject({
+        text: `Встреча ${word}`, due: { date: '2027-05-01' }
+      })
+    }
+  })
+
   it('shows the place Авто chose, and Входящие when it is unsure (item 5)', () => {
     const { ctx } = day()
     expect(read('Купить молоко', ctx({ sort: true }))).toEqual([['Молоко', 'Покупки', 'auto', null]])
@@ -173,6 +231,18 @@ describe('the field with a model (main flow, items 23–25)', () => {
     const d = readModel({ kind: 'record', items: [item('Позвонить маме', todo.id, { date: TOMORROW, time: '10:00' })] }, title, '', ctx({ noDate: 'завтра в 10' }))
     expect(d[0]!.due).toBeNull()
   })
+
+  it('keeps the typed date of one item without spreading it to a split or losing model-only dates', () => {
+    const { ctx } = day()
+    const one = item('Позвонить', null)
+    const dated = item('Позвонить', null, { date: TOMORROW })
+    const title = 'Позвонить завтра'
+    expect(readModel({ kind: 'record', items: [one] }, title, '', ctx())[0]?.due).toEqual({ date: TOMORROW })
+    expect(readModel({ kind: 'record', items: [{ ...dated, time: '10:00' }] }, title, '', ctx())[0]?.due).toEqual({ date: TOMORROW, time: '10:00' })
+    expect(readModel({ kind: 'record', items: [dated] }, 'Позвонить', '', ctx())[0]?.due).toEqual({ date: TOMORROW })
+    expect(readModel({ kind: 'record', items: [one] }, 'Позвонить', '', ctx())[0]?.due).toBeNull()
+    expect(readModel({ kind: 'record', items: [one, item('Письмо', null)] }, title + ', письмо', '', ctx()).map(d => d.due)).toEqual([null, null])
+  })
 })
 
 describe('Главная\'s cards (main flow, item 17)', () => {
@@ -204,6 +274,32 @@ describe('Главная\'s cards (main flow, item 17)', () => {
     })
     expect(cardLine(today, [], NOW, records)).toMatchObject({ line: '19:00 Забрать посылку, Оплатить интернет', open: 2, late: 0 })
     expect(cardLine(shop, of(shop), NOW, records)).toMatchObject({ line: 'Порошок для стирки, Кофе, Сыр, Яйца, Хлеб, Молоко', open: 6 })
+  })
+
+  it('invites first input only on the untouched first-run example', () => {
+    for (const desk of [true, false]) {
+      const { pages, records } = firstRun(NOW, desk)
+      const page = pages.find(p => p.id === records[0]!.pageId)!
+      const line = cardLine(page, records, NOW)
+      expect(line).toMatchObject({ line: 'Запишите мысль и попробуйте три вида', open: 7 })
+      expect(cardLine(page, records, NOW, [], true).line).toBe('')
+      expect(cardLine(page, [...records, newRecord({ pageId: page.id, text: 'Моя запись' })], NOW).line).toContain('Моя запись')
+      expect(cardLine({ ...page, updatedAt: NOW }, records, NOW).line).toContain('завтра 10:00')
+      expect(cardLine({ ...page, views: page.views.slice(0, 1) }, records, NOW).line).toContain('завтра 10:00')
+      expect(records[0]!.text).toContain(desk ? 'Новая запись' : 'Запишите')
+    }
+  })
+
+  it('summarises only open records in the first collecting view and keeps undated ones separate', () => {
+    const { todo, records, by } = week()
+    const page = by('Идеи')
+    page.views[0] = { ...page.views[0]!, from: 'pick', pages: [todo.id] }
+    records.push(newRecord({ pageId: todo.id, text: 'Вчера', due: { date: '2026-10-18' } }))
+    expect(cardLine(page, [], NOW, records)).toMatchObject({
+      line: '1 просрочено · 2 сегодня · 1 позже · 1 без срока', open: 5, late: 0
+    })
+    expect(cardLine(page, [], NOW, records, true)).toMatchObject({ line: '', open: 5 })
+    expect(cardLine(page, [], NOW, [])).toMatchObject({ line: '', open: null })
   })
 
   it('keeps the typed order inside one send (acceptance 1)', () => {

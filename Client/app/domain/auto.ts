@@ -6,7 +6,8 @@ import { cleanRecordText, dropListVerb, dropPrefix, dueWords, parseDue, parseQty
 import { dayKey } from './dates'
 import { capitalize, fold } from './text'
 import { applyDepartment, departmentProp } from './departmentMemory'
-import { isSystemPropType, readDate, readNumber, safeHref } from './props'
+import { isQuantityProp, isSystemPropType, readDate, readNumber, safeHref } from './props'
+import { extractCapture, type CaptureResult } from './capture'
 
 /** A part of a send and where the rules put it; no page: the part goes to Входящие */
 export interface Part extends RuleResult {
@@ -52,12 +53,12 @@ function linesFor(text: string, page: Page, live = false): string[] {
 }
 
 /** One line as a record on a page: its date (unless `dates` is off), the quantity and the department */
-function draftOf(line: string, page: Page, now: number, dates = true, department = true): Draft | null {
-  const qtyProp = page.props.find(p => p.name === 'Количество')
+function draftOf(line: string, page: Page, now: number, dates: boolean, department: boolean, capture?: CaptureResult): Draft | null {
+  const qtyProp = !capture && page.props.find(p => isQuantityProp(p) && p.type === 'text')
   const select = departmentProp(page)
   const { due, rest } = dates ? parseDue(line, now) : { due: null, rest: line }
-  const values: Rec['values'] = {}
-  let body = rest
+  const values: Rec['values'] = capture?.values ?? {}
+  let body = capture?.rest ?? rest
   if (qtyProp) {
     const q = parseQty(body)
     if (q.qty) {
@@ -69,7 +70,7 @@ function draftOf(line: string, page: Page, now: number, dates = true, department
     const option = guessOption(body, select)
     if (option) values[select.id] = option
   }
-  const text = cleanRecordText(body || line)
+  const text = capture && /^https?:\/\//i.test(body) ? body : cleanRecordText(body || line)
   return text ? { text, due, values: applyDepartment(page, text, values, department) } : null
 }
 
@@ -102,6 +103,8 @@ export interface LineContext {
   rows?: Record<string, Id>
   /** The date words the person dropped with a tap on the date chip: while they are typed the same, no date */
   noDate?: string | null
+  /** The person chose to keep these properties in the title, even if a model reads them later. */
+  skippedProps?: ReadonlySet<Id>
   /** Written on Сегодня: a record with no date of its own is due today */
   today?: boolean
   /** A record with no date of its own gets this day: a collecting view's first day, a calendar's selected day */
@@ -109,8 +112,8 @@ export interface LineContext {
   /** The preview while typing: the word being typed is not read as a detail word yet (acceptance 1). Off on send */
   live?: boolean
   /**
-   * The rules may choose the place and split the line: only with a model (Josh 28 Oct, 4 and 9). Without one a line is
-   * one record and goes where the chip says
+   * Model available for this input. Without it, keep schedule words in the title,
+   * create one record and use the selected destination.
    */
   sort?: boolean
   /** Independent field capabilities; omitted by older callers to preserve their behaviour. */
@@ -129,6 +132,7 @@ export interface FieldDate {
 export interface LineRead {
   drafts: LineDraft[]
   date: FieldDate | null
+  capture?: CaptureResult
 }
 
 /** Parse a title's due date once: returns the live date (unless tapped away) and whether the user explicitly dropped it */
@@ -154,14 +158,15 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
   if (!text) return { drafts: [], date: null }
   // A space after the last word finishes it: the reading below sees the trimmed text, so it is told here
   const live = !!ctx.live && !/\s$/.test(title)
-  const { date, dropped: undated } = parseFieldDate(title, ctx.now, ctx.noDate)
-  const dates = !undated
+  const schedule = ctx.sort ? parseFieldDate(title, ctx.now, ctx.noDate) : null
+  const dates = schedule !== null && !schedule.dropped
   const page = (id: Id | null | undefined) => id ? ctx.pages.find(p => p.id === id) : undefined
   const inbox = page(ctx.inboxId)!
   const out: LineDraft[] = []
   const department = ctx.department ?? !!ctx.sort
+  let capture: CaptureResult | undefined
   const put = (line: string, to: Page, by: PlaceBy) => {
-    const d = draftOf(line, to, ctx.now, dates, department)
+    const d = draftOf(line, to, ctx.now, dates, department, capture)
     if (d) out.push({ ...d, pageId: to.id, by, note: '' })
   }
 
@@ -171,7 +176,9 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
   if (!route && !split) {
     // One line, one record, as typed: a list of things still drops «купить», the page says it (no department guessing without AI)
     const to = chosen ?? inbox
-    put(isListPage(to) ? dropListVerb(dropPrefix(text)) : text, to, chosen ? ctx.place!.by : 'auto')
+    const line = isListPage(to) ? dropListVerb(dropPrefix(text)) : text
+    if (!ctx.sort && chosen) capture = extractCapture(line, chosen, { skip: ctx.skippedProps })
+    put(line, to, chosen ? ctx.place!.by : 'auto')
   } else if (chosen || !route) {
     const to = chosen ?? inbox
     const lines = split ? linesFor(text, to, live) : [isListPage(to) ? dropListVerb(dropPrefix(text)) : text]
@@ -192,7 +199,7 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
       }
     }
   }
-  return { drafts: finish(out, note, ctx), date }
+  return { drafts: finish(out, note, ctx), date: schedule?.date ?? null, capture }
 }
 
 /** The places picked on rows, Сегодня's date and the note: the same for the rules and a model's reading */
@@ -224,18 +231,21 @@ function retarget(d: LineDraft, pageId: Id, ctx: LineContext): Pick<Draft, 'valu
  */
 export function readModel(result: ModelResult, title: string, note: string, ctx: LineContext): LineDraft[] {
   if (result.kind !== 'record' || !result.items.length) return []
-  const undated = parseFieldDate(title, ctx.now, ctx.noDate).dropped
+  const { date, dropped } = parseFieldDate(title, ctx.now, ctx.noDate)
   const page = (id: Id | null) => id ? ctx.pages.find(p => p.id === id) : undefined
   const inbox = page(ctx.inboxId)!
   const chosen = page(ctx.place?.pageId ?? null)
+  const skip = ctx.skippedProps
   if (ctx.split === false) {
     const target = ctx.route !== false && !chosen ? page(result.items[0]?.pageId ?? null) : undefined
-    const drafts = readLine(title, note, { ...ctx, place: chosen ? ctx.place : target ? { pageId: target.id, by: 'page' } : null, split: false, route: false }).drafts
+    const source = skip?.size ? extractCapture(title, chosen ?? target, { skip, includeQuantity: false }).rest : title
+    const drafts = readLine(source, note, { ...ctx, place: chosen ? ctx.place : target ? { pageId: target.id, by: 'page' } : null, split: false, route: false }).drafts
     const draft = drafts[0]
     if (!draft) return drafts
     const to = page(draft.pageId)
     const model = to && result.items.length === 1 ? fromModel(result.items[0]!, to, ctx.department !== false) : null
     const values = model ? { ...draft.values, ...model.values } : draft.values
+    if (skip) for (const id of skip) delete values[id]
     return [{ ...draft, by: target ? 'auto' : draft.by, values: to ? applyDepartment(to, draft.text, values, ctx.department !== false) : values }]
   }
   const one = result.items.length === 1
@@ -245,8 +255,21 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
     const to = fixed || page(item.pageId) || inbox
     const by: PlaceBy = fixed && chosen ? ctx.place!.by : 'auto'
     const d = fromModel(item, to, ctx.department !== false)
-    return d ? { ...d, due: undated ? null : d.due, pageId: to.id, by, note: item.note?.trim() ?? '' } : null
+    if (!d) return null
+    const due = dropped ? null : one && date ? { ...d.due, ...date.due } : d.due
+    return { ...d, due, pageId: to.id, by, note: item.note?.trim() ?? '' }
   }).filter((d): d is LineDraft => !!d)
+  // A dismissed token belongs to one item. Another split item can have a price of its own.
+  if (skip?.size && drafts.length) {
+    const host = chosen ?? page(drafts[0]!.pageId)
+    for (const { propId, value, raw } of extractCapture(title, host, { includeQuantity: false, firstMatch: true }).chips) {
+      if (!skip.has(propId)) continue
+      const draft = drafts.find(d => d.values[propId] === value)
+        ?? drafts.find(d => d.text.includes(raw)) ?? drafts[0]!
+      if (one || draft.values[propId] === value) delete draft.values[propId]
+      if (!draft.text.includes(raw)) draft.text += ` ${raw}`
+    }
+  }
   return finish(drafts, note, ctx)
 }
 
@@ -279,7 +302,7 @@ function fromModel(item: ModelItem, page: Page, department = true, now = Date.no
       }
     }
   }
-  const qtyProp = page.props.find(p => p.name === 'Количество')
+  const qtyProp = page.props.find(p => isQuantityProp(p) && p.type === 'text')
   if (item.qty && qtyProp && !(qtyProp.id in values)) values[qtyProp.id] = item.qty
   if (item.option) {
     const shopDept = isListPage(page) ? page.props.find(p => p.type === 'select') : undefined

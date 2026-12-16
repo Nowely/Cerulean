@@ -1,9 +1,308 @@
 // Unified Notion-like flexible page, collapsible «Сделано», inline row editors, 1-tap counter, and Notion record view.
-import { BASE, DESKTOP, MOBILE, expect, open, store } from './lib.mjs'
+import { fillStorage, quietPeer } from './data.mjs'
+import { BASE, DESKTOP, MOBILE, expect, open, shows, store } from './lib.mjs'
 
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
+async function openShelfOption(p) {
+  await open(p, '/', false)
+  const id = await store(p, async (data) => {
+    const { id: pageId } = data.createPage({ title: 'Чтение', props: [{
+      id: 'shelf', name: 'Полка', type: 'select', display: 'always',
+      options: [{ id: 'a', name: 'Проза' }, { id: 'b', name: 'Эссе' }]
+    }] })
+    const rec = data.addRecord({ pageId, text: 'Сборник', values: { shelf: 'a' } })
+    await data.flush()
+    return rec.id
+  })
+  await open(p, `/r/${id}`, false)
+  await p.getByRole('button', { name: 'Полка: Проза' }).tap()
+  await p.getByRole('button', { name: 'Параметры варианта' }).first().tap()
+  return id
+}
+
+async function openCounterPage(p, layout) {
+  await open(p, '/', false)
+  const id = await store(p, async (data, layout) => {
+    const { id, views } = data.createPage({
+      title: 'Мастерская', hasDone: true,
+      props: [
+        { id: 'boxes', type: 'number', name: 'Коробки' },
+        { id: 'sets', type: 'number', name: 'Наборы' },
+        { id: 'left', type: 'number', name: 'На складе', normProp: 'norm' },
+        { id: 'norm', type: 'number', name: 'Норма 2' }
+      ],
+      stocks: [{ amountProp: 'left', normProp: 'norm' }]
+    })
+    data.updateView(id, views[0].id, { layout, groupBy: layout === 'board' ? 'due' : null, shown: layout === 'board' ? ['boxes', 'left'] : ['boxes', 'sets'] })
+    data.addRecord({ pageId: id, text: 'Кисти', values: { boxes: 2, sets: 2, left: 1, norm: 3 } })
+    data.addRecord({ pageId: id, text: 'Мел' })
+    await data.flush()
+    return id
+  }, layout)
+  await open(p, `/p/${id}`, false)
+  return id
+}
+
 export default [
+  { id: 'np-cut-child', device: MOBILE, run: p => cutNote(p, true) },
+  { id: 'np-cut-page', device: MOBILE, run: p => cutNote(p, false) },
+  { id: 'np-cut-full', device: MOBILE, run: p => cutNote(p, false, true) },
+  { id: 'np-board-start', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const inboxId = await store(p, async (data) => {
+      const { id, views } = data.inbox
+      data.addRecord({ pageId: id, text: 'Подготовить отчёт', due: { date: '2099-01-01' } })
+      data.updateView(id, views[0].id, { layout: 'board' })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${inboxId}`, false)
+    const add = p.getByRole('button', { name: 'Добавить свойство', exact: true })
+    await add.tap()
+    const editor = p.getByRole('dialog', { name: 'Новое свойство', exact: true })
+    await editor.waitFor()
+    await p.keyboard.press('Escape')
+    await editor.waitFor({ state: 'hidden' })
+    expect(await store(p, data => !data.inbox.props.length && data.inbox.views[0].groupBy === null), 'opening the board or editor changed the schema or grouping')
+    await p.getByRole('button', { name: 'По сроку', exact: true }).tap()
+    const card = p.locator('[data-board-col="later"] [data-board-card]', { hasText: 'Подготовить отчёт' })
+    await card.waitFor()
+    await store(p, data => data.flush())
+    await p.reload()
+    await card.waitFor()
+    expect(await store(p, data => !data.inbox.props.length && data.inbox.views[0].groupBy === 'due'), 'due board did not persist without a new property')
+
+    // The Inbox can create a column property from the empty board, then edit it in settings.
+    const settings = p.locator('[data-page-customize]')
+    const fields = p.getByRole('button', { name: /^Поля и свойства/ })
+    await settings.tap()
+    await p.getByRole('button', { name: 'Макет: Доска' }).waitFor()
+    expect(!await fields.count(), 'empty Inbox board offers an empty properties sheet')
+    await p.keyboard.press('Escape')
+    await store(p, data => data.updateView(data.inbox.id, data.inbox.views[0].id, { groupBy: null }))
+    await add.tap()
+    await editor.getByLabel('Название', { exact: true }).fill('Этап')
+    await editor.getByRole('button', { name: 'Вариант', exact: true }).tap()
+    await editor.getByLabel('Название варианта').fill('Черновик')
+    await editor.getByRole('button', { name: 'Создать' }).tap()
+    await p.getByRole('tab', { name: /Черновик/ }).waitFor()
+    await settings.tap()
+    await p.getByRole('button', { name: 'Группировка: Этап' }).waitFor()
+    expect(await fields.isVisible(), 'Inbox lost its only column property in settings')
+    await fields.tap()
+    const edit = p.getByRole('button', { name: 'Изменить свойство «Этап»' })
+    await edit.waitFor()
+    expect(!await p.getByText('0 из 0').count() && !await p.getByRole('switch').count(), 'empty counter or redundant column switch')
+    await edit.tap()
+    await p.getByLabel('Название варианта').fill('Проверка')
+    await p.keyboard.press('Escape')
+    await edit.waitFor()
+    await store(p, data => data.flush())
+    await p.reload()
+    await p.getByRole('tab', { name: /Проверка/ }).waitFor()
+    await settings.tap()
+    await fields.tap()
+    await edit.tap()
+    await p.getByRole('button', { name: 'Удалить свойство' }).tap()
+    const undo = p.locator('[data-notice]').getByRole('button', { name: 'Отменить' })
+    await undo.waitFor()
+    expect(await p.getByRole('button', { name: 'Макет: Доска' }).isVisible() && !await fields.count(), 'deleting the only Inbox property left an empty sheet')
+    await undo.tap()
+    await fields.tap()
+    await edit.waitFor()
+  } },
+
+  { id: 'np-board-grouping', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const ids = await store(p, async (data) => {
+      const { id, views } = data.createPage({ title: 'Планы' })
+      const stage = data.addProp(id, { type: 'select', name: 'Этап', options: [{ id: 'draft', name: 'Черновик' }] })
+      const team = data.addProp(id, { type: 'select', name: 'Отдел', options: [{ id: 'design', name: 'Дизайн' }, { id: 'dev', name: 'Разработка' }] })
+      const rec = data.addRecord({ pageId: id, text: 'Макет', values: { [stage.id]: 'draft', [team.id]: 'design' } })
+      data.updateView(id, views[0].id, { layout: 'board' })
+      await data.flush()
+      return { id, rec: rec.id, stage: stage.id, team: team.id }
+    })
+    await open(p, `/p/${ids.id}`, false)
+    await p.locator('[data-board-col="draft"] [data-board-card]').waitFor()
+    await p.locator('[data-page-customize]').tap()
+    const group = p.getByRole('button', { name: /^Группировка:/ })
+    expect(await group.getAttribute('aria-label') === 'Группировка: Этап', 'settings missed the first select used by the board')
+    await group.tap()
+    const choices = p.getByRole('radiogroup', { name: 'Группировка' })
+    expect(await choices.getByRole('radio', { name: 'Этап', checked: true }).count() === 1, 'fallback field is not checked')
+    expect(await choices.getByRole('radio', { name: 'Без групп' }).count() === 0, 'board offers a grouping it cannot show')
+    expect(await store(p, (data, id) => data.pages[id].views[0].groupBy === null, ids.id), 'fallback was written on open')
+    await choices.getByRole('radio', { name: 'Отдел' }).tap()
+    await p.keyboard.press('Escape')
+    await group.waitFor()
+    await p.keyboard.press('Escape')
+    await p.locator('[data-board-col="design"]').getByRole('button', { name: 'В «Разработка»' }).tap()
+    await store(p, data => data.flush())
+    await p.reload()
+    await p.locator('[data-board-col="dev"] [data-board-card]').waitFor()
+    expect(await store(p, (data, { id, rec, team, stage }) => {
+      const { values } = data.records[rec]
+      return data.pages[id].views[0].groupBy === team && values[stage] === 'draft' && values[team] === 'dev'
+    }, ids), 'move did not persist on the displayed field alone')
+  } },
+
+  { id: 'np-board-fields', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id, views } = data.createPage({ title: 'Переезд' })
+      const stage = data.addProp(id, { type: 'select', name: 'Этап', options: [{ id: 'plan', name: 'Планы' }] })
+      const owner = data.addProp(id, { type: 'text', name: 'Ответственный' })
+      data.updatePage(id, { propOrder: ['due', stage.id, 'note', owner.id] })
+      data.addRecord({
+        pageId: id, text: 'Заказать машину', values: { [stage.id]: 'plan', [owner.id]: 'Иван' },
+        due: { date: '2026-12-15', time: '14:00' }, note: 'Уточнить адрес'
+      })
+      data.updateView(id, views[0].id, { layout: 'board', shown: [stage.id] })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${id}`, false)
+    const card = p.locator('[data-board-card]')
+    await card.getByRole('button', { name: /^Срок:.*14:00/ }).tap()
+    await p.locator('[data-date-picker]').waitFor()
+    await p.keyboard.press('Escape')
+    expect(!await card.getByText('Уточнить адрес').count(), 'board shows the list note')
+    const settings = p.locator('[data-page-customize]')
+    await settings.tap()
+    const fields = p.getByRole('button', { name: /^Поля и свойства/ })
+    await fields.tap()
+    const stage = p.getByRole('button', { name: 'Изменить свойство «Этап»' })
+    await stage.waitFor()
+    expect(await p.getByRole('switch').count() === 1, 'board offers switches for fixed fields or the grouping column')
+    await p.getByRole('switch', { name: 'Ответственный' }).tap()
+    await stage.press('Alt+ArrowDown')
+    expect(await store(p, (data, id) => {
+      const page = data.pages[id]
+      return page.props[0].name === 'Ответственный' && page.propOrder[0] === 'due'
+    }, id), 'board reorder used a filtered index in the full property list')
+    await p.getByText('1 из 1', { exact: true }).waitFor()
+    await store(p, data => data.flush())
+    await p.reload()
+    await card.getByText('Иван').waitFor()
+    await settings.tap()
+    await p.getByRole('button', { name: 'Макет: Доска' }).tap()
+    await p.getByRole('radio', { name: 'Список' }).tap()
+    await p.keyboard.press('Escape')
+    await fields.waitFor()
+    await p.keyboard.press('Escape')
+    const row = rowOf(p, 'Заказать машину')
+    await row.getByText('Уточнить адрес').waitFor()
+    expect(!await row.getByRole('button', { name: /^Срок:/ }).count() && await row.getByText('Планы').isVisible(), 'list lost its field preferences')
+  } },
+
+  { id: 'np-calendar-list-settings', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id, views } = data.createPage({ title: 'Встречи' })
+      const room = data.addProp(id, { type: 'select', name: 'Зал', options: [{ id: 'blue', name: 'Синий' }] })
+      const size = data.addProp(id, { type: 'number', name: 'Участники' })
+      const date = '2026-12-15'
+      data.addRecord({ pageId: id, text: 'Обзор', values: { [room.id]: 'blue', [size.id]: 5 }, due: { date, time: '16:00' } })
+      data.addRecord({ pageId: id, text: 'План', values: { [room.id]: 'blue', [size.id]: 2 }, due: { date, time: '10:00' } })
+      data.updateView(id, views[0].id, { groupBy: room.id, shown: [room.id, 'due'], sortProp: size.id, sortDir: 'desc' })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${id}`, false)
+    const layout = async (name, count) => {
+      await p.locator('[data-page-customize]').tap()
+      await p.getByRole('button', { name: `Поля и свойства: ${count}` }).waitFor()
+      if (name === 'Список') await p.getByRole('button', { name: 'Фильтр: Не сделано' }).waitFor()
+      await p.getByRole('button', { name: /^Макет:/ }).tap()
+      await p.getByRole('radio', { name }).tap()
+      await p.keyboard.press('Escape')
+      await p.getByRole('button', { name: `Макет: ${name}` }).waitFor()
+      await p.keyboard.press('Escape')
+    }
+    const sort = p.getByRole('button', { name: 'Участники ↓' })
+    const room = rowOf(p, 'Обзор').getByText('Синий')
+    const first = p.locator('main [data-row-text]').first()
+    await sort.waitFor()
+    expect(await first.innerText() === 'Обзор' && !await room.count(), 'list is not sorted and grouped')
+    await layout('Календарь', '2 из 3')
+    await p.getByRole('button', { name: 'Свернуть до недели' }).waitFor()
+    expect(!await sort.count() && await room.isVisible(), 'calendar retained the list sort button or hid the room')
+    expect(await first.innerText() === 'План', 'calendar lost time order')
+    await p.getByRole('button', { name: 'Фильтр', exact: true }).tap()
+    const filter = p.getByRole('dialog', { name: 'Фильтр', exact: true })
+    await filter.waitFor()
+    expect(!await filter.getByText('Сортировка').count(), 'calendar offers custom sorting')
+    await p.keyboard.press('Escape')
+    await layout('Список', '3 из 4')
+    await sort.waitFor()
+    expect(await first.innerText() === 'Обзор' && !await room.count(), 'returning to list lost the property sort or grouping')
+  } },
+
+  { id: 'np-open-matching-title', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const { target, source, titleOnly } = await store(p, async (data) => {
+      const target = data.createPage({ title: 'Планы' })
+      const source = data.createPage({ title: 'Проект' })
+      const titleOnly = data.createPage({ title: 'Идеи' })
+      data.setBody({ kind: 'page', id: source.id }, { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Моя заметка' }] }] })
+      await data.flush()
+      return { target: target.id, source: source.id, titleOnly: titleOnly.id }
+    })
+    const title = p.getByRole('textbox', { name: 'Название страницы', exact: true })
+    const openMatch = async () => {
+      await title.fill('Планы')
+      const previous = await title.elementHandle()
+      await p.locator('[data-title-block]').getByRole('button', { name: 'Открыть', exact: true }).click()
+      await p.waitForURL(`${BASE}/p/${target}`)
+      await p.waitForFunction(el => !el.isConnected, previous)
+      await store(p, data => data.flush())
+      await p.reload()
+      await title.waitFor()
+    }
+    await open(p, `/p/${source}`, false)
+    await p.locator('.page-note').getByText('Моя заметка', { exact: true }).waitFor()
+    await openMatch()
+    expect(await store(p, (data, id) => data.pages[id]?.body?.content[0].content[0].text === 'Моя заметка', source), 'opening a match lost the renamed page or its note')
+    await open(p, `/p/${titleOnly}`, false)
+    await openMatch()
+    const savedTitle = await store(p, (data, id) => data.pages[id]?.title, titleOnly)
+    expect(savedTitle === 'Планы', `opening a match lost a title-only page, got: ${savedTitle}`)
+
+    const create = async () => {
+      await p.locator('[data-new-page]').first().click()
+      await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Название страницы')
+      return new URL(p.url()).pathname.split('/').pop()
+    }
+    const withTrash = await create()
+    const trashed = await store(p, (data, pageId) => {
+      const rec = data.addRecord({ pageId, text: 'Архив' })
+      data.removeRecords([rec.id])
+      return rec.id
+    }, withTrash)
+    await openMatch()
+    expect(await store(p, (data, id) => data.records[id]?.deletedAt, trashed), 'opening a match purged a trashed record')
+
+    // The page can change between the click and completed navigation.
+    const withRule = await create()
+    await store(p, (data, id) => {
+      const router = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router
+      const off = router.beforeEach(() => {
+        off()
+        data.setBody({ kind: 'page', id }, { type: 'doc', content: [{ type: 'horizontalRule' }] })
+      })
+    }, withRule)
+    await openMatch()
+    expect(await store(p, (data, id) => data.pages[id]?.body?.content[0].type === 'horizontalRule', withRule), 'opening a match lost a non-text note')
+
+    const draft = await create()
+    await openMatch()
+    expect(await store(p, (data, id) => !data.pages[id], draft), 'empty new page left behind after opening a match')
+  } },
+
   // 1. Single-view pages hide redundant tab chrome («Список» / «Сделано») and offer one compact «Настройки страницы» hub
   { id: 'np-1-single-view-clean', device: MOBILE, run: async (p) => {
     await open(p, '/', true)
@@ -28,6 +327,104 @@ export default [
     await p.keyboard.press('Escape')
     await p.keyboard.press('Escape')
     await p.locator('[data-phone-table]').waitFor()
+  } },
+
+  { id: 'np-option-peer-edit', device: MOBILE, run: async (p) => {
+    const id = await openShelfOption(p)
+    const peer = await quietPeer(p)
+    await store(peer, async (data, id) => {
+      data.updateRecord(id, { text: 'Новый сборник', values: { shelf: 'b' } })
+      await data.flush()
+    }, id)
+    expect(await store(p, (data, id) => !(id in data.waiting) && data.records[id].values.shelf === 'a', id), 'peer edit was not delayed')
+    const remove = p.getByRole('button', { name: 'Удалить вариант «Проза»' })
+    await remove.tap()
+    const notice = p.locator('[data-notice]')
+    await notice.waitFor()
+    const undo = notice.getByRole('button', { name: 'Отменить' })
+    expect(!await undo.count(), 'a stale option deletion reported success')
+    expect(/обновите/i.test(await notice.innerText()), 'missing instructions to refresh the open card')
+    await open(peer, '/', false)
+    expect(await store(peer, (data, id) => {
+      const rec = data.records[id]
+      return rec.text === 'Новый сборник' && rec.values.shelf === 'b' && data.pages[rec.pageId].props[0].options.length === 2
+    }, id), 'a stale deletion changed the page or the peer edit')
+    await p.keyboard.press('Escape')
+    await p.getByRole('button', { name: 'Обновить', exact: true }).tap()
+    await p.getByRole('button', { name: 'Полка: Эссе' }).tap()
+    await p.getByRole('button', { name: 'Параметры варианта' }).first().tap()
+    await remove.tap()
+    await undo.waitFor()
+    const option = p.getByText('Проза', { exact: true })
+    expect(!await option.count(), 'retry did not remove the option')
+    await undo.tap()
+    await option.waitFor()
+    await open(p, `/r/${id}`, false)
+    await p.getByRole('button', { name: 'Полка: Эссе' }).tap()
+    expect(await shows(option), 'retry and undo did not restore the option')
+  } },
+
+  { id: 'np-option-undo-after-choice', device: MOBILE, run: async (p) => {
+    const id = await openShelfOption(p)
+    const name = p.getByRole('textbox', { name: 'Название варианта' })
+    expect(await name.evaluate(el => document.activeElement === el), 'the active option did not receive focus')
+    // A rename can arrive while the editor is focused but untouched.
+    await store(p, (data, id) => {
+      const { pageId } = data.records[id]
+      const options = data.pages[pageId].props[0].options
+      data.updateProp(pageId, 'shelf', { options: options.map(o => o.id === 'a' ? { ...o, name: 'Романы' } : o) })
+    }, id)
+    await name.blur()
+    expect(await name.inputValue() === 'Романы', 'leaving an untouched field reverted a rename')
+    await name.fill('Проза')
+    await name.blur()
+    await p.getByRole('button', { name: 'Удалить вариант «Проза»' }).tap()
+    await p.getByText('Эссе', { exact: true }).tap()
+    const notice = p.locator('[data-notice]')
+    await notice.getByRole('button', { name: 'Отменить' }).tap()
+    expect(await shows(notice.filter({ hasText: 'Есть новые правки' })), 'missing partial undo notice')
+    await open(p, `/r/${id}`, false)
+    await p.getByRole('button', { name: 'Полка: Эссе' }).tap()
+    expect(await shows(p.getByText('Проза', { exact: true })), 'undo did not restore the option')
+  } },
+
+  { id: 'np-source-layout-name', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    await p.locator('[data-home] [data-name]', { hasText: /^Идеи$/ }).first().tap()
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('dialog').getByRole('button', { name: 'Новый вид' }).tap()
+    await p.getByRole('dialog', { name: 'Новый вид' }).getByRole('button', { name: 'Таблица' }).tap()
+    const active = p.locator('[data-page-bar] [role="tab"][aria-selected="true"]')
+    await p.locator('[data-phone-table]').waitFor()
+    await active.tap()
+    await p.getByRole('button', { name: /^Источник записей/ }).tap()
+    await p.getByRole('radio', { name: 'Все страницы' }).tap()
+    const notice = p.locator('[data-notice]')
+    await notice.waitFor()
+    expect(await active.innerText() === 'Список 2', 'collecting list kept the table title or duplicated the first list')
+    expect((await notice.innerText()).includes('«Список 2»'), 'source notice names the wrong view')
+    await notice.getByRole('button', { name: 'Отменить' }).tap()
+    await p.getByRole('radio', { name: 'Эта страница', checked: true }).waitFor()
+    await p.locator('[data-phone-table]').waitFor()
+    expect(await active.innerText() === 'Таблица', 'source undo lost the original tab name')
+
+    // Undo the source after a later layout choice. Keep Calendar, but never collect into a Board.
+    const back = p.getByRole('dialog').getByRole('button', { name: 'Назад', exact: true })
+    async function changeThenUndo(source, layout, restoredSource) {
+      await p.getByRole('radio', { name: source }).tap()
+      await back.tap()
+      await p.getByRole('button', { name: /^Макет:/ }).tap()
+      await p.getByRole('radio', { name: layout }).tap()
+      expect(await active.innerText() === layout, `did not switch to ${layout}`)
+      await notice.getByRole('button', { name: 'Отменить' }).tap()
+      expect(await p.getByRole('radio', { name: 'Календарь' }).isChecked(), `source undo after ${layout} lost Calendar`)
+      expect(await active.innerText() === 'Календарь', `source undo kept the wrong title after ${layout}`)
+      await back.tap()
+      await p.getByRole('button', { name: `Источник записей: ${restoredSource}` }).tap()
+    }
+    await changeThenUndo('Все страницы', 'Календарь', 'Эта страница')
+    await p.getByRole('radio', { name: 'Все страницы' }).tap()
+    await changeThenUndo('Эта страница', 'Доска', 'Все страницы')
   } },
 
   // 2. Completed items fold into collapsible «Сделано» / «Куплено» at the bottom instead of a permanent tab
@@ -101,8 +498,12 @@ export default [
     await p.locator('[data-home] [data-name]', { hasText: /^Покупки$/ }).first().click()
     const milkRow = rowOf(p, 'Молоко')
     await milkRow.waitFor()
+    const milkHeight = (await milkRow.boundingBox()).height
+    expect(!(await milkRow.getByText('Количество', { exact: true }).count()), 'property name visible at rest')
     // Tap existing «2 л» chip → inline stepper → tap + → «3 л»
     await milkRow.locator('[data-row-qty]').click()
+    expect(await milkRow.getByText('Количество', { exact: true }).isVisible(), 'quantity property label missing')
+    expect((await milkRow.boundingBox()).height === milkHeight, 'quantity stepper changed row height')
     await milkRow.getByRole('button', { name: /Больше: Молоко/ }).click()
     await p.waitForTimeout(150)
     expect((await milkRow.locator('[data-row-qty]').innerText()).trim() === '3 л', `expected 3 л, got ${await milkRow.locator('[data-row-qty]').innerText()}`)
@@ -116,11 +517,137 @@ export default [
     // Tap tracked stock «Яблоки» (0/3) → expand → tap center value → opens StockEditor right from list
     const applesRow = rowOf(p, 'Яблоки')
     await applesRow.getByRole('button', { name: /Осталось.*Яблоки/ }).click()
-    await applesRow.getByRole('button', { name: /Настроить остаток и норму: Яблоки/ }).click()
+    const center = applesRow.getByRole('button', { name: /Настроить остаток и норму: Яблоки/ })
+    expect(await center.getByText('Осталось', { exact: true }).isVisible(), 'stock property label missing')
+    await applesRow.getByRole('button', { name: /Увеличить остаток: Яблоки/ }).click()
+    expect((await center.innerText()).includes('1/3'), 'stock step changed the norm or missed the amount')
+    await center.click()
     const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
     await editor.waitFor()
     expect(await editor.getByRole('button', { name: 'кг', exact: true }).isVisible(), 'quick unit chips missing in StockEditor')
     await editor.getByRole('button', { name: 'Отмена' }).click()
+  } },
+
+  { id: 'np-counter-fields', device: MOBILE, run: async (p) => {
+    await p.setViewportSize({ width: 320, height: 844 })
+    const id = await openCounterPage(p, 'list')
+    const row = rowOf(p, 'Кисти')
+    const height = (await row.boundingBox()).height
+    expect(!await row.getByText('Наборы', { exact: true }).count(), 'counter label visible at rest')
+    await row.getByRole('button', { name: /Наборы: 2/ }).tap()
+    const center = row.getByRole('button', { name: /Изменить «Наборы»/ })
+    expect(await center.getByText('Наборы', { exact: true }).isVisible(), 'open counter did not name the edited field')
+    expect((await row.boundingBox()).height === height, 'counter changed row height')
+    await store(p, (data, id) => data.updateView(id, data.pages[id].views[0].id, { shown: ['left'] }), id)
+    await row.getByRole('button', { name: 'На складе 1/3: Кисти' }).tap()
+    const stock = row.getByRole('button', { name: /Настроить остаток/ })
+    expect(await stock.getByText('На складе', { exact: true }).isVisible(), 'stock counter lost the property name')
+    await stock.tap()
+    const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
+    await editor.waitFor()
+    expect(await editor.getByLabel('На складе').isVisible() && await editor.getByLabel('Норма 2').isVisible(), 'stock editor lost the property names')
+    await editor.getByRole('button', { name: 'Отмена' }).tap()
+    await editor.waitFor({ state: 'hidden' })
+    const check = row.getByRole('checkbox')
+    expect(await check.isVisible(), 'showing stock removed completion in a regular list')
+    await store(p, (data, id) => data.updateView(id, data.pages[id].views[0].id, { layout: 'calendar' }), id)
+    await p.getByRole('button', { name: 'Свернуть до недели' }).waitFor()
+    await row.getByText('1/3', { exact: true }).waitFor()
+    expect(await check.isVisible(), 'showing stock removed completion in a regular calendar')
+    await check.tap()
+    expect(await check.isChecked() && await row.getByText('1/3', { exact: true }).isVisible(), 'ordinary tick refilled stock')
+  } },
+
+  { id: 'np-counter-hover', device: DESKTOP, run: async (p) => {
+    await openCounterPage(p, 'board')
+    const card = p.locator('[data-board-card]', { hasText: 'Мел' })
+    const height = (await card.boundingBox()).height
+    const starters = card.locator('[data-row-count-start]')
+    const opacity = () => starters.evaluateAll(els => els.map(el => getComputedStyle(el).opacity).join())
+    expect(await opacity() === '0,0', 'empty counters should stay quiet at rest')
+    await card.locator('[data-board-open]').hover()
+    await starters.evaluateAll(els => Promise.all(els.flatMap(el => el.getAnimations().map(a => a.finished))))
+    expect(await opacity() === '1,1', 'hovering the card did not reveal both counter starters')
+    expect((await card.boundingBox()).height === height, 'hover changed the card height')
+  } },
+
+  { id: 'np-stock-board-calendar', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    const id = await store(p, async (data) => {
+      const apple = data.liveRecords.find(r => r.text === 'Яблоки')
+      const { amountProp, buyViewId, stockViewId } = data.pages[apple.pageId].stocks[0]
+      data.updateRecord(apple.id, { stockUnits: { [amountProp]: 'кг' } })
+      data.updateView(apple.pageId, buyViewId, { layout: 'board', shown: [amountProp] })
+      data.updateView(apple.pageId, stockViewId, { layout: 'calendar' })
+      await data.flush()
+      return apple.pageId
+    })
+    await open(p, `/p/${id}`, false)
+    const card = p.locator('[data-board-card]', { hasText: 'Яблоки' })
+    const button = name => p.getByRole('button', { name, exact: true })
+    const step = direction => button(`${direction} остаток: Яблоки`).click()
+    const center = button('Настроить остаток и норму: Яблоки')
+    const height = (await card.boundingBox()).height
+    await button('Осталось 0/3 кг: Яблоки').click()
+    // The move action below the stock controls must not intercept the bottom of the minus button.
+    const minus = button('Уменьшить остаток: Яблоки')
+    const box = await minus.boundingBox()
+    await minus.click({ position: { x: box.width / 2, y: box.height - 2 } })
+    expect((await center.innerText()).includes('0/3 кг'), 'board decremented below zero')
+    expect((await card.boundingBox()).height === height, 'opening stock changed the card height')
+    await center.click()
+    const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
+    await editor.getByLabel('Осталось', { exact: true }).fill('0,5')
+    await editor.getByRole('button', { name: 'Готово' }).click()
+    await editor.waitFor({ state: 'hidden' })
+    await step('Уменьшить')
+    expect((await center.innerText()).includes('0/3 кг'), 'fractional stock did not stop at zero')
+    for (let i = 0; i < 3; i++) await step('Увеличить')
+    expect(await center.isVisible() && (await center.innerText()).includes('3/3 кг'), 'board lost the open stepper at the norm')
+    await step('Уменьшить')
+    await card.getByRole('checkbox').click()
+    expect((await card.innerText()).includes('3/3 кг') && !await center.count(), 'purchase must refill and lock the leaving stock')
+    await card.waitFor({ state: 'detached' })
+    await p.getByRole('tab', { name: 'Запасы' }).click()
+    const row = rowOf(p, 'Яблоки')
+    await row.waitFor()
+    expect(!await row.getByRole('checkbox').count(), 'inventory has an ordinary completion mark')
+    await button('Осталось 3/3 кг: Яблоки').click()
+    await step('Уменьшить')
+    await store(p, data => data.flush())
+    await p.reload()
+    await p.getByRole('tab', { name: 'Купить' }).click()
+    await button('Осталось 2/3 кг: Яблоки').waitFor()
+  } },
+
+  { id: 'np-stock-table-record', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    const { id, pageId } = await store(p, async (data) => {
+      const apple = data.liveRecords.find(r => r.text === 'Яблоки')
+      const { stockViewId } = data.pages[apple.pageId].stocks[0]
+      data.updateView(apple.pageId, stockViewId, { layout: 'table' })
+      await data.flush()
+      return { id: apple.id, pageId: apple.pageId }
+    })
+    await open(p, `/p/${pageId}`, false)
+    await p.getByRole('tab', { name: 'Запасы' }).click()
+    const row = p.getByRole('row').filter({ hasText: 'Яблоки' })
+    await row.getByRole('button', { name: /Осталось/ }).click()
+    const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
+    const amount = editor.getByLabel('Осталось', { exact: true })
+    await amount.fill('0,1234')
+    await editor.getByRole('button', { name: 'Увеличить остаток' }).click()
+    expect(await amount.inputValue() === '1,1234', 'stock editor rounded the amount')
+    await editor.getByLabel('Норма', { exact: true }).fill('')
+    await editor.getByRole('button', { name: 'кг', exact: true }).click()
+    await editor.getByRole('button', { name: 'Готово' }).click()
+    await editor.waitFor({ state: 'hidden' })
+    expect(!await row.getByRole('checkbox').count(), 'inventory table still has an ordinary tick')
+    expect((await row.innerText()).includes('1,1234 кг'), 'table lost the unit without a norm')
+    await store(p, data => data.flush())
+    await open(p, `/r/${id}`, false)
+    const fields = p.locator('[data-record-values]')
+    expect((await fields.innerText()).includes('1,1234 кг'), 'record lost the unit without a norm')
   } },
 
   // 6. Notion-style 2-column RecordView with inline stock/number stepper and separated note canvas
@@ -332,6 +859,12 @@ export default [
     const tabNames = await tabs.allInnerTexts()
     expect(tabNames.join(',') === 'Шаги,Доска,Таблица', `expected 3 Quick Start tabs, got: ${tabNames.join(',')}`)
 
+    const first = rowOf(p, 'Запишите мысль').locator('[data-row-text]')
+    expect((await first.boundingBox()).y < 314, 'first task still pushed down by introduction')
+    expect(!(await p.locator('.page-note').getByRole('button', { name: 'Ещё' }).count()), 'short note unnecessarily folded')
+    expect(await first.locator('[data-row-note]').evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1), 'first instruction clipped')
+    expect(await p.getByRole('button', { name: /^Подпункты Откройте/ }).getAttribute('aria-expanded') === 'false', 'sample children already expanded')
+
     // Switch to Таблица and verify numeric summary «Итого: 10 мин»
     await tabs.filter({ hasText: 'Таблица' }).click()
     await p.locator('[data-phone-table]').waitFor()
@@ -370,3 +903,65 @@ export default [
     await p.waitForFunction(() => document.querySelectorAll('[data-type="taskItem"][data-checked="true"]').length === 2)
   } }
 ]
+
+async function cutNote(p, child, full = false) {
+  await fillStorage(p)
+  await open(p, '/', false)
+  const { pageId, parentId } = await store(p, async (data, child) => {
+    const page = data.createPage({ title: 'Поездка' })
+    const parent = child ? data.addRecord({ pageId: page.id, text: 'Собрать вещи' }) : null
+    data.setBody(parent ? { kind: 'record', id: parent.id } : { kind: 'page', id: page.id }, {
+      type: 'doc',
+      content: ['Взять билеты.', 'Маршрут'].map(text => ({ type: 'paragraph', content: [{ type: 'text', text }] }))
+    })
+    await data.flush()
+    return { pageId: page.id, parentId: parent?.id ?? null }
+  }, child)
+  const path = child ? `/r/${parentId}` : `/p/${pageId}`
+  await open(p, path, false)
+  const note = p.getByRole('textbox', { name: child ? 'Заметка' : 'Заметка к странице', exact: true })
+  const cut = async () => {
+    await note.locator('p').first().tap()
+    await note.press('Home')
+    await note.press('Shift+End')
+    await p.getByRole('button', { name: child ? 'Сделать подпунктом' : 'Сделать записью' }).tap()
+    await store(p, data => data.flush())
+    expect(await note.textContent() === 'Маршрут', 'cut did not remove the selected line')
+  }
+  await cut()
+  const undo = p.locator('[data-notice]').getByRole('button', { name: 'Отменить' })
+  await undo.waitFor()
+  if (full) await undo.tap()
+  else if (child) await p.getByRole('button', { name: 'Отменить ввод' }).tap()
+  else await note.press('ControlOrMeta+z')
+  expect(await note.textContent() === 'Взять билеты.Маршрут', 'editor undo did not restore the original note')
+  expect(await store(p, data => !data.liveRecords.some(r => r.text === 'Взять билеты')), 'undo left the new row')
+
+  // Refuse just the new row, or both the note and row when the disk is full.
+  await p.evaluate((full) => {
+    if (full) window.__storageFull = true
+    else window.__rejectTitle = 'Взять билеты'
+  }, full)
+  await cut()
+  const warning = p.locator('[data-notice]', { hasText: 'Изменения не сохранены' })
+  const retry = warning.getByRole('button', { name: 'Повторить' })
+  expect(await shows(retry), 'refused cut did not offer retry')
+  expect(await shows(p.getByText('Взять билеты', { exact: true })), 'refused row is missing')
+  await note.press('End')
+  await p.keyboard.insertText(' готов')
+  await note.blur()
+  await retry.tap()
+  expect(!await store(p, data => data.canReload()) && await warning.isVisible(), 'failed retry lost the warning')
+  await p.evaluate(() => {
+    delete window.__rejectTitle
+    delete window.__storageFull
+  })
+  await retry.tap()
+  await warning.waitFor({ state: 'hidden' })
+  await open(p, path, false)
+  expect(await note.textContent() === 'Маршрут готов', 'retry lost later edits or repeated the cut text')
+  expect(await store(p, (data, { pageId, parentId }) => {
+    const rows = data.liveRecords.filter(r => r.text === 'Взять билеты')
+    return rows.length === 1 && rows[0].pageId === pageId && rows[0].parentId === parentId
+  }, { pageId, parentId }), 'retry lost, duplicated or misplaced the cut words')
+}

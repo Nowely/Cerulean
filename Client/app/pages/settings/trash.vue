@@ -3,7 +3,7 @@
 // «Удалить навсегда», which asks first (v23, B7, M12)
 import { computed } from 'vue'
 import { useHead, useRouter } from '#imports'
-import type { Page, Rec } from '~/domain/types'
+import type { Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useNow } from '~/composables/useNow'
@@ -29,7 +29,7 @@ const back = from && !from.startsWith('/settings')
   ? { to: '/', label: 'Главная' }
   : { to: '/settings', label: 'Настройки' }
 
-type Item = { kind: 'page', page: Page, at: number } | { kind: 'record', rec: Rec, at: number }
+type Item = typeof data.trash[number]
 const items = computed<Item[]>(() => data.trash)
 const keyOf = (i: Item) => i.kind === 'page' ? i.page.id : i.rec.id
 
@@ -68,17 +68,20 @@ function purgeText(i: Item): string {
 
 const nameOf = (i: Item) => i.kind === 'page' ? i.page.title || 'Без названия' : i.rec.text
 
-/** After the confirm the row goes and one plain line says so: nothing to take back, the confirm said it */
-function purge(i: Item) {
-  const name = nameOf(i)
+function confirmPurge(item: Item | 'all', title: string, text: string) {
+  const purge = data.preparePurge(item)
+  const success = item !== 'all' ? `«${nameOf(item)}» удалено навсегда` : 'Корзина очищена'
   ui.confirm({
-    title: `Удалить «${name}» навсегда?`,
-    text: purgeText(i),
+    title,
+    text,
     action: 'Удалить навсегда',
-    run: () => {
-      if (i.kind === 'page') data.purgePages([i.page.id])
-      else data.purgeRecords([i.rec.id])
-      notify(`«${name}» удалено навсегда`, undefined, 4000)
+    run: async () => {
+      try {
+        if (await purge()) notify(success, undefined, item !== 'all' ? 4000 : 3000)
+        else notify('Корзина изменилась. Проверьте список')
+      } catch {
+        notify('Не удалось удалить. Попробуйте ещё раз')
+      }
     }
   })
 }
@@ -86,7 +89,7 @@ function purge(i: Item) {
 /** The row's «⋯»: the way back first, in accent ink, separated from permanent delete */
 const menuOf = (i: Item): MenuItem[][] => [
   [{ label: 'Вернуть', icon: 'i-lucide-undo-2', accent: true, onSelect: () => restore(i) }],
-  [{ label: 'Удалить навсегда', icon: 'i-lucide-trash-2', danger: true, onSelect: () => purge(i) }]
+  [{ label: 'Удалить навсегда', icon: 'i-lucide-trash-2', danger: true, onSelect: () => confirmPurge(i, `Удалить «${nameOf(i)}» навсегда?`, purgeText(i)) }]
 ]
 
 /** «1 страница (4 записи) и 2 записи»: the count says what goes with a page too */
@@ -101,15 +104,7 @@ const what = computed(() => {
 function empty() {
   const one = items.value.length === 1
   const n = items.value.filter(i => i.kind === items.value[0]?.kind).length === items.value.length ? items.value.length : 2
-  ui.confirm({
-    title: 'Очистить Корзину?',
-    text: `${what.value} ${plural(n, ['удалится', 'удалятся', 'удалятся'])} навсегда. Вернуть ${one ? 'её' : 'их'} будет нельзя.`,
-    action: 'Удалить навсегда',
-    run: () => {
-      data.emptyTrash()
-      notify('Корзина очищена', undefined, 3000)
-    }
-  })
+  confirmPurge('all', 'Очистить Корзину?', `${what.value} ${plural(n, ['удалится', 'удалятся', 'удалятся'])} навсегда. Вернуть ${one ? 'её' : 'их'} будет нельзя.`)
 }
 </script>
 

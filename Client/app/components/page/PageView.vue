@@ -11,19 +11,21 @@ import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
+import { takePlaceholder } from '~/composables/useCreatePage'
 import { usePeek } from '~/composables/usePeek'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { dueToday, dueThisWeek, overdue } from '~/domain/summary'
 import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
-import { dayKey, formatDue, nextRepeatDate, weekday } from '~/domain/dates'
-import { bodyOf, docText } from '~/domain/body'
-import { asListed, filterRecords, groupByDue, matchesChips, matchesQuery } from '~/domain/views'
+import { dayKey, formatDue, weekday } from '~/domain/dates'
+import { bodyOf, docText, isEmptyDoc } from '~/domain/body'
+import { filterRecords, groupByDue, matchesQuery } from '~/domain/views'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
-import { purchaseStock, removePageView, undoPageView } from '~/domain/stock'
+import { removePageView, undoPageView } from '~/domain/stock'
 import { readLine } from '~/domain/auto'
+import type { CapturePreview } from '~/composables/useInlineCapture'
 import { pageNamed } from '~/domain/rules'
 import { pageColor, suggestedGlyphs } from '~/domain/look'
 import { askIcon } from '~/domain/iconModel'
@@ -121,8 +123,23 @@ const late = computed(() => {
   return overdue(records.value, now.value).length
 })
 
-// A new page named like one there is says so under its title (v22, G3): «Открыть» goes to that page, and this one,
-// still empty, goes away
+// «Открыть» also works when renaming an existing page. Only «+» can leave a disposable placeholder.
+const placeholder = full.value && takePlaceholder(props.page) ? { ...props.page } : null
+function pristine(p: Page) {
+  return p.kind === 'page' && !p.deletedAt
+    && !p.description.trim() && isEmptyDoc(bodyOf(p))
+    && !p.template && p.favorite === null && !p.color
+    && !p.props.length && !p.templates?.length && !p.stocks?.length
+    && p.hasDone && !p.hasSubitems && !p.propOrder?.length
+    && p.views.length <= 2 && (p.views[0]?.layout ?? 'list') === 'list'
+    && !p.views.some(v => v.from && v.from !== 'self')
+    && !Object.values(data.records).some(r => r.pageId === p.id)
+}
+function disposable(p: Page | undefined, title: string) {
+  return !!p && !!placeholder && p.id === placeholder.id && (!p.title || p.title === title)
+    && p.views === placeholder.views && p.sectionId === placeholder.sectionId
+    && p.homeOrder === placeholder.homeOrder && p.glyph === autoApplied.value && pristine(p)
+}
 const titleDraft = ref(props.page.title)
 watch(() => props.page.title, (t) => {
   titleDraft.value = t
@@ -185,8 +202,11 @@ async function openTaken() {
   const p = taken.value
   if (!p) return
   const self = props.page.id
-  await router.replace(`/p/${p.id}`)
-  if (data.pages[self] && !data.liveRecords.some(r => r.pageId === self)) data.purgePages([self])
+  const title = titleDraft.value.replace(/\s+/g, ' ').trim()
+  const discard = props.page.autoGlyph && disposable(props.page, title)
+  const target = `/p/${p.id}`
+  const failure = await router.replace(target)
+  if (!failure && router.currentRoute.value.path === target && discard && disposable(data.pages[self], title)) data.purgePages([self])
 }
 
 // Opening a page clears its dot on Главная: what was written from elsewhere since the last visit takes the fresh tint
@@ -194,10 +214,11 @@ async function openTaken() {
 const openedAt = ref(Date.now())
 const seen = ref(props.page.seenAt)
 onMounted(() => {
-  seen.value = data.visitPage(props.page.id) || seen.value
+  // Search orders page hits by openedAt. Previewing a hit must not move it under the cursor.
+  if (full.value) seen.value = data.visitPage(props.page.id) || seen.value
 })
 watch(() => props.page.id, (id, old) => {
-  if (id === old) return
+  if (!full.value || id === old) return
   openedAt.value = Date.now()
   seen.value = data.visitPage(id)
 })
@@ -225,6 +246,7 @@ const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
   updated: 'По изменению'
 }
 const activeSortLabel = computed(() => {
+  if (view.value.layout === 'calendar') return ''
   const dirArrow = view.value.sortDir === 'desc' ? ' ↓' : view.value.sortDir === 'asc' ? ' ↑' : ''
   if (view.value.sortProp) {
     const p = props.page.props.find(x => x.id === view.value.sortProp)
@@ -243,7 +265,7 @@ watch(() => props.page.id, () => {
  */
 const collecting = computed(() => !today.value && collects(view.value))
 const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, now.value, data.leaving) : [])
-const collectedRows = computed(() => query.value.trim() ? collectedAll.value.filter(r => matchesQuery(r, query.value, data.pages[r.pageId], now.value)) : collectedAll.value)
+const collectedRows = computed(() => hasQuery.value ? collectedAll.value.filter(matchesOwnerQuery) : collectedAll.value)
 const collectingNow = useCollecting()
 watch([() => props.page.id, () => view.value.id, collecting, full], ([pageId, id, on, isFull]) => {
   if (!isFull) return
@@ -328,15 +350,16 @@ const settingsSubOpen = computed(() => {
 useBackLayer(() => settingsOpen.value && settingsStack.value.length > 1, settingsBack, 2)
 useBackLayer(() => settingsOpen.value && settingsSubOpen.value, settingsBack, 3)
 
+const filterLabel = computed(() => view.value.layout === 'calendar' ? 'Фильтр' : 'Фильтр и сортировка')
 const filterTitle = computed(() => {
   const cur = currentSettings.value
-  if (cur.kind !== 'filter' || !cur.field) return 'Фильтр и сортировка'
+  if (cur.kind !== 'filter' || !cur.field) return filterLabel.value
   const field = cur.field
   if (field.kind === 'sort') return 'Сортировка'
   if (field.kind === 'due') return 'Срок'
   if (field.kind === 'done') return props.page.template === 'shop' ? 'Куплено' : 'Сделано'
   if (field.kind === 'select' || field.kind === 'prop') return props.page.props.find(p => p.id === field.id)?.name ?? `Удалённое свойство: ${field.id}`
-  return 'Фильтр и сортировка'
+  return filterLabel.value
 })
 
 const SETTINGS_TITLES: Record<ViewSettingsScreen, string> = {
@@ -575,7 +598,12 @@ const searching = ref(false)
  * The view bar (tabs or unified customize control, search, filter); Сегодня shows it only while searching; a collecting page always.
  */
 const bar = computed(() => !glance.value && (!today.value || searching.value))
+const toolSize = computed(() => multiView.value && !searching.value ? 'size-11 lg:size-8' : 'hit-44 size-8')
 const query = ref('')
+const hasQuery = computed(() => Boolean(query.value.trim()))
+function matchesOwnerQuery(r: Rec) {
+  return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], now.value)
+}
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 async function toggleSearch() {
   searching.value = !searching.value
@@ -590,54 +618,35 @@ const shown = computed(() => query.value.trim() ? records.value.filter(r => matc
 const inlineDoneRecords = computed(() => {
   if (!showsInlineDone(props.page, view.value)) return []
   const archive = doneView.value
-  const stockAmountProp = view.value.stock?.mode === 'buy' ? view.value.stock.amountProp : undefined
-  const notTrackedStock = (r: Rec) => {
-    if (!stockAmountProp) return true
-    const val = asListed(r, data.leaving).values[stockAmountProp]
-    return val === null || val === undefined || val === ''
-  }
-  const list = archive
-    ? filterRecords(shown.value, archive, data.leaving, now.value).filter(r => notTrackedStock(r) && matchesChips(asListed(r, data.leaving), view.value, now.value))
-    : shown.value.filter((r) => {
-        const listed = asListed(r, data.leaving)
-        return listed.done && notTrackedStock(r) && matchesChips(listed, view.value, now.value)
-      })
+  // The footer inherits the active filters, replacing only the open rule and the buy predicate.
+  const filter = view.value.filter.filter(rule => rule.field !== 'done')
+  filter.push(...(archive?.filter ?? [{ field: 'done', op: 'is' as const, value: true }]))
+  const stock = view.value.stock
+  if (stock?.mode === 'buy') filter.push({ field: stock.amountProp, op: 'empty' })
+  const list = filterRecords(shown.value, { ...view.value, filter, stock: undefined }, data.leaving, now.value, props.page)
   return [...list].sort((a, b) => (b.doneAt ?? b.tickedAt ?? b.addedAt) - (a.doneAt ?? a.tickedAt ?? a.addedAt))
 })
 const inlineDoneLabel = computed(() => doneView.value?.name || (props.page.template === 'shop' ? 'Куплено' : 'Сделано'))
-const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, now.value, data.leaving).filter(r => matchesQuery(r, query.value)), now.value))
+const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, now.value, data.leaving).filter(matchesOwnerQuery), now.value))
 const todayDoneOpen = ref(false)
 const todayDone = computed(() => {
   if (!today.value) return []
   const key = dayKey(now.value)
   return data.liveRecords
-    .filter(r => !r.parentId && r.done && !(r.id in data.leaving) && r.doneAt && dayKey(r.doneAt) === key && matchesQuery(r, query.value))
+    .filter(r => !r.parentId && r.done && !(r.id in data.leaving) && r.doneAt && dayKey(r.doneAt) === key && matchesOwnerQuery(r))
     .sort((a, b) => (b.doneAt ?? b.addedAt) - (a.doneAt ?? a.addedAt))
 })
-const todayDoneVisible = computed(() => todayDoneOpen.value || Boolean(query.value.trim()))
 function rescueOverdue() {
   const lateGroup = todayGroups.value.find(g => g.key === 'late')
   if (!lateGroup?.records.length) return
-  const key = dayKey(now.value)
-  const snapshot = lateGroup.records.map(r => ({ id: r.id, due: r.due ? { ...r.due } : null }))
-  for (const item of snapshot) {
-    if (!item.due) continue
-    data.updateRecord(item.id, { due: { ...item.due, date: key } })
-  }
-  notify(`Перенесено на сегодня: ${snapshot.length}`, {
-    label: 'Отменить',
-    run: () => {
-      for (const item of snapshot) {
-        if (data.records[item.id]) data.updateRecord(item.id, { due: item.due })
-      }
-    }
-  }, 8000)
+  const undo = data.bulkSetDue(lateGroup.records, { date: dayKey(now.value) })
+  recordActions.undoNotice(`Перенесено на сегодня: ${lateGroup.records.length}`, undo)
 }
 /**
  * Сегодня (v23, B4, M15): after today the folding «На неделе», the six days after it. It starts folded, or open when
  * nothing is due today, and then stays as it was left (kept with the other folds in settings)
  */
-const week = computed(() => today.value ? dueThisWeek(data.liveRecords, now.value, data.leaving).filter(r => matchesQuery(r, query.value)) : [])
+const week = computed(() => today.value ? dueThisWeek(data.liveRecords, now.value, data.leaving).filter(matchesOwnerQuery) : [])
 const WEEK = 'today-week:'
 const weekOpen = computed(() => {
   const left = data.settings.folded.find(k => k.startsWith(WEEK))
@@ -699,21 +708,7 @@ onBeforeUnmount(() => {
   if (full.value && data.pages[props.page.id] && typed && typed !== props.page.title) data.updatePage(props.page.id, { title: typed })
   const p = data.pages[props.page.id]
   if (full.value && p?.autoGlyph) data.updatePage(p.id, { autoGlyph: false })
-  const pristine = !!p
-    && p.kind === 'page'
-    && !p.title.trim()
-    && !p.description.trim()
-    && !docText(bodyOf(p)).trim()
-    && !p.template
-    && p.favorite === null
-    && !p.props.length
-    && !p.templates?.length
-    && !p.stocks?.length
-    && p.views.length <= 2
-    && (p.views[0]?.layout ?? 'list') === 'list'
-    && !p.views.some(v => v.from && v.from !== 'self')
-    && !Object.values(data.records).some(r => r.pageId === p.id)
-  if (full.value && pristine) data.purgePages([p.id])
+  if (full.value && p && !p.title.trim() && pristine(p)) data.purgePages([p.id])
 })
 
 /** Nothing describes an empty page (main flow, item 2): only search, active filters or a view of ticked records says it found nothing */
@@ -745,7 +740,7 @@ function todayMenu(r: Rec): MenuItem[][] {
       : [])
   ]
   const orgGroup: MenuItem[] = [
-    { label: r.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного', icon: 'i-lucide-star', onSelect: () => recordActions.favorite(r) },
+    recordActions.favoriteItem(() => r),
     ...(r.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => recordActions.move([r.id]) }])
   ]
   return [
@@ -835,9 +830,17 @@ function isCompletable(r: Rec): boolean {
 }
 
 const bulkCompletable = computed(() => selectedRecords.value.filter(isCompletable))
+const extraSubitems = computed(() => {
+  const selected = selectedRecords.value
+  if (!selected.length) return 0
+  const { total, trashed } = data.recordScope(selected.map(r => r.id))
+  return total - trashed - selected.length
+})
 const bulk = computed(() => ({
   count: selectedRecords.value.length,
   total: visibleIds.value.length,
+  extraSubitems: extraSubitems.value,
+  columnOnly: layout.value === 'board' && !isDesktop.value,
   canDone: selectedRecords.value.length
     ? bulkCompletable.value.length > 0
     : (view.value.stock?.mode !== 'stock' && (props.page.hasDone || collecting.value)),
@@ -848,73 +851,25 @@ function bulkToggleDone() {
   const markDone = !bulk.value.allDone
   const targets = bulkCompletable.value.filter(r => markDone ? !r.done : r.done)
   if (!targets.length) return
-  const ts = Date.now()
-  const snaps: { id: Id, done: boolean, doneAt: number | undefined, tickedAt: number | undefined, due: Due | null, values: Rec['values'], stockBuy?: Rec['stockBuy'] }[] = []
-  let skipped = 0
-  for (const r of targets) {
-    const snap = {
-      id: r.id,
-      done: r.done,
-      doneAt: r.doneAt,
-      tickedAt: r.tickedAt,
-      due: r.due ? { ...r.due, repeat: r.due.repeat ? { ...r.due.repeat } : undefined } : null,
-      values: { ...r.values },
-      stockBuy: r.stockBuy ? { ...r.stockBuy } : undefined
-    }
-    if (markDone && !r.parentId && buyStockConfig.value && typeof r.values[buyStockConfig.value.amountProp] === 'number') {
-      const next = purchaseStock(r, buyStockConfig.value, ts)
-      if (!next) {
-        skipped++
-        continue
-      }
-      snaps.push(snap)
-      data.updateRecord(r.id, { done: next.done, doneAt: next.doneAt, tickedAt: next.tickedAt, values: next.values, stockBuy: next.stockBuy })
-    } else if (markDone && r.due?.repeat) {
-      snaps.push(snap)
-      data.updateRecord(r.id, { due: { ...r.due, date: nextRepeatDate(r.due, ts) }, done: false })
-    } else {
-      snaps.push(snap)
-      data.updateRecord(r.id, markDone ? { done: true, doneAt: ts, tickedAt: ts } : { done: false, doneAt: undefined, tickedAt: undefined })
-    }
-  }
+  const { applied, undo } = data.bulkToggleDone(targets, markDone, buyStockConfig.value)
+  const skipped = targets.length - applied
   exitSelection()
-  if (!snaps.length) {
+  if (!applied) {
     if (skipped) notify('Не удалось отметить: не задана норма запаса', undefined, 4000)
     return
   }
   const verb = markDone ? (props.page.template === 'shop' ? 'Куплено' : 'Отмечено') : 'Возвращено'
   const extra = skipped ? ` (пропущено: ${skipped})` : ''
-  notify(`${verb}: ${count(snaps.length, RECORD_FORMS)}${extra}`, {
-    label: 'Отменить',
-    run: () => {
-      for (const s of snaps) {
-        if (!data.records[s.id]) continue
-        data.updateRecord(s.id, { done: s.done, doneAt: s.doneAt, tickedAt: s.tickedAt, due: s.due, values: s.values, stockBuy: s.stockBuy })
-      }
-    }
-  }, 8000)
+  recordActions.undoNotice(`${verb}: ${count(applied, RECORD_FORMS)}${extra}`, undo)
 }
 
 function bulkSetDue(due: Due | null) {
   const targets = selectedRecords.value
   if (!targets.length) return
-  const snaps = targets.map(r => ({
-    id: r.id,
-    due: r.due ? { ...r.due, repeat: r.due.repeat ? { ...r.due.repeat } : undefined } : null
-  }))
-  for (const r of targets) {
-    data.updateRecord(r.id, { due: due ? { ...due } : null })
-  }
+  const undo = data.bulkSetDue(targets, due)
   exitSelection()
-  const label = due ? `Срок «${formatDue(due, now.value)}»: ${count(snaps.length, RECORD_FORMS)}` : `Срок убран: ${count(snaps.length, RECORD_FORMS)}`
-  notify(label, {
-    label: 'Отменить',
-    run: () => {
-      for (const s of snaps) {
-        if (data.records[s.id]) data.updateRecord(s.id, { due: s.due })
-      }
-    }
-  }, 8000)
+  const label = due ? `Срок «${formatDue(due, now.value)}»: ${count(targets.length, RECORD_FORMS)}` : `Срок убран: ${count(targets.length, RECORD_FORMS)}`
+  recordActions.undoNotice(label, undo)
 }
 
 function bulkMove() {
@@ -930,32 +885,44 @@ function bulkRemove() {
   recordActions.remove(ids)
 }
 
-/** On the page, at the end of its list; on Сегодня into Задачи, due today, so it shows where it was written */
-/**
- * «+ Новая запись» reads the line as the field does (acceptance 1): the date becomes Срок, a quantity the quantity, a
- * thing to buy gets its department, and with a model a list splits. The place is always this page; on Сегодня, Задачи
- * with today
- */
-function addHere(text: string, seed?: { values?: Rec['values'], due?: Due }) {
-  const to = today.value ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)) ?? data.inbox : props.page
-  const now = Date.now()
-  const modelOn = journal.hasModel() && online.value
-  const { drafts } = readLine(text, '', {
-    pages: [to, ...journal.targets().filter(p => p.id !== to.id)],
+/** The page fixes the destination of «Новая запись». «Сегодня» also supplies the day explicitly. */
+const addTarget = computed(() => today.value
+  ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)) ?? data.inbox
+  : props.page)
+const addWithModel = computed(() => journal.hasModel() && online.value)
+
+function readHere(to: Page, text: string, skippedProps?: ReadonlySet<Id>, due?: Due, now = Date.now()) {
+  const modelOn = addWithModel.value
+  return readLine(text, '', {
+    pages: modelOn ? [to, ...journal.targets().filter(p => p.id !== to.id)] : [to, data.inbox],
     inboxId: data.inbox.id,
     learned: data.learned,
     recent: data.recent,
     now,
     place: { pageId: to.id, by: 'page' },
     today: today.value,
-    day: seed?.due?.date ?? null,
+    skippedProps,
+    day: due?.date ?? null,
+    sort: modelOn,
+    route: false,
     split: modelOn && data.settings.aiSplit !== false,
     department: modelOn && data.settings.aiDepartment !== false
   })
+}
+const preview = computed<CapturePreview | undefined>(() => {
+  if (addWithModel.value) return
+  const to = addTarget.value
+  return (text, skippedProps) => readHere(to, text, skippedProps).capture?.chips ?? []
+})
+
+function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: { values?: Rec['values'], due?: Due }) {
+  const to = addTarget.value
+  const now = Date.now()
+  const { drafts } = readHere(to, text, skippedProps, seed?.due, now)
   let order = data.recordsOf(to.id).reduce((m, r) => Math.max(m, r.order), -1) + 1
   for (const d of drafts) {
     const mergedValues = seed?.values ? { ...seed.values, ...d.values } : d.values
-    data.addRecord({ pageId: to.id, text: d.text, due: d.due ?? seed?.due ?? null, values: mergedValues, order: order++, addedAt: now })
+    data.addRecord({ pageId: to.id, text: d.text, due: d.due ?? seed?.due ?? null, values: mergedValues, order: order++, addedAt: now }, 'inline')
   }
 }
 
@@ -1166,7 +1133,8 @@ defineExpose({
       </button>
       <button
         type="button"
-        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        :class="toolSize"
         :aria-label="searching ? 'Закрыть поиск' : 'Найти на странице'"
         @click="toggleSearch"
       >
@@ -1179,9 +1147,9 @@ defineExpose({
         v-if="!today && full"
         ref="settingsButton"
         type="button"
-        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
-        :class="hasFilterOrSortActive ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted'"
-        aria-label="Фильтр и сортировка"
+        class="flex shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
+        :class="[toolSize, hasFilterOrSortActive ? 'text-accent-ink hover:text-accent-ink focus-visible:text-accent-ink' : 'text-toned hover:text-highlighted']"
+        :aria-label="filterLabel"
         :aria-expanded="settingsOpen && currentSettings.kind === 'filter'"
         @click="openFilterDirect($event)"
       >
@@ -1194,7 +1162,8 @@ defineExpose({
         v-if="!today && full"
         ref="customizeButton"
         type="button"
-        class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        :class="toolSize"
         aria-label="Настройки страницы"
         :aria-expanded="settingsOpen && currentSettings.kind !== 'filter'"
         data-page-customize
@@ -1247,6 +1216,7 @@ defineExpose({
           v-else
           :page="page"
           :view="view"
+          :filter-label="filterLabel"
           :multi-view="multiView"
           :screen="currentSettings.kind"
           @navigate="onSettingsNavigate"
@@ -1361,7 +1331,12 @@ defineExpose({
           aria-label="На неделе"
         >
           <h3 class="px-4 pt-3 text-cap leading-6 lg:px-0 lg:pt-4 lg:pb-1 lg:leading-5">
+            <span
+              v-if="hasQuery"
+              class="text-toned"
+            >На неделе</span>
             <button
+              v-else
               type="button"
               class="hit-44 flex cursor-pointer items-center gap-1 text-toned hover:text-highlighted"
               :aria-expanded="weekOpen"
@@ -1379,7 +1354,7 @@ defineExpose({
               />
             </button>
           </h3>
-          <template v-if="weekOpen">
+          <template v-if="hasQuery || weekOpen">
             <RecordLine
               v-for="r in week"
               :key="r.id"
@@ -1409,10 +1384,18 @@ defineExpose({
           aria-label="Выполнено сегодня"
         >
           <h3 class="px-4 pt-3 text-cap leading-6 lg:px-0 lg:pt-4 lg:pb-1 lg:leading-5">
+            <span
+              v-if="hasQuery"
+              class="flex items-center gap-1 text-toned"
+            >
+              Выполнено сегодня
+              <span class="font-normal text-dimmed tabular-nums">· {{ todayDone.length }}</span>
+            </span>
             <button
+              v-else
               type="button"
               class="hit-44 flex cursor-pointer items-center gap-1 text-toned hover:text-highlighted"
-              :aria-expanded="todayDoneVisible"
+              :aria-expanded="todayDoneOpen"
               @click="todayDoneOpen = !todayDoneOpen"
             >
               Выполнено сегодня
@@ -1420,11 +1403,11 @@ defineExpose({
               <UIcon
                 name="i-lucide-chevron-down"
                 class="size-3 shrink-0 text-dimmed transition-transform duration-150"
-                :class="todayDoneVisible ? '' : '-rotate-90'"
+                :class="todayDoneOpen ? '' : '-rotate-90'"
               />
             </button>
           </h3>
-          <template v-if="todayDoneVisible">
+          <template v-if="hasQuery || todayDoneOpen">
             <RecordLine
               v-for="r in todayDone"
               :key="r.id"
@@ -1514,6 +1497,7 @@ defineExpose({
               v-if="canAdd"
               ref="adder"
               label="Новая запись"
+              :preview="preview"
               :class="hasOwn ? '' : 'pt-1.5'"
               @add="addHere"
               @open="v => addRowOpen = v"
@@ -1528,10 +1512,11 @@ defineExpose({
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
         :can-add="full && !collecting && openView && !query.trim()"
+        :preview="preview"
         :selecting="selecting"
         :selected-ids="selectedIds"
         @open="openRecord"
-        @add="(text, seed) => addHere(text, seed)"
+        @add="addHere"
         @start-select="startSelect"
         @toggle-select="toggleSelect"
         @visible-ids="ids => layoutVisibleIds = ids"
@@ -1543,6 +1528,7 @@ defineExpose({
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
         :can-add="full && isDesktop && !collecting && openView && !query.trim()"
+        :preview="preview"
         :selecting="selecting"
         :selected-ids="selectedIds"
         @open="openRecord"
@@ -1558,13 +1544,15 @@ defineExpose({
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
         :can-add="full && !collecting && openView && !query.trim()"
+        :preview="preview"
         @open="openRecord"
-        @add="(text, due) => addHere(text, { due })"
+        @add="addHere"
       />
       <AddRow
         v-if="canAdd && (today || collecting || layout !== 'list')"
         ref="adder"
         label="Новая запись"
+        :preview="preview"
         :class="today ? 'pt-1' : hasOwn ? '' : 'pt-1.5'"
         @add="addHere"
         @open="v => addRowOpen = v"

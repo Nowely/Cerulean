@@ -102,7 +102,7 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
   <div class="flex min-w-0 flex-1 items-center">
     <div
       ref="strip"
-      class="no-scrollbar flex min-w-0 flex-1 gap-4.5 overflow-x-auto overflow-y-hidden overscroll-x-contain lg:gap-5"
+      class="no-scrollbar flex min-w-0 gap-4.5 overflow-x-auto overflow-y-hidden overscroll-x-contain lg:gap-5"
       :class="{ 'fade-end': more }"
       role="tablist"
       aria-label="Виды"
@@ -172,7 +172,7 @@ watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
     <button
       v-if="!readonly"
       type="button"
-      class="hit-44 relative ml-1 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+      class="ml-1 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-8"
       aria-label="Новый вид"
       aria-haspopup="dialog"
       @click="emit('add', $event.currentTarget as HTMLElement)"

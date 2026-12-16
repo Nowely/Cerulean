@@ -28,6 +28,20 @@ pnpm shots [filter]       # milestone visual overview shots (only when requested
 
 CI (`.github/workflows/client.yml`) runs `pnpm lint`, `pnpm typecheck` and `pnpm test` on every pull request that touches `Client/`.
 
+The separate [Mobile Chromium](../.github/workflows/chromium.yml) workflow runs only on request.
+Once the workflow is on the default branch, open **Actions → Mobile Chromium → Run workflow**
+and select the branch to check. It runs three phone scenarios in sequence with no screenshots.
+They cover moving a record whose subitems changed in another tab, undoing Inbox triage
+across batches and clearing local data without changing the fake sync bucket.
+
+To repeat the checks locally, run `pnpm exec playwright install chromium` once in `Client/`
+and start `pnpm dev`. When the app is ready at `http://localhost:3000`, run the following
+command in a second terminal from `Client/`.
+
+```bash
+node scripts/checks.mjs move-picker-branch,inbox-triage-more-51,s3-16-tabs
+```
+
 `pnpm shots` captures the milestone overview screens in light and dark on phone and desktop viewports
 with demo data and a fixed clock (`SHOTS_URL`, `SHOTS_OUT` and `SHOTS_CHROMIUM` override defaults).
 The milestone visual overview (and historical pre-PR #21 mockup archive) lives in

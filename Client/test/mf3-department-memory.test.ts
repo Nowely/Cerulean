@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { readLine, readModel, type LineContext } from '~/domain/auto'
 import { applyDepartment, departmentStem } from '~/domain/departmentMemory'
 import { mergeSnapshot, parseSnapshot, toJSON } from '~/domain/export'
 import { emptySide, fileOf, mergeSides, parseFile } from '~/domain/bucket'
 import { firstRun } from '~/domain/seed'
+import { applyTemplate } from '~/domain/templates'
 import { applyView } from '~/domain/views'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
@@ -13,8 +14,8 @@ import type { ModelResult } from '~/domain/model'
 const now = 1700000000000
 function setup() {
   const data = useDataStore()
-  const pages = firstRun(now).pages
-  for (const page of pages) data.pages[page.id] = page
+  const pages = data.ready ? data.livePages : firstRun(now).pages
+  if (!data.ready) for (const page of pages) data.pages[page.id] = page
   const shop = pages.find(p => p.template === 'shop')!
   const prop = shop.props.find(p => p.type === 'select')!
   const other = prop.options!.find(o => o.name === 'Прочее')!.id
@@ -64,26 +65,27 @@ describe('mf3 department memory', () => {
     change(rec.id, grocery)
     change(rec.id, other)
     expect(shop.updatedAt).toBeGreaterThan(stamp ?? 0)
-    const another = data.createFromTemplate('shop', { title: 'Ещё покупки' })
+    const another = data.createPage({ title: 'Ещё покупки' })
+    data.updatePage(another.id, applyTemplate(another, 'shop'))
     const secondProp = another.props.find(p => p.type === 'select')!
     expect(applyDepartment(another, 'кофе', {})[secondProp.id]).toBeUndefined()
     change(rec.id, null)
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(other)
   })
 
-  it('survives renames, ignores removed IDs and comes back on undo', () => {
+  it('survives renames, ignores removed IDs and comes back on undo', async () => {
     const { data, shop, prop, rec, other, change } = setup()
     change(rec.id, other)
     data.updatePage(shop.id, { title: 'Продукты' })
     data.updateProp(shop.id, prop.id, { name: 'Ряд', options: prop.options!.map(o => o.id === other ? { ...o, name: 'Другое' } : o) })
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)
-    const removed = data.removeOption(shop.id, prop.id, other)!
+    const removed = (await data.removeOption(shop.id, prop.id, other))!
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBeUndefined()
-    removed.undo()
+    await removed.undo()
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)
-    const retyped = data.retypeProp(shop.id, prop.id, 'text')!
+    const retyped = (await data.retypeProp(shop.id, prop.id, 'text'))!
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBeUndefined()
-    retyped.undo()
+    await retyped.undo()
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)
   })
 
@@ -109,6 +111,27 @@ describe('mf3 department memory', () => {
     if ('undo' in second && second.undo) second.undo()
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(grocery)
     expect(rec.values[prop.id]).toBe(other)
+  })
+
+  it('keeps the selected shopping column and skips remembered departments offline with a model configured', ({ onTestFinished }) => {
+    vi.stubGlobal('navigator', { onLine: false })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const { data, shop, prop, rec, other, grocery, change, ctx } = setup()
+    data.setSettings({ apiKey: 'test-only' })
+    const journal = useJournalStore()
+    expect(journal.hasModel()).toBe(true)
+    change(rec.id, other)
+    const title = 'Кофе в зёрнах'
+    const { drafts } = readLine(title, '', ctx({ sort: false, department: false }))
+    const here = () => true
+    const column = { pageId: shop.id, propId: prop.id, optionId: grocery }
+    const selected = journal.write(title, drafts, { here, column })
+    const ordinary = journal.write(title, drafts, { here })
+    expect(data.records[selected.ids[0]!]!.values[prop.id]).toBe(grocery)
+    expect(data.records[ordinary.ids[0]!]!.values[prop.id]).toBeUndefined()
+    expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(other)
   })
 
   it('applies the final title at write/refile when AI is connected and leaves a bought record unchanged', () => {
@@ -144,7 +167,8 @@ describe('mf3 department memory', () => {
     expect(mergeSides(emptySide(), remote).take.pages.find(p => p.id === shop.id)?.departmentMemory?.[prop.id]?.кофе).toBe(other)
   })
 
-  it('remaps add-import property and option IDs without replacing local words', () => {
+  it('remaps add-import property and option IDs without replacing local words', async () => {
+    await useDataStore().init({ dbName: 'department-import' })
     const { data, shop, prop, rec, other, change } = setup()
     change(rec.id, other)
     const local = data.snapshot()
@@ -158,9 +182,9 @@ describe('mf3 department memory', () => {
     const merged = mergeSnapshot(local, source)
     const updated = merged.changed.find(p => p.id === shop.id)!
     expect(updated.departmentMemory?.[prop.id]).toEqual({ кофе: other, чай: other })
-    const added = data.addSnapshot(source)
+    const added = await data.addSnapshot(source)
     expect(shop.departmentMemory?.[prop.id]?.чай).toBe(other)
-    data.takeBack(added)
+    await data.takeBack(added)
     expect(shop.departmentMemory?.[prop.id]).toEqual({ кофе: other })
     const old = parseSnapshot(JSON.stringify({ ...source, pages: source.pages.map(({ departmentMemory: _memory, ...p }) => p) }))
     expect(old.pages.find(p => p.id === shop.id)?.departmentMemory).toBeUndefined()

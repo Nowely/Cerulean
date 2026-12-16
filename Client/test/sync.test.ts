@@ -5,10 +5,12 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
 import { amzDateOf, authorization, failOf, sha256 } from '~/domain/s3'
-import { DATA_KEY, emptySide, fileOf, firstMerge, mergeSides, noneGone, parseFile, receiptText, stateText, signOf, type Side } from '~/domain/bucket'
+import { DATA_KEY, SYNC_KINDS, emptySide, fileOf, firstMerge, mergeSides, noneGone, parseFile, receiptText, stateText, signOf, type Side } from '~/domain/bucket'
 import { parseSnapshot, toJSON } from '~/domain/export'
 import { firstRun } from '~/domain/seed'
 import { newRecord } from '~/domain/factory'
+import { Storage } from '~/db/idb'
+import { TabSync } from '~/db/sync'
 import { fakeS3, type FakeS3 } from './fakeS3'
 
 const KEY = { keyId: 'YCAJEtestkey', secret: 'YCPtestsecret0042' }
@@ -23,6 +25,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', s3.fetch)
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const d of devices) {
     await d.cloud.roundTrip()
     d.cloud.disconnect()
@@ -32,24 +35,52 @@ afterEach(async () => {
 })
 
 /** One device: its own browser (database) and its own app */
-async function device(opts: { demo?: boolean } = {}) {
+async function device(opts: { demo?: boolean, dbName?: string, manual?: boolean } = {}) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const data = useDataStore(pinia)
-  await data.init({ ...opts, dbName: `sync-${++n}` })
+  const dbName = opts.dbName ?? `sync-${++n}`
+  await data.init({ ...opts, dbName })
   // Another device's round trip may have run meanwhile
   const cloud = useCloudStore(pinia)
-  cloud.start()
+  if (!opts.manual) cloud.start()
   const on = <T>(fn: () => T): T => {
     setActivePinia(pinia)
     return fn()
   }
   devices.push({ cloud })
-  return { data, cloud, on }
+  return { data, cloud, on, dbName }
 }
 
 const bucketFile = () => JSON.parse(s3.objects.get(`cerulean-test/${DATA_KEY}`)!.body) as Side & { format: number }
 const pageNamed = (d: ReturnType<typeof useDataStore>, title: string) => d.livePages.filter(p => p.title === title)
+
+function remoteEdit(id: string, updatedAt: number) {
+  const remote = bucketFile()
+  const record = remote.records.find(r => r.id === id)!
+  record.text = 'Remote'
+  record.updatedAt = updatedAt
+  s3.objects.set(`cerulean-test/${DATA_KEY}`, { body: JSON.stringify(remote), etag: '"changed"' })
+}
+
+function abortReplacement() {
+  const clear = IDBObjectStore.prototype.clear
+  vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementationOnce(function (this: IDBObjectStore) {
+    const request = clear.call(this)
+    request.onsuccess = () => this.transaction.abort()
+    return request
+  })
+}
+
+/** Run after a successful put request, before the enclosing transaction commits. */
+function afterNextPut(action: (tx: IDBTransaction, key?: IDBValidKey) => void) {
+  const put = IDBObjectStore.prototype.put
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value, key) {
+    const request = put.call(this, value, key)
+    request.onsuccess = () => action(this.transaction, key)
+    return request
+  })
+}
 
 describe('signature V4', () => {
   it('matches AWS\'s documented GET Object example', async () => {
@@ -198,6 +229,561 @@ describe('what Настройки say', () => {
 })
 
 describe('two devices on one bucket', () => {
+  it('waits for a refused edit before connecting or applying a pull', async () => {
+    const { data, cloud } = await device({ manual: true })
+    const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const refuseEdit = async (text: string) => {
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+        throw new DOMException('Full', 'QuotaExceededError')
+      })
+      data.updateRecord(rec.id, { text })
+      await data.flush()
+      expect(data.unsaved).toBe(true)
+    }
+    await refuseEdit('First edit')
+    expect(await cloud.connect(FORM)).toEqual({ ok: false, reason: 'storage' })
+    expect(data.records[rec.id]!.text).toBe('First edit')
+    await data.retryEdits()
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    expect(bucketFile().records.find(r => r.id === rec.id)?.text).toBe('First edit')
+    await refuseEdit('Second edit')
+    remoteEdit(rec.id, data.clockNow() + 1)
+    await cloud.roundTrip()
+    expect(data.records[rec.id]!.text).toBe('Second edit')
+    expect(data.unsaved).toBe(true)
+    expect(bucketFile().records.find(r => r.id === rec.id)?.text).toBe('Remote')
+  })
+
+  it('retries first connect from the bucket after a record transaction aborts and the app reopens', async () => {
+    const a = await device({ manual: true })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    a.cloud.start({ get: () => 'dark', set: vi.fn() })
+    a.data.touchSettings()
+    await a.cloud.connect(FORM)
+    expect(bucketFile().settings?.value.theme).toBe('dark')
+    await a.cloud.roundTrip()
+    const b = await device({ manual: true })
+    const inbox = b.data.inbox.id
+    const local = b.data.addRecord({ pageId: inbox, text: 'Before' })
+    await b.data.flush()
+    const set = vi.fn()
+    b.cloud.start({ get: () => 'light', set })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const post = vi.spyOn(TabSync.prototype, 'post')
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const request = put.call(this, value, key)
+      if (this.name === 'records' && value.id === x.id) request.onsuccess = () => this.transaction.abort()
+      return request
+    })
+    s3.log.length = 0
+    const result = await b.cloud.connect(FORM)
+    await b.data.flush()
+    expect(result).toEqual({ ok: false, reason: 'storage' })
+    expect(b.cloud.on).toBe(false)
+    expect(b.data.inbox.id).toBe(inbox)
+    expect(b.data.records[local.id]?.pageId).toBe(inbox)
+    expect(b.data.records[x.id]).toBeUndefined()
+    expect(set).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    expect(s3.log.filter(r => r.url.endsWith(DATA_KEY)).map(r => r.method)).toEqual(['GET'])
+    vi.restoreAllMocks()
+
+    const c = await device({ dbName: b.dbName, manual: true })
+    expect(c.cloud.on).toBe(false)
+    expect(c.data.inbox.id).toBe(inbox)
+    expect(c.data.records[local.id]?.pageId).toBe(inbox)
+    expect(c.data.records[x.id]).toBeUndefined()
+    const y = c.data.addRecord({ pageId: inbox, text: 'Y' })
+    let theme = 'light'
+    c.cloud.start({
+      get: () => theme,
+      set: (v) => {
+        theme = v
+      }
+    })
+    expect((await c.cloud.connect(FORM)).ok).toBe(true)
+    expect(theme).toBe('dark')
+    expect(bucketFile().settings?.value.theme).toBe('dark')
+    expect(bucketFile().records.map(r => r.id)).toEqual(expect.arrayContaining([x.id, local.id, y.id]))
+    const reopened = await device({ dbName: b.dbName, manual: true })
+    expect(reopened.cloud.on).toBe(true)
+    for (const id of [x.id, local.id, y.id]) expect(reopened.data.records[id]?.pageId).toBe(a.data.inbox.id)
+  })
+
+  it.each([false, true])('first connect remaps a peer’s saved Inbox edits before its notification (held: %s)', async (held) => {
+    const remote = await device({ manual: true })
+    await remote.cloud.connect(FORM)
+    const a = await device({ manual: true })
+    const existing = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Before' })
+    await a.data.flush()
+    if (held) a.data.hold(existing.id)
+    const peer = await device({ dbName: a.dbName, manual: true })
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    peer.data.updateRecord(existing.id, { text: 'Edited' })
+    const added = peer.data.addRecord({ pageId: peer.data.inbox.id, text: 'New' })
+    await peer.data.flush()
+    expect(a.data.records[existing.id]?.text).toBe('Before')
+    expect(a.data.records[added.id]).toBeUndefined()
+
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    const pageId = remote.data.inbox.id
+    for (const list of [reopened.data.liveRecords, bucketFile().records, a.data.side().records]) {
+      expect.soft(list.find(r => r.id === added.id)).toMatchObject({ pageId, text: 'New' })
+      expect.soft(list.find(r => r.id === existing.id)).toMatchObject({ pageId, text: 'Edited' })
+    }
+    if (held) {
+      expect(existing.text).toBe('Before')
+      a.data.release(existing.id)
+    }
+    expect(existing.text).toBe('Edited')
+  })
+
+  it('first connect includes peer settings, learned words, quiet visits and permanent deletions before notification', async () => {
+    const a = await device({ manual: true })
+    const page = a.data.createPage({ title: 'Plans' })
+    const deleted = a.data.addRecord({ pageId: page.id, text: 'Remove' })
+    await a.data.flush()
+    const peer = await device({ dbName: a.dbName, manual: true })
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    peer.data.setSettings({ homeRows: 'compact', copiedAt: 123 })
+    peer.data.teach('Билеты в театр', page.id)
+    peer.data.purgeRecords([deleted.id])
+    peer.data.visitPage(page.id)
+    await peer.data.flush()
+    expect(Object.values(peer.data.learned)).toContain(page.id)
+
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    expect(a.data.settings.copiedAt).toBe(123)
+    expect(reopened.data.settings.copiedAt).toBe(123)
+    expect(bucketFile().settings?.value).not.toHaveProperty('copiedAt')
+    for (const side of [bucketFile(), a.data.side(), reopened.data.side()]) {
+      expect(side.settings).toEqual(peer.data.side().settings)
+      expect(side.learned).toEqual(peer.data.side().learned)
+      expect(side.gone.records[deleted.id]).toBe(peer.data.side().gone.records[deleted.id])
+      expect(side.records.some(r => r.id === deleted.id)).toBe(false)
+      expect(side.pages.find(p => p.id === page.id)).toMatchObject({ seenAt: peer.data.pages[page.id]!.seenAt, updatedAt: page.updatedAt })
+    }
+  })
+
+  it('first connect keeps the migrated view when startup could not persist the upgrade', async () => {
+    const a = await device({ manual: true })
+    const shop = pageNamed(a.data, 'Покупки')[0]!
+    const dep = shop.props.find(p => p.name === 'Отдел')!
+    a.data.updateView(shop.id, shop.views[0]!.id, { groupBy: dep.id })
+    await a.data.flush()
+    const db = await Storage.open(a.dbName)
+    await db.setMeta('schemaVersion', 2)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    afterNextPut(tx => tx.abort())
+    const b = await device({ dbName: a.dbName, manual: true })
+    expect(b.data.writeFailed).toBeTruthy()
+    expect(b.data.pages[shop.id]?.views[0]?.groupBy).toBeNull()
+    expect((await b.cloud.connect(FORM)).ok).toBe(true)
+    expect(b.data.pages[shop.id]?.views[0]?.groupBy).toBeNull()
+    expect(bucketFile().pages.find(p => p.id === shop.id)?.views[0]?.groupBy).toBeNull()
+    expect((await db.load()).meta.get('schemaVersion')).toBe(2)
+    db.close()
+  })
+
+  it('keeps a record added while first connect reads metadata in the live Inbox after reopening', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    const b = await device({ manual: true })
+    const get = IDBObjectStore.prototype.get
+    let id = ''
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+      const request = get.call(this, key)
+      if (this.name === 'meta' && key === 'cloud' && !id) {
+        request.onsuccess = () => {
+          id = b.data.addRecord({ pageId: b.data.inbox.id, text: 'During connect' }).id
+        }
+      }
+      return request
+    })
+    const result = await b.cloud.connect(FORM)
+    await b.data.flush()
+    expect(id).toBeTruthy()
+    const reopened = await device({ dbName: b.dbName, manual: true })
+    expect.soft(reopened.data.records[id]?.pageId).toBe(reopened.data.inbox.id)
+    expect.soft(reopened.data.liveRecords.some(r => r.id === id)).toBe(true)
+    expect(result.ok).toBe(false)
+    expect((await reopened.cloud.connect(FORM)).ok).toBe(true)
+    expect(bucketFile().records.find(r => r.id === id)?.pageId).toBe(a.data.inbox.id)
+    const synced = await device({ dbName: b.dbName, manual: true })
+    expect(synced.data.liveRecords.find(r => r.id === id)?.pageId).toBe(a.data.inbox.id)
+  })
+
+  it('keeps an edit made during first connect when the Inbox is being remapped', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    const b = await device({ manual: true })
+    const local = b.data.addRecord({ pageId: b.data.inbox.id, text: 'Before' })
+    await b.data.flush()
+    afterNextPut(() => b.data.updateRecord(local.id, { text: 'After' }))
+    await b.cloud.connect(FORM)
+    await b.data.flush()
+    const reopened = await device({ dbName: b.dbName, manual: true })
+    expect(reopened.data.records[local.id]).toMatchObject({ text: 'After', pageId: reopened.data.inbox.id })
+    if (!reopened.cloud.on) expect((await reopened.cloud.connect(FORM)).ok).toBe(true)
+    await reopened.cloud.roundTrip()
+    expect(bucketFile().records.find(r => r.id === local.id)).toMatchObject({ text: 'After', pageId: a.data.inbox.id })
+  })
+
+  it('accepts a replacement key after a round trip refreshed the old connection metadata', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    const original = a.data.cloud!
+    const other = { ...FORM, keyId: 'other' }
+    const replacement = fakeS3({ [other.keyId]: other.secret })
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      const response = await replacement.fetch(...args)
+      if (String(args[0]).endsWith(DATA_KEY) && args[1]?.method === 'GET') {
+        await a.data.patchCloud(original, { at: original.at + 1 })
+      }
+      return response
+    })
+    expect((await a.cloud.connect(other)).ok).toBe(true)
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    expect(reopened.data.cloud?.keyId === other.keyId).toBe(true)
+    expect(reopened.data.cloud?.device).toBe(original.device)
+  })
+
+  it.each([true, false])('a peer wipe invalidates an outstanding first connect (notified: %s)', async (notify) => {
+    const a = await device({ manual: true })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    await a.cloud.connect(FORM)
+    const b = await device({ manual: true })
+    const local = b.data.addRecord({ pageId: b.data.inbox.id, text: 'Before' })
+    await b.data.flush()
+    const peer = await device({ dbName: b.dbName, manual: true })
+    if (!notify) vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    s3.log.length = 0
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      const response = await s3.fetch(...args)
+      if (String(args[0]).endsWith(DATA_KEY) && args[1]?.method === 'GET') {
+        await peer.data.wipe()
+        if (notify) await vi.waitFor(() => expect(b.data.inbox.id).toBe(peer.data.inbox.id))
+      }
+      return response
+    })
+    const result = await b.cloud.connect(FORM)
+    vi.stubGlobal('fetch', s3.fetch)
+    await b.data.flush()
+    expect(result.ok).toBe(false)
+    expect(b.cloud.on).toBe(false)
+    expect(b.data.records[x.id]).toBeUndefined()
+    expect(s3.log.filter(r => r.url.endsWith(DATA_KEY)).map(r => r.method)).toEqual(['GET'])
+    const reopened = await device({ dbName: b.dbName, manual: true })
+    expect(reopened.cloud.on).toBe(false)
+    expect(reopened.data.inbox.id).toBe(peer.data.inbox.id)
+    expect(reopened.data.records[x.id]).toBeUndefined()
+    expect(reopened.data.records[local.id]).toBeUndefined()
+    expect((await reopened.cloud.connect(FORM)).ok).toBe(true)
+    expect(reopened.data.records[x.id]?.text).toBe('X')
+  })
+
+  it.each([200, 304])('a %i pull keeps a peer’s saved change before its notification', async (status) => {
+    const a = await device({ manual: true })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Before' })
+    if (status === 304) a.data.removeRecords([x.id])
+    await a.cloud.connect(FORM)
+    await a.data.flush()
+    const etag = a.data.cloud!.etag
+    const remoteAt = a.data.clockNow() + 1
+    if (status === 200) remoteEdit(x.id, remoteAt)
+
+    vi.spyOn(Date, 'now').mockReturnValue(remoteAt + 31 * 86400000)
+    const leader = await device({ dbName: a.dbName, manual: true })
+    leader.data.hold(x.id)
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    if (status === 304) a.data.restoreRecords([x.id])
+    else a.data.updateRecord(x.id, { text: 'Peer' })
+    await a.data.flush()
+    expect(x.updatedAt).toBeGreaterThan(remoteAt)
+    expect(leader.data.records[x.id]!.updatedAt).toBeLessThan(remoteAt)
+
+    s3.log.length = 0
+    await leader.cloud.roundTrip()
+    expect(s3.log[0]?.headers['if-none-match']).toBe(etag)
+    expect(leader.data.records[x.id]!.updatedAt).toBeLessThan(remoteAt)
+    expect(leader.data.waiting[x.id]?.updatedAt).toBe(x.updatedAt)
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    for (const side of [reopened.data.side(), leader.data.side(), bucketFile()]) {
+      expect.soft(side.records.find(r => r.id === x.id)).toMatchObject({ text: x.text, updatedAt: x.updatedAt, deletedAt: null })
+      expect.soft(side.gone.records[x.id]).toBeUndefined()
+    }
+    leader.data.release(x.id)
+    expect(leader.data.records[x.id]?.updatedAt).toBe(x.updatedAt)
+  })
+
+  it('a clean 304 picks up an existing row saved without a tab message or metadata write', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    const held = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
+    const visited = data.addRecord({ pageId: data.inbox.id, text: 'Visited' })
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    await cloud.roundTrip()
+    const { etag, synced } = data.cloud!
+    data.hold(held.id)
+    const db = await Storage.open(dbName)
+    const before = await db.load()
+    const edit = { ...held, text: 'Peer', updatedAt: synced + 1 }
+    // A previous client can write the same IDs and even leave a quiet visit's stamp untouched.
+    await db.putMany('records', [edit, { ...visited, openedAt: synced + 2 }])
+    const saved = await db.load()
+    expect(saved.meta).toEqual(before.meta)
+    expect(saved.records.map(r => r.id)).toEqual(before.records.map(r => r.id))
+    expect(cloud.pending.count).toBe(0)
+    s3.log.length = 0
+    await cloud.roundTrip()
+    expect(s3.log[0]?.headers['if-none-match']).toBe(etag)
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT'])
+    expect(data.records[held.id]?.text).toBe('Before')
+    expect(data.waiting[held.id]).toMatchObject({ text: 'Peer', updatedAt: edit.updatedAt })
+    expect(data.records[visited.id]?.openedAt).toBe(synced + 2)
+    expect(bucketFile().records.find(r => r.id === held.id)).toMatchObject({ text: 'Peer', updatedAt: edit.updatedAt })
+    expect(cloud.pending.count).toBe(0)
+    await cloud.roundTrip()
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT', 'GET'])
+    data.release(held.id)
+    expect(data.records[held.id]?.text).toBe('Peer')
+  })
+
+  it('checks old trash against the bucket before purging after a month offline', async () => {
+    const a = await device()
+    const page = a.data.createPage({ title: 'Plans' })
+    const child = a.data.addRecord({ pageId: page.id, text: 'Child' })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    const old = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Expired' })
+    await a.cloud.connect(FORM)
+    const b = await device()
+    await b.cloud.connect(FORM)
+    a.data.removePage(page.id)
+    a.data.removeRecords([x.id, old.id])
+    await a.cloud.roundTrip()
+    await b.cloud.roundTrip()
+    b.cloud.online = false
+    const local = b.data.addRecord({ pageId: b.data.inbox.id, text: 'Offline' })
+    await b.data.flush()
+    a.data.restorePage(page.id)
+    a.data.restoreRecords([x.id])
+    a.data.updateRecord(x.id, { text: 'Restored' })
+    await a.cloud.roundTrip()
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 86400000)
+    const reopened = await device({ dbName: b.dbName })
+    expect(reopened.data.records[x.id]?.deletedAt).toBeTruthy()
+    reopened.data.hold(x.id)
+    await reopened.cloud.roundTrip()
+    expect(reopened.data.waiting[x.id]?.text).toBe('Restored')
+    expect(bucketFile().gone.records[old.id]).toBeTruthy()
+    expect(bucketFile().records.map(r => r.id)).toEqual(expect.arrayContaining([x.id, child.id, local.id]))
+    await a.cloud.roundTrip()
+    expect(a.data.pages[page.id]?.deletedAt).toBeNull()
+    expect(a.data.records[x.id]?.text).toBe('Restored')
+    expect(a.data.records[child.id]?.text).toBe('Child')
+  })
+
+  it('purges expired trash on a 304 and on local-only startup', async () => {
+    const a = await device()
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Old' })
+    a.data.removeRecords([x.id])
+    await a.cloud.connect(FORM)
+    await a.cloud.roundTrip()
+    a.cloud.online = false
+    await a.data.flush()
+    const local = await device()
+    const y = local.data.addRecord({ pageId: local.data.inbox.id, text: 'Local' })
+    local.data.removeRecords([y.id])
+    await local.data.flush()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 86400000)
+    const reopened = await device({ dbName: a.dbName })
+    expect(reopened.data.records[x.id]?.deletedAt).toBeTruthy()
+    s3.log.length = 0
+    await reopened.cloud.roundTrip()
+    expect(s3.log[0]?.headers['if-none-match']).toBeTruthy()
+    expect(bucketFile().gone.records[x.id]).toBeTruthy()
+    expect((await device({ dbName: local.dbName })).data.records[y.id]).toBeUndefined()
+  })
+
+  it('a wipe in another tab clears all metadata even after the former leader syncs', async () => {
+    const a = await device()
+    a.data.setSettings({ homeRows: 'compact' })
+    a.data.purgeRecords(['removed'])
+    await a.cloud.connect(FORM)
+    await a.cloud.roundTrip()
+    await a.data.flush()
+    const b = await device({ dbName: a.dbName })
+    await b.data.wipe()
+    await vi.waitFor(() => expect(a.data.inbox.id).toBe(b.data.inbox.id))
+    await a.cloud.roundTrip()
+    await a.data.flush()
+    expect(a.cloud.on).toBe(false)
+    expect(a.data.side().gone).toEqual(noneGone())
+    expect(a.data.side().settings?.at).toBe(0)
+    expect((await device({ dbName: a.dbName })).cloud.on).toBe(false)
+  })
+
+  it.each([
+    ['wipe', 304], ['wipe', 200], ['peer wipe', 304], ['peer wipe', 200], ['import', 200]
+  ] as const)('%s racing a GET %i cannot restore the old connection or records', async (action, status) => {
+    const a = await device({ manual: true })
+    const file = parseSnapshot(toJSON(a.data.snapshot()))
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Before' })
+    await a.cloud.connect(FORM)
+    await a.data.flush()
+    const owner = action === 'peer wipe' ? await device({ dbName: a.dbName }) : a
+    // The leader still sees the old connection until the notification arrives.
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    if (status === 200) remoteEdit(x.id, a.data.clockNow() + 1)
+
+    // Return the waiting response inside the replacement transaction, before it commits.
+    const clear = IDBObjectStore.prototype.clear
+    let replaced!: Promise<void>
+    let received = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (...args) => {
+      const result = await s3.fetch(...args)
+      received = result.status
+      await new Promise<void>((release) => {
+        vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementationOnce(function (this: IDBObjectStore) {
+          release()
+          return clear.call(this)
+        })
+        replaced = action === 'import' ? owner.data.importSnapshot(file) : owner.data.wipe()
+      })
+      return result
+    })
+    await a.cloud.roundTrip()
+    expect(received).toBe(status)
+    await replaced
+    await a.data.flush()
+    const reopened = await device({ dbName: a.dbName })
+    expect(reopened.cloud.on).toBe(action === 'import')
+    expect(reopened.data.records[x.id]).toBeUndefined()
+    expect(a.data.records[x.id]?.text).toBe(a === owner ? undefined : 'Before')
+  })
+
+  it('keeps syncing when a wipe starts during a metadata commit and then aborts', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    await a.data.flush()
+
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    abortReplacement()
+    let wipe!: Promise<void>
+    afterNextPut((_, key) => {
+      if (key === 'cloud') wipe = a.data.wipe()
+    })
+    await a.cloud.roundTrip()
+    await expect(wipe).rejects.toThrow()
+    const y = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Y' })
+    await a.cloud.roundTrip()
+    expect(bucketFile().records.some(r => r.id === y.id)).toBe(true)
+    expect(a.cloud.pending.count).toBe(0)
+  })
+
+  it.each([false, true])('retries an aborted pull without losing a later local edit (%s)', async (edit) => {
+    const a = await device({ manual: true })
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Before' })
+    await a.cloud.connect(FORM)
+    await a.data.flush()
+    remoteEdit(x.id, a.data.clockNow() + 1)
+
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    afterNextPut((tx) => {
+      if (edit) a.data.updateRecord(x.id, { text: 'Local' })
+      tx.abort()
+    })
+    await a.cloud.roundTrip()
+    expect(a.data.writeFailed).toBeTruthy()
+    expect(a.data.cloud?.etag).not.toBe('"changed"')
+    expect(a.data.records[x.id]?.text).toBe(edit ? 'Local' : 'Before')
+    await a.cloud.roundTrip()
+    await a.data.flush()
+    const b = await device({ dbName: a.dbName, manual: true })
+    const expected = edit ? 'Local' : 'Remote'
+    expect(b.data.records[x.id]?.text).toBe(expected)
+    const y = b.data.addRecord({ pageId: b.data.inbox.id, text: 'Y' })
+    await b.cloud.roundTrip()
+    expect(bucketFile().records.some(r => r.id === y.id)).toBe(true)
+    expect(bucketFile().records.find(r => r.id === x.id)?.text).toBe(expected)
+  })
+
+  it('does not acknowledge an upload when the metadata transaction aborts', async () => {
+    const a = await device({ manual: true })
+    await a.cloud.connect(FORM)
+    const before = a.data.cloud!
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'Upload' })
+    await a.data.flush()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    afterNextPut(tx => tx.abort())
+    await a.cloud.roundTrip()
+    expect(s3.objects.get(`cerulean-test/${DATA_KEY}`)?.etag).not.toBe(before.etag)
+    expect(a.data.cloud?.etag).toBe(before.etag)
+    expect(a.data.cloud?.synced).toBe(before.synced)
+    expect(a.cloud.pending.count).toBe(1)
+    await a.cloud.roundTrip()
+    expect(a.cloud.pending.count).toBe(0)
+  })
+
+  it.each(['edit', 'purge'])('an open record keeps a remote %s in the next upload and on reopen', async (action) => {
+    const a = await device()
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'X' })
+    await a.cloud.connect(FORM)
+    const b = await device()
+    await b.cloud.connect(FORM)
+    await a.cloud.roundTrip()
+    a.data.hold(x.id)
+    if (action === 'edit') b.data.updateRecord(x.id, { text: 'Remote' })
+    else b.data.purgeRecords([x.id])
+    await b.cloud.roundTrip()
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'Y' })
+    await a.cloud.roundTrip()
+    const expected = action === 'edit' ? 'Remote' : undefined
+    const uploaded = () => bucketFile().records.find(r => r.id === x.id)?.text
+    expect(a.data.records[x.id]?.text).toBe('X')
+    expect(a.data.waiting[x.id]).toEqual(action === 'edit' ? b.data.records[x.id] : null)
+    expect(uploaded()).toBe(expected)
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'Another' })
+    await a.cloud.roundTrip()
+    expect(uploaded()).toBe(expected)
+    await a.data.flush()
+    expect((await device({ dbName: a.dbName })).data.records[x.id]?.text).toBe(expected)
+    a.data.release(x.id)
+    expect(a.data.records[x.id]?.text).toBe(expected)
+  })
+
+  it.each(['wipe', 'import'])('an aborted %s changes neither memory, disk, peers nor the bucket', async (operation) => {
+    const a = await device()
+    const file = parseSnapshot(toJSON(a.data.snapshot()))
+    const x = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Keep' })
+    await a.cloud.connect(FORM)
+    await a.cloud.roundTrip()
+    await a.data.flush()
+    const post = vi.spyOn(TabSync.prototype, 'post')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    abortReplacement()
+    const result = operation === 'wipe' ? a.data.wipe() : a.data.importSnapshot(file)
+    expect(a.data.records[x.id]?.text).toBe('Keep')
+    await expect(result).rejects.toThrow()
+    expect(post).not.toHaveBeenCalledWith({ all: true })
+    expect(a.cloud.on).toBe(true)
+    expect(a.data.records[x.id]?.text).toBe('Keep')
+    await a.cloud.roundTrip()
+    expect(bucketFile().records.find(r => r.id === x.id)?.text).toBe('Keep')
+    const y = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Next' })
+    await a.data.flush()
+    const reopened = await device({ dbName: a.dbName })
+    expect(reopened.cloud.on).toBe(true)
+    expect(reopened.data.records[x.id]?.text).toBe('Keep')
+    expect(reopened.data.records[y.id]?.text).toBe('Next')
+  })
+
   it('«Подключить» checks first: a wrong key, no access and an unreachable bucket save nothing', async () => {
     const a = await device()
     expect(await a.cloud.connect({ ...FORM, secret: 'YCPbad' })).toEqual({ ok: false, reason: 'key' })
@@ -290,11 +876,95 @@ describe('two devices on one bucket', () => {
   it('a round trip with nothing new reads only the ETag and writes nothing', async () => {
     const a = await device()
     await a.cloud.connect(FORM)
+    await new Promise(resolve => setTimeout(resolve, 0)) // let the scheduled connect run start
     await a.cloud.roundTrip()
     s3.log.length = 0
     await a.cloud.roundTrip()
     expect(s3.log.map(r => r.method)).toEqual(['GET'])
     expect(s3.log[0]!.headers['if-none-match']).toBeTruthy()
+  })
+
+  it('keeps the pending summary stable across clean 304s and updates it on edits', async () => {
+    const { data, cloud } = await device({ manual: true })
+    const record = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
+    await cloud.connect(FORM)
+    await cloud.roundTrip()
+    const pending = cloud.pending
+    expect(pending.count).toBe(0)
+    await cloud.roundTrip()
+    expect(cloud.pending).toBe(pending)
+    data.updateRecord(record.id, { text: 'After' })
+    expect(cloud.pending).toEqual({ count: 1, first: record.updatedAt })
+    await cloud.roundTrip()
+    expect(cloud.pending.count).toBe(0)
+  })
+
+  it('uploads a journal-only change on a 304 without counting it in Settings', async () => {
+    const { data, cloud } = await device({ manual: true })
+    await cloud.connect(FORM)
+    const entry = data.addEntry({ id: 'ask', at: 1, text: 'Tea', kind: 'ask' })
+    await data.flush()
+    expect(cloud.pending.count).toBe(0)
+    s3.log.length = 0
+    await cloud.roundTrip()
+    await cloud.roundTrip()
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT', 'GET'])
+    expect(bucketFile().entries).toContainEqual(entry)
+  })
+
+  it('uploads a valid edit on a 304 despite a malformed imported journal stamp', async () => {
+    const { data, cloud } = await device({ manual: true })
+    const { id } = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
+    const copy = JSON.parse(toJSON(data.snapshot()))
+    copy.entries.push({ id: 'ask', at: 1, text: 'Tea', kind: 'ask', updatedAt: 'bad' })
+    await data.importSnapshot(parseSnapshot(JSON.stringify(copy)))
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    const etag = data.cloud!.etag
+    data.updateRecord(id, { text: 'Edited' })
+    await data.flush()
+    expect(cloud.pending.count).toBe(1)
+    s3.log.length = 0
+    await cloud.roundTrip()
+    await cloud.roundTrip()
+    expect(s3.log[0]?.headers['if-none-match']).toBe(etag)
+    expect.soft(bucketFile().records.find(r => r.id === id)?.text).toBe('Edited')
+    expect(cloud.pending.count).toBe(0)
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT', 'GET'])
+  })
+
+  it.each(SYNC_KINDS)('uploads imported %s once when connecting without a reload', async (kind) => {
+    const { data, cloud, dbName } = await device({ demo: true, manual: true })
+    const peer = await device({ dbName, manual: true })
+    const file = parseSnapshot(toJSON(data.snapshot()))
+    const imported = file[kind][0]!
+    const at = Date.now() + 60000 // The exporting device's clock is ahead.
+    imported.updatedAt = at
+    await data.importSnapshot(file)
+    await vi.waitFor(() => expect(peer.data.snapshot()[kind].find(x => x.id === imported.id)?.updatedAt).toBe(at))
+    expect.soft(peer.data.clockNow()).toBe(at)
+
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    expect(bucketFile()[kind].find(x => x.id === imported.id)?.updatedAt).toBe(at)
+    expect.soft(cloud.pending.count).toBe(0)
+    const requests = () => s3.log.filter(r => r.url.endsWith(DATA_KEY)).map(r => r.method)
+    expect(requests()).toEqual(['GET', 'PUT'])
+    s3.log.length = 0
+    await cloud.roundTrip()
+    await cloud.roundTrip()
+    expect(requests()).toEqual(['GET', 'GET'])
+    expect(s3.log.every(r => r.headers['if-none-match'] === data.cloud!.etag)).toBe(true)
+
+    const { id } = file.records[0]!
+    data.updateRecord(id, { text: 'Edited' })
+    await data.flush()
+    s3.log.length = 0
+    await cloud.roundTrip()
+    await cloud.roundTrip()
+    expect(requests()).toEqual(['GET', 'PUT', 'GET'])
+    const edited = bucketFile().records.find(r => r.id === id)!
+    expect(edited.text).toBe('Edited')
+    expect(edited.updatedAt).toBeGreaterThan(at)
+    expect(cloud.pending.count).toBe(0)
   })
 
   it('a round trip asked before connecting does not block the ones after', async () => {
@@ -303,6 +973,7 @@ describe('two devices on one bucket', () => {
     await a.cloud.roundTrip()
     await a.cloud.connect(FORM)
     // The round trip connecting schedules, then one asked here
+    await new Promise(resolve => setTimeout(resolve, 0))
     await a.cloud.roundTrip()
     s3.log.length = 0
     await a.cloud.roundTrip()

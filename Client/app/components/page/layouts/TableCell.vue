@@ -4,7 +4,7 @@ import type { Page, Rec } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
-import { formatRecordProp, formatValue, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl } from '~/domain/props'
+import { formatRecordProp, formatValue, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import { stockLow, stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -33,8 +33,11 @@ const stockText = computed(() => {
   if (!stock.value) return ''
   const amount = props.rec.values[stock.value.amountProp]
   const norm = props.rec.values[stock.value.normProp]
-  if (typeof amount !== 'number' || typeof norm !== 'number') return prop.value ? formatValue(prop.value, value.value, now.value) : ''
   const unit = stockUnit(props.rec, props.page, stock.value.amountProp)
+  if (typeof amount !== 'number' || typeof norm !== 'number') {
+    if (!prop.value) return ''
+    return formatValue(stockConfig.value ? { ...prop.value, unit } : prop.value, amount, now.value)
+  }
   return `${String(amount).replace('.', ',')}/${String(norm).replace('.', ',')}${unit === 'шт' ? '' : ` ${unit}`}`
 })
 const text = computed(() => prop.value ? formatRecordProp(prop.value, props.rec, now.value) : '')
@@ -63,8 +66,9 @@ async function edit() {
 }
 function stepNumber(delta: -1 | 1) {
   if (!prop.value || prop.value.type !== 'number') return
-  const cur = typeof value.value === 'number' && Number.isFinite(value.value) ? value.value : 0
-  setValue(Math.round((cur + delta) * 1000) / 1000)
+  const next = stepNumberValue(value.value, delta)
+  if (next === null) return void edit()
+  setValue(next)
 }
 function save() {
   if (!editing.value || !prop.value) return

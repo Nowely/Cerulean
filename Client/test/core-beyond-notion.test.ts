@@ -3,12 +3,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { BodyDoc, Page, Rec, ViewDef } from '~/domain/types'
 import { addMonths, formatRepeat, monthGrid, nextRepeatDate } from '~/domain/dates'
 import { readDue } from '~/domain/parse'
+import { formatValue, stepNumberValue } from '~/domain/props'
 import { computeViewSummary, filterRecords, matchesQuery, sortRecords } from '~/domain/views'
 import { search } from '~/domain/search'
 import { extractCapture } from '~/domain/capture'
 import { canDistill, distillOffline } from '~/domain/distill'
 import { promptInput, readDistillResult, readResult, readTriageResult } from '~/domain/prompt'
-import { readModel } from '~/domain/auto'
+import { readLine, readModel } from '~/domain/auto'
 import { parseFile } from '~/domain/bucket'
 import { isPlainDoneView } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
@@ -113,7 +114,7 @@ describe('DatePicker helpers and native tick-to-reschedule (Due.repeat)', () => 
     })
     const res = data.toggleDone(rec.id)
     expect(typeof res === 'object' && res?.kind === 'repeated').toBe(true)
-    const nextDate = typeof res === 'object' ? res.next.date : ''
+    const nextDate = typeof res === 'object' && res.kind === 'repeated' ? res.next.date : ''
     expect(nextDate > '2026-10-19').toBe(true)
     expect(data.records[rec.id]!.done).toBe(false)
     expect(data.records[rec.id]!.due?.date).toBe(nextDate)
@@ -203,6 +204,106 @@ describe('Universal Filters, Property Sorting, Metric Summary, and Indexed Searc
 })
 
 describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI Prompting', () => {
+  const qty = { id: 'qty', name: 'Количество', type: 'text' } as const
+  const target = (page: Page) => ({
+    pages: [page], inboxId: 'inbox', learned: {}, recent: [], now: NOW,
+    place: { pageId: page.id, by: 'page' as const }
+  })
+
+  it('previews and files independent amounts and URLs once, keeping dismissed tokens, the day and the note', () => {
+    const page = makePage()
+    page.props.push(qty)
+    const url = 'https://Store.example/Milk?Pack=2л'
+    const title = `купить молоко завтра в 07:30 1.5 литра 90 руб. ${url}`
+    for (const live of [true, false]) {
+      const ctx = { ...target(page), live, day: '2026-10-25' }
+      const line = readLine(title, 'К завтраку', ctx)
+      expect(line.capture?.chips.map(c => c.raw)).toEqual(expect.arrayContaining(['1.5 литра', '90 руб.', url]))
+      expect(line.date).toBeNull()
+      expect(line.drafts).toMatchObject([{
+        text: 'Молоко завтра в 07:30', due: { date: ctx.day }, note: 'К завтраку',
+        values: { qty: '1,5 л', price: 90, link: url }
+      }])
+      const skipped = readLine(title, '', { ...ctx, skippedProps: new Set(['qty', 'link']) })
+      expect(skipped.drafts[0]?.text).toBe(`Молоко завтра в 07:30 1.5 литра ${url}`)
+      expect(skipped.drafts[0]?.values).toEqual({ price: 90 })
+    }
+    expect(extractCapture(title, page, { includeQuantity: false }).values).toEqual({ price: 90, link: url })
+  })
+
+  it('keeps unmatched quantities in the title and never writes raw quantity text to another type', () => {
+    const item = { text: 'Молоко', pageId: 'p1', qty: '2 л' }
+    for (const type of ['checkbox', 'select', 'date', 'url', 'created', 'updated', 'number'] as const) {
+      const page = makePage({ props: [{ ...qty, type }] })
+      const ctx = target(page)
+      const title = 'Молоко 2 л'
+      const [draft] = readLine(title, '', ctx).drafts
+      expect(draft?.text).toBe(title)
+      expect(draft?.values).toEqual({})
+      expect(readModel(readResult({ items: [item] }), title, '', ctx)[0]?.values).toEqual({})
+    }
+    const litres = makePage({ props: [{ ...qty, type: 'number', unit: 'л' }] })
+    for (const title of ['Молоко 2 кг', 'Молоко 2', 'Молоко 2 л 3 л']) {
+      expect(extractCapture(title, litres)).toEqual({ rest: title, chips: [], values: {} })
+    }
+    expect(extractCapture('Молоко 1,5 Л', litres).values).toEqual({ qty: 1.5 })
+  })
+
+  it('leaves competing targets, repeated values and active stock fields alone, even after dismissal', () => {
+    const page = makePage({ stocks: [{ amountProp: 'left', normProp: 'norm', buyViewId: 'buy', stockViewId: 'stock' }] })
+    page.props.push(qty,
+      { id: 'volume', type: 'number', name: 'Объём', unit: 'л' },
+      { id: 'cost', type: 'number', name: 'Цена', unit: 'руб.' },
+      { id: 'shop', type: 'url', name: 'Магазин' },
+      { id: 'left', type: 'number', name: 'Остаток', unit: 'м' },
+      { id: 'norm', type: 'number', name: 'Норма', unit: 'км' })
+    const title = 'Заказ 2 л 15 ₽ https://page.test 5 м 8 км'
+    for (const skip of [undefined, new Set(['qty', 'price', 'link'])]) {
+      expect(extractCapture(title, page, { skip })).toEqual({ rest: title, chips: [], values: {} })
+    }
+    for (const text of ['Чай 20 ₽ 50 руб.', 'Чай https://one.test https://two.test']) {
+      expect(extractCapture(text, makePage())).toEqual({ rest: text, chips: [], values: {} })
+    }
+  })
+
+  it('starts empty counters from zero, but requires manual repair of a malformed number', () => {
+    expect(stepNumberValue(2, 1)).toBe(3)
+    expect(stepNumberValue(undefined, 1)).toBe(1)
+    expect(stepNumberValue(null, -1)).toBe(-1)
+    expect(stepNumberValue('2 л', 1)).toBeNull()
+    expect(stepNumberValue('2', -1)).toBeNull()
+    expect(formatValue({ ...qty, type: 'number', unit: 'л' }, '2 л', NOW)).toBe('2 л')
+  })
+
+  it('does not take a shopping quantity from inside a signed number or a word', () => {
+    const page = makePage({ props: [qty, { id: 'balance', name: 'Баланс', type: 'number', unit: 'л' }] })
+    const title = 'Сверка -2 л сегодня'
+    const line = readLine(title, '', target(page))
+    expect(line.drafts[0]?.text).toBe('Сверка сегодня')
+    expect(line.drafts[0]?.values).toEqual({ balance: -2 })
+    expect(extractCapture(title, page, { skip: new Set(['balance']) })).toEqual({ rest: title, chips: [], values: {} })
+    expect(extractCapture('Модель А2л', page).values).toEqual({})
+  })
+
+  it('keeps standalone tokens as titles and never reads a shopping quantity inside a URL', () => {
+    const page = makePage()
+    page.props.push(qty)
+    const url = 'https://Shop.test/Cat/2л'
+    expect(readLine(url, '', target(page)).drafts[0]).toMatchObject({ text: url, values: { link: url } })
+    const [skipped] = readLine(url, '', { ...target(page), skippedProps: new Set(['link']) }).drafts
+    expect(skipped?.text).toBe(url)
+    expect(skipped?.values).toEqual({})
+    expect(readLine('2 л', '', target(page)).drafts[0]).toMatchObject({ text: '2 л', values: { qty: '2 л' } })
+  })
+
+  it('keeps balanced parentheses in a URL while excluding trailing sentence punctuation', () => {
+    const page = makePage()
+    const url = 'https://example.test/wiki/Film_(2026)'
+    expect(readLine(url, '', target(page)).drafts[0]).toMatchObject({ text: url, values: { link: url } })
+    expect(extractCapture(`Кино ${url}).`, page).values).toEqual({ link: url })
+    expect(extractCapture('Кино https://example.test/Film.', page).values).toEqual({ link: 'https://example.test/Film' })
+  })
+
   it('extracts URL and unit-matched numbers cleanly and respects skip set without guessing departments', () => {
     const page = makePage()
     const cap = extractCapture('Купить кроссовки 1450 ₽ https://store.example/shoes', page)
@@ -218,6 +319,39 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
     // Never extracts bare numbers without matching unit
     const bare = extractCapture('Купить 3 стула', page)
     expect(bare.chips).toHaveLength(0)
+  })
+
+  it('keeps a dismissed amount verbatim without discarding other properties or split records', () => {
+    const ctx = {
+      pages: [makePage()], inboxId: 'inbox', learned: {}, recent: [], now: NOW,
+      place: { pageId: 'p1', by: 'user' as const }, skippedProps: new Set(['price'])
+    }
+    const item = { text: 'Чай', pageId: 'p1', note: 'Листовой', date: '2026-10-25', values: { price: '550', link: 'https://tea.test' } }
+    const other = { text: 'Кофе', pageId: 'p1', values: { price: '800' } }
+    for (const items of [[item], [item, other]]) {
+      const drafts = readModel(readResult({ items }), 'Чай 550 руб. https://tea.test', '', ctx)
+      expect(drafts).toHaveLength(items.length)
+      expect(drafts[0]).toMatchObject({ text: 'Чай 550 руб.', note: 'Листовой', due: { date: '2026-10-25' } })
+      expect(drafts[0]!.values).toEqual({ link: 'https://tea.test' })
+      if (items.length > 1) expect(drafts[1]).toMatchObject({ text: 'Кофе', values: { price: 800 } })
+    }
+  })
+
+  it.each([
+    ['price', '550 руб.', '800 руб.', '550', '800', 800],
+    ['link', 'https://tea.test/A', 'https://coffee.test/B', 'https://tea.test/A', 'https://coffee.test/B', 'https://coffee.test/B']
+  ] as const)('restores a dismissed %s when a second item was typed after dismissal', (id, first, second, tea, coffee, saved) => {
+    const page = makePage()
+    const title = `Чай ${first}, Кофе ${second}`
+    const skippedProps = new Set(extractCapture(`Чай ${first}`, page, { includeQuantity: false }).chips.map(c => c.propId))
+    expect(skippedProps).toEqual(new Set([id]))
+    expect(extractCapture(title, page)).toEqual({ rest: title, chips: [], values: {} })
+    const result = readResult({ items: [
+      { text: 'Чай', pageId: page.id, values: { [id]: tea } },
+      { text: 'Кофе', pageId: page.id, values: { [id]: coffee } }
+    ] })
+    const drafts = readModel(result, title, '', { ...target(page), split: true, skippedProps })
+    expect(drafts.map(d => [d.text, d.values])).toEqual([[`Чай ${first}`, {}], ['Кофе', { [id]: saved }]])
   })
 
   it('distills markdown/bullet/numbered notes offline while skipping headings, [x] items, and duplicates', () => {
@@ -237,10 +371,9 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
       ]
     }
     expect(canDistill(doc)).toBe(true)
-    const items = distillOffline(doc, undefined, NOW)
+    const items = distillOffline(doc)
     expect(items).toHaveLength(2)
-    expect(items[0]!.text).toBe('Позвонить врачу')
-    expect(items[0]!.due).toEqual({ date: '2026-10-20', time: '11:00' })
+    expect(items[0]).toEqual({ text: 'Позвонить врачу завтра в 11', due: null })
     expect(items[1]!.text).toBe('Купить лампочку')
   })
 

@@ -174,7 +174,12 @@ function wipe() {
       : `Удалятся ${size}${key.value ? ' и ключ' : ''}, вернуть их будет нельзя. Сначала можно сохранить копию.`,
     action: 'Удалить всё',
     run: async () => {
-      await data.wipe()
+      try {
+        await data.wipe()
+      } catch {
+        notify('Не удалось удалить данные. Попробуйте ещё раз', undefined, 5000)
+        return
+      }
       void router.push('/')
       notify('Всё удалено', undefined, 3000)
     }
@@ -233,7 +238,7 @@ function runCacheReset() {
         const ok = await resetAppCache()
         if (!ok) {
           resettingCache.value = false
-          notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
+          if (!navigator.onLine && !data.unsaved) notify('Нет сети — без интернета кеш лучше не сбрасывать', undefined, 4000)
         }
       } catch {
         resettingCache.value = false
