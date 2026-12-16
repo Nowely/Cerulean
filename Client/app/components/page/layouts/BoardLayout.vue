@@ -46,6 +46,7 @@ const props = withDefaults(defineProps<{
   page: Page
   view: ViewDef
   records: Rec[]
+  matches?: (record: Rec) => boolean
   readonly?: boolean
   canAdd?: boolean
   preview?: CapturePreview
@@ -140,7 +141,12 @@ onBeforeUnmount(() => {
   if (boardAim.value?.pageId === props.page.id) boardAim.value = null
 })
 
-const shown = computed(() => isDesktop.value ? columns.value : columns.value.filter(c => c.id === stage.value))
+// Keep the full columns for placement and the composer's stage. Only rendering and selection use the hits.
+const shown = computed(() => {
+  const matches = props.matches
+  if (!matches) return isDesktop.value ? columns.value : columns.value.filter(c => c.id === stage.value)
+  return columns.value.map(c => ({ ...c, records: c.records.filter(matches) })).filter(c => c.records.length)
+})
 
 /** Shown custom properties (excluding the grouping select column itself and stock norms) */
 const shownProps = computed(() => {
@@ -173,7 +179,7 @@ function canDropInColumn(_recId: Id, fromColId: string, toColId: string): boolea
   return columns.value.some(c => c.id === toColId)
 }
 
-function placeCard(rec: Rec, fromColId: string, toColId: string, index: number) {
+function placeCard(rec: Rec, fromColId: string, toColId: string, index: number | null) {
   if (!canDropInColumn(rec.id, fromColId, toColId)) return
   if (fromColId === toColId) {
     const col = columns.value.find(c => c.id === fromColId)
@@ -206,12 +212,12 @@ function placeCard(rec: Rec, fromColId: string, toColId: string, index: number) 
 function moveTo(rec: Rec, colId: string) {
   const from = columns.value.find(c => c.records.some(r => r.id === rec.id))
   if (!from || from.id === colId) return
-  placeCard(rec, from.id, colId, 0)
+  placeCard(rec, from.id, colId, null)
 }
 
 // ---------- pointer drag-and-drop ----------
 
-const dragDisabled = computed(() => Boolean(props.readonly || props.selecting))
+const dragDisabled = computed(() => Boolean(props.readonly || props.selecting || props.matches))
 const drag = useBoardDrag({
   disabled: () => dragDisabled.value,
   isDesktop: () => isDesktop.value,
@@ -296,7 +302,7 @@ function onCardKeydown(e: KeyboardEvent, rec: Rec, col: BoardColumn, recIndex: n
       const dest = columns.value[i]!
       if (!canDropInColumn(rec.id, col.id, dest.id)) continue
       e.preventDefault()
-      placeCard(rec, col.id, dest.id, 0)
+      placeCard(rec, col.id, dest.id, null)
       if (!isDesktop.value) stage.value = dest.id
       refocus()
       return
@@ -362,8 +368,9 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
 </script>
 
 <template>
+  <slot v-if="matches && !shown.length" />
   <div
-    v-if="!columns.length"
+    v-else-if="!columns.length"
     class="mx-4 mt-4 rounded-card bg-card p-4 text-sm text-toned lg:mx-0"
   >
     <template v-if="readonly">
@@ -401,7 +408,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
   >
     <!-- Stage strip: single flat pill per stage; pins sticky at top during mobile long-press drag so pills act as drop targets -->
     <div
-      v-if="!isDesktop"
+      v-if="!isDesktop && !matches"
       class="flex flex-wrap gap-1.5 px-4 pt-2.5 pb-1.5 transition-colors"
       :class="drag.active.value?.mode === 'mobile' ? 'sticky top-(--sticky-top,0px) z-20 border-b border-line bg-canvas/95 backdrop-blur-xs' : ''"
       role="tablist"
@@ -449,8 +456,8 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         :aria-label="`${c.name}, ${c.records.length}`"
       >
         <h3
-          class="hidden min-h-6 items-center gap-2 px-1 pb-0.5 text-xs font-medium tracking-wide lg:flex"
-          :class="c.tone === 'warn' ? 'text-warn' : 'text-toned'"
+          class="min-h-6 items-center gap-2 px-1 pb-0.5 text-xs font-medium tracking-wide lg:flex"
+          :class="[matches ? 'flex' : 'hidden', c.tone === 'warn' ? 'text-warn' : 'text-toned']"
         >
           <OptionPill
             v-if="c.color"
@@ -520,7 +527,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               <button
                 type="button"
                 data-board-open
-                class="flex min-h-7.5 w-full min-w-0 cursor-pointer flex-col justify-center gap-0.5 py-0.5 text-left lg:min-h-8"
+                class="flex min-h-7.5 w-full min-w-0 cursor-pointer flex-col justify-center gap-0.5 py-0.5 text-left wrap-anywhere lg:min-h-8"
                 :aria-label="selecting ? `Выбрать «${r.text}»` : `Открыть «${r.text}»`"
                 @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
               >

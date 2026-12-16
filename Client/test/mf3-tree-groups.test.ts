@@ -56,6 +56,39 @@ describe('tree moves in grouped and sorted views', () => {
     expect(plain(child)).toEqual(childBefore)
   })
 
+  it('outdents a subtree between property-sorted roots and undoes the visible order and sort', () => {
+    const { data, page, parent, moved, child, other, groups } = setup()
+    const rank = data.addProp(page.id, { type: 'number', name: 'Приоритет' })!
+    const sort = { sort: 'manual', sortProp: rank.id, sortDir: 'desc' } as const
+    data.updateView(page.id, 'view', sort)
+    data.updateRecord(moved.id, { parentId: parent.id, values: { ...moved.values, [rank.id]: 9 } })
+    data.updateRecord(parent.id, { values: { ...parent.values, [rank.id]: 2 } })
+    data.updateRecord(other.id, { values: { ...other.values, [rank.id]: 1 } })
+    const visible = () => groups().find(g => g.key === 'b')!.records.map(r => r.id)
+    expect(visible()).toEqual([parent.id, other.id])
+    const before = plain(data.records)
+    const result = data.placeTreeRecord(page.id, 'view', groups(), moved.id, null, 'b', 1, NOW)
+    expect(result).toMatchObject({ ok: true, manual: true })
+    expect(page.views[0]!.sortProp).toBeUndefined()
+    expect(page.views[0]!.sortDir).toBeUndefined()
+    expect(visible()).toEqual([parent.id, moved.id, other.id])
+    expect(child.parentId).toBe(moved.id)
+    if (result.ok) expect(result.undo()).toBe('restored')
+    expect(page.views[0]).toMatchObject(sort)
+    expect(plain(data.records)).toEqual(before)
+  })
+
+  it('keeps a later property sort when undoing a drop from a built-in sort', () => {
+    const { data, page, parent, moved, groups } = setup('name')
+    const result = data.placeTreeRecord(page.id, 'view', groups(), moved.id, parent.id, 'b', 0, NOW)
+    expect(result.ok).toBe(true)
+    const later = { sort: 'manual', sortProp: 'group', sortDir: 'asc' } as const
+    data.updateView(page.id, 'view', later)
+    if (result.ok) expect(result.undo()).toBe('partial')
+    expect(page.views[0]).toMatchObject(later)
+    expect(moved.parentId).toBeNull()
+  })
+
   it('outdents into the no-value group and restores the original select value', () => {
     const { data, page, parent, moved, groups } = setup()
     data.updateRecord(moved.id, { parentId: parent.id, order: 3, values: { group: 'a', extra: 'preserve' } })

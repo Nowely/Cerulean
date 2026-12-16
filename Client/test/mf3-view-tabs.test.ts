@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { insertView, layoutPatch, LAYOUTS, undoSourcePatch } from '~/components/page/viewTabsModel'
+import { insertView, isUnconfiguredPage, layoutPatch, LAYOUTS, undoSourcePatch } from '~/components/page/viewTabsModel'
+import { newPage } from '~/domain/factory'
 import { listView } from '~/domain/templates'
-import type { Layout } from '~/domain/types'
+import type { Layout, ViewDef } from '~/domain/types'
 
 describe('mf3 view tabs', () => {
+  it('distinguishes a new list with its folded archive from configured pages', () => {
+    const page = newPage({ title: 'Чтение' })
+    expect(isUnconfiguredPage(page)).toBe(true)
+    const changes: Partial<ViewDef>[] = [
+      { named: true }, { name: 'Планы' }, { layout: 'table' }, { filter: [] }, { dues: ['today'] },
+      { groupBy: 'due' }, { sort: 'name' }, { from: 'all' }, { noteOff: true }, { shown: [] }
+    ]
+    for (const change of changes) {
+      for (const index of [0, 1]) {
+        const views = page.views.map((v, i) => i === index ? { ...v, ...change } : v)
+        expect(isUnconfiguredPage({ ...page, views }), JSON.stringify({ index, change })).toBe(false)
+      }
+    }
+    expect(isUnconfiguredPage({ ...page, views: [...page.views, listView('Список 2')] })).toBe(false)
+    expect(isUnconfiguredPage({ ...page, body: { type: 'doc', content: [{ type: 'horizontalRule' }] } })).toBe(false)
+  })
+
   it.each<Layout>(['list', 'table', 'board', 'calendar'])('inserts a %s view after the current one with only its done filter', (layout) => {
     const before = listView('Купить', { filter: [{ field: 'done', op: 'is', value: false }, { field: 'due', op: 'is', value: 'today' }] })
     const after = listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }] })

@@ -303,6 +303,117 @@ export default [
     expect(await store(p, (data, id) => !data.pages[id], draft), 'empty new page left behind after opening a match')
   } },
 
+  { id: 'np-starter-guard', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Чтение' })
+      await data.flush()
+      return page.id
+    })
+    await open(p, `/p/${id}`, false)
+    const starters = p.locator('[data-starters]')
+    await starters.waitFor()
+    expect(await starters.getByRole('button').count() === 6, 'a page title alone hid starter actions')
+    const views = await store(p, (data, id) => data.pages[id].views, id)
+    for (const change of [{ named: true, name: 'Романы' }, { dues: ['today'] }, { sort: 'name' }, { shown: [] }]) {
+      await store(p, (data, { id, views, change }) => {
+        data.updatePage(id, { views: [{ ...views[0], ...change }, views[1]] })
+      }, { id, views, change })
+      expect(!await starters.count(), `starters could overwrite ${JSON.stringify(change)}`)
+    }
+    await store(p, (data, { id, views }) => {
+      data.updatePage(id, { views })
+      data.setBody({ kind: 'page', id }, { type: 'doc', content: [{ type: 'horizontalRule' }] })
+    }, { id, views })
+    expect(!await starters.count(), 'starters could overwrite a divider')
+    await store(p, (data, id) => data.setBody({ kind: 'page', id }, null), id)
+    await starters.waitFor()
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('dialog').getByRole('button', { name: 'Новый вид' }).tap()
+    await p.getByRole('dialog', { name: 'Новый вид' }).getByRole('button', { name: 'Список' }).tap()
+    const second = p.getByRole('tab', { name: 'Список 2' })
+    await second.waitFor()
+    expect(!await starters.count(), 'second list still allows replacing all views')
+    await store(p, data => data.flush())
+    await p.reload()
+    await second.waitFor()
+    expect(!await starters.count() && await p.getByRole('textbox', { name: 'Запись', exact: true }).isVisible(),
+      'reopening a configured list restored starters or lost capture')
+
+    // Leaving an untitled page should only discard a pristine list, never a configured one.
+    for (const configured of [true, false]) {
+      const empty = await store(p, async (data, configured) => {
+        const page = data.createPage()
+        if (configured) data.updateView(page.id, page.views[0].id, { sort: 'name' })
+        await data.flush()
+        return page.id
+      }, configured)
+      await open(p, `/p/${empty}`, false)
+      await p.getByRole('link', { name: 'Главная' }).first().tap()
+      await p.locator('[data-home]').first().waitFor()
+      const saved = await store(p, (data, id) => data.pages[id]?.views[0].sort, empty)
+      expect(saved === (configured ? 'name' : undefined), `wrong untitled page cleanup, configured=${configured}`)
+    }
+  } },
+
+  { id: 'np-untitled-note-back', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    await p.locator('[data-new-page]').first().tap()
+    const note = p.locator('.page-note .ProseMirror[contenteditable="true"]')
+    await note.tap()
+    const path = new URL(p.url()).pathname
+    // Go back before the editor's debounced save. A tap outside would flush it.
+    await p.keyboard.insertText('Сохранить первую мысль')
+    await p.goBack()
+    await p.locator('[data-home]').first().waitFor()
+    await store(p, data => data.flush())
+    await open(p, path, false)
+    expect(await shows(p.locator('.page-note').getByText('Сохранить первую мысль')), 'Back discarded the pending page note')
+  } },
+
+  { id: 'np-narrow-inbox-tabs', device: { ...MOBILE, viewport: { width: 320, height: 680 } }, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id, views } = data.inbox
+      data.addRecord({ pageId: id, text: 'Билеты' })
+      data.addRecord({ pageId: id, text: 'Взять вещи' })
+      data.updatePage(id, { views: [...views, { ...views[0], id: 'v2', name: 'Список 2' }] })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${id}`, false)
+    const bar = p.locator('[data-page-bar]')
+    // Measure before a Playwright action can scroll the selected tab into view for us.
+    async function visibleTab(name) {
+      const tab = bar.getByRole('tab', { selected: true, name, exact: true })
+      expect(await tab.evaluate((el) => {
+        const strip = el.closest('[role="tablist"]').getBoundingClientRect()
+        const box = el.getBoundingClientRect()
+        return box.left >= strip.left - 1 && box.right <= strip.right + 1
+      }), `selected tab outside the strip: ${name}`)
+    }
+    await visibleTab('Список')
+    const add = bar.getByRole('button', { name: 'Новый вид' })
+    const search = bar.getByRole('button', { name: 'Найти на странице' })
+    for (const button of [add, search, bar.getByRole('button', { name: /Фильтр/ }), bar.locator('[data-page-customize]')]) {
+      const box = await button.boundingBox()
+      expect(box.width >= 44 && box.height >= 44, 'a toolbar tap target shrank')
+    }
+    await add.tap()
+    await p.getByRole('dialog', { name: 'Новый вид' }).getByRole('button', { name: 'Таблица' }).tap()
+    await visibleTab('Таблица')
+    await search.tap()
+    await bar.getByRole('button', { name: 'Закрыть поиск' }).tap()
+    await visibleTab('Таблица')
+    await bar.locator('[data-page-customize]').tap()
+    await p.getByRole('dialog').getByRole('button', { name: 'Удалить вид' }).tap()
+    await visibleTab('Список')
+    await p.locator('[data-notice]').getByRole('button', { name: 'Отменить' }).tap()
+    await visibleTab('Таблица')
+    await p.locator('[data-inbox-triage-btn]').tap()
+    await p.locator('[data-inbox-triage]').waitFor()
+  } },
+
   // 1. Single-view pages hide redundant tab chrome («Список» / «Сделано») and offer one compact «Настройки страницы» hub
   { id: 'np-1-single-view-clean', device: MOBILE, run: async (p) => {
     await open(p, '/', true)

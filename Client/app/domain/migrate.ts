@@ -6,11 +6,13 @@ import type { Id, Page, PropDef, PropType, Rec, RepeatRule, StockConfig, ViewDef
 import type { Dataset } from './seed'
 import { defaultViews, readPage } from './templates'
 import { clearMissingStockViews } from './stock'
+import { isPlainDoneView } from './archive'
+
+export { isPlainDoneView } from './archive'
 
 /** Current local schema baseline (v4 = PR #23–#24: system props, Due.repeat, universal views, local view folds). */
 export const MIGRATION_VERSION = 4
 
-const CANONICAL_DONE_NAMES = new Set(['сделано', 'куплено', 'готово'])
 const VALID_PROP_TYPES = new Set<string>(['text', 'number', 'select', 'date', 'checkbox', 'url', 'created', 'updated'])
 const VALID_REPEAT_UNITS = new Set<RepeatRule['unit']>(['day', 'week', 'month', 'year'])
 const VIEW_FOLDED_KEY = 'cerulean:view-folded'
@@ -20,32 +22,6 @@ export interface MigrationStep {
   readonly name: string
   /** Pure lossless transition on Dataset; must never mutate `updatedAt` timestamps. */
   run: (data: Dataset) => { data: Dataset, changedPages: Id[], changedRecords: Id[] }
-}
-
-/**
- * True ONLY when `view` is a canonical uncustomized done-archive list view («Сделано» / «Куплено»)
- * that folds cleanly at the bottom of open list views instead of occupying a permanent top tab.
- * User-named, grouped, sorted, filtered, stock, collecting, or non-list views always remain real tabs.
- */
-export function isPlainDoneView(page: Pick<Page, 'stocks'>, view: ViewDef): boolean {
-  if (view.layout !== 'list') return false
-  if (view.from && view.from !== 'self') return false
-  if (view.stock) return false
-  if (view.groupBy) return false
-  if (view.sort !== 'manual' || view.sortProp || view.summary) return false
-  if (view.named) return false
-  if (!CANONICAL_DONE_NAMES.has(view.name.trim().toLowerCase())) return false
-  if (view.dues?.length || view.asking) return false
-  if (Object.values(view.selectFilters ?? {}).some(list => list.length > 0)) return false
-  if (!Array.isArray(view.filter)) return false
-  const hasDoneTrue = view.filter.some(r => r.field === 'done' && r.op === 'is' && r.value === true)
-  if (!hasDoneTrue) return false
-  const stockAmountIds = new Set((page.stocks ?? []).map(s => s.amountProp))
-  // Allow only `done = true` and optional stock-empty rule (like `Куплено` excluding tracked stock)
-  return view.filter.every(r =>
-    (r.field === 'done' && r.op === 'is' && r.value === true)
-    || (r.op === 'empty' && stockAmountIds.has(r.field))
-  )
 }
 
 /**

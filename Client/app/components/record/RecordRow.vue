@@ -25,6 +25,7 @@ import { hasValue, isNorm, isQuantityProp, isStockProperty, isSystemPropType, op
 import { bodyOf, docText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
 import RecordMark from '../common/RecordMark.vue'
+import { recordMarkKind } from '../common/recordMark'
 import CheckBox from '../common/CheckBox.vue'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 import PlacesPopover from '../composer/PlacesPopover.vue'
@@ -50,7 +51,7 @@ const props = withDefaults(defineProps<{
   /** Carried by a drag: the list draws the lift around the row, and the swipe and hover glyphs keep still */
   lifted?: boolean
   /** Desktop: the ⋮⋮ handle's bindings (`useDragSort().handle`) */
-  grip?: Record<string, unknown>
+  grip?: (id: Id) => Record<string, unknown>
   /** Written from elsewhere since the page was last opened: the fresh tint as the page opens (main flow, item 10) */
   tint?: boolean
   /** A tick is taking the row out of its list: it fades in the moment's last 0.2 s */
@@ -105,7 +106,10 @@ onBeforeUnmount(() => clearTimeout(swipeFadeTimer))
 const later = useLater()
 const Bare: FunctionalComponent = (_, { slots }) => slots.default?.()
 Bare.inheritAttrs = false
-const menuOpen = ref(false)
+const hovering = ref(false)
+// Keep a menu mounted after its first open so closing animations, focus and pending actions can finish.
+const menuOpen = ref<boolean>()
+const toolsReady = computed(() => (hovering.value || menuOpen.value !== undefined) && later.ready.value)
 function openMenu() {
   menuOpen.value = true
   void later.load()
@@ -184,6 +188,7 @@ const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => 
 }))
 const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
 const inventory = computed(() => isInventoryRecord(props.page, props.view, props.rec))
+const showMark = computed(() => !inventory.value && (!stock.value || (props.purchase && props.view?.stock?.mode === 'buy')))
 const showQtyChip = computed(() => !hasStock.value && (
   (!!qtyProp.value && hasValue(props.rec.values[qtyProp.value.id]))
   || (!props.readonly && !props.rec.done && !props.rec.parentId && (!!qtyProp.value || !!primaryStockShown.value))
@@ -203,7 +208,7 @@ function step(by: number) {
 
 const menu = computed(() => {
   const tree = [
-    ...(props.treeActions && props.nestUnder ? [{ label: `Вложить в «${props.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => emit('nest', props.nestUnder!) }] : []),
+    ...(props.treeActions && props.nestUnder && data.canPlaceSubtree(props.rec.id, props.nestUnder.id) ? [{ label: `Вложить в «${props.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => emit('nest', props.nestUnder!) }] : []),
     ...(props.treeActions && props.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: () => emit('outdent') }] : [])
   ]
   const org = [
@@ -270,7 +275,7 @@ function onKey(e: KeyboardEvent) {
     rows[rows.indexOf(e.currentTarget as HTMLElement) + (e.key === 'ArrowUp' ? -1 : 1)]?.focus()
   } else if (e.key === ' ') {
     e.preventDefault()
-    toggle()
+    if (showMark.value && recordMarkKind(props.rec, props.page) === 'check') toggle()
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
     e.preventDefault()
     remove()
@@ -300,7 +305,7 @@ watch(() => props.selecting, (on) => {
   if (on) {
     swipe.close()
     movePop.value = null
-    menuOpen.value = false
+    if (menuOpen.value) menuOpen.value = false
   }
 })
 watch(() => swipe.dragging.value, (dragging) => {
@@ -321,7 +326,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
   >
     <!-- Swipe actions slide over the right edge of the row without reflowing text or changing row height -->
     <div
-      v-if="!readonly && !isDesktop && !selecting"
+      v-if="!readonly && !isDesktop && !selecting && (swipe.offset.value !== 0 || swipeClosing)"
       class="absolute inset-y-0 right-1 z-2 overflow-hidden"
       :class="{ 'pointer-events-none': swipe.offset.value === 0 }"
       :style="{ width: `${actionsWidth}px` }"
@@ -371,8 +376,8 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
     </div>
 
     <component
-      :is="later.ready.value && isDesktop ? LazyUContextMenu : Bare"
-      :items="menu"
+      :is="isDesktop && later.ready.value ? LazyUContextMenu : Bare"
+      :items="isDesktop && later.ready.value ? menu : undefined"
       :disabled="readonly || selecting"
     >
       <div
@@ -386,6 +391,8 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           readonly || selecting ? '' : 'touch-pan-y'
         ]"
         :style="swipe.offset.value ? { '--swipe-cut': `${Math.min(actionsWidth, -swipe.offset.value)}px` } : undefined"
+        @pointerenter="isDesktop && (hovering = true)"
+        @pointerleave="hovering = false"
         @pointerdown.capture="!readonly && !selecting && swipe.onStart($event)"
         @pointermove="!readonly && !selecting && !lifted && swipe.onMove($event)"
         @pointerup="swipe.onEnd($event)"
@@ -394,12 +401,12 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
       >
         <!-- Desktop: the ⋮⋮ handle in the gutter left of the row, on hover and keyboard focus, so the text never moves -->
         <component
-          :is="later.ready.value ? LazyUTooltip : Bare"
+          :is="toolsReady ? LazyUTooltip : Bare"
           v-if="grip && isDesktop && !readonly && !selecting"
           text="Перетащить"
         >
           <span
-            v-bind="grip"
+            v-bind="grip(rec.id)"
             class="absolute top-1 -left-6.5 h-8 w-6 items-center justify-center rounded-item"
             :class="lifted ? 'flex text-toned' : 'hidden text-dimmed group-hover/row:flex group-focus-within/row:flex hover:bg-hover hover:text-highlighted'"
             aria-hidden="true"
@@ -430,7 +437,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
         />
         <!-- Запасы (MobileStock): no tick, the text on the gutter and the norm under it -->
         <RecordMark
-          v-else-if="!inventory && (!stock || (purchase && view?.stock?.mode === 'buy'))"
+          v-else-if="showMark"
           :rec="rec"
           :page="page"
           :tabbable="readonly"
@@ -442,12 +449,12 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           class="w-2.5 shrink-0 lg:w-2"
         />
         <!-- The name and its interactive inline values. Titles wrap naturally up to 3 lines -->
-        <div class="group/fields flex min-w-0 flex-1 items-start gap-x-2 max-lg:flex-wrap">
+        <div class="group/fields flex min-w-0 flex-1 flex-wrap items-start gap-x-2">
           <button
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left max-lg:basis-40 max-lg:group-has-[[data-counter-open]]/fields:basis-16 lg:min-h-10 lg:py-2"
+            class="flex min-h-10 min-w-0 flex-1 basis-40 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left group-has-[[data-counter-open]]/fields:basis-16 lg:min-h-10 lg:py-2"
             @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
             @keydown="onKey"
           >
@@ -472,15 +479,16 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             </span>
           </button>
 
+          <!-- On a phone, 26px controls plus 18px between lines keep the 44px hit areas apart. -->
           <span
             v-if="subs.length || right.length"
-            class="mt-2 flex shrink-0 items-center gap-1.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
+            class="mt-2 flex max-w-full shrink-0 flex-wrap items-center gap-x-1.5 gap-y-4.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
             :class="{ 'pointer-events-none': selecting }"
           >
             <button
               v-if="subs.length && treeFold && !selecting"
               type="button"
-              class="hit-44 relative flex cursor-pointer items-center gap-1 rounded-item text-toned"
+              class="hit-44 relative flex cursor-pointer items-center gap-1 rounded-item text-toned max-lg:min-h-6.5"
               :aria-label="`Подпункты ${rec.text}: ${subsDone} из ${subs.length}`"
               :aria-expanded="!subsFolded"
               @pointerdown.stop
@@ -500,6 +508,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             <InlinePropChip
               v-for="r in right"
               :key="r.key"
+              class="max-w-full wrap-anywhere max-lg:min-h-6.5"
               :page="page"
               :rec="rec"
               :prop="r.prop"
@@ -575,7 +584,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           class="relative -mr-1.5 ml-0.5 flex shrink-0 lg:mt-0.5 lg:mr-0"
         >
           <component
-            :is="later.ready.value && isDesktop && !movePop ? LazyUTooltip : Bare"
+            :is="isDesktop && toolsReady && !movePop ? LazyUTooltip : Bare"
             text="Переместить"
           >
             <button
@@ -615,7 +624,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
         >
           <!-- In Входящие the move button is the row's own; subitems cannot move independently -->
           <component
-            :is="later.ready.value ? LazyUTooltip : Bare"
+            :is="toolsReady ? LazyUTooltip : Bare"
             v-if="!moving && !rec.parentId"
             text="Переместить"
           >
@@ -630,7 +639,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             />
           </component>
           <component
-            :is="later.ready.value ? LazyUTooltip : Bare"
+            :is="toolsReady ? LazyUTooltip : Bare"
             text="Удалить"
           >
             <UButton
@@ -644,13 +653,13 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             />
           </component>
           <component
-            :is="later.ready.value ? LazyUDropdownMenu : Bare"
+            :is="toolsReady ? LazyUDropdownMenu : Bare"
             v-model:open="menuOpen"
             :items="menu"
             :content="{ align: 'end', onCloseAutoFocus: backToRow }"
           >
             <component
-              :is="later.ready.value ? LazyUTooltip : Bare"
+              :is="toolsReady ? LazyUTooltip : Bare"
               text="Все действия"
             >
               <UButton
@@ -660,7 +669,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
                 size="sm"
                 tabindex="-1"
                 :aria-label="`Действия: ${rec.text}`"
-                @click="!later.ready.value && openMenu()"
+                @click="!toolsReady && openMenu()"
               />
             </component>
           </component>
@@ -675,6 +684,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             @click="openMenu()"
           />
           <ActionMenu
+            v-if="menuOpen !== undefined"
             v-model:open="menuOpen"
             :items="sheet"
             :title="rec.text"

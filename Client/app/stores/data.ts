@@ -16,7 +16,7 @@ import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
 import { learnWord } from '~/domain/rules'
 import { planMove } from '~/domain/move'
 import { undoProps, type PropertyState } from '~/domain/propUndo'
-import { addLeaving, doneIn, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
+import { addLeaving, doneIn, dropOrder, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
 import { purchaseStock } from '~/domain/stock'
 import { buildQuickStart } from '~/domain/quickStart'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
@@ -1423,6 +1423,38 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
+  /** Apply the other visible rows' positions only after validating the drop. Check all of them before undo. */
+  function applyDropOrder(pageId: Id, viewId: Id, moved: Id, { positions, previousSort }: ReturnType<typeof dropOrder>) {
+    const changes: { id: Id, parentId: Id | null, before: number, after: number }[] = []
+    for (const [id, after] of positions) {
+      const other = records.value[id]
+      if (!other || id === moved || other.order === after) continue
+      changes.push({ id, parentId: other.parentId, before: other.order, after })
+      updateRecord(id, { order: after })
+    }
+    if (previousSort) updateView(pageId, viewId, { sort: 'manual', sortProp: undefined, sortDir: undefined })
+
+    function conflict() {
+      return changes.some((change) => {
+        const other = records.value[change.id]
+        return !other || !!other.deletedAt || other.pageId !== pageId || other.parentId !== change.parentId || other.order !== change.after
+      })
+    }
+    function restore() {
+      for (const change of changes) updateRecord(change.id, { order: change.before })
+      if (!previousSort) return true
+      const page = pages.value[pageId]
+      if (!page || (previousSort.sortProp && !page.props.some(p => p.id === previousSort.sortProp))) return false
+      const current = page.views.find(v => v.id === viewId)
+      if (current?.sort === 'manual' && !current.sortProp && !current.sortDir) {
+        updateView(pageId, viewId, previousSort)
+        return true
+      }
+      return current?.sort === previousSort.sort && current.sortProp === previousSort.sortProp && current.sortDir === previousSort.sortDir
+    }
+    return { conflict, restore }
+  }
+
   /** A tree drop in a view: parent, group and manual order are one undoable action. */
   function placeTreeRecord(pageId: Id, viewId: Id, groups: Group[], id: Id, parentId: Id | null, groupKey: string, index: number, now: number) {
     const page = pages.value[pageId]
@@ -1449,9 +1481,8 @@ export const useDataStore = defineStore('data', () => {
     if (view.groupBy === 'due' && groupRecords([rec], 'due', page, now)[0]?.key !== groupKey) return { ok: false as const, reason: 'due-group' as const }
     const prop = page.props.find(p => p.id === view.groupBy && p.type === 'select')
     if (sourceGroup.key !== groupKey && !prop && view.groupBy !== 'due') return { ok: false as const, reason: 'invalid' as const }
-    const sort = view.sort
-    const onScreen = new Map(groups.flatMap(g => g.records).map((r, i) => [r.id, i]))
-    const orderOf = (r: Rec) => sort === 'manual' ? r.order : onScreen.get(r.id) ?? r.order
+    const plan = dropOrder(view, groups, index)
+    const orderOf = (r: Rec) => plan.positions.get(r.id) ?? r.order
     const siblings = (parentId ? subitemsOf(parentId) : targetGroup.records).filter(r => r.id !== id)
     const at = Math.max(0, Math.min(index, siblings.length))
     const before = siblings[at - 1]
@@ -1468,16 +1499,7 @@ export const useDataStore = defineStore('data', () => {
     const oldOption = prop?.options?.some(option => option.id === old.group) ?? false
     const nextGroup = prop && (parentId === null || sourceGroup.key !== groupKey) ? (groupKey === 'none' ? null : groupKey) : undefined
     const changeGroup = !!prop && nextGroup !== undefined && (!old.hasGroup || old.group !== nextGroup)
-    const changedOrders: { id: Id, parentId: Id | null, before: number, after: number }[] = []
-    if (sort !== 'manual') {
-      for (const [otherId, position] of onScreen) {
-        const other = records.value[otherId]
-        if (!other || other.id === id || other.order === position) continue
-        changedOrders.push({ id: other.id, parentId: other.parentId, before: other.order, after: position })
-        updateRecord(other.id, { order: position })
-      }
-      updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, sort: 'manual' } : v) })
-    }
+    const ordering = applyDropOrder(pageId, viewId, id, plan)
     updateRecord(id, { parentId, order, ...(changeGroup && prop ? { values: { ...rec.values, [prop.id]: nextGroup! } } : {}) })
     const undoDepartment = changeGroup && prop ? teachDepartment(id, prop.id, old.group, nextGroup) : undefined
     const departmentVersion = changeGroup && prop && departmentProp(page)?.id === prop.id ? { stamp: page.updatedAt } : undefined
@@ -1486,10 +1508,7 @@ export const useDataStore = defineStore('data', () => {
       if (undone) return 'restored' as const
       const current = records.value[id]
       if (!pages.value[pageId] || pages.value[pageId]?.deletedAt || !current || current.deletedAt || current.pageId !== pageId || current.parentId !== parentId || current.order !== order || !canPlaceSubtree(id, old.parentId)) return 'conflict' as const
-      if (changedOrders.some((change) => {
-        const other = records.value[change.id]
-        return !other || !!other.deletedAt || other.pageId !== pageId || other.parentId !== change.parentId || other.order !== change.after
-      })) return 'conflict' as const
+      if (ordering.conflict()) return 'conflict' as const
       undone = true
       let partial = false
       let values: Rec['values'] | undefined
@@ -1503,15 +1522,10 @@ export const useDataStore = defineStore('data', () => {
       } else if (changeGroup) partial = true
       updateRecord(id, { parentId: old.parentId, order: old.order, ...(values ? { values } : {}) })
       if (values) undoDepartment?.()
-      for (const change of changedOrders) {
-        updateRecord(change.id, { order: change.before })
-      }
-      const p = pages.value[pageId]
-      if (sort !== 'manual' && p?.views.find(v => v.id === viewId)?.sort === 'manual') updatePage(pageId, { views: p.views.map(v => v.id === viewId ? { ...v, sort } : v) })
-      else if (sort !== 'manual' && p?.views.find(v => v.id === viewId)?.sort !== sort) partial = true
+      if (!ordering.restore()) partial = true
       return partial ? 'partial' as const : 'restored' as const
     }
-    return { ok: true as const, undo, manual: sort !== 'manual', into: sourceGroup.key !== groupKey ? targetGroup : null }
+    return { ok: true as const, undo, manual: Boolean(plan.previousSort), into: sourceGroup.key !== groupKey ? targetGroup : null }
   }
 
   /**
@@ -2224,7 +2238,7 @@ export const useDataStore = defineStore('data', () => {
    * Drag and Alt+↑/↓ (v22, Josh #3): puts a record at `index` of a group as `groups` show it. A view sorted by a
    * property turns «Вручную» first, the rows keeping the order they had on screen; a drop into another group of
    * a «Выбор» property sets that value. Returns the group it joined (null within its own), whether the sort
-   * changed, and how to take it all back; null when it cannot go there
+   * changed, and how to take it all back; null when it cannot go there. A null index only requests a column.
    */
   function placeRecord(
     pageId: Id,
@@ -2232,7 +2246,7 @@ export const useDataStore = defineStore('data', () => {
     groups: Group[],
     recId: Id,
     to: string,
-    index: number,
+    index: number | null,
     opts?: { propId?: Id, due?: Due | null, allowDueMove?: boolean }
   ) {
     const page = pages.value[pageId]
@@ -2242,28 +2256,21 @@ export const useDataStore = defineStore('data', () => {
     const propId = opts?.propId ?? (view.groupBy && view.groupBy !== 'due' ? view.groupBy : undefined)
     const prop = propId ? page.props.find(p => p.id === propId && p.type === 'select') : undefined
     const allowDueMove = Boolean(opts?.allowDueMove && opts.due !== undefined)
-    const sort = view.sort
-    const sortProp = view.sortProp
-    const sortDir = view.sortDir
-    const wasSorted = sort !== 'manual' || Boolean(sortProp)
-    const onScreen = new Map(groups.flatMap(g => g.records).map((r, i) => [r.id, i]))
+    const plan = dropOrder(view, groups, index)
 
     // Equal-order tie protection: if target column has equal orders among neighbours in manual mode, normalize it cleanly
     const targetGroup = groups.find(g => g.key === to)
-    const tieNormalized = new Map<Id, number>()
-    if (!wasSorted && targetGroup) {
+    if (!plan.previousSort && plan.index !== null && targetGroup) {
       const others = targetGroup.records.filter(r => r.id !== recId)
       const hasTie = others.some((r, i) => i > 0 && others[i - 1]!.order >= r.order)
       if (hasTie) {
         const base = others.reduce((m, r) => Math.min(m, r.order), 0)
-        others.forEach((r, i) => tieNormalized.set(r.id, base + i * 2))
+        others.forEach((r, i) => plan.positions.set(r.id, base + i * 2))
       }
     }
 
-    const orders = wasSorted
-      ? (r: Rec) => onScreen.get(r.id) ?? r.order
-      : (r: Rec) => tieNormalized.get(r.id) ?? r.order
-    const place = dropPlace(groups, prop, rec, to, index, orders, allowDueMove)
+    const orders = (r: Rec) => plan.positions.get(r.id) ?? r.order
+    const place = dropPlace(groups, prop, rec, to, plan.index, orders, allowDueMove)
     if (!place) return null
     const dueChanged = Boolean(place.into && allowDueMove)
     const nextDue = dueChanged ? opts!.due! : rec.due
@@ -2276,25 +2283,7 @@ export const useDataStore = defineStore('data', () => {
     }
     const oldOption = prop?.options?.some(option => option.id === old.group) ?? false
     const nextGroup = place.into && prop ? place.values[prop.id] : undefined
-    const changedOrders: { id: Id, parentId: Id | null, before: number, after: number }[] = []
-    if (wasSorted) {
-      for (const [id, i] of onScreen) {
-        const other = records.value[id]
-        if (!other || id === recId || other.order === i) continue
-        changedOrders.push({ id, parentId: other.parentId, before: other.order, after: i })
-        updateRecord(id, { order: i })
-      }
-      updatePage(pageId, {
-        views: page.views.map(v => v.id === viewId ? { ...v, sort: 'manual', sortProp: undefined, sortDir: undefined } : v)
-      })
-    } else if (tieNormalized.size) {
-      for (const [id, nextOrder] of tieNormalized) {
-        const other = records.value[id]
-        if (!other || other.order === nextOrder) continue
-        changedOrders.push({ id, parentId: other.parentId, before: other.order, after: nextOrder })
-        updateRecord(id, { order: nextOrder })
-      }
-    }
+    const ordering = applyDropOrder(pageId, viewId, recId, plan)
     updateRecord(recId, {
       order: place.order,
       values: place.values,
@@ -2307,10 +2296,7 @@ export const useDataStore = defineStore('data', () => {
       if (undone) return 'restored' as const
       const current = records.value[recId]
       if (!pages.value[pageId] || pages.value[pageId]?.deletedAt || !current || current.deletedAt || current.pageId !== pageId || current.parentId !== old.parentId || current.order !== place.order) return 'conflict' as const
-      if (changedOrders.some((change) => {
-        const other = records.value[change.id]
-        return !other || !!other.deletedAt || other.pageId !== pageId || other.parentId !== change.parentId || other.order !== change.after
-      })) return 'conflict' as const
+      if (ordering.conflict()) return 'conflict' as const
       undone = true
       let partial = false
       let values: Rec['values'] | undefined
@@ -2332,21 +2318,10 @@ export const useDataStore = defineStore('data', () => {
         ...(restoreDue ? { due: old.due } : {})
       })
       if (values) undoDepartment?.()
-      for (const change of changedOrders) {
-        updateRecord(change.id, { order: change.before })
-      }
-      const p = pages.value[pageId]
-      const curView = p?.views.find(v => v.id === viewId)
-      if (wasSorted && curView?.sort === 'manual' && !curView.sortProp) {
-        updatePage(pageId, {
-          views: p!.views.map(v => v.id === viewId ? { ...v, sort, sortProp, sortDir } : v)
-        })
-      } else if (wasSorted && (curView?.sort !== sort || curView?.sortProp !== sortProp || curView?.sortDir !== sortDir)) {
-        partial = true
-      }
+      if (!ordering.restore()) partial = true
       return partial ? 'partial' as const : 'restored' as const
     }
-    return { into: place.into, manual: wasSorted, undo }
+    return { into: place.into, manual: Boolean(plan.previousSort), undo }
   }
 
   /** «Очистить купленное» (v22, N9): the ticked records a view shows go to Корзина at once, and «Отменить» brings them back */

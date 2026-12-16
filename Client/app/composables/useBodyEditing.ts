@@ -63,6 +63,8 @@ export interface BodyActions {
 
 export interface BodySession {
   owner: BodyOwner
+  /** Save pending text before the parent decides whether to discard an empty page. */
+  flush: () => void
   /** The editor's root element: a tap there keeps editing */
   root: HTMLElement
   /** The ring of the selection face: a record's body or a page's note */

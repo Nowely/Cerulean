@@ -274,6 +274,20 @@ export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leav
   return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
 }
 
+/** Only an explicit position replaces a sort. A column command puts the card first on a manual board. */
+export function dropOrder(view: ViewDef, groups: Group[], index: number | null) {
+  const { sort, sortProp, sortDir } = view
+  const sorted = sort !== 'manual' || Boolean(sortProp)
+  const previousSort = sorted && index !== null ? { sort, sortProp, sortDir } : null
+  const positions = new Map<Id, number>()
+  if (previousSort) {
+    for (const group of groups) {
+      for (const rec of group.records) positions.set(rec.id, positions.size)
+    }
+  }
+  return { previousSort, positions, index: sorted ? index : index ?? 0 }
+}
+
 /**
  * Where a row dropped at `index` of the group `to` goes (drag, Alt+↑/↓): the `order` between its new neighbours,
  * read from `orders`, and the group's value when it crosses into another group of a «Выбор» property. Null when
@@ -284,7 +298,7 @@ export function dropPlace(
   prop: PropDef | undefined,
   rec: Rec,
   to: string,
-  index: number,
+  index: number | null,
   orders: (r: Rec) => number = r => r.order,
   allowUntypedCross = false
 ): { order: number, values: Rec['values'], into: Group | null } | null {
@@ -293,12 +307,15 @@ export function dropPlace(
   if (!target) return null
   const into = from && from.key !== target.key ? target : null
   if (into && !prop && !allowUntypedCross) return null
-  const others = target.records.filter(r => r.id !== rec.id)
-  const before = others[index - 1]
-  const after = others[index]
-  const order = before && after
-    ? (orders(before) + orders(after)) / 2
-    : before ? orders(before) + 1 : after ? orders(after) - 1 : orders(rec)
+  let order = rec.order
+  if (index !== null) {
+    const others = target.records.filter(r => r.id !== rec.id)
+    const before = others[index - 1]
+    const after = others[index]
+    order = before && after
+      ? (orders(before) + orders(after)) / 2
+      : before ? orders(before) + 1 : after ? orders(after) - 1 : orders(rec)
+  }
   let values = rec.values
   if (into && prop) {
     if (into.key === 'none') {

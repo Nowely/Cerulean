@@ -378,8 +378,61 @@ export default [
     expect((await secondCol.innerText()).includes('Прочитать 12 книг'), 'undo did not return dragged board card to second column')
   } },
 
+  { id: 'cbn-calendar-month', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2027-12-16T12:00:00+03:00'))
+    await open(p, '/', false)
+    const pageId = await store(p, (data) => {
+      const { id, views } = data.createPage({ title: 'Встречи' })
+      data.updateView(id, views[0].id, { layout: 'calendar' })
+      data.addRecord({ pageId: id, text: 'Обзор', due: { date: '2028-01-16' } })
+      return id
+    })
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    const tap = name => p.getByRole('button', { name, exact: true }).tap()
+    const next = () => tap('Следующий месяц')
+    const selected = async (label) => {
+      const days = p.getByRole('button', { name: /^\d+ /, pressed: true })
+      const day = await days.count() === 1 && await days.getAttribute('aria-label')
+      expect(day && day.split(',')[0] === label, `expected one selected date ${label}, got ${day}`)
+    }
+    await next()
+    await p.getByRole('heading', { name: 'Январь 2028' }).waitFor()
+    await selected('16 января')
+    await p.getByText('Обзор', { exact: true }).waitFor()
+    await p.getByRole('textbox', { name: 'Запись', exact: true }).tap()
+    await p.getByText('На вс, 16 янв 2028', { exact: true }).waitFor()
+    await send(p, 'Доклад')
+    const date = await store(p, (data, id) => data.recordsOf(id).find(r => r.text === 'Доклад')?.due?.date, pageId)
+    expect(date === '2028-01-16', `wrong calendar capture date: ${date}`)
+
+    await tap('31 января')
+    await next()
+    await selected('29 февраля')
+    await tap('Свернуть до недели')
+    await selected('29 февраля')
+    await tap('Показать месяц')
+    await next()
+    await selected('31 марта')
+    await tap('Предыдущий месяц')
+    await selected('29 февраля')
+    await tap('29 февраля')
+    await next()
+    await selected('29 марта')
+    await tap('Свернуть до недели')
+    await tap('Следующая неделя')
+    await selected('5 апреля')
+    await tap('Показать месяц')
+    await next()
+    await selected('5 мая')
+    await tap('Сегодня')
+    await next()
+    await selected('16 января')
+  } },
+
   // 3. CalendarLayout desktop +N overflow popover and quick-add
   { id: 'cbn-calendar-overflow', device: DESKTOP, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2027-01-31T12:00:00+03:00'))
     await open(p, '/', false)
     const { pageId, day } = await store(p, (data) => {
       const now = new Date()
@@ -395,6 +448,10 @@ export default [
     })
     await flush(p)
     await open(p, `/p/${pageId}`, false)
+    await p.getByRole('button', { name: 'Следующий месяц' }).click()
+    await p.getByRole('gridcell').getByRole('button', { name: '28 февраля', pressed: true }).waitFor()
+    await p.getByRole('button', { name: 'Предыдущий месяц' }).click()
+    await p.getByRole('gridcell').getByRole('button', { name: /^31 января/, pressed: true }).waitFor()
     const moreBtn = p.locator('main button', { hasText: '+1 ещё' }).first()
     await moreBtn.waitFor()
     await moreBtn.click()
@@ -410,6 +467,94 @@ export default [
     expect(added === day, `expected Событие 5 due on ${day}, got ${added}`)
   } },
 
+  { id: 'cbn-page-search', device: MOBILE, run: async (p) => {
+    await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
+    await open(p, '/', false)
+    const pageId = await store(p, (data) => {
+      const { id, views } = data.createPage({ title: 'План', props: [
+        { id: 'stage', name: 'Этап', type: 'select', options: [{ id: 'draft', name: 'Черновик' }, { id: 'review', name: 'Проверка' }] }
+      ] })
+      const [list, done] = views
+      data.updatePage(id, { views: [
+        { ...list, groupBy: 'stage' },
+        { ...list, id: 'board', name: 'Доска', layout: 'board', groupBy: 'stage' },
+        { ...list, id: 'table', name: 'Таблица', layout: 'table' },
+        { ...list, id: 'calendar', name: 'Календарь', layout: 'calendar' },
+        done
+      ] })
+      const root = data.addRecord({ pageId: id, text: 'Проект А', values: { stage: 'draft' } })
+      data.addRecord({ pageId: id, parentId: root.id, text: 'Деталь сметы' })
+      data.addRecord({ pageId: id, parentId: root.id, text: 'Черновая сумма' })
+      data.setSettings({ folded: [...data.settings.folded, `record:${root.id}`] })
+      data.addRecord({ pageId: id, text: 'Деталь отчёта', done: true })
+      data.addRecord({ pageId: id, text: 'Проект Б', values: { stage: 'review' }, due: { date: '2027-02-11' } })
+      return id
+    })
+    await flush(p)
+    await open(p, `/p/${pageId}`, false)
+    const rows = p.locator('[data-rows]')
+    const row = text => rows.getByText(text, { exact: true })
+    const tap = name => p.getByRole('button', { name, exact: true }).tap()
+    const tab = name => p.getByRole('tab', { name, exact: true }).tap()
+    const search = p.getByRole('textbox', { name: 'Найти на странице' })
+    const find = async (text) => {
+      await tap('Найти на странице')
+      await search.fill(text)
+    }
+    const close = () => tap('Закрыть поиск')
+    const group = rows.getByRole('button', { name: /^Черновик/ })
+    await group.tap()
+    await row('Проект А').waitFor({ state: 'hidden' })
+    await find('Деталь')
+    await row('Деталь сметы').waitFor()
+    await row('Деталь отчёта').waitFor()
+    expect(await rows.locator('[data-row-text]').count() === 2, 'search included a parent or sibling')
+    await close()
+    expect(await group.getAttribute('aria-expanded') === 'false', 'search opened a saved group')
+    await group.tap()
+    await row('Проект А').waitFor()
+    expect(!await row('Деталь сметы').isVisible() && !await row('Деталь отчёта').isVisible(), 'search changed folds')
+
+    await tab('Доска')
+    const draft = rows.locator('[data-board-pill="draft"]')
+    await draft.tap()
+    await find('Проект')
+    await row('Проект Б').waitFor()
+    await p.locator('main header').getByRole('button', { name: 'Действия со страницей' }).tap()
+    await p.getByText('Выбрать записи', { exact: true }).tap()
+    await tap('Все видимые')
+    await p.locator('[data-bulk-bar]').getByText('Выбрано: 2').waitFor()
+    await p.locator('[data-bulk-cancel]').tap()
+    await search.fill('Проект Б')
+    await row('Проект А').waitFor({ state: 'hidden' })
+    expect(await row('Проект Б').isVisible(), 'inactive column hid a match')
+    await close()
+    await row('Проект А').waitFor()
+    expect(await draft.getAttribute('aria-selected') === 'true' && !await row('Проект Б').isVisible(), 'search changed board stage')
+
+    await tab('Таблица')
+    await rows.locator('table').waitFor()
+    await find('Деталь')
+    await row('Проект А').waitFor({ state: 'hidden' })
+    expect(await rows.locator('tbody tr').count() === 1 && await row('Деталь сметы').isVisible(), 'wrong table subtree')
+    await search.fill('неизвестно')
+    const empty = row('Ничего не нашлось')
+    await empty.waitFor()
+    expect(await empty.evaluate(el => el.getBoundingClientRect().right <= innerWidth), 'empty state outside viewport')
+    await close()
+
+    await tab('Календарь')
+    await tap('17 декабря')
+    await tap('Свернуть до недели')
+    await find('Проект')
+    await row('Проект Б').waitFor()
+    await rows.getByRole('heading', { name: /11 февраля 2027/ }).waitFor()
+    expect(await row('Проект А').isVisible(), 'calendar lost undated match')
+    await close()
+    await p.getByRole('button', { name: 'Показать месяц' }).waitFor()
+    await rows.getByRole('button', { name: '17 декабря', pressed: true }).waitFor()
+  } },
+
   { id: 'cbn-today-search', device: MOBILE, run: async (p) => {
     await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
     await open(p, '/', false)
@@ -420,7 +565,9 @@ export default [
       })
       const a = projectPage('a')
       const b = projectPage('b')
-      data.addRecord({ pageId: a.id, text: 'Текущая задача', values: { a: 'north-a' }, due: { date: '2026-12-15' } })
+      const parent = data.addRecord({ pageId: a.id, text: 'Текущая задача', values: { a: 'north-a' }, due: { date: '2026-12-15' } })
+      data.addRecord({ pageId: a.id, parentId: parent.id, text: 'Подпункт со сроком', due: { date: '2026-12-15' } })
+      data.addRecord({ pageId: a.id, parentId: parent.id, text: 'Подпункт без срока', done: true, doneAt: Date.now() })
       data.addRecord({ pageId: b.id, text: 'Просроченная задача', values: { b: 'north-b' }, due: { date: '2026-12-14' } })
       data.addRecord({ pageId: b.id, text: 'Будущая задача', values: { b: 'north-b' }, due: { date: '2026-12-17' } })
       data.addRecord({ pageId: a.id, text: 'Завершённая задача', values: { a: 'north-a' }, done: true, doneAt: Date.now() })
@@ -448,6 +595,16 @@ export default [
     await row('Другая задача').waitFor()
     expect(await week.getAttribute('aria-expanded') === 'false' && await done.getAttribute('aria-expanded') === 'false', 'search changed the folds')
     expect(!await row('Будущая задача').isVisible() && !await row('Завершённая задача').isVisible(), 'clearing search left folded rows visible')
+    await search.fill('Подпункт')
+    const dated = p.getByRole('checkbox', { name: 'Отметить «Подпункт со сроком»' })
+    await dated.tap()
+    const completed = p.getByRole('region', { name: 'Выполнено сегодня' })
+    await completed.getByText('Подпункт со сроком').waitFor()
+    expect(!await row('Подпункт без срока').isVisible(), 'undated checklist item leaked into Today')
+    await dated.tap()
+    await completed.waitFor({ state: 'hidden' })
+    await dated.waitFor()
+    expect(!await dated.isChecked(), 'reopened child did not return to today')
   } },
 
   // 4. Сегодня: undo only deadlines that still match, even before a tab notification arrives.

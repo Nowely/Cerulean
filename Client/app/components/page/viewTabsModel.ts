@@ -1,6 +1,22 @@
-import type { Layout, ViewDef } from '~/domain/types'
+import type { Layout, Page, ViewDef } from '~/domain/types'
+import { bodyOf, isEmptyDoc } from '~/domain/body'
 import { collects } from '~/domain/collect'
-import { LAYOUT_NAMES, listView, nameForLayout } from '~/domain/templates'
+import { DONE_VIEW, LAYOUT_NAMES, listView, nameForLayout } from '~/domain/templates'
+
+/** Both starters and untitled-page cleanup can discard settings. Require the original list and its folded archive. */
+export function isUnconfiguredPage(page: Page): boolean {
+  if (page.kind !== 'page' || page.deletedAt || page.template || page.description.trim() || !isEmptyDoc(bodyOf(page))) return false
+  if (!page.hasDone || page.hasSubitems || page.props.length || page.propOrder?.length || page.templates?.length || page.stocks?.length) return false
+  return page.views.length === 2 && page.views.every((v, index) => {
+    const done = index === 1
+    const rule = v.filter[0]
+    return v.layout === 'list' && !v.named && v.name === (done ? DONE_VIEW : LAYOUT_NAMES.list)
+      && !collects(v) && !v.stock && !v.groupBy && v.sort === 'manual' && !v.sortProp && !v.summary
+      && v.filter.length === 1 && rule?.field === 'done' && rule.op === 'is' && rule.value === done
+      && !v.dues?.length && !v.asking && !Object.values(v.selectFilters ?? {}).some(ids => ids.length)
+      && v.shown.length === 1 && v.shown[0] === 'due' && !v.noteOff && !v.hiddenCols?.length
+  })
+}
 
 const layoutOptions: Record<Layout, { hint: string, icon: string, canCollect: boolean }> = {
   list: { hint: 'Компактные строки с быстрым вводом', icon: 'i-lucide-list', canCollect: true },

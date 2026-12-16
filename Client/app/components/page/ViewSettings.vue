@@ -8,13 +8,14 @@ import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { boardProp, groupOptions } from '~/domain/views'
 import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
-import { collects, doneChoice, filterWords, onlyCollects, SOURCES, togglePicked } from '~/domain/collect'
+import { collects, filterWords, onlyCollects, SOURCES, togglePicked } from '~/domain/collect'
 import { fold } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
 import CheckBox from '../common/CheckBox.vue'
 import PageTile from '../common/PageTile.vue'
 import { layoutPatch, LAYOUTS, undoSourcePatch } from './viewTabsModel'
+import { viewFilters, viewSort } from './viewFilterModel'
 
 export type ViewSettingsScreen = 'main' | 'group' | 'props' | 'summary' | 'layout' | 'rename-view' | 'page-options' | 'source'
 
@@ -88,48 +89,13 @@ const groupLabel = computed(() => groups.value.find(g => g.value === groupBy.val
 
 // ---------- Filter & sort summary ----------
 
-const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
-  due: 'По сроку',
-  name: 'По названию',
-  created: 'Сначала новые',
-  updated: 'По изменению'
-}
-const sortSummary = computed(() => {
-  if (props.view.layout === 'calendar') return ''
-  const arrow = props.view.sortDir === 'desc' ? ' ↓' : props.view.sortDir === 'asc' ? ' ↑' : ''
-  if (!collecting.value && props.view.sortProp) {
-    const p = props.page.props.find(x => x.id === props.view.sortProp)
-    return p ? `${p.name}${arrow}` : ''
-  }
-  const effSort = collecting.value && props.view.sort === 'manual' ? 'due' : props.view.sort
-  const base = SORT_LABELS[effSort] ?? ''
-  return base ? `${base}${props.view.sortDir ? arrow : ''}` : ''
-})
-
 const hasFilter = computed(() => props.page.kind !== 'today')
-const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
-const defaultDone = computed<'open' | 'all'>(() =>
-  props.view.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collecting.value) ? 'open' : 'all'
-)
-const hasActiveFilterOrSort = computed(() => {
-  const defaultCollectSort = collecting.value && (props.view.sort === 'manual' || props.view.sort === 'due') && !props.view.sortDir
-  if (sortSummary.value && !defaultCollectSort) return true
-  if (Object.values(props.view.selectFilters ?? {}).some(v => v.length)) return true
-  if (props.view.dues?.length) return true
-  if ((props.page.hasDone || collecting.value) && doneChoice(props.view) !== defaultDone.value) return true
-  return props.view.filter.some(r => r.field !== 'done' && r.field !== 'due' && !(r.op === 'empty' && stockAmountIds.value.has(r.field)))
-})
+const sort = computed(() => viewSort(props.page, props.view))
+const filters = computed(() => viewFilters(props.page, props.view))
+const hasActiveFilterOrSort = computed(() => sort.value.active || filters.value.chips.length > 0)
 const filterText = computed(() => {
-  const choices = collecting.value
-    ? []
-    : Object.entries(props.view.selectFilters ?? {}).flatMap(([id, values]) => {
-        if (!values.length) return []
-        const property = props.page.props.find(p => p.id === id && p.type === 'select')
-        const names = values.map(value => property?.options?.find(o => o.id === value)?.name ?? `удалённый вариант ${value}`)
-        return [`${property?.name ?? `удалённое свойство ${id}`}: ${names.join(', ')}`]
-      })
-  const text = [filterWords(props.page, props.view), ...choices, sortSummary.value].filter(Boolean).join(' · ')
-  return text || 'По умолчанию'
+  const properties = filters.value.chips.filter(c => c.field.kind === 'select' || c.field.kind === 'prop')
+  return [filterWords(props.page, props.view), ...properties.map(c => c.label), sort.value.summary].filter(Boolean).join(' · ')
 })
 
 // ---------- Summary (numeric footer) ----------

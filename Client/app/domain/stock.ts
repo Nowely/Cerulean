@@ -1,5 +1,6 @@
 import type { Id, Page, Rec, StockConfig, ViewDef } from './types'
 import { normalize } from './text'
+import { isStockRule } from './archive'
 
 export const validStockNumber = (value: number): boolean => Number.isFinite(value) && value >= 0
 
@@ -255,7 +256,7 @@ export function disableStock(page: Page, target?: StockConfig): Page {
   // Drop dedicated «Запасы» views when another working view remains; strip `stock`, stock filters, and removed stock chips
   const cleaned = page.views.map((v) => {
     const matchesRemoved = v.stock && removed.some(s => s.amountProp === v.stock!.amountProp && s.normProp === v.stock!.normProp)
-    const nextFilter = v.filter.filter(r => !(removedAmountIds.has(r.field) && (r.op === 'empty' || r.op === 'notEmpty')))
+    const nextFilter = v.filter.filter(r => !(removedAmountIds.has(r.field) && isStockRule(page, v, r)))
     const nextShown = matchesRemoved ? v.shown.filter(k => !removedAmountIds.has(k)) : v.shown
     if (!matchesRemoved && nextFilter.length === v.filter.length) return v
     const { stock: _s, ...rest } = v
