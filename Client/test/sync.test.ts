@@ -587,6 +587,46 @@ describe('two devices on one bucket', () => {
     expect(data.records[held.id]?.text).toBe('Peer')
   })
 
+  it('a 304 reconciles a peer deletion and addition even when the record count stays the same', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    const pageId = data.inbox.id
+    const old = data.addRecord({ pageId, text: 'Old' })
+    await cloud.connect(FORM)
+    const peer = await device({ dbName, manual: true })
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    peer.data.purgeRecords([old.id])
+    const added = peer.data.addRecord({ pageId, text: 'New' })
+    await peer.data.flush()
+    expect(Object.keys(data.records)).toHaveLength(Object.keys(peer.data.records).length)
+    expect(data.records[old.id]).toBeDefined()
+    expect(data.records[added.id]).toBeUndefined()
+    s3.log.length = 0
+    await cloud.roundTrip()
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT'])
+    expect(data.records[old.id]).toBeUndefined()
+    expect(data.records[added.id]?.text).toBe('New')
+    expect(bucketFile().records.some(r => r.id === old.id)).toBe(false)
+    expect(bucketFile().records.some(r => r.id === added.id)).toBe(true)
+  })
+
+  it('a held record accepts quiet order changes but defers a property also named order', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    const row = data.addRecord({ pageId: data.inbox.id, text: 'Open', doneAt: undefined })
+    await cloud.connect(FORM)
+    data.hold(row.id)
+    const db = await Storage.open(dbName)
+    // Saving drops undefined fields. Only the top-level order changed.
+    await db.putMany('records', [{ ...row, order: 42 }])
+    await cloud.roundTrip()
+    expect(row.order).toBe(42)
+    expect(data.waiting[row.id]).toBeUndefined()
+    await db.putMany('records', [{ ...row, values: { order: 7 } }])
+    await cloud.roundTrip()
+    expect(row.values).toEqual({})
+    expect(data.waiting[row.id]?.values).toEqual({ order: 7 })
+    db.close()
+  })
+
   it('checks old trash against the bucket before purging after a month offline', async () => {
     const a = await device()
     const page = a.data.createPage({ title: 'Plans' })

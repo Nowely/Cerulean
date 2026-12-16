@@ -60,9 +60,16 @@ function same(a: unknown, b: unknown, top = false): boolean {
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
   const x = a as Record<string, unknown>
   const y = b as Record<string, unknown>
-  const keys = (o: Record<string, unknown>) => Object.keys(o).filter(k => o[k] !== undefined && !(top && QUIET_FIELDS.has(k)))
-  const kx = keys(x)
-  return kx.length === keys(y).length && kx.every(k => same(x[k], y[k]))
+  let count = 0
+  for (const k of Object.keys(x)) {
+    if (x[k] === undefined || (top && QUIET_FIELDS.has(k))) continue
+    if (!same(x[k], y[k])) return false
+    count++
+  }
+  for (const k of Object.keys(y)) {
+    if (y[k] !== undefined && !(top && QUIET_FIELDS.has(k))) count--
+  }
+  return count === 0
 }
 
 /** Another tab's version goes into the object already on screen, so whatever holds that object keeps it */
@@ -2955,15 +2962,20 @@ export const useDataStore = defineStore('data', () => {
     }
     let latest = 0
     for (const kind of SYNC_KINDS) {
-      const missing = new Set(Object.keys(here[kind]))
+      const ids = Object.keys(here[kind])
+      let missing = ids.length
       for (const value of saved[kind]) {
         // A nonnumeric stamp in an imported copy must not turn the whole maximum into NaN.
         const at = stampOf(value)
         if (at > latest) latest = at
+        if (Object.hasOwn(here[kind], value.id)) missing--
         if (!same(toRaw(here[kind][value.id]), value)) take(kind, value.id, value)
-        missing.delete(value.id)
       }
-      for (const id of missing) take(kind, id, undefined)
+      // IndexedDB keys are unique. Only build a lookup if some original IDs were absent.
+      if (missing) {
+        const present = new Set(saved[kind].map(value => value.id))
+        for (const id of ids) if (!present.has(id)) take(kind, id, undefined)
+      }
     }
     const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value }
     for (const [key, value] of Object.entries(localMeta)) {
