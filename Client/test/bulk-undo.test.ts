@@ -721,15 +721,22 @@ describe('page selection undo before a peer notification arrives', () => {
     return { ...here, page, rec, peer }
   }
 
-  it.each(['waiting', 'delayed'])('protects an open card with a %s peer edit before deleting an option', async (message) => {
+  it.each(['waiting', 'delayed', 'second'])('protects an open card with a %s peer edit before deleting an option', async (message) => {
     const { data, dbName, page, rec, peer } = await propertyTabs()
     data.hold(rec.id)
-    if (message === 'waiting') vi.mocked(TabSync.prototype.post).mockRestore()
+    if (message !== 'delayed') vi.mocked(TabSync.prototype.post).mockRestore()
     const edit = { text: 'Кофе', values: { colour: 'blue' } }
     peer.updateRecord(rec.id, edit)
     await peer.flush()
-    if (message === 'waiting') await vi.waitFor(() => expect(data.waiting[rec.id]).toMatchObject(edit))
+    if (message !== 'delayed') await vi.waitFor(() => expect(data.waiting[rec.id]).toMatchObject(edit))
     else expect(data.waiting[rec.id]).toBeUndefined()
+    if (message === 'second') {
+      vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+      edit.text = 'Кофе с молоком'
+      peer.updateRecord(rec.id, { text: edit.text })
+      await peer.flush()
+      expect(data.waiting[rec.id]?.text).toBe('Кофе')
+    }
     const remove = () => data.removeOption(page.id, 'colour', 'red')
     const result = await remove()
     await data.flush()
@@ -747,22 +754,43 @@ describe('page selection undo before a peer notification arrives', () => {
     expect(rec).toMatchObject(edit)
   })
 
-  it.each(['purge', 'move', 'new row', 'schema'])('refreshes a peer %s before deleting or converting a property', async (change) => {
+  it.each(['purge', 'move', 'new parent', 'new row', 'schema'])('refreshes a peer %s before deleting or converting a property', async (change) => {
     const { data, dbName, page, rec, peer } = await propertyTabs()
     if (change === 'purge') peer.purgeRecords([rec.id])
     if (change === 'move') peer.updateRecord(rec.id, { pageId: peer.inbox.id })
+    if (change === 'new parent') {
+      data.hold(rec.id)
+      const pageId = peer.createPage({ title: 'Покупки' }).id
+      const parent = peer.addRecord({ pageId, text: 'Напитки' })
+      peer.updateRecord(rec.id, { pageId, parentId: parent.id })
+    }
     if (change === 'new row') peer.addRecord({ pageId: page.id, text: 'Кофе', values: { colour: 'blue' } })
     if (change === 'schema') peer.updateProp(page.id, 'colour', { name: 'Тон' })
     await peer.flush()
     const result = change === 'purge' ? await data.removeProp(page.id, 'colour') : await data.retypeProp(page.id, 'colour', 'text')
     await data.flush()
     const { data: saved } = await tab(dbName)
+    if (change === 'new parent') {
+      expect(rec.pageId).toBe(page.id)
+      expect(data.waiting[rec.id]).toEqual(peer.records[rec.id])
+      data.takeWaiting(rec.id)
+      expect(data.pages[rec.pageId]?.title).toBe('Покупки')
+      expect(data.placeOf(rec).parent?.text).toBe('Напитки')
+    }
     for (const store of [saved, data]) {
       expect(store.records[rec.id]).toEqual(peer.records[rec.id])
       expect(store.recordsOf(page.id)).toEqual(peer.recordsOf(page.id))
       expect(store.pages[page.id]).toEqual(peer.pages[page.id])
     }
     expect(result).toBeNull()
+  })
+
+  it('asks to reload after a replacement without an incoming tab message', async () => {
+    const { data, page, peer, actions, ui } = await propertyTabs()
+    await peer.wipe()
+    expect(await actions.applyPropertyChange(data.removeProp(page.id, 'colour'))).toBeUndefined()
+    expect(ui.notice?.title).toContain('Обновите страницу')
+    expect(ui.notice?.action).toBeUndefined()
   })
 
   it('keeps quiet changes when applying an option deletion on an open card', async () => {

@@ -1066,6 +1066,8 @@ export const useDataStore = defineStore('data', () => {
       // A visit can change the timestamps. Keep them and the latest record ordering from disk.
       if (!saved || saved.deletedAt || !same(saved, { ...expected, seenAt: saved.seenAt, openedAt: saved.openedAt })
         || current.length !== affected.size || current.some(r => !editable(r) || !same(r, affected.get(r.id), true))) {
+        const ids = new Set([...affected.keys(), ...current.map(r => r.id)])
+        refreshSelection(ids, new Set([pageId]), rows, hosts)
         return { updates: [], complete: false }
       }
       const updates = current.map((row) => {
@@ -1593,6 +1595,7 @@ export const useDataStore = defineStore('data', () => {
   function prepareRecordChange(ids: Id[], change: RecordChange, scope: 'fields' | 'delete' | 'move' | { pageId: Id, action: 'edit' | 'undo' }, route?: Routing) {
     const dataset = datasetId
     const propPage = typeof scope === 'object' ? scope.pageId : undefined
+    const editingProps = typeof scope === 'object' && scope.action === 'edit'
     function restoreRoute(updates: Rec[], current?: Entry, batch?: Publication) {
       if (updates.length !== ids.length) return false
       if (!route) return true
@@ -1632,18 +1635,21 @@ export const useDataStore = defineStore('data', () => {
           const parents = new Set(rows.flatMap(r => r.parentId && !byId[r.parentId] ? [r.parentId] : []))
           for (const [r] of await Promise.all([...parents].map(id => getAll('records', id)))) if (r) byId[r.id] = r
         }
+        // A moved record needs its destination page when the person refreshes the open card.
+        const moved = editingProps && ids.some(id => byId[id] && byId[id]!.pageId !== propPage)
         const hosts = scope === 'fields'
           ? (await Promise.all([...new Set(rows.map(r => r.pageId))].map(id => getAll('pages', id)))).flat()
-          : await getAll('pages', propPage)
+          : await getAll('pages', moved ? undefined : propPage)
         const deleted = scope === 'move' ? await getMeta('gone') as Gone | undefined : undefined
         const entry = route && (await getAll('entries', route.after.id))[0]
         // A stale edit asks for a fresh choice. Keep the retry action for an interrupted undo.
-        if (typeof scope === 'object' && scope.action === 'edit' && (!current() || unsaved.value)) return false
+        if (editingProps && (!current() || unsaved.value)) return false
         if (!current()) throw new Error('Data changed during undo')
         if (propPage && unsaved.value) throw new Error('Unsaved property changes')
         const batch = { writer, publish, start }
         const pagesById = Object.fromEntries(hosts.map(p => [p.id, p]))
         const { updates, dropId, page, complete } = change(byId, pagesById)
+        if (editingProps && !page) return false
         if (page) {
           see(page.updatedAt)
           saveMany('pages', [page], { ...batch, localPage: true })
@@ -1683,6 +1689,24 @@ export const useDataStore = defineStore('data', () => {
       for (const update of publish) update()
       if (publish.length) changed()
       return complete
+    }
+  }
+
+  /** Refresh a rejected selection under the same lock, before any newer peer write.
+   * A moved row can belong to a page and ancestors this tab has never seen. */
+  function refreshSelection(affected: Set<Id>, hostIds: Set<Id>, rows: Record<Id, Rec>, hosts: Record<Id, Page>) {
+    // Iterating the set also visits added ancestors, once each.
+    for (const id of affected) {
+      const row = rows[id]
+      if (row) hostIds.add(row.pageId)
+      if (row?.parentId) affected.add(row.parentId)
+    }
+    for (const id of hostIds) {
+      if (!same(pages.value[id], hosts[id])) take('pages', id, hosts[id])
+    }
+    for (const id of affected) {
+      const known = id in waiting.value ? waiting.value[id] ?? undefined : records.value[id]
+      if (!same(known, rows[id])) take('records', id, rows[id])
     }
   }
 
@@ -2029,20 +2053,7 @@ export const useDataStore = defineStore('data', () => {
         if (issue || !matches(rows, hosts, lines)) {
           // A delayed tab message must not leave the next picker with the same stale selection.
           const affected = new Set([...expected.keys(), ...descendants(roots, rows).map(r => r.id), ...(entry?.recordIds ?? [])])
-          const hostIds = new Set([...from, ...targets.keys()])
-          // A peer may have moved a row under new parents on a page this tab has never seen.
-          // Iterating the set also visits added ancestors, once each.
-          for (const id of affected) {
-            const row = rows[id]
-            if (row) hostIds.add(row.pageId)
-            if (row?.parentId) affected.add(row.parentId)
-          }
-          for (const id of hostIds) {
-            if (!same(pages.value[id], hosts[id])) take('pages', id, hosts[id])
-          }
-          for (const id of affected) {
-            if (!(id in waiting.value) && !same(records.value[id], rows[id])) take('records', id, rows[id])
-          }
+          refreshSelection(affected, new Set([...from, ...targets.keys()]), rows, hosts)
           if (quick) {
             if (entry) take('entries', entry.id, lines.find(e => e.id === entry.id))
             const latest = clarification(lines, quick)

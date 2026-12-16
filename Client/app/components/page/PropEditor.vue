@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // «Свойство»: 1-tap type catalog when creating (quick-creating system & checkbox fields immediately),
 // clean type switcher, record-card visibility («Всегда / Если заполнено / Скрывать»), unit presets, and inline options.
-import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
@@ -31,6 +31,13 @@ const DISPLAY_MODES: { value: PropDisplay, label: string }[] = [
 
 const isNew = computed(() => !props.propId)
 const saved = computed(() => props.propId ? props.page.props.find(p => p.id === props.propId) : undefined)
+// A local deletion and a peer deletion both leave the existing property's editor.
+watch(saved, (prop) => {
+  if (prop || isNew.value) return
+  confirming.value = false
+  pickingType.value = false
+  emit('back')
+})
 const stockProperty = computed(() => !!props.propId && isStockProperty(props.page, props.propId))
 const stockExplanation = 'Свойство используется для запасов: его нельзя удалить или изменить его тип. Название и значения можно менять.'
 
@@ -237,7 +244,7 @@ async function removeProp() {
     return
   }
   const n = data.propUsage(props.page.id, [prop.id, ...(prop.normProp ? [prop.normProp] : [])])
-  if (n && !confirming.value) {
+  if (confirming.value ? n !== usage.value : n > 0) {
     usage.value = n
     confirming.value = true
     return
@@ -246,7 +253,6 @@ async function removeProp() {
   confirming.value = false
   if (!done) return
   undoNotice(`Свойство «${prop.name}» удалено`, done.undo)
-  emit('back')
 }
 
 function create() {

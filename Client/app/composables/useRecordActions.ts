@@ -32,7 +32,7 @@ export function useRecordActions() {
       if (data.unsaved) return // NoticeSlot already offers retry or export for the draft.
       notify(Object.keys(data.waiting).length
         ? 'Запись изменилась. Обновите её и повторите действие'
-        : 'Данные изменились. Проверьте их и повторите действие')
+        : 'Данные изменились. Обновите страницу и повторите действие')
     } catch {
       notify('Не удалось изменить свойство. Попробуйте ещё раз')
     }
