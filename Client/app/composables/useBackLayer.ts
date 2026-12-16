@@ -5,6 +5,7 @@ import { onBackPop } from '../utils/backHistory'
 
 type Layer = { id: number, active: () => boolean, close: () => void, order: number, keep: () => boolean }
 type Marker = { owner: string, ids: number[] }
+type ScreenScroll = { top: number, viewId?: string, listLimit?: number }
 const KEY = 'ceruleanLayers'
 const coordinators = new WeakMap<Router, ReturnType<typeof createCoordinator>>()
 
@@ -33,10 +34,10 @@ function createCoordinator(router: Router) {
   let retained: Layer[] = []
   let disposed = false
 
-  // Screens can remount on each route change. Keep only the offset per entry,
-  // sharing it across query-only overlays such as search.
-  const offsets = new Map<string, { top: number }>()
-  let scroll = { top: 0 }
+  // Restore enough rows in the selected view for the saved offset to fit.
+  // Query-only overlays such as search share the underlying screen's entry.
+  const offsets = new Map<string, ScreenScroll>()
+  let scroll: ScreenScroll = { top: 0 }
 
   function enter(to: RouteLocationNormalized, from?: RouteLocationNormalized) {
     const position = Number(history.state.position) - (marker(history.state)?.ids.length ?? 0)

@@ -8,6 +8,7 @@ import type { Page, Rec } from '~/domain/types'
 import { filterRecords, sortRecords } from '~/domain/views'
 
 const now = new Date(2026, 9, 19, 12).getTime()
+const owner = newPage({ id: 'page' }, now)
 const record = (id: string, values: Record<string, string | number | null>, extra: Partial<Rec> = {}) =>
   newRecord({ id, pageId: 'page', text: id, values, ...extra }, now)
 const snapshot = (page: Page, records: Rec[] = []): Snapshot => ({
@@ -30,8 +31,8 @@ describe('mf3 filter compatibility', () => {
       record('tomorrow', { dept: 'a' }, { due: { date: '2026-10-20' } })
     ]
     expect(filterRecords(rows, view, undefined, now).map(r => r.id)).toEqual(['today', 'undated'])
-    expect(collected({ ...view, from: 'all' }, rows, now).map(r => r.id)).toEqual(['today', 'undated'])
-    expect(collected({ ...view, from: 'pick', pages: ['other'] }, rows, now).map(r => r.id)).toEqual(['undated'])
+    expect(collected({ ...view, from: 'all' }, rows, now, owner).map(r => r.id)).toEqual(['today', 'undated'])
+    expect(collected({ ...view, from: 'pick', pages: ['other'] }, rows, now, owner).map(r => r.id)).toEqual(['undated'])
   })
 
   it('ignores legacy asking flag cleanly in all-page and selected-page collecting views', () => {
@@ -43,11 +44,11 @@ describe('mf3 filter compatibility', () => {
       record('done', {}, { done: true, tags: ['clarify'] })
     ]
     for (const view of [{ ...base, from: 'all' as const }, { ...base, from: 'pick' as const, pages: ['page'] }]) {
-      const off = collected(view, rows, now).map(r => r.id)
-      const on = collected({ ...view, asking: true }, rows, now).map(r => r.id)
+      const off = collected(view, rows, now, owner).map(r => r.id)
+      const on = collected({ ...view, asking: true }, rows, now, owner).map(r => r.id)
       expect(on).toEqual(off)
       expect(off).toContain('normal')
-      expect(collected({ ...view, asking: false }, rows, now).map(r => r.id)).toEqual(off)
+      expect(collected({ ...view, asking: false }, rows, now, owner).map(r => r.id)).toEqual(off)
     }
   })
 
@@ -84,7 +85,7 @@ describe('mf3 filter compatibility', () => {
       record('done', { dept: 'b', room: 'y' }, { done: true })
     ]
     expect(filterRecords(rows, view, undefined, now).map(r => r.id)).toEqual(['ax', 'by'])
-    expect(collected({ ...view, from: 'all' }, rows, now).map(r => r.id)).toEqual(['ax', 'by'])
+    expect(collected({ ...view, from: 'all' }, rows, now, page).map(r => r.id)).toEqual(['ax', 'by'])
     expect(filterRecords(rows, { ...view, selectFilters: { dept: [], room: ['x'] } }, undefined, now).map(r => r.id)).toEqual(['ax', 'cx'])
   })
 

@@ -10,7 +10,8 @@ describe('mf3 view tabs', () => {
     expect(isUnconfiguredPage(page)).toBe(true)
     const changes: Partial<ViewDef>[] = [
       { named: true }, { name: 'Планы' }, { layout: 'table' }, { filter: [] }, { dues: ['today'] },
-      { groupBy: 'due' }, { sort: 'name' }, { from: 'all' }, { noteOff: true }, { shown: [] }
+      { groupBy: 'due' }, { sort: 'name' }, { from: 'all' }, { from: 'self', pages: ['ideas'] },
+      { noteOff: true }, { shown: [] }
     ]
     for (const change of changes) {
       for (const index of [0, 1]) {

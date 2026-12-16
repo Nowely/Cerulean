@@ -94,15 +94,21 @@ describe('system Back layers', () => {
     const { router, history, tick } = await setup()
     const currentScroll = useScreenScroll()
     currentScroll().top = 500
+    currentScroll().viewId = 'later'
+    currentScroll().listLimit = 300
     await router.push('/record')
     currentScroll().top = 80
     await router.push('/page')
     expect(currentScroll().top).toBe(0)
+    expect(currentScroll().viewId).toBeUndefined()
+    expect(currentScroll().listLimit).toBeUndefined()
     currentScroll().top = 300
     for (const [step, top] of [[-1, 80], [-1, 500], [1, 80], [1, 300], [-1, 80]] as const) {
       history.go(step)
       await tick()
       expect(currentScroll().top).toBe(top)
+      expect(currentScroll().viewId).toBe(top === 500 ? 'later' : undefined)
+      expect(currentScroll().listLimit).toBe(top === 500 ? 300 : undefined)
     }
     // Same URL and position as the discarded Forward entry.
     await router.push('/page')

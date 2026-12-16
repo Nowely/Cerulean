@@ -8,7 +8,7 @@ export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } 
 export const SORT_ITEMS = [
   { label: 'По сроку', value: 'due' },
   { label: 'По названию', value: 'name' },
-  { label: 'Сначала новые', value: 'created' },
+  { label: 'По дате создания', value: 'created' },
   { label: 'По изменению', value: 'updated' }
 ]
 
@@ -48,20 +48,38 @@ export function resetFilters(page: Page, view: ViewDef) {
 
 export function propRuleWords(p: PropDef, r?: FilterRule): string {
   if (!r) return 'Любой'
-  if (p.type === 'checkbox') return r.value === true ? 'Отмечено' : 'Не отмечено'
-  if (p.type === 'created' || p.type === 'updated') return r.value === 'today' ? 'Сегодня' : 'На неделе'
   if (r.op === 'notEmpty') return 'Заполнено'
   if (r.op === 'empty') return 'Пусто'
+  if (p.type === 'checkbox' && r.op === 'is' && typeof r.value === 'boolean') return r.value ? 'Отмечено' : 'Не отмечено'
+  if ((p.type === 'created' || p.type === 'updated') && r.op === 'is') {
+    if (r.value === 'today') return 'Сегодня'
+    if (r.value === 'week') return 'За последние 7 дней'
+  }
   if (r.op === 'gt') return `> ${r.value}`
   if (r.op === 'lt') return `< ${r.value}`
   if (r.op === 'contains') return `«${r.value}»`
   return String(r.value ?? 'Любой')
 }
 
+/** An inherited presence condition on a system date is distinct from either time period. */
+export function propChoices(p: PropDef, active?: FilterRule) {
+  const checkbox = p.type === 'checkbox'
+  const values = checkbox ? [true, false] : ['today', 'week']
+  const rules: FilterRule[] = values.map(value => ({ field: p.id, op: 'is', value }))
+  if (!checkbox && (active?.op === 'empty' || active?.op === 'notEmpty')) rules.push(active)
+  return [
+    { label: checkbox ? 'Любой' : 'Любое время', rule: null, checked: !active },
+    ...rules.map(rule => ({
+      label: propRuleWords(p, rule), rule,
+      checked: active?.op === rule.op && active.value === rule.value
+    }))
+  ]
+}
+
 export function viewFilters(page: Page, view: ViewDef) {
   const chips: { key: string, label: string, field: FilterField }[] = []
   const done = doneChoice(view)
-  const nonDefaultDone = (page.hasDone || collects(view)) && done !== defaultDone(page, view)
+  const nonDefaultDone = done !== defaultDone(page, view)
   if (nonDefaultDone && page.kind !== 'today') {
     const shop = page.template === 'shop'
     const label = done === 'done'
@@ -78,10 +96,14 @@ export function viewFilters(page: Page, view: ViewDef) {
     chips.push({ key: `select:${id}`, label: `${p?.name ?? `Удалённое свойство: ${id}`}: ${names.join(', ')}`, field: { kind: 'select', id } })
   }
   const rules = new Map<Id, FilterRule>()
-  for (const rule of view.filter) {
-    if (rule.field === 'done' || rule.field === 'due' || isStockRule(page, view, rule)) continue
-    const p = page.props.find(x => x.id === rule.field)
+  for (const saved of view.filter) {
+    if (saved.field === 'done' || saved.field === 'due' || isStockRule(page, view, saved)) continue
+    const p = page.props.find(x => x.id === saved.field)
     if (!p) continue
+    // Retyping keeps presence rules. A checkbox is filled exactly when its value is true.
+    const rule: FilterRule = p.type === 'checkbox' && (saved.op === 'empty' || saved.op === 'notEmpty')
+      ? { field: p.id, op: 'is', value: saved.op === 'notEmpty' }
+      : saved
     const value = lowerFirst(propRuleWords(p, rule))
     // Older views can have several conditions per field. Replacing the field clears all of them.
     if (rules.has(p.id)) {

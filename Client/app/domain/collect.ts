@@ -42,9 +42,10 @@ export const collectedSort = (view: ViewDef) => view.sort === 'manual' ? 'due' :
  * What a collecting view shows: live records and subitems of every page or of the chosen ones, through its filter,
  * honoring view.sort (defaulting to 'due' when 'manual'). `all` is every live record; leaving rows stay until timeout.
  */
-export function collected(view: ViewDef, all: Rec[], now: number, leaving?: Leaving): Rec[] {
+export function collected(view: ViewDef, all: Rec[], now: number, owner: Page, leaving?: Leaving): Rec[] {
   const from = view.from === 'pick' ? new Set(view.pages ?? []) : null
-  return sortRecords(filterRecords(from ? all.filter(r => from.has(r.pageId)) : all, view, leaving, now), collectedSort(view), { dir: view.sortDir })
+  const records = from ? all.filter(r => from.has(r.pageId)) : all
+  return sortRecords(filterRecords(records, view, leaving, now, owner), collectedSort(view), { dir: view.sortDir })
 }
 
 /** The day a record written here gets when it names none: today under «Сегодня», never silently stamping tomorrow */

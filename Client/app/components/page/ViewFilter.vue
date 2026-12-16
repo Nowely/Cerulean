@@ -9,7 +9,7 @@ import { isNorm, optionColor, readNumber, TYPE_ICONS } from '~/domain/props'
 import { filterRecords } from '~/domain/views'
 import { fold, plural } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
-import { doneFilter, type FilterField, propFilter, propRuleWords, resetFilters, SORT_ITEMS, viewFilters, viewSort } from './viewFilterModel'
+import { doneFilter, type FilterField, propChoices, propFilter, propRuleWords, resetFilters, SORT_ITEMS, viewFilters, viewSort } from './viewFilterModel'
 
 const props = defineProps<{ page: Page, view: ViewDef, field: FilterField | null }>()
 const emit = defineEmits<{ open: [field: FilterField] }>()
@@ -58,14 +58,14 @@ function toggleDue(key: DueChip) {
 }
 
 const shop = computed(() => props.page.template === 'shop')
-const hasDone = computed(() => props.page.hasDone || collecting.value)
+const filters = computed(() => viewFilters(props.page, props.view))
+const hasDone = computed(() => props.page.hasDone || collecting.value || filters.value.nonDefaultDone)
 const dones = computed(() => [
   { value: 'open' as const, label: shop.value ? 'Не куплено' : 'Не сделано' },
   { value: 'done' as const, label: shop.value ? 'Куплено' : 'Сделано' },
   { value: 'all' as const, label: 'Все' }
 ])
 const done = computed(() => doneChoice(props.view))
-const filters = computed(() => viewFilters(props.page, props.view))
 
 const selections = computed(() => props.view.selectFilters ?? {})
 // Collectors still apply saved local filters. Offer those fields for editing, without adding new ones.
@@ -502,55 +502,23 @@ const choiceCounts = computed(() => {
     <!-- Universal non-select property filters -->
     <template v-else-if="field.kind === 'prop' && activeProp">
       <div
-        v-if="activeProp.type === 'checkbox'"
+        v-if="activeProp.type === 'checkbox' || activeProp.type === 'created' || activeProp.type === 'updated'"
         role="radiogroup"
         :aria-label="activeProp.name"
         class="flex flex-col"
       >
         <button
-          v-for="opt in [
-            { key: 'any', label: 'Любой', rule: null },
-            { key: 'yes', label: 'Отмечено', rule: { field: activeProp.id, op: 'is' as const, value: true } },
-            { key: 'no', label: 'Не отмечено', rule: { field: activeProp.id, op: 'is' as const, value: false } }
-          ]"
-          :key="opt.key"
+          v-for="opt in propChoices(activeProp, activeRule)"
+          :key="opt.label"
           type="button"
           role="radio"
-          :aria-checked="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
+          :aria-checked="opt.checked"
           class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="setPropRule(activeProp.id, opt.rule)"
         >
           <span class="flex-1">{{ opt.label }}</span>
           <UIcon
-            v-if="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
-            name="i-lucide-check"
-            class="size-4 shrink-0 text-accent-ink"
-          />
-        </button>
-      </div>
-
-      <div
-        v-else-if="activeProp.type === 'created' || activeProp.type === 'updated'"
-        role="radiogroup"
-        :aria-label="activeProp.name"
-        class="flex flex-col"
-      >
-        <button
-          v-for="opt in [
-            { key: 'any', label: 'Любое время', rule: null },
-            { key: 'today', label: 'Сегодня', rule: { field: activeProp.id, op: 'is' as const, value: 'today' } },
-            { key: 'week', label: 'За последние 7 дней', rule: { field: activeProp.id, op: 'is' as const, value: 'week' } }
-          ]"
-          :key="opt.key"
-          type="button"
-          role="radio"
-          :aria-checked="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-          @click="setPropRule(activeProp.id, opt.rule)"
-        >
-          <span class="flex-1">{{ opt.label }}</span>
-          <UIcon
-            v-if="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
+            v-if="opt.checked"
             name="i-lucide-check"
             class="size-4 shrink-0 text-accent-ink"
           />

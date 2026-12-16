@@ -52,7 +52,7 @@ async function copy() {
   const list = props.page.kind === 'today'
     ? dueToday(data.liveRecords, now)
     : onlyCollects(props.page) && props.page.views[0]
-      ? collected(props.page.views[0], data.liveRecords, now)
+      ? collected(props.page.views[0], data.liveRecords, now, props.page)
       : data.liveRecords.filter(r => r.pageId === props.page.id)
   const text = toMarkdown([props.page], list, [], now, data.nameOf)
   try {

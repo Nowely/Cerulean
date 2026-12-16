@@ -32,7 +32,7 @@ import { pageColor, suggestedGlyphs } from '~/domain/look'
 import { askIcon } from '~/domain/iconModel'
 import { clip, count, nb, RECORD_FORMS } from '~/domain/text'
 import { useLater } from '~/composables/useLater'
-import { useBackLayer } from '~/composables/useBackLayer'
+import { useBackLayer, useScreenScroll } from '~/composables/useBackLayer'
 import { usePinHeader } from '~/composables/useScreenHeader'
 import type { MenuItem } from '../overlay/ActionMenu.vue'
 import PageTile from '../common/PageTile.vue'
@@ -225,8 +225,19 @@ const TODAY_VIEW: ViewDef = listView('Сегодня и просрочено', {
 const allViews = computed(() => today.value ? [TODAY_VIEW] : props.page.views.length ? props.page.views : [listView('Список')])
 const views = computed(() => today.value ? [TODAY_VIEW] : visiblePageViews(props.page, allViews.value, viewId.value))
 const multiView = computed(() => !today.value && views.value.length > 1)
-const viewId = ref<Id | null>(null)
+const currentScroll = useScreenScroll()
+const entry = full.value ? currentScroll() : undefined
+if (entry?.viewId && !props.page.views.some(v => v.id === entry.viewId)) {
+  // A deleted view's offset and expanded rows do not belong to the fallback.
+  entry.viewId = undefined
+  entry.listLimit = undefined
+  entry.top = 0
+}
+const viewId = ref<Id | null>(entry?.viewId ?? null)
 const view = computed(() => views.value.find(v => v.id === viewId.value) ?? views.value[0]!)
+watch(() => view.value.id, (id) => {
+  if (entry && !today.value && props.page.views.length) entry.viewId = id
+}, { immediate: true })
 const doneView = computed(() => doneViewOf(props.page))
 const glance = computed(() => props.container === 'glance')
 /** What the records area draws: a glance shows any view as a list */
@@ -247,7 +258,7 @@ watch(() => props.page.id, () => {
  * «Фильтр»; the rows open as a preview over this page. The page's composer follows it (useCollecting)
  */
 const collecting = computed(() => !today.value && collects(view.value))
-const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, now.value, data.leaving) : [])
+const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, now.value, props.page, data.leaving) : [])
 const collectedRows = computed(() => hasQuery.value ? collectedAll.value.filter(matchesOwnerQuery) : collectedAll.value)
 const collectingNow = useCollecting()
 watch([() => props.page.id, () => view.value.id, collecting, full], ([pageId, id, on, isFull]) => {

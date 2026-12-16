@@ -11,7 +11,7 @@ export function isUnconfiguredPage(page: Page): boolean {
     const done = index === 1
     const rule = v.filter[0]
     return v.layout === 'list' && !v.named && v.name === (done ? DONE_VIEW : LAYOUT_NAMES.list)
-      && !collects(v) && !v.stock && !v.groupBy && v.sort === 'manual' && !v.sortProp && !v.summary
+      && !collects(v) && !v.pages?.length && !v.stock && !v.groupBy && v.sort === 'manual' && !v.sortProp && !v.summary
       && v.filter.length === 1 && rule?.field === 'done' && rule.op === 'is' && rule.value === done
       && !v.dues?.length && !v.asking && !Object.values(v.selectFilters ?? {}).some(ids => ids.length)
       && v.shown.length === 1 && v.shown[0] === 'due' && !v.noteOff && !v.hiddenCols?.length

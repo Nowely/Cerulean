@@ -43,7 +43,7 @@ describe('На неделе (v24 items 9, 11, 18, 19)', () => {
   })
 
   it('draws seven rows by date, each with its home page and its right column', () => {
-    const rows = collected(view, w.records, NOW)
+    const rows = collected(view, w.records, NOW, week)
     expect(rows.map(r => [r.text, w.home(r), rowEnd(r, view, NOW).text])).toEqual([
       ['Оплатить интернет', 'Задачи', 'было вчера'],
       ['Позвонить стоматологу', 'Задачи', 'сегодня, 10:00'],
@@ -59,28 +59,28 @@ describe('На неделе (v24 items 9, 11, 18, 19)', () => {
 
   it('is Сегодня plus its fold, exactly', () => {
     const today = [...dueToday(w.records, NOW), ...dueThisWeek(w.records, NOW)].map(r => r.text).sort()
-    expect(collected(view, w.records, NOW).map(r => r.text).sort()).toEqual(today)
+    expect(collected(view, w.records, NOW, week).map(r => r.text).sort()).toEqual(today)
     expect(dueThisWeek(w.records, NOW).map(r => r.text)).toEqual(['Поменять фильтр воды', 'Вызвать мастера', 'Длинная пробежка 14 км', 'Вернуть книгу в библиотеку'])
   })
 
   it('«На неделе» alone is today and the six days after it, never an overdue record', () => {
-    const rows = collected({ ...view, dues: ['week'] }, w.records, NOW)
+    const rows = collected({ ...view, dues: ['week'] }, w.records, NOW, week)
     expect(rows.map(r => r.text)).toEqual(['Позвонить стоматологу', 'Пробежка 6 км', 'Поменять фильтр воды', 'Вызвать мастера', 'Длинная пробежка 14 км', 'Вернуть книгу в библиотеку'])
-    expect(collected({ ...view, dues: ['late'] }, w.records, NOW).map(r => r.text)).toEqual(['Оплатить интернет'])
+    expect(collected({ ...view, dues: ['late'] }, w.records, NOW, week).map(r => r.text)).toEqual(['Оплатить интернет'])
   })
 
   it('«Любой» holds every open record, dated or not', () => {
-    const texts = collected({ ...view, dues: [] }, w.records, NOW).map(r => r.text)
+    const texts = collected({ ...view, dues: [] }, w.records, NOW, week).map(r => r.text)
     expect(texts).toContain('Записаться на забег')
     expect(texts).toContain('Хлеб')
     expect(texts.length).toBeGreaterThan(7)
   })
 
   it('ignores legacy asking flag and honors view.sort', () => {
-    const withLegacyAsking = collected({ ...view, dues: [], asking: true }, w.records, NOW).map(r => r.text)
-    const plain = collected({ ...view, dues: [] }, w.records, NOW).map(r => r.text)
+    const withLegacyAsking = collected({ ...view, dues: [], asking: true }, w.records, NOW, week).map(r => r.text)
+    const plain = collected({ ...view, dues: [] }, w.records, NOW, week).map(r => r.text)
     expect(withLegacyAsking).toEqual(plain)
-    const byName = collected({ ...view, sort: 'name' }, w.records, NOW).map(r => r.text)
+    const byName = collected({ ...view, sort: 'name' }, w.records, NOW, week).map(r => r.text)
     expect(byName).toEqual([...byName].sort((a, b) => a.localeCompare(b, 'ru')))
   })
 
@@ -129,7 +129,7 @@ describe('«Фильтр» (v24 items 8, 20, 27)', () => {
     const two = { ...view, pages: togglePicked(view, home.id) }
     expect(two.pages).toEqual([tasks.id, home.id])
     expect(togglePicked(two, tasks.id)).toEqual([home.id])
-    const rows = collected(two, w.records, NOW)
+    const rows = collected(two, w.records, NOW, w.page('На неделе'))
     expect(collectLead(w.page('На неделе'), two, rows.length)).toBe('5 записей с 2 страниц')
   })
 })

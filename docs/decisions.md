@@ -451,7 +451,7 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Refresh after a property conflict.** Keep the other tab's version and ask the person to check the changes and repeat the action. On an open card, «Обновить» shows the latest saved record, including its new page and parents if moved. Close the editor if the property disappeared. If another tab replaced the whole dataset, prompt for a page reload.
 
-- **2026-12-16 · Keep the place in a list.** Back and Forward restore the scroll position of the matching history entry. A new navigation starts at the top. The shell keeps at most 60 positions and shares its navigation listener across screens. Opening and closing a layer does not create a second list position.
+- **2026-12-16 · Keep the place in a list.** Back and Forward restore the selected view and expanded list before restoring the scroll position of the matching history entry. A new navigation starts at the top. The shell keeps at most 60 positions and shares its navigation listener across screens. Opening and closing a layer does not create a second list position.
 
 - **2026-12-16 · Start on an unconfigured page.** Keep all six starters on a fresh page, including one with a title. Stop offering replacements as soon as the person configures the list, adds a view or enters content, including a divider. Flush a pending note before deciding whether an untitled page can be discarded. Newly generated Quick Start examples distinguish page search from global search and restoring the original from creating a new example.
 
@@ -465,7 +465,9 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Keep the context of a draft.** If reloading on the first visible view could change the draft's inferred day, board column or collecting destination, defer the app update and ask the person to save the entry first. Keep transferring drafts whose explicit destination and date survive the update.
 
-- **2026-12-16 · Keep the Inbox available when connecting a second device.** Publish the switch to the bucket's Inbox in a single change to the page index after the first merge commits. Apply the same rule in other open tabs. The desktop quick capture field always has an Inbox, even while the old and new IDs are being reconciled.
+- **2026-12-16 · Keep the Inbox available when connecting a second device.** Publish the switch to the bucket's Inbox in a single change to the page index after the first merge commits. Apply the same rule in other open tabs. Remap open Inbox and Today pages without losing the field or a held record. Keep other edits waiting for «Обновить».
+
+- **2026-12-16 · Position and visibility.** Dropping on a mobile column label chooses only the stage. Reordering a limited sorted list puts the visible rows before the hidden tail without rewriting that tail. In collecting views, evaluate saved filters using their owner's field definitions, including system dates. A retained completion filter can still be removed after switching to a page without checkboxes.
 
 ## Not built on purpose
 

@@ -497,14 +497,20 @@ export default [
 
   { id: 'ag-8-mobile-scroll-history', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
-    const id = await store(p, async (data) => {
+    await store(p, async (data) => {
       const page = data.createPage({ title: 'Чтение' })
-      for (let i = 0; i < 40; i++) data.addRecord({ pageId: page.id, text: `Книга ${i}` })
+      data.updatePage(page.id, { views: [page.views[0], { ...page.views[0], id: 'later', name: 'На потом' }] })
+      for (let i = 0; i < 200; i++) data.addRecord({ pageId: page.id, text: `Книга ${i}` })
       await data.flush()
-      return page.id
     })
-    await open(p, `/p/${id}`, false)
-    const row = p.locator('main [data-row-text]').nth(18)
+    const homeLink = card(p, 'Чтение').locator('a')
+    await homeLink.click()
+    const tab = p.getByRole('tab', { name: 'На потом' })
+    await tab.click()
+    const rows = p.locator('main [data-row-text]')
+    expect(await rows.count() === 100, 'the first visit should show 100 rows')
+    await p.getByRole('button', { name: 'Показать ещё 100' }).click()
+    const row = rows.nth(179)
     const top = () => p.locator('main .scroll-fade').first().evaluate(el => el.scrollTop)
     await row.evaluate(el => el.scrollIntoView({ block: 'center' }))
     const saved = await top()
@@ -512,13 +518,24 @@ export default [
     await row.click()
     const link = p.getByRole('link', { name: 'Чтение', exact: true })
     await link.waitFor()
+    const checkReturn = async () => {
+      await tab.waitFor()
+      expect(await tab.getAttribute('aria-selected') === 'true', 'the second view was lost')
+      expect(await rows.count() === 200, 'the expanded list was lost')
+      await p.waitForFunction(y => document.querySelector('main .scroll-fade')?.scrollTop === y, saved)
+      expect(await p.locator('[data-header-hidden]').count() === 0, 'restoring scroll hid the header')
+    }
     await p.goBack()
-    await row.waitFor()
-    await p.waitForFunction(y => document.querySelector('main .scroll-fade')?.scrollTop === y, saved)
-    expect(await p.locator('[data-header-hidden]').count() === 0, 'restoring scroll hid the header')
+    await checkReturn()
+    await p.goBack()
+    await homeLink.waitFor()
+    await p.goForward()
+    await checkReturn()
     await p.goForward()
     await link.click()
-    await row.waitFor()
+    await tab.waitFor()
+    expect(await tab.getAttribute('aria-selected') === 'false', 'a new visit kept the second view')
+    expect(await rows.count() === 100, 'a new visit kept the expanded limit')
     expect(await top() === 0, 'opening the page as a new entry restored an old offset')
   } }
 ]

@@ -12,13 +12,14 @@ import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useScreen } from '~/composables/useScreen'
+import { useScreenScroll } from '~/composables/useBackLayer'
 import { useStockSessions } from '~/composables/useStockSessions'
 import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { hasOpenSwipe } from '~/composables/useSwipe'
 import { useViewFolded } from '~/composables/useViewFolded'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
-import { applyView, computeViewSummary, groupRecords, type Group } from '~/domain/views'
+import { applyView, computeViewSummary, groupRecords, limitGroups, type Group } from '~/domain/views'
 import { optionOf, pageHasSubitems } from '~/domain/props'
 import { isListPage } from '~/domain/auto'
 import { count, RECORD_FORMS } from '~/domain/text'
@@ -90,19 +91,14 @@ function enableEntering(el: Element) {
 // ---------- long pages ----------
 
 const STEP = 100
-const limit = ref(STEP)
-const total = computed(() => groups.value.reduce((n, g) => n + g.records.length, 0))
-/**
- * The groups cut to the first `limit` rows, in order; a group with nothing left is not shown. A row written since
- * the page was opened always shows, in its group, even past the cut: a send must never land out of sight (B4)
- */
-const shown = computed(() => {
-  if (total.value <= limit.value) return groups.value
-  let i = 0
-  const since = props.since ?? Number.POSITIVE_INFINITY
-  return groups.value.map(g => ({ ...g, records: g.records.filter(r => i++ < limit.value || r.addedAt >= since) }))
-    .filter(g => g.records.length)
+const currentScroll = useScreenScroll()
+const entry = props.readonly ? undefined : currentScroll()
+const limit = ref(entry?.listLimit ?? STEP)
+watch(limit, (n) => {
+  if (entry) entry.listLimit = n
 })
+const total = computed(() => groups.value.reduce((n, g) => n + g.records.length, 0))
+const shown = computed(() => total.value <= limit.value ? groups.value : limitGroups(groups.value, limit.value, props.since))
 const hidden = computed(() => total.value - shown.value.reduce((n, g) => n + g.records.length, 0))
 /** An ungrouped view of ticked records names itself above its rows: «Сделано» (v23); Покупки keeps its own words */
 const doneCaption = computed(() => !isListPage(props.page) && total.value > 0 && groups.value.length === 1 && !groups.value[0]!.label

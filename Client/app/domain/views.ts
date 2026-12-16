@@ -12,6 +12,8 @@ export interface Group {
   /** Due groups: «Просрочено» is written in warn */
   tone?: 'warn'
   records: Rec[]
+  /** First manual position among roots behind «Показать ещё». */
+  minHiddenOrder?: number
 }
 
 function matches(rec: Rec, rule: FilterRule, page?: Page, now = Date.now()): boolean {
@@ -274,6 +276,22 @@ export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leav
   return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
 }
 
+/** Keep newly written rows in their groups even beyond the list limit. */
+export function limitGroups(groups: Group[], limit: number, since = Infinity): Group[] {
+  const shown: Group[] = []
+  let i = 0
+  for (const group of groups) {
+    let minHiddenOrder = Infinity
+    const records: Rec[] = []
+    for (const rec of group.records) {
+      if (i++ < limit || rec.addedAt >= since) records.push(rec)
+      else minHiddenOrder = Math.min(minHiddenOrder, rec.order)
+    }
+    if (records.length) shown.push({ ...group, records, minHiddenOrder })
+  }
+  return shown
+}
+
 /** Only an explicit position replaces a sort. A column command puts the card first on a manual board. */
 export function dropOrder(view: ViewDef, groups: Group[], index: number | null) {
   const { sort, sortProp, sortDir } = view
@@ -281,8 +299,15 @@ export function dropOrder(view: ViewDef, groups: Group[], index: number | null) 
   const previousSort = sorted && index !== null ? { sort, sortProp, sortDir } : null
   const positions = new Map<Id, number>()
   if (previousSort) {
+    // Leave room for a drop after the last visible row without rewriting the hidden tail.
+    let start = 0
+    let count = 0
     for (const group of groups) {
-      for (const rec of group.records) positions.set(rec.id, positions.size)
+      count += group.records.length
+      if (group.minHiddenOrder !== undefined) start = Math.min(start, group.minHiddenOrder - count - 1)
+    }
+    for (const group of groups) {
+      for (const rec of group.records) positions.set(rec.id, start + positions.size)
     }
   }
   return { previousSort, positions, index: sorted ? index : index ?? 0 }
