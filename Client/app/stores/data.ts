@@ -748,7 +748,7 @@ export const useDataStore = defineStore('data', () => {
     return value ? value.kind !== 'page' && !current : current && current.kind !== 'page'
   }
 
-  // Older tabs and a 304 have no explicit ID pair. Only infer an unambiguous replacement.
+  // Older connections have no explicit ID pair. Only infer an unambiguous replacement.
   function replacement(before: Page, candidates: (Page | undefined)[], target?: Id, complete = true) {
     const live = candidates.filter((p): p is Page => !!p && !p.deletedAt && p.kind === before.kind)
     if (target) return live.find(p => p.id === target)
@@ -757,18 +757,13 @@ export const useDataStore = defineStore('data', () => {
     return choices.every(p => p.id === choices[0]?.id) ? choices[0] : undefined
   }
 
-  function publishPages(next: Record<Id, Page>, system?: First['system'], saved?: Rec[]) {
+  function publishPages(next: Record<Id, Page>, system?: First['system']) {
     for (const before of livePages.value) {
       if (before.kind === 'page' || next[before.id]) continue
-      const held = holding.value && records.value[holding.value]
-      // A 304 can catch up before the tab message, including a move to an existing Inbox.
-      const target = system?.[before.id] ?? saved?.find((r) => {
-        const here = records.value[r.id]
-        return here?.pageId === before.id && stampOf(here) === stampOf(r) && next[r.pageId]?.kind === before.kind
-      })?.pageId
-      const after = replacement(before, Object.values(next), target)
+      const after = replacement(before, Object.values(next), system?.[before.id])
       if (!after) continue
       switched[before.kind] = { from: before.id, to: after.id }
+      const held = holding.value && records.value[holding.value]
       if (held && held.pageId === before.id) {
         // Keep the editor mounted. Only the host identity follows immediately, not a peer's edits.
         held.pageId = after.id
@@ -2882,16 +2877,17 @@ export const useDataStore = defineStore('data', () => {
     // Only first connect remaps the Inbox and waits for commit to publish its changes.
     const beforeCommit = connecting ? current : undefined
     return storage.value.batch(async (writer, getMeta, getAll) => {
-      const [saved, id, version, pages, records, sections, entries, meta] = await Promise.all([
+      const [connection, id, version, pages, records, sections, entries, meta] = await Promise.all([
         getMeta('cloud'), getMeta('datasetId'), getMeta('schemaVersion'),
         getAll('pages'), getAll('records'), getAll('sections'), getAll('entries'),
         Promise.all(['settings', 'learned', 'gone', 'stamps'].map(async key => [key, await getMeta(key)] as const))
       ])
-      if (!current() || id !== initial || !accept(saved as CloudMeta | undefined)) return null
+      const saved = connection as CloudMeta | undefined
+      if (!current() || id !== initial || !accept(saved)) return null
       const data = { pages, records, sections, entries }
       // A refused startup migration left the old shape on disk and the upgraded one in memory.
       const local = version === MIGRATION_VERSION ? data : migrateDataset(data, Number(version ?? 0)).data
-      const latest = catchUpForSync(local, new Map(meta))
+      const latest = catchUpForSync(local, new Map(meta), saved?.system)
       return merge(writer, latest)
     }, beforeCommit)
   }
@@ -3048,7 +3044,7 @@ export const useDataStore = defineStore('data', () => {
   /** A peer may have committed before its notification arrived. Compare plain data under the merge
    * lock, applying differences through the same reactive path as a tab notification. The latest
    * saved stamp includes journal lines so a 304 needs no second scan to decide whether to upload. */
-  function catchUpForSync(saved: Dataset, meta: Map<string, unknown>) {
+  function catchUpForSync(saved: Dataset, meta: Map<string, unknown>, system?: First['system']) {
     const here = {
       pages: toRaw(pages.value),
       records: toRaw(storedRecords.value),
@@ -3075,7 +3071,7 @@ export const useDataStore = defineStore('data', () => {
           take(kind, id, undefined, nextPages)
         }
       }
-      if (nextPages) publishPages(nextPages, undefined, saved.records)
+      if (nextPages) publishPages(nextPages, system)
     }
     const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value }
     for (const [key, value] of Object.entries(localMeta)) {
@@ -3097,7 +3093,7 @@ export const useDataStore = defineStore('data', () => {
     // A round trip may refresh the previous file's ETag and timestamps during the network probe.
     const identity = (m?: CloudMeta | null) => m ? [m.device, m.endpoint, m.region, m.bucket, m.keyId, m.secret] : null
     const previous = identity(cloud.value)
-    return async (connection: Omit<CloudMeta, 'synced'>, there: Side) => {
+    return async (connection: Omit<CloudMeta, 'synced' | 'system'>, there: Side) => {
       const accept = (saved?: CloudMeta) => same(previous, identity(cloud.value)) && same(previous, identity(saved))
       const result = await mergeBatch(accept, (writer) => {
         const first = firstMerge({ ...side(), gone: plain(gone.value) }, there)
@@ -3112,7 +3108,7 @@ export const useDataStore = defineStore('data', () => {
         const upload = merged.ahead && !connection.newer
         const publish = writeRemote(merged, writer, first)
         const at = Math.max(clock, merged.top)
-        const next = { ...connection, synced: upload ? 0 : at }
+        const next = { ...connection, system: first.system, synced: upload ? 0 : at }
         writer.setMeta('cloud', next)
         return { publish, next, upload, at, added: first.added }
       }, { dataset: initial })

@@ -453,6 +453,47 @@ describe('two devices on one bucket', () => {
     }
   })
 
+  it('keeps empty system pages on their exact routes when a 304 precedes the tab message', async () => {
+    const desktop = await device({ manual: true })
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    const old = peer.data.livePages.filter(p => p.kind !== 'page')
+    expect(old.map(p => p.kind).sort()).toEqual(['inbox', 'today'])
+    expect(peer.data.liveRecords.some(r => old.some(p => p.id === r.pageId))).toBe(false)
+    // Two independent devices. The first page in the bucket sorts last in IndexedDB.
+    const pages = old.flatMap(p => ['z', 'a'].map(prefix => ({ ...p, id: `${prefix}-${p.kind}` })))
+    const file = fileOf({ ...emptySide(), pages })
+    const key = `cerulean-test/${DATA_KEY}`
+    s3.objects.set(key, { body: JSON.stringify(file), etag: '"other"' })
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const checkRoutes = () => {
+      for (const p of old) expect.soft(peer.data.routePage(p.id)?.id).toBe(`z-${p.kind}`)
+      expect.soft(peer.data.inbox.id).toBe('z-inbox')
+    }
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      const change = sent.mock.calls.find(([message]) => message.pages?.includes(old[0]!.id))![0]
+      post({ meta: ['cloud'] })
+      await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+      const etag = s3.objects.get(key)!.etag
+      s3.log.length = 0
+      await peer.cloud.roundTrip()
+      expect(s3.log[0]?.headers['if-none-match']).toBe(etag)
+      checkRoutes()
+      const before = peer.data.cloud
+      post(change)
+      await vi.waitFor(() => expect(peer.data.cloud !== before).toBe(true))
+      checkRoutes()
+      for (const p of old) {
+        expect(JSON.stringify(bucketFile())).not.toContain(p.id)
+        expect(toJSON(peer.data.snapshot())).not.toContain(p.id)
+      }
+    } finally {
+      sender.close()
+    }
+  })
+
   it.each([false, true])('saves an edit between the Inbox switch and its notification (conflicting edit: %s)', async (conflict) => {
     const phone = await device({ manual: true })
     expect((await phone.cloud.connect(FORM)).ok).toBe(true)

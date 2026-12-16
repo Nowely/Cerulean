@@ -157,7 +157,7 @@ export function mergeSides(here: Side, there: Side): Merged {
 // ---------- the first connect ----------
 
 export interface First {
-  /** System page IDs replaced on this connection, for the open tabs only. */
+  /** System page IDs replaced on this connection, local to this browser. */
   system: Record<Id, Id>
   /** This side as the bucket will know it: its Входящие and Сегодня, and the untouched pages, under the bucket's ids */
   here: Side
@@ -258,6 +258,8 @@ export type SyncError = 'key' | 'access' | 'reach'
  * and where the last round trip left off
  */
 export interface CloudMeta {
+  /** A tab can reconcile a connection from IndexedDB before receiving the tab message. */
+  system?: First['system']
   endpoint: string
   region: string
   bucket: string
