@@ -301,10 +301,11 @@ describe('two devices on one bucket', () => {
     }
   })
 
-  it.each(['notification', '304'])('a late visit never exposes a missing or duplicate Inbox before a %s', async (via) => {
+  it.each(['notification', '304'])('late page changes never expose a missing or duplicate Inbox before a %s', async (via) => {
     const phone = await device({ manual: true })
     await phone.cloud.connect(FORM)
     const desktop = await device({ manual: true })
+    const other = desktop.data.createPage({ title: 'Plans' })
     const row = desktop.data.addRecord({ pageId: desktop.data.inbox.id, text: 'Open' })
     await desktop.data.flush()
     const peer = await device({ dbName: desktop.dbName, manual: true })
@@ -314,6 +315,8 @@ describe('two devices on one bucket', () => {
     await vi.waitFor(() => expect(peer.data.waiting[row.id]?.text).toBe('Peer edit'))
     const old = peer.data.inbox.id
     const next = phone.data.inbox.id
+    const today = peer.data.livePages.find(p => p.kind === 'today')!
+    const plans = peer.data.pages[other.id]
     const sender = new TabSync(desktop.dbName, () => {})
     const post = sender.post.bind(sender)
     const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
@@ -329,19 +332,29 @@ describe('two devices on one bucket', () => {
       await desktop.data.flush()
       const change = sent.mock.calls.find(([message]) => message.pages?.includes(old))![0]
       // These partial notifications are delivered after commit, before the complete remap.
-      for (const id of [old, next]) {
+      desktop.data.updatePage(other.id, { title: 'Updated' })
+      await desktop.data.flush()
+      const partial = [[old], [next], [old, old], [next, next], [old, other.id], [today.id, today.id]]
+      for (const pages of via === 'notification' ? partial : partial.reverse()) {
         const applied = new Promise<void>((resolve) => {
           const off = peer.data.onChange(() => {
             off()
             resolve()
           })
         })
-        post({ pages: [id] })
+        post({ pages })
         await applied
+        if (pages.includes(other.id)) expect(plans?.title).toBe('Updated')
         expect.soft(ids()).toBe(old)
-        expect(peer.data.records[row.id]?.text).toBe('Open')
-        expect(peer.data.waiting[row.id]?.text).toBe('Peer edit')
+        expect.soft(peer.data.routePage(today.id)).toBe(today)
+        expect(peer.data.records[row.id]).toMatchObject({ pageId: old, text: 'Open' })
+        expect(peer.data.waiting[row.id]).toMatchObject({ pageId: old, text: 'Peer edit' })
       }
+      desktop.data.updatePage(other.id, { title: 'Remote' })
+      await desktop.data.flush()
+      post({ pages: [next, other.id], remote: true })
+      await vi.waitFor(() => expect(plans?.title).toBe('Remote'))
+      expect.soft(ids()).toBe(old)
       if (via === 'notification') post(change)
       else {
         post({ meta: ['cloud'] })
@@ -373,6 +386,8 @@ describe('two devices on one bucket', () => {
     await a.cloud.roundTrip()
     const reopened = await device({ dbName: a.dbName, manual: true })
     await vi.waitFor(() => expect(peer.data.records[other.id]).toBeDefined())
+    expect(peer.data.livePages.filter(p => p.kind === 'inbox').map(p => p.id).sort())
+      .toEqual([local.pageId, other.pageId].sort())
     for (const row of [local, other]) {
       for (const { data } of [a, peer, reopened]) {
         expect.soft(data.liveRecords.some(r => r.id === row.id)).toBe(true)

@@ -781,7 +781,12 @@ export const useDataStore = defineStore('data', () => {
     for (const kind of KINDS) {
       const ids = change[kind]
       if (!ids?.length) continue
-      const values = await db.getMany(kind, ids)
+      // An unfamiliar Inbox can be independent or one half of a switch. Check the
+      // old ID in the same read, without applying changes outside the notification.
+      const readIds = kind === 'pages' && ids.some(id => !pages.value[id])
+        ? [...ids, ...livePages.value.filter(p => p.kind !== 'page' && !ids.includes(p.id)).map(p => p.id)]
+        : ids
+      const values = await db.getMany(kind, readIds)
       const nextPages = kind === 'pages' && ids.some((id, i) => switchesPage(id, values[i] as Page | undefined))
         ? { ...pages.value }
         : undefined
@@ -791,8 +796,21 @@ export const useDataStore = defineStore('data', () => {
           applied = true
         }
       })
-      // A single visit can reveal only one half of a committed switch. Wait for the pair.
-      if (nextPages && (change.remote || ids.length > 1)) publishPages(nextPages)
+      if (nextPages) {
+        // A delayed message can contain either half of a switch, alongside unrelated edits.
+        const missing = new Set(readIds.filter((_, i) => !values[i]))
+        for (const before of livePages.value) {
+          if (before.kind === 'page' || !missing.has(before.id)) continue
+          if (nextPages[before.id]) {
+            for (const id of ids) {
+              if (!pages.value[id] && nextPages[id]?.kind === before.kind) delete nextPages[id]
+            }
+          } else if (!Object.values(nextPages).some(p => p.kind === before.kind && !p.deletedAt)) {
+            nextPages[before.id] = before
+          }
+        }
+        publishPages(nextPages)
+      }
     }
     const keys = change.meta
     if (keys?.length) {
