@@ -98,7 +98,10 @@ watch(limit, (n) => {
   if (entry) entry.listLimit = n
 })
 const total = computed(() => groups.value.reduce((n, g) => n + g.records.length, 0))
-const shown = computed(() => total.value <= limit.value ? groups.value : limitGroups(groups.value, limit.value, props.since))
+const lastPlaced = ref<Id>()
+const shown = computed(() => total.value <= limit.value
+  ? groups.value
+  : limitGroups(groups.value, limit.value, props.since, lastPlaced.value))
 const hidden = computed(() => total.value - shown.value.reduce((n, g) => n + g.records.length, 0))
 /** An ungrouped view of ticked records names itself above its rows: «Сделано» (v23); Покупки keeps its own words */
 const doneCaption = computed(() => !isListPage(props.page) && total.value > 0 && groups.value.length === 1 && !groups.value[0]!.label
@@ -152,6 +155,7 @@ function place(id: Id, to: string, index: number) {
   const rec = data.records[id]
   const done = rec && data.placeRecord(props.page.id, props.view.id, shown.value, id, to, index)
   if (!rec || !done) return
+  lastPlaced.value = id
   if (done.into) notify(`${rec.text} → ${done.into.label}`, { label: 'Отменить', run: () => undoPlacement(done.undo) }, UNDO_MS)
   else if (done.manual) notify('Порядок: вручную', { label: 'Отменить', run: () => undoPlacement(done.undo) }, UNDO_MS)
 }
@@ -257,6 +261,7 @@ function dropTree(drop: TreeDrop) {
     else if (result.reason === 'order-conflict') notify('Не удалось переместить: порядок записей нельзя сохранить.')
     return
   }
+  if (!dest.parentId) lastPlaced.value = rec.id
   if (dest.parentId !== oldParent) {
     const parent = dest.parentId && data.records[dest.parentId]
     if (parent && data.settings.folded.includes(`record:${parent.id}`)) data.toggleFolded(`record:${parent.id}`)
@@ -297,8 +302,9 @@ function openHeld() {
 // ---------- «Очистить купленное» & inline collapsible «Сделано» ----------
 
 const doneOpen = ref(false)
-watch(() => [props.page.id, props.view.id], () => {
+watch([() => props.page.id, () => props.view.id], () => {
   doneOpen.value = false
+  lastPlaced.value = undefined
 })
 const inlineDone = computed(() => {
   const roots = props.doneRecords ?? []

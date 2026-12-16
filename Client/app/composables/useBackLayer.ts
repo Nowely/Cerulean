@@ -1,6 +1,6 @@
 import { onScopeDispose, watch } from 'vue'
 import { useRouter } from '#imports'
-import type { RouteLocationNormalized, Router } from 'vue-router'
+import type { Router } from 'vue-router'
 import { onBackPop } from '../utils/backHistory'
 
 type Layer = { id: number, active: () => boolean, close: () => void, order: number, keep: () => boolean }
@@ -38,19 +38,24 @@ function createCoordinator(router: Router) {
   // Query-only overlays such as search share the underlying screen's entry.
   const offsets = new Map<string, ScreenScroll>()
   let scroll: ScreenScroll = { top: 0 }
+  let currentKey: string | undefined
 
-  function enter(to: RouteLocationNormalized, from?: RouteLocationNormalized) {
+  function enter(fromPath?: string) {
+    const to = router.currentRoute.value
     const position = Number(history.state.position) - (marker(history.state)?.ids.length ?? 0)
-    const key = `${position}:${to.path}`
-    if (to.path !== from?.path) {
+    // Nuxt keeps the screen mounted when a system page replaces its ID at the same position.
+    const page = typeof to.meta.key === 'function' ? to.meta.key(to) : to.path
+    const key = `${position}:${page}`
+    if (to.path !== fromPath && key !== currentKey) {
       const saved = popRoute === to.fullPath ? offsets.get(key) : undefined
       scroll = saved ?? { top: 0 }
     }
+    currentKey = key
     offsets.delete(key)
     offsets.set(key, scroll)
     if (offsets.size > 60) offsets.delete(offsets.keys().next().value!)
   }
-  enter(router.currentRoute.value)
+  enter()
 
   function travel(count: number) {
     pending ??= new Promise<void>((resolve) => {
@@ -154,12 +159,12 @@ function createCoordinator(router: Router) {
       await travel(-stack.length)
     }
   })
-  const removeAfter = router.afterEach((to, from, failure) => {
+  const removeAfter = router.afterEach((_to, from, failure) => {
     if (!failure) {
       owner = crypto.randomUUID()
       // Router.replace preserves custom history state from the previous entry.
       history.replace(history.location, { [KEY]: null })
-      enter(to, from)
+      enter(from.path)
     }
     popRoute = undefined
     for (const layer of retained) {

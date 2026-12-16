@@ -249,13 +249,13 @@ onBeforeUnmount(closeStep)
       <button
         v-else
         type="button"
-        class="hit-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center truncate rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="hit-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :disabled="readonly"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
         @click="openTextEdit"
       >
-        {{ text }}
+        <span class="truncate">{{ text }}</span>
       </button>
     </template>
 
@@ -350,16 +350,16 @@ onBeforeUnmount(closeStep)
 
     <!-- Plain text property: compact inline edit dialog -->
     <template v-else-if="prop">
-      <span v-if="readonly">{{ text }}</span>
+      <span v-if="readonly" class="max-w-36 truncate">{{ text }}</span>
       <button
         v-else
         type="button"
-        class="hit-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center truncate rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="hit-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
         @click="openTextEdit"
       >
-        {{ text }}
+        <span class="truncate">{{ text }}</span>
       </button>
     </template>
   </span>

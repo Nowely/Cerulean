@@ -467,7 +467,7 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Keep the Inbox available when connecting a second device.** Publish the switch to the bucket's Inbox in a single change to the page index after the first merge commits. Apply the same rule in other open tabs. Remap open Inbox and Today pages without losing the field or a held record. Keep other edits waiting for «Обновить».
 
-- **2026-12-16 · Position and visibility.** Dropping on a mobile column label chooses only the stage. Reordering a limited sorted list puts the visible rows before the hidden tail without rewriting that tail. In collecting views, evaluate saved filters using their owner's field definitions, including system dates. A retained completion filter can still be removed after switching to a page without checkboxes.
+- **2026-12-16 · Position and visibility.** Dropping on another mobile column label chooses only the stage. Dropping on the current column label still moves a card to the top. Reordering a limited sorted list puts the visible rows before the hidden tail without rewriting that tail. Keep the last moved row visible when it lands beyond the list limit. In collecting views, evaluate saved filters using their owner's field definitions, including system dates. A retained completion filter can still be removed after switching to a page without checkboxes. Reset filters from the open page only.
 
 ## Not built on purpose
 

@@ -513,6 +513,8 @@ export default [
     expect(await group.getAttribute('aria-expanded') === 'false', 'search opened a saved group')
     await group.tap()
     await row('Проект А').waitFor()
+    // The completed section may still be leaving while the active group is opening.
+    await row('Деталь отчёта').waitFor({ state: 'hidden' })
     expect(!await row('Деталь сметы').isVisible() && !await row('Деталь отчёта').isVisible(), 'search changed folds')
 
     await tab('Доска')

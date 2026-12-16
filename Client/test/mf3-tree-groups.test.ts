@@ -78,7 +78,9 @@ describe('tree moves in grouped and sorted views', () => {
     expect(plain(data.records)).toEqual(before)
   })
 
-  it.each(['child', 'root', 'fresh'])('keeps the sorted prefix ahead of unseen rows on a %s row move', (kind) => {
+  it.each([
+    ['child', 0, 101], ['child', 100, 102], ['root', 100, 101], ['fresh', 0, 100]
+  ] as const)('keeps a %s row visible at index %i and shows only %i rows', (kind, index, visibleCount) => {
     const data = useDataStore()
     const page = data.createPage({ title: 'Long list' })
     const rank = data.addProp(page.id, { type: 'number', name: 'Приоритет' })!
@@ -88,7 +90,7 @@ describe('tree moves in grouped and sorted views', () => {
       pageId: page.id, text: String(i + 1), values: { [rank.id]: i },
       order: i < 100 ? i : 90 - i, addedAt: i === 101 ? NOW : NOW - 1
     }))
-    const child = data.addRecord({ pageId: page.id, text: 'Child', parentId: roots[0]!.id })
+    const child = data.addRecord({ pageId: page.id, text: 'Child', parentId: roots[0]!.id, addedAt: NOW - 1 })
     const groups = () => applyView(page, data.recordsOf(page.id), page.views[0]!, NOW)
     const ids = () => groups()[0]!.records.map(r => r.id)
     const before = ids()
@@ -96,19 +98,22 @@ describe('tree moves in grouped and sorted views', () => {
     const fresh = roots[101]!
     const shown = limitGroups(groups(), 100, NOW)
     expect(shown[0]!.records.map(r => r.id)).toEqual([...before.slice(0, 100), fresh.id])
-    const moved = kind === 'child' ? child : kind === 'root' ? roots[49]! : fresh
+    const moved = kind === 'child' ? child : kind === 'root' ? roots[99]! : fresh
     const expected = shown[0]!.records.map(r => r.id).filter(id => id !== moved.id)
-    const index = kind === 'root' ? expected.length : 0
     expected.splice(index, 0, moved.id)
     const result = kind === 'child'
-      ? data.placeTreeRecord(page.id, view, shown, moved.id, null, 'all', 0, NOW)
+      ? data.placeTreeRecord(page.id, view, shown, moved.id, null, 'all', index, NOW)
       : data.placeRecord(page.id, view, shown, moved.id, 'all', index)
     const undo = result && ('ok' in result ? result.ok && result.undo : result.undo)
     expect(ids()).toEqual([...expected, ...hidden.map(r => r.id)])
     expect(groups()[0]!.records.at(-3)!.order).toBeLessThan(hidden[0]!.order)
     expect([roots[102], roots[100]]).toEqual(hidden)
+    const displayed = () => limitGroups(groups(), 100, NOW, moved.id)[0]!.records.map(r => r.id)
+    expect(displayed()[index]).toBe(moved.id)
+    expect(displayed()).toHaveLength(visibleCount)
     expect(undo && undo()).toBe('restored')
     expect(ids()).toEqual(before)
+    expect(displayed()).toEqual(shown[0]!.records.map(r => r.id))
     expect(child.parentId).toBe(roots[0]!.id)
   })
 

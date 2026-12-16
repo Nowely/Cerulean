@@ -276,15 +276,15 @@ export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leav
   return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
 }
 
-/** Keep newly written rows in their groups even beyond the list limit. */
-export function limitGroups(groups: Group[], limit: number, since = Infinity): Group[] {
+/** Keep new rows and the last drop visible without revealing the entire gap between them. */
+export function limitGroups(groups: Group[], limit: number, since = Infinity, lastPlaced?: Id): Group[] {
   const shown: Group[] = []
   let i = 0
   for (const group of groups) {
     let minHiddenOrder = Infinity
     const records: Rec[] = []
     for (const rec of group.records) {
-      if (i++ < limit || rec.addedAt >= since) records.push(rec)
+      if (i++ < limit || rec.addedAt >= since || (lastPlaced && rec.id === lastPlaced)) records.push(rec)
       else minHiddenOrder = Math.min(minHiddenOrder, rec.order)
     }
     if (records.length) shown.push({ ...group, records, minHiddenOrder })
