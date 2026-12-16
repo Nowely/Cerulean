@@ -397,6 +397,62 @@ describe('two devices on one bucket', () => {
     }
   })
 
+  it.each(['new', 'existing', 'legacy', '304', '304 existing'])('follows the remapped Inbox past an independent one (%s target)', async (via) => {
+    const desktop = await device({ manual: true })
+    const old = desktop.data.inbox
+    const row = desktop.data.addRecord({ pageId: old.id, text: 'Open' })
+    const other = desktop.data.createPage({ id: 'z-other', kind: 'inbox', order: old.order })
+    const target = { ...old, id: 'z-target' }
+    if (via.includes('existing')) desktop.data.createPage(target)
+    const file = fileOf({ ...emptySide(), pages: [target] })
+    s3.objects.set(`cerulean-test/${DATA_KEY}`, { body: JSON.stringify(file), etag: '"other"' })
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    const ids = () => peer.data.livePages.filter(p => p.kind === 'inbox').map(p => p.id)
+    const before = ids()
+    expect(before.slice(0, 2)).toEqual([old.id, other.id])
+    desktop.data.hold(row.id)
+    peer.data.hold(row.id)
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      expect.soft(desktop.data.routePage(old.id)?.id).toBe(target.id)
+      expect.soft(desktop.data.inbox.id).toBe(target.id)
+      expect.soft(desktop.data.records[row.id]?.pageId).toBe(target.id)
+      const applied = new Promise<void>((resolve) => {
+        const off = peer.data.onChange(() => {
+          off()
+          resolve()
+        })
+      })
+      post({ pages: [old.id] })
+      await applied
+      expect.soft(ids()).toEqual(before)
+      expect.soft(peer.data.records[row.id]?.pageId).toBe(old.id)
+      peer.data.updateRecord(row.id, { text: 'Saved in gap' })
+      await peer.data.flush()
+      if (via.startsWith('304')) {
+        post({ meta: ['cloud'] })
+        await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+        await peer.cloud.roundTrip()
+      } else {
+        const change = sent.mock.calls.find(([message]) => message.pages?.includes(old.id))![0]
+        post(via === 'legacy' ? { ...change, system: undefined } : change)
+        await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+      }
+      expect.soft(ids().sort()).toEqual([other.id, target.id])
+      expect.soft(peer.data.routePage(old.id)?.id).toBe(target.id)
+      expect.soft(peer.data.inbox.id).toBe(target.id)
+      expect.soft(peer.data.records[row.id]?.pageId).toBe(target.id)
+      const reopened = await device({ dbName: peer.dbName, manual: true })
+      expect(reopened.data.records[row.id]).toMatchObject({ pageId: target.id, text: 'Saved in gap' })
+    } finally {
+      sender.close()
+    }
+  })
+
   it.each([false, true])('saves an edit between the Inbox switch and its notification (conflicting edit: %s)', async (conflict) => {
     const phone = await device({ manual: true })
     expect((await phone.cloud.connect(FORM)).ok).toBe(true)

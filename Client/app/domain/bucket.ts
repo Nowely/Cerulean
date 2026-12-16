@@ -157,6 +157,8 @@ export function mergeSides(here: Side, there: Side): Merged {
 // ---------- the first connect ----------
 
 export interface First {
+  /** System page IDs replaced on this connection, for the open tabs only. */
+  system: Record<Id, Id>
   /** This side as the bucket will know it: its Входящие and Сегодня, and the untouched pages, under the bucket's ids */
   here: Side
   /** What goes from here: its own Входящие and Сегодня and the untouched pages the bucket has, with their examples */
@@ -189,6 +191,7 @@ export function firstMerge(here: Side, there: Side): First {
       taken.add(t.id)
     }
   }
+  const system = Object.fromEntries(to)
   const owned = new Set(here.records.filter(r => !r.seed || r.updatedAt !== undefined).map(r => r.pageId))
   const hasSeed = new Set(here.records.filter(r => r.seed && r.updatedAt === undefined).map(r => r.pageId))
   const hasUserBody = (p: Page, seeded: Set<Id>) => !seeded.has(p.id) && !isEmptyDoc(bodyOf(p))
@@ -236,7 +239,7 @@ export function firstMerge(here: Side, there: Side): First {
     pages: theirPages.filter(p => p.kind === 'page' && !mineIds.has(p.id) && !taken.has(p.id) && retired.pages[p.id] === undefined).length,
     records: live(there.records, there.gone.records).filter(r => !r.seed && !mineIds.has(r.id) && livePageIds.has(r.pageId)).length
   }
-  return { here: { ...here, pages, records, entries, learned }, dropped, retired, added }
+  return { here: { ...here, pages, records, entries, learned }, system, dropped, retired, added }
 }
 
 /** The receipt of the first connect: «Из бакета добавлено: 1 страница, 3 записи»; nothing new is «Синхронизация включена» */

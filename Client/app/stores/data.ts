@@ -252,7 +252,12 @@ export const useDataStore = defineStore('data', () => {
     return holds(a, b) || holds(b, a)
   }
 
-  const inbox = computed(() => livePages.value.find(p => p.kind === 'inbox')!)
+  // Keep the exact destination while open system pages replace their route.
+  let switched: Partial<Record<'inbox' | 'today', { from: Id, to: Id }>> = {}
+  const inbox = computed(() => {
+    const target = switched.inbox && pages.value[switched.inbox.to]
+    return target && !target.deletedAt ? target : livePages.value.find(p => p.kind === 'inbox')!
+  })
   const sectionList = computed(() => Object.values(sections.value).sort((a, b) => a.order - b.order))
   /** «Мои страницы»: pages without a section and outside Избранное, newest first by creation (a list you aim at must not reorder) */
   const recentlyMade = computed(() => livePages.value
@@ -732,13 +737,10 @@ export const useDataStore = defineStore('data', () => {
     outgoing[kind] = [...(outgoing[kind] ?? []), ...ids]
   }
 
-  // Only the previous IDs are needed while open system pages replace their route.
-  const systemKinds = ['inbox', 'today'] as const
-  let previousIds: Partial<Record<typeof systemKinds[number], Id>> = {}
   function routePage(id: Id) {
     if (pages.value[id]) return pages.value[id]
-    const kind = systemKinds.find(k => previousIds[k] === id)
-    return kind && livePages.value.find(p => p.kind === kind)
+    const move = Object.values(switched).find(pair => pair.from === id)
+    return move && pages.value[move.to]
   }
 
   function switchesPage(id: Id, value?: Page) {
@@ -746,14 +748,27 @@ export const useDataStore = defineStore('data', () => {
     return value ? value.kind !== 'page' && !current : current && current.kind !== 'page'
   }
 
-  function publishPages(next: Record<Id, Page>) {
-    for (const kind of systemKinds) {
-      const before = livePages.value.find(p => p.kind === kind)
-      if (!before || next[before.id]) continue
-      const after = Object.values(next).find(p => p.kind === kind && !p.deletedAt)
-      if (!after) continue
-      previousIds[kind] = before.id
+  // Older tabs and a 304 have no explicit ID pair. Only infer an unambiguous replacement.
+  function replacement(before: Page, candidates: (Page | undefined)[], target?: Id, complete = true) {
+    const live = candidates.filter((p): p is Page => !!p && !p.deletedAt && p.kind === before.kind)
+    if (target) return live.find(p => p.id === target)
+    const added = live.filter(p => !pages.value[p.id])
+    const choices = added.length || !complete ? added : live
+    return choices.every(p => p.id === choices[0]?.id) ? choices[0] : undefined
+  }
+
+  function publishPages(next: Record<Id, Page>, system?: First['system'], saved?: Rec[]) {
+    for (const before of livePages.value) {
+      if (before.kind === 'page' || next[before.id]) continue
       const held = holding.value && records.value[holding.value]
+      // A 304 can catch up before the tab message, including a move to an existing Inbox.
+      const target = system?.[before.id] ?? saved?.find((r) => {
+        const here = records.value[r.id]
+        return here?.pageId === before.id && stampOf(here) === stampOf(r) && next[r.pageId]?.kind === before.kind
+      })?.pageId
+      const after = replacement(before, Object.values(next), target)
+      if (!after) continue
+      switched[before.kind] = { from: before.id, to: after.id }
       if (held && held.pageId === before.id) {
         // Keep the editor mounted. Only the host identity follows immediately, not a peer's edits.
         held.pageId = after.id
@@ -783,34 +798,35 @@ export const useDataStore = defineStore('data', () => {
       if (!ids?.length) continue
       // An unfamiliar Inbox can be independent or one half of a switch. Check the
       // old ID in the same read, without applying changes outside the notification.
-      const readIds = kind === 'pages' && ids.some(id => !pages.value[id])
+      const readIds = kind === 'pages' && (ids.some(id => !pages.value[id]) || change.meta?.includes('cloud'))
         ? [...ids, ...livePages.value.filter(p => p.kind !== 'page' && !ids.includes(p.id)).map(p => p.id)]
         : ids
       const values = await db.getMany(kind, readIds)
       const nextPages = kind === 'pages' && ids.some((id, i) => switchesPage(id, values[i] as Page | undefined))
         ? { ...pages.value }
         : undefined
+      const wait = nextPages && new Set<Id>()
+      if (wait) {
+        // A delayed message can contain only half a switch. Never delete and reinsert
+        // the old page: equal-order independent Inboxes would change places.
+        const incoming = values as (Page | undefined)[]
+        for (const before of livePages.value) {
+          if (before.kind === 'page') continue
+          const index = readIds.indexOf(before.id)
+          if (index < 0 || incoming[index]) continue
+          const after = replacement(before, incoming, change.system?.[before.id], !!change.meta?.includes('cloud'))
+          if (index < ids.length && after && !mine(kind, before.id) && !mine(kind, after.id)) continue
+          wait.add(before.id)
+          for (const p of incoming) if (p?.kind === before.kind && !pages.value[p.id]) wait.add(p.id)
+        }
+      }
       ids.forEach((id, i) => {
         if (!mine(kind, id)) {
-          take(kind, id, values[i], nextPages)
+          if (!wait?.has(id)) take(kind, id, values[i], nextPages)
           applied = true
         }
       })
-      if (nextPages) {
-        // A delayed message can contain either half of a switch, alongside unrelated edits.
-        const missing = new Set(readIds.filter((_, i) => !values[i]))
-        for (const before of livePages.value) {
-          if (before.kind === 'page' || !missing.has(before.id)) continue
-          if (nextPages[before.id]) {
-            for (const id of ids) {
-              if (!pages.value[id] && nextPages[id]?.kind === before.kind) delete nextPages[id]
-            }
-          } else if (!Object.values(nextPages).some(p => p.kind === before.kind && !p.deletedAt)) {
-            nextPages[before.id] = before
-          }
-        }
-        publishPages(nextPages)
-      }
+      if (nextPages) publishPages(nextPages, change.system)
     }
     const keys = change.meta
     if (keys?.length) {
@@ -888,7 +904,7 @@ export const useDataStore = defineStore('data', () => {
   let startupPurge = false
 
   function apply(data: Dataset) {
-    previousIds = {}
+    switched = {}
     edits.clear()
     startupPurge = false
     // A replacement in either tab can be uploaded before the next startup.
@@ -3008,9 +3024,16 @@ export const useDataStore = defineStore('data', () => {
     return () => {
       see(m.top)
       // The desktop composer reads inbox.id synchronously. Swap the page index once, keeping existing page objects.
-      const nextPages = m.take.pages.some(p => switchesPage(p.id, p)) ? { ...pages.value } : undefined
+      const targets = Object.values(first?.system ?? {})
+      const nextPages = targets.length || m.take.pages.some(p => switchesPage(p.id, p)) ? { ...pages.value } : undefined
       for (const update of publish) update(nextPages)
-      if (nextPages) publishPages(nextPages)
+      if (first && outgoing && targets.length) {
+        // A destination already on disk need not be among the bucket's writes.
+        outgoing.system = first.system
+        const missing = targets.filter(id => !outgoing?.pages?.includes(id))
+        if (missing.length) tell('pages', missing, true)
+      }
+      if (nextPages) publishPages(nextPages, first?.system)
       readMeta(meta)
       if (meta.size) tell('meta', [...meta.keys()], true)
       return m.settings?.value ?? null
@@ -3035,7 +3058,7 @@ export const useDataStore = defineStore('data', () => {
     let latest = 0
     for (const kind of SYNC_KINDS) {
       const ids = Object.keys(here[kind])
-      const nextPages = kind === 'pages' && saved.pages.some(p => switchesPage(p.id, p)) ? { ...pages.value } : undefined
+      let nextPages = kind === 'pages' && saved.pages.some(p => switchesPage(p.id, p)) ? { ...pages.value } : undefined
       let missing = ids.length
       for (const value of saved[kind]) {
         // A nonnumeric stamp in an imported copy must not turn the whole maximum into NaN.
@@ -3047,9 +3070,12 @@ export const useDataStore = defineStore('data', () => {
       // IndexedDB keys are unique. Only build a lookup if some original IDs were absent.
       if (missing) {
         const present = new Set(saved[kind].map(value => value.id))
-        for (const id of ids) if (!present.has(id)) take(kind, id, undefined, nextPages)
+        for (const id of ids) if (!present.has(id)) {
+          if (kind === 'pages' && switchesPage(id)) nextPages ??= { ...pages.value }
+          take(kind, id, undefined, nextPages)
+        }
       }
-      if (nextPages) publishPages(nextPages)
+      if (nextPages) publishPages(nextPages, undefined, saved.records)
     }
     const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value }
     for (const [key, value] of Object.entries(localMeta)) {
