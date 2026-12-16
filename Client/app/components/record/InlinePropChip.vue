@@ -350,7 +350,10 @@ onBeforeUnmount(closeStep)
 
     <!-- Plain text property: compact inline edit dialog -->
     <template v-else-if="prop">
-      <span v-if="readonly" class="max-w-36 truncate">{{ text }}</span>
+      <span
+        v-if="readonly"
+        class="max-w-36 truncate"
+      >{{ text }}</span>
       <button
         v-else
         type="button"
