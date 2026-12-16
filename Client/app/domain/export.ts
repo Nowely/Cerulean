@@ -10,6 +10,7 @@ import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
 import { DEFAULT_SETTINGS } from './factory'
 import { homeOrder, type HomePosition } from './homeOrder'
+import { isStockProperty, isSystemPropType, safeHref } from './props'
 
 export interface Snapshot {
   app: 'cerulean'
@@ -416,7 +417,7 @@ function sameStockData(a: Rec, aPage: Page, b: Rec, bPage: Page): boolean {
 }
 
 /**
- * Ordinary properties match by name and type, options by name. Stock pairs match only by their explicit IDs;
+ * Ordinary properties match by name and type, system timestamps by type alone. Stock pairs match only by their explicit IDs;
  * otherwise they and their specialized views are added without changing existing views or properties.
  */
 function mergeProps(page: Page, source: Page, update: (page: Page) => void): PropMap {
@@ -448,7 +449,8 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
   for (const f of source.props) {
     let mine = stockIds.has(f.id)
       ? (sameStockIds.has(f.id) ? props.find(p => p.id === f.id && p.type === f.type) : undefined)
-      : props.find(p => !page.stocks?.some(s => s.amountProp === p.id || s.normProp === p.id) && ![...stockIds].some(id => out.get(id)?.id === p.id) && normalize(p.name) === normalize(f.name) && p.type === f.type)
+      : props.find(p => p.type === f.type && (isSystemPropType(f.type) || normalize(p.name) === normalize(f.name))
+        && !isStockProperty(page, p.id) && ![...stockIds].some(id => out.get(id)?.id === p.id))
     if (!mine) {
       // The options come over one by one below
       mine = { ...f, id: props.some(p => p.id === f.id) ? uid('f') : f.id, name: stockIds.has(f.id) ? uniqueStockName(f.name, props.map(p => p.name)) : f.name, options: f.options ? [] : undefined }
@@ -457,7 +459,11 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
     }
     const options = new Map<Id, Id>()
     for (const o of f.options ?? []) {
-      const same = mine.options?.find(x => normalize(x.name) === normalize(o.name))
+      // URL → select keeps paths, queries and fragments verbatim, even on intranet hosts.
+      // safeHref alone would also treat single-word labels as hosts.
+      const url = /^(?:https?|mailto):|\/|[?#]./i.test(o.name.trim()) && safeHref(o.name)
+      const same = mine.options?.find(x => x.name === o.name)
+        ?? (url ? undefined : mine.options?.find(x => normalize(x.name) === normalize(o.name)))
       if (same) {
         options.set(o.id, same.id)
         continue

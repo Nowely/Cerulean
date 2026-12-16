@@ -1,5 +1,6 @@
 import type { Id, Page, Rec } from './types'
-import { learn, type Learned } from './rules'
+import type { Learned } from './rules'
+import { stems } from './text'
 import { topOrder } from './views'
 
 /** Plan a checked selection against the same snapshot used to validate the move. */
@@ -19,13 +20,17 @@ export function planMove(selected: Rec[][], destination: Page | Map<Id, Id>, row
   // Triage prepends one branch at a time (even A → B → A). A single picker
   // prepends the entire block. Learn in selection order in either case.
   const orders = new Map<Id, number>()
+  let learned: Learned | undefined
   const updates = moves.flatMap(({ branch, to }, i) => {
     const order = orders.get(to.id) ?? topOrder(roots.get(to.id)!)
     orders.set(to.id, triage ? order - 1 : order)
-    if (to.kind === 'page') words = learn(words, branch[0]!.text, to.id)
+    if (to.kind === 'page') {
+      learned ??= { ...words }
+      for (const stem of stems(branch[0]!.text)) learned[stem] = to.id
+    }
     return moveBranch(branch, hosts, to, triage ? order : order - moves.length + i + 1)
   })
-  return { page: moves[0]!.to, moving: moves.map(m => m.branch), updates, words }
+  return { page: moves[0]!.to, moving: moves.map(m => m.branch), updates, words: learned ?? words }
 }
 
 /** Preserve matching properties and drop incompatible stock bindings on every level. */

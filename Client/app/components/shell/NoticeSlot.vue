@@ -10,6 +10,7 @@ import { useDataStore } from '~/stores/data'
 import { useCopy } from '~/composables/useCopy'
 import { useNoticeSlot } from '~/composables/useNotify'
 import { useNoticeSwipe } from '~/composables/useNoticeSwipe'
+import { clip } from '~/domain/text'
 
 const props = withDefaults(defineProps<{
   /** dock: above the composer; bare: the foot of a screen without one; sheet: the foot of an open sheet */
@@ -24,10 +25,17 @@ const slot = useNoticeSlot(props.place === 'sheet' ? 1 : 0, () => props.active)
 // An undo or a refused send gets its usual time. A refused edit is still here afterwards.
 const notice = computed(() => {
   if (!slot.shows.value) return null
-  if (ui.notice || !data.unsaved) return ui.notice
-  return data.editConflict
-    ? { id: 0, title: 'Правки не сохранены. Версии расходятся', action: { label: 'Скачать копию', run: () => saveCopy('json') } }
-    : { id: 0, title: 'Изменения не сохранены', action: { label: 'Повторить', run: data.retryEdits } }
+  if (ui.notice || !data.unsavedEdit) return ui.notice
+  const { kind, title, more } = data.unsavedEdit
+  return {
+    id: 0,
+    title: data.editConflict ? 'Версии расходятся' : 'Изменения не сохранены',
+    subject: `${kind === 'pages' ? 'Страница' : 'Запись'} «${clip(title)}»`,
+    more,
+    action: data.editConflict
+      ? { label: 'Скачать копию', run: () => saveCopy('json') }
+      : { label: 'Повторить', run: data.retryEdits }
+  }
 })
 const noticeBox = ref<HTMLElement>()
 const swipe = useNoticeSwipe(noticeBox, () => notice.value?.id, (id) => {
@@ -134,8 +142,18 @@ defineExpose({ showing: computed(() => !!notice.value) })
           >
             <!-- The padding sits outside the clamp, or the clipped third line peeks through it -->
             <span class="min-w-0 flex-1 py-1.5 leading-snug">
+              <template v-if="'subject' in notice">
+                <span class="block truncate">{{ notice.title }}</span>
+                <span class="flex gap-1">
+                  <span class="truncate">{{ notice.subject }}</span>
+                  <span
+                    v-if="notice.more"
+                    class="shrink-0"
+                  >и ещё {{ notice.more }}</span>
+                </span>
+              </template>
               <span
-                v-if="moved"
+                v-else-if="moved"
                 class="flex min-w-0 items-baseline gap-1"
               >
                 <!-- The space keeps «Яйца → Овощи» one phrase for screen readers and search; the gap draws it -->

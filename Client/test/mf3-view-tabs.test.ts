@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { insertView, isUnconfiguredPage, layoutPatch, LAYOUTS, undoSourcePatch } from '~/components/page/viewTabsModel'
+import { insertView, isUnconfiguredPage, layoutPatch, LAYOUTS, listGroupLabel, undoSourcePatch } from '~/components/page/viewTabsModel'
 import { newPage } from '~/domain/factory'
+import { visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
 import type { Layout, ViewDef } from '~/domain/types'
 
@@ -39,6 +40,30 @@ describe('mf3 view tabs', () => {
     const { view } = insertView([current], current, 'board')
     expect(view.layout).toBe('board')
     expect(view.from).toBeUndefined()
+  })
+
+  it.each(['due', 'stage'])('shows the %s grouping shortcut only on the local list', (groupBy) => {
+    const page = newPage({ props: [{ id: 'stage', name: 'Этап', type: 'select' }] })
+    const view = listView('Планы', { groupBy })
+    const label = groupBy === 'due' ? 'По сроку' : 'Этап'
+    expect(listGroupLabel(page, view)).toBe(label)
+    for (const { value: layout } of LAYOUTS) {
+      expect(listGroupLabel(page, { ...view, layout })).toBe(layout === 'list' ? label : '')
+    }
+    for (const from of ['all', 'pick'] as const) {
+      const collected = { ...view, from }
+      expect(listGroupLabel(page, collected)).toBe('')
+      expect(listGroupLabel(page, { ...collected, from: 'self' })).toBe(label)
+    }
+  })
+
+  it.each([undefined, 'unknown'])('keeps the calendar fallback for a saved layout of %s without rewriting it', (layout) => {
+    const saved = { ...listView('Архив', { from: 'all' }), layout } as ViewDef
+    const next = listView('Список')
+    const views = visiblePageViews(newPage(), [saved, next])
+    expect(views.map(view => view.layout)).toEqual(['calendar', 'list'])
+    expect(saved.layout).toBe(layout)
+    expect(undoSourcePatch(views[0]!, { ...saved, from: 'self' })).toEqual({ from: 'all', pages: saved.pages })
   })
 
   it('follows layout changes for numbered defaults but keeps typed and semantic names', () => {

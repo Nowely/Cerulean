@@ -469,6 +469,18 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Position and visibility.** Dropping on another mobile column label chooses only the stage. Dropping on the current column label still moves a card to the top. Reordering a limited sorted list puts the visible rows before the hidden tail without rewriting that tail. Keep the last moved row visible when it lands beyond the list limit. In collecting views, evaluate saved filters using their owner's field definitions, including system dates. A retained completion filter can still be removed after switching to a page without checkboxes. Reset filters from the open page only.
 
+- **2026-12-16 · Keep distinct link choices when adding a backup.** On a matching page, preserve the original spelling of web addresses and mail links used as choices. Two paths differing only in case can lead to different documents. Exact matches take priority. Ordinary labels retain their case-insensitive match. A label like `QA/Lead` is indistinguishable from an intranet path in the saved format, so it matches exactly. Reuse the page's creation and modification fields by type, keeping their local names and IDs. Adding a backup never tries to reconstruct addresses already lost in an older import.
+
+- **2026-12-16 · Identify unsaved edits.** Name the first record or page that can be retried and count any other unsaved edits. When only conflicts remain, name an affected item and offer the local JSON copy. On an open card with a refused edit, confirm before «Обновить» discards the local version. Cancelling leaves the edit available. A clean card still refreshes in one tap.
+
+- **2026-12-16 · Keep controls relevant to the view.** A fresh, unconfigured page keeps its six starters and offers in-page search once content or configuration exists. An open search can always be closed. A collected list hides the grouping control because the rows are flat. Returning to the page's own list restores its grouping. Inline link editing accepts a bare domain just like the card, table and template. Only supported addresses become clickable links.
+
+- **2026-12-16 · Keep enabled fields visible beside stock.** List and calendar rows show a filled quantity independently of the stock counter. A stock row on a phone previews one line of its note when enabled, keeping room for the open counter. No second empty counter is offered.
+
+- **2026-12-16 · Display legacy views consistently.** For a missing or unknown layout in an imported view, keep the historical calendar fallback without rewriting the saved view. The page, its tabs and the draft check before an app update use the same visible layouts.
+
+- **2026-12-16 · Follow system links during first sync.** When the Inbox or Today changes ID, remap references in both the open record and the waiting version. Before the notification arrives, record edits and retries check the saved ID pairs in the write transaction. A delayed note save or undo follows the same page. Other edits from the peer still wait for «Обновить». If a failed edit keeps a conflict pending while the card is closed, subsequent notifications update the version offered on return.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

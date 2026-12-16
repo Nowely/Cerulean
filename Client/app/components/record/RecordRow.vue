@@ -144,7 +144,9 @@ const right = computed(() => {
       if (late.value || !props.day || due.time) out.push({ key, due: true })
       continue
     }
-    if (key === 'note' || key === qtyProp.value?.id) continue
+    if (key === 'note') continue
+    // Stock takes the counter slot. Keep a filled quantity among the wrapping fields.
+    if (key === qtyProp.value?.id && (!hasStock.value || !hasValue(props.rec.values[key]))) continue
     const prop = props.page.props.find(p => p.id === key)
     if (!prop) continue
     if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
@@ -454,7 +456,8 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-10 min-w-0 flex-1 basis-40 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left group-has-[[data-counter-open]]/fields:basis-16 lg:min-h-10 lg:py-2"
+            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left group-has-[[data-counter-open]]/fields:basis-16 lg:min-h-10 lg:py-2"
+            :class="hasStock ? 'basis-16' : 'basis-40'"
             @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
             @keydown="onKey"
           >
@@ -463,8 +466,9 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :class="rec.done ? 'text-dimmed line-through' : 'text-highlighted'"
             >{{ nb(rec.text) }}</span>
             <span
-              v-if="noteLine && !hasStock"
-              class="line-clamp-2 text-meta leading-4.25 break-words text-toned"
+              v-if="noteLine"
+              class="text-meta leading-4.25 break-words text-toned"
+              :class="hasStock ? 'line-clamp-1 lg:line-clamp-2' : 'line-clamp-2'"
               data-row-note
             >{{ noteLine }}</span>
             <span

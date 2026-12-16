@@ -97,6 +97,11 @@ async function selectBulkRecords(p) {
   return ids
 }
 
+async function startSelection(p) {
+  await p.locator('header').getByRole('button', { name: 'Действия со страницей' }).click()
+  await p.getByText('Выбрать записи', { exact: true }).click()
+}
+
 async function selectBoard(p) {
   await open(p, '/', false)
   const ids = await store(p, async (data) => {
@@ -112,8 +117,7 @@ async function selectBoard(p) {
     return { pageId, branch: [root.id, child.id, leaf.id], other: other.id }
   })
   await open(p, `/p/${ids.pageId}`, false)
-  await p.locator('header').getByRole('button', { name: 'Действия со страницей' }).click()
-  await p.getByText('Выбрать записи', { exact: true }).click()
+  await startSelection(p)
   const bar = p.locator('[data-bulk-bar]')
   const all = bar.locator('[data-bulk-toggle-all]')
   return { ids, bar, all }
@@ -216,16 +220,37 @@ export default [
     await p.getByRole('tab', { name: /В работе/ }).click()
     expect(await shows(bar.getByText('Выбрано: 0')), 'selection carried over to a different column')
     await p.getByRole('tab', { name: /В планах/ }).click()
-    await all.click()
-    await bar.locator('[data-bulk-delete]').click()
     const notice = p.locator('[data-notice]')
-    expect(await shows(notice.getByText('3 записи в корзине')), 'wrong deletion total')
     const deleted = () => store(p, (data, { branch, other }) => [...branch, other].map(id => !!data.records[id].deletedAt), ids)
-    expect((await deleted()).join() === 'true,true,true,false', 'wrong records in trash')
-    await notice.getByRole('button', { name: 'Отменить' }).click()
-    await store(p, data => data.flush())
-    await open(p, `/p/${ids.pageId}`, false)
-    expect(!(await deleted()).some(Boolean), 'incomplete undo after reload')
+    async function deleteBranchAndUndo(attribute) {
+      await all.click()
+      const selected = p.locator(`[${attribute}]`).filter({ has: p.getByRole('checkbox', { checked: true }) })
+      expect(await selected.getAttribute(attribute) === ids.branch[0], 'wrong selected root')
+      expect(await shows(bar.getByText('Выбрано: 1', { exact: true })), 'selected hidden records')
+      expect(await shows(bar.getByText('Удаление и перенос затронут ещё 2 подпункта')), 'wrong subtree disclosure')
+      expect(!(await deleted()).some(Boolean), 'records already in trash before deletion')
+      await bar.locator('[data-bulk-delete]').click()
+      expect(await shows(notice.getByText('3 записи в корзине')), 'wrong deletion total')
+      expect((await deleted()).join() === 'true,true,true,false', 'wrong records in trash')
+      await notice.getByRole('button', { name: 'Отменить' }).click()
+      await store(p, data => data.flush())
+      await open(p, `/p/${ids.pageId}`, false)
+      expect(!(await deleted()).some(Boolean), 'incomplete undo after reload')
+    }
+
+    await deleteBranchAndUndo('data-board-card')
+    await store(p, (data, { pageId, branch }) => {
+      data.updateView(pageId, data.pages[pageId].views[0].id, {
+        layout: 'list', groupBy: null, filter: [{ field: 'stage', op: 'is', value: 'plan' }]
+      })
+      data.setSettings({ folded: [...data.settings.folded, `record:${branch[0]}`] })
+    }, ids)
+    const rows = p.locator('[data-tree-row]')
+    await rows.first().waitFor()
+    expect(await rows.getAttribute('data-tree-row') === ids.branch[0], 'filter or fold exposed extra rows')
+    await startSelection(p)
+    await deleteBranchAndUndo('data-tree-row')
+    expect(await rows.getAttribute('data-tree-row') === ids.branch[0], 'undo changed the visible root')
   } },
   { id: 'bulk-scope-page', device: { ...MOBILE, colorScheme: 'dark' }, run: async (p) => {
     await open(p, '/', false)
@@ -716,6 +741,35 @@ export default [
   // 29: the record open here waits with «Запись изменили в другой вкладке» · «Обновить»
   { id: 'v22-29-record', device: MOBILE, run: p => recordWaits(p) },
   { id: 'v22-29-record-desk', device: DESKTOP, run: p => recordWaits(p) },
+  { id: 'unsaved-card-refresh', device: MOBILE, run: async (p) => {
+    await fillStorage(p)
+    await open(p, '/')
+    const id = await store(p, data => data.liveRecords.find(r => r.text === 'Яйца').id)
+    await open(p, `/r/${id}`, false)
+    const other = await p.context().newPage()
+    await open(other, `/r/${id}`, false)
+    await p.evaluate(() => {
+      window.__rejectTitle = 'Яйца С0'
+    })
+    const field = p.getByRole('textbox', { name: 'Текст записи' })
+    await field.fill('Яйца С0')
+    await field.blur()
+    const notice = p.locator('[data-notice]', { hasText: 'Запись «Яйца С0»' })
+    await notice.getByRole('button', { name: 'Повторить' }).waitFor()
+    await store(other, (data, id) => data.updateRecord(id, { text: 'Яйца С1' }), id)
+    const refresh = p.getByRole('button', { name: 'Обновить', exact: true })
+    const confirm = p.getByRole('dialog', { name: 'Сбросить свои правки?' })
+    await refresh.tap()
+    await confirm.getByRole('button', { name: 'Отмена' }).tap()
+    await confirm.waitFor({ state: 'hidden' })
+    expect(await field.inputValue() === 'Яйца С0', 'cancel lost the local edit')
+    await notice.getByRole('button', { name: 'Скачать копию' }).waitFor()
+    await refresh.tap()
+    await confirm.getByRole('button', { name: 'Сбросить правки' }).tap()
+    await refresh.waitFor({ state: 'hidden' })
+    expect(await field.inputValue() === 'Яйца С1' && !await notice.count(), 'confirmed refresh did not accept the saved edit')
+    await other.close()
+  } },
   { id: 'v22-9-create-child', device: MOBILE, run: p => refusedAddition(p, true) },
   { id: 'v22-9-create-inline', device: DESKTOP, run: p => refusedAddition(p, false) },
   { id: 'template-retry-create', device: MOBILE, run: p => refusedBatch(p, 'template') },
@@ -764,6 +818,7 @@ export default [
     await field.blur()
     const warning = p.locator('[data-notice]').filter({ hasText: 'Изменения не сохранены' })
     expect(await shows(warning), 'no warning on the record')
+    expect(await warning.getByText('Запись «Яйца С0»', { exact: true }).isVisible(), 'missing the affected record')
     const retry = warning.getByRole('button', { name: 'Повторить' })
     await retry.click()
     await store(p, data => data.flush())
@@ -775,6 +830,7 @@ export default [
     await p.waitForURL(/\/settings/)
     await p.evaluate(() => window.__updateReady())
     await retry.waitFor({ timeout: 12000 })
+    expect(await warning.getByText('Запись «Яйца С0»', { exact: true }).isVisible(), 'new send replaced the unsaved title')
     await p.locator('[data-settings-update-banner]').getByRole('button', { name: 'Обновить' }).click()
     await p.waitForTimeout(300)
     expect(await warning.isVisible(), 'forced update lost the edit')

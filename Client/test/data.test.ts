@@ -181,7 +181,52 @@ describe('«Загрузить копию»', () => {
     expect([added.pages, added.records, added.sections]).toEqual([[], [], []])
   })
 
-  it('rolls back a refused add before notifying anyone and can retry the same file', async () => {
+  it.each([
+    ['https://example.test/Ab', 'https://example.test/ab', false],
+    ['https://example.test/Ab', 'https://example.test/ab', true],
+    ['example.test/Ab', 'example.test/ab', true],
+    ['mailto:Ab@example.test', 'mailto:ab@example.test', true]
+  ] as const)('keeps %s and %s distinct on a same-title page (existing choice: %s)', async (upper, lower, existing) => {
+    const { data: source } = await tab()
+    const title = 'Чтение'
+    const page = source.createPage({ title, props: [
+      { id: 'link', name: 'Адрес', type: 'url' },
+      { id: 'status', name: 'Статус', type: 'select', options: [{ id: 'read', name: 'Прочитано' }] }
+    ] })
+    const urls = [upper, lower, upper]
+    const ids = urls.map((link, i) => source.addRecord({
+      pageId: page.id, text: `Статья ${i}`, values: { link, status: 'read' }
+    }).id)
+    await source.retypeProp(page.id, 'link', 'select')
+    const file = parseSnapshot(toJSON(source.snapshot()))
+
+    const { data, dbName } = await tab()
+    const target = newPage({ title, props: [
+      { id: 'state', name: 'Статус', type: 'select', options: [{ id: 'done', name: 'прочитано' }] }
+    ] })
+    if (existing) target.props.push({ id: 'address', name: 'Адрес', type: 'select', options: [{ id: 'local', name: lower }] })
+    // Load the destination from a v1 backup without a schemaVersion.
+    await data.importSnapshot(parseSnapshot(JSON.stringify({
+      app: 'cerulean', version: 1, pages: [...data.snapshot().pages, target], records: []
+    })))
+    const before = state(data)
+    const added = await data.addSnapshot(file)
+    const { data: reopened } = await tab(dbName)
+    const copy = parseSnapshot(toJSON(reopened.snapshot()))
+    const props = copy.pages.find(p => p.id === target.id)!.props
+    const link = props.find(p => p.name === 'Адрес')!
+    const rows = ids.map(id => copy.records.find(r => r.id === id && r.pageId === target.id)!)
+    expect(rows.map(r => link.options!.find(o => o.id === r.values[link.id])?.name)).toEqual(urls)
+    expect(link.options).toHaveLength(2)
+    if (existing) expect(rows[1]!.values[link.id]).toBe('local')
+    expect(rows.map(r => r.values.state)).toEqual(['done', 'done', 'done'])
+    expect((await reopened.addSnapshot(file)).changed).toBe(false)
+    expect((await reopened.addSnapshot(copy)).changed).toBe(false)
+    await reopened.takeBack(added)
+    expect(state((await tab(dbName)).data)).toEqual(before)
+  })
+
+  it.each(['sections', 'pages', 'records', 'learned'])('rolls back a refused %s write before notifying anyone and can retry the same file', async (part) => {
     const { data, dbName } = await tab()
     const before = state(data)
     const section = newSection('Каталог', 0)
@@ -195,7 +240,7 @@ describe('«Загрузить копию»', () => {
     const put = IDBObjectStore.prototype.put
     const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
       const request = put.call(this, value, key)
-      if (this.name === 'records' && value.id === rec.id) request.onsuccess = () => this.transaction.abort()
+      if (this.name === part || (this.name === 'meta' && key === part)) request.onsuccess = () => this.transaction.abort()
       return request
     })
     await expect(data.addSnapshot(file)).rejects.toThrow()
@@ -207,7 +252,13 @@ describe('«Загрузить копию»', () => {
     await data.addSnapshot(file)
     expect(change).toHaveBeenCalledOnce()
     expect(data.learned.кино).toBe(page.id)
-    expect((await tab(dbName)).data.records[rec.id]?.text).toBe('Дюна')
+    const { data: reopened } = await tab(dbName)
+    expect(reopened.sections[section.id]?.name).toBe('Каталог')
+    expect(reopened.pages[page.id]?.sectionId).toBe(section.id)
+    expect(reopened.records[rec.id]?.text).toBe('Дюна')
+    expect(reopened.records[rec.id]?.pageId).toBe(page.id)
+    expect(reopened.learned.кино).toBe(page.id)
+    expect((await reopened.addSnapshot(file)).changed).toBe(false)
   })
 
   it('aborts undo if a new child is queued as its parent is deleted, then retries safely', async () => {
@@ -696,21 +747,55 @@ describe('a refused write', () => {
     data.updateView(page.id, page.views[0]!.id, { name: 'Changed' })
     await data.flush()
     expect(data.unsaved).toBe(true)
+    expect(data.unsavedEdit).toEqual({ kind: 'records', title: 'After', more: 1 })
     expect((await tab(dbName)).data.records[rec.id]!.text).toBe('Before')
     await data.retryEdits()
     expect(data.unsaved).toBe(true)
     disk.mockRestore()
     data.clearWriteFailed()
-    data.addRecord({ text: 'Unrelated', pageId: page.id })
+    const other = data.addRecord({ text: 'Unrelated', pageId: page.id })
     await data.flush()
+    expect(data.unsavedEdit).toEqual({ kind: 'records', title: 'After', more: 1 })
     await expect(data.addSnapshot(fileFrom())).rejects.toThrow()
     expect(data.unsaved).toBe(true)
     expect(data.snapshot().records.find(r => r.id === rec.id)?.body).toEqual(noteDoc('New note'))
     await data.retryEdits()
     expect(data.unsaved).toBe(false)
+    expect(data.unsavedEdit).toBeNull()
     const next = (await tab(dbName)).data
     expect(next.records[rec.id]).toMatchObject({ text: 'After', body: noteDoc('New note'), updatedAt: rec.updatedAt })
+    expect(next.records[other.id]?.text).toBe('Unrelated')
     expect(next.pages[page.id]!.views[0]!.name).toBe('Changed')
+  })
+
+  it('names the next retryable edit before a conflict and tracks later changes to either title', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Plans' })
+    const rec = data.addRecord({ text: 'Before', pageId: page.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    data.updatePage(page.id, { title: '', body: noteDoc('Private note') })
+    await data.flush()
+    expect(data.unsavedEdit).toEqual({ kind: 'records', title: 'Here', more: 1 })
+    disk.mockRestore()
+    peer.updateRecord(rec.id, { text: 'There' })
+    await vi.waitFor(() => expect(data.unsavedEdit).toEqual({ kind: 'pages', title: 'Без названия', more: 1 }))
+    expect(data.editConflict).toBe(false)
+    const full = fullDisk()
+    data.updatePage(page.id, { title: 'Trip' })
+    await data.flush()
+    expect(data.unsavedEdit).toEqual({ kind: 'pages', title: 'Trip', more: 1 })
+    full.mockRestore()
+    await data.retryEdits()
+    data.updateRecord(rec.id, { text: 'Here again' })
+    expect(data.editConflict).toBe(true)
+    expect(data.unsavedEdit).toEqual({ kind: 'records', title: 'Here again', more: 0 })
+    expect(await data.canReload()).toBe(false)
+    const next = (await tab(dbName)).data
+    expect(next.pages[page.id]?.title).toBe('Trip')
+    expect(next.records[rec.id]?.text).toBe('There')
   })
 
   it('retires only the edit saved again or superseded by deletion or replacement', async () => {
@@ -739,6 +824,7 @@ describe('a refused write', () => {
     const again = fullDisk()
     data.updatePage(page.id, { title: 'Failed' })
     await data.flush()
+    expect(data.unsavedEdit).toEqual({ kind: 'pages', title: 'Failed', more: 0 })
     again.mockRestore()
     await data.wipe()
     await data.retryEdits()
@@ -841,7 +927,7 @@ describe('a refused write', () => {
     expect((await tab(dbName)).data.records[rec.id]!.text).toBe('Second edit')
   })
 
-  it('keeps a failed held edit until the person accepts the peer version', async () => {
+  it.each(['unchanged', 'edited', 'purged'])('keeps a failed held edit until the person accepts the latest peer version (%s)', async (later) => {
     const { data, dbName } = await tab()
     const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
     await data.flush()
@@ -854,10 +940,18 @@ describe('a refused write', () => {
     peer.updateRecord(rec.id, { text: 'There' })
     await vi.waitFor(() => expect(data.editConflict).toBe(true))
     data.release(rec.id)
+    if (later !== 'unchanged') {
+      if (later === 'edited') peer.updateRecord(rec.id, { text: 'Latest' })
+      else peer.purgeRecords([rec.id])
+      // Wait for delivery while the card is closed. The unchanged case reopens immediately.
+      const marker = peer.addRecord({ text: 'Marker', pageId: peer.inbox.id })
+      await vi.waitFor(() => expect(data.records[marker.id]).toBeDefined())
+    }
     expect(data.records[rec.id]!.text).toBe('Here')
     data.hold(rec.id)
     data.takeWaiting(rec.id)
-    expect(data.records[rec.id]!.text).toBe('There')
+    if (later === 'purged') expect(data.records[rec.id]).toBeUndefined()
+    else expect(data.records[rec.id]!.text).toBe(later === 'edited' ? 'Latest' : 'There')
     expect(await data.canReload()).toBe(true)
   })
 

@@ -560,7 +560,7 @@ export default [
   { id: 'cbn-today-search', device: MOBILE, run: async (p) => {
     await p.clock.setFixedTime(new Date('2026-12-15T12:00:00+03:00'))
     await open(p, '/', false)
-    await store(p, (data) => {
+    const [pageA, pageB] = await store(p, (data) => {
       const projectPage = id => data.createPage({
         title: `Проекты ${id}`, hasDone: true,
         props: [{ id, name: 'Проект', type: 'select', options: [{ id: `north-${id}`, name: 'Север' }, { id: 'south', name: 'Юг' }] }]
@@ -575,6 +575,7 @@ export default [
       data.addRecord({ pageId: a.id, text: 'Завершённая задача', values: { a: 'north-a' }, done: true, doneAt: Date.now() })
       data.addRecord({ pageId: b.id, text: 'Другая задача', values: { b: 'south' }, due: { date: '2026-12-15' } })
       data.setSettings({ folded: [...data.settings.folded, 'today-week:folded'] })
+      return [a.id, b.id]
     })
     await flush(p)
     await p.locator('[data-home] [data-name]', { hasText: /^Сегодня$/ }).first().tap()
@@ -586,8 +587,16 @@ export default [
     const search = p.getByRole('textbox', { name: 'Найти на странице' })
     await search.fill('Север')
     await row('Другая задача').waitFor({ state: 'hidden' })
-    for (const text of ['Текущая задача', 'Просроченная задача', 'Будущая задача', 'Завершённая задача']) {
-      expect(await row(text).isVisible(), `owner property search missed ${text}`)
+    const matches = [
+      [pageA, 'Сегодня', 'Текущая задача'],
+      [pageB, 'Просрочено', 'Просроченная задача'],
+      [pageB, 'На неделе', 'Будущая задача'],
+      [pageA, 'Выполнено сегодня', 'Завершённая задача']
+    ]
+    for (const [, name, text] of matches) {
+      const group = p.locator('[data-rows]').getByRole('region', { name, exact: true })
+      expect(await row(text).count() === 1, `expected one result for ${text}`)
+      expect(await group.getByText(text, { exact: true }).isVisible(), `owner property search missed ${text} in ${name}`)
     }
     expect(!await week.isVisible() && !await done.isVisible(), 'search results should have static headings')
     await search.fill('Будущая')
@@ -607,6 +616,16 @@ export default [
     await completed.waitFor({ state: 'hidden' })
     await dated.waitFor()
     expect(!await dated.isChecked(), 'reopened child did not return to today')
+
+    await flush(p)
+    for (const pageId of [pageA, pageB]) {
+      await open(p, `/p/${pageId}`, false)
+      await p.getByRole('button', { name: 'Найти на странице' }).tap()
+      await search.fill('Север')
+      const expected = matches.filter(([id]) => id === pageId)
+      for (const [, , text] of expected) await row(text).waitFor()
+      expect(await p.locator('[data-rows] [data-row-text]').count() === expected.length, 'source search included an unrelated record')
+    }
   } },
 
   // 4. Сегодня: undo only deadlines that still match, even before a tab notification arrives.

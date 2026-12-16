@@ -25,7 +25,18 @@ export interface Due {
   repeat?: RepeatRule
 }
 
-export type PropType = 'text' | 'number' | 'select' | 'date' | 'checkbox' | 'url' | 'created' | 'updated'
+/** The keys are also the property types accepted when opening saved data. */
+export const TYPE_NAMES = {
+  text: 'текст',
+  number: 'число',
+  select: 'выбор',
+  date: 'дата',
+  checkbox: 'флажок',
+  url: 'ссылка',
+  created: 'создано',
+  updated: 'изменено'
+}
+export type PropType = keyof typeof TYPE_NAMES
 
 /** Visibility of a property on a record card (Notion-style) */
 export type PropDisplay = 'always' | 'nonEmpty' | 'never'

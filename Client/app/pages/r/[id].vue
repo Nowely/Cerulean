@@ -7,6 +7,7 @@
 import { computed, onUnmounted, useTemplateRef, watch } from 'vue'
 import { useHead, useRoute } from '#imports'
 import { useDataStore } from '~/stores/data'
+import { useUiStore } from '~/stores/ui'
 import { useScreen } from '~/composables/useScreen'
 import { useRecordFrom } from '~/composables/useRightPage'
 import { useTitleCollapse } from '~/composables/useTitleCollapse'
@@ -20,6 +21,7 @@ import { useBodyEditing } from '~/composables/useBodyEditing'
 
 const route = useRoute()
 const data = useDataStore()
+const ui = useUiStore()
 const { isDesktop } = useScreen()
 const recordFrom = useRecordFrom()
 const rec = computed(() => data.records[route.params.id as string])
@@ -51,6 +53,24 @@ watch(() => rec.value?.id, (id) => {
 }, { immediate: true })
 onUnmounted(() => held && data.release(held))
 const changedElsewhere = computed(() => !!rec.value && rec.value.id in data.waiting)
+
+function refreshRecord() {
+  const current = rec.value
+  if (!current) return
+  const { id } = current
+  if (!data.hasUnsavedRecords([id])) return data.takeWaiting(id)
+  const incoming = data.waiting[id]
+  ui.confirm({
+    title: 'Сбросить свои правки?',
+    text: incoming && !incoming.deletedAt
+      ? 'Откроется версия из другой вкладки. Несохранённые правки этой записи пропадут.'
+      : 'В другой вкладке запись удалили. Несохранённые правки этой записи пропадут.',
+    action: 'Сбросить правки',
+    run: () => {
+      if (rec.value === current && data.waiting[id] === incoming) data.takeWaiting(id)
+    }
+  })
+}
 </script>
 
 <template>
@@ -91,7 +111,7 @@ const changedElsewhere = computed(() => !!rec.value && rec.value.id in data.wait
                 variant="ghost"
                 size="lg"
                 class="px-2.5 font-normal"
-                @click="data.takeWaiting(rec.id)"
+                @click="refreshRecord"
               >
                 Обновить
               </UButton>

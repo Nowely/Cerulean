@@ -376,7 +376,9 @@ onBeforeUnmount(closeStep)
     dialog
     @closed="closeStep"
   >
+    <!-- A bare host is valid here, as in the other editors. safeHref controls which values become links. -->
     <form
+      novalidate
       class="flex flex-col gap-3 px-2 pt-1 pb-3"
       @submit.prevent="saveDraft"
     >

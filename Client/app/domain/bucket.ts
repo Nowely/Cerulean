@@ -169,6 +169,17 @@ export interface First {
   added: { pages: number, records: number }
 }
 
+/** A first connect renames page references in both the saved record and any open editor. */
+export function remapRecord(r: Rec, to: ReadonlyMap<Id, Id>): Rec {
+  const replaced = (id: Id) => to.has(id)
+  if (!replaced(r.pageId) && !r.mentions?.some(replaced) && !r.links?.some(replaced) && !r.guesses?.some(replaced)) return r
+  const id = (x: Id) => to.get(x) ?? x
+  return {
+    ...r, pageId: id(r.pageId), links: r.links?.map(id), mentions: r.mentions?.map(id), guesses: r.guesses?.map(id),
+    body: r.body ? remapMentions(r.body, id) : r.body
+  }
+}
+
 /**
  * The first connect merges Входящие and Сегодня by kind, and keeps same-name pages with the person's data separate.
  * An apparently untouched page of the same name can stand for the other side's page, but a stamped edit, remembered
@@ -220,16 +231,13 @@ export function firstMerge(here: Side, there: Side): First {
 
   const dropped: First['dropped'] = { pages: [...to.keys()], records: [], sections: [], entries: [] }
   const id = (x: Id) => to.get(x) ?? x
-  const ids = (xs?: Id[]) => xs?.map(id)
   const records: Rec[] = []
   for (const r of here.records) {
     if (starters.has(r.pageId)) dropped.records.push(r.id)
-    else records.push(to.has(r.pageId) || r.mentions?.some(m => to.has(m)) || r.links?.some(l => to.has(l)) || r.guesses?.some(g => to.has(g))
-      ? { ...r, pageId: id(r.pageId), links: ids(r.links), mentions: ids(r.mentions), guesses: ids(r.guesses), body: r.body ? remapMentions(r.body, id) : r.body }
-      : r)
+    else records.push(remapRecord(r, to))
   }
   const pages = here.pages.filter(p => !to.has(p.id)).map(p => p.mentions?.some(m => to.has(m)) || p.views.some(v => v.pages?.some(x => to.has(x)))
-    ? { ...p, mentions: ids(p.mentions), body: p.body ? remapMentions(p.body, id) : p.body, views: p.views.map(v => v.pages ? { ...v, pages: v.pages.map(id) } : v) }
+    ? { ...p, mentions: p.mentions?.map(id), body: p.body ? remapMentions(p.body, id) : p.body, views: p.views.map(v => v.pages ? { ...v, pages: v.pages.map(id) } : v) }
     : p)
   const entries = here.entries.map(e => e.pageId && to.has(e.pageId) ? { ...e, pageId: id(e.pageId) } : e)
   const learned = here.learned && { ...here.learned, value: Object.fromEntries(Object.entries(here.learned.value).map(([w, p]) => [w, id(p)])) }

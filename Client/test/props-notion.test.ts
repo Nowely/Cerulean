@@ -1,11 +1,13 @@
 import { describe, expect, it, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Page, PropDef, Rec } from '~/domain/types'
+import { formatAdded } from '~/domain/dates'
 import {
   convertValues,
   formatRecordProp,
   formatValue,
   hasValue,
+  isQuantityProp,
   isSystemPropType,
   pageHasSubitems,
   propDisplayOf,
@@ -13,10 +15,12 @@ import {
   shortUrl,
   subitemsDisplayOf,
   TYPE_CATALOG,
+  TYPE_ICONS,
+  TYPE_NAMES,
   uniquePropName
 } from '~/domain/props'
 import { sortRecords } from '~/domain/views'
-import { parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
+import { mergeSnapshot, parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { applyTemplate, listView } from '~/domain/templates'
 import { newPage, newRecord } from '~/domain/factory'
 import { useDataStore } from '~/stores/data'
@@ -44,6 +48,20 @@ function makePage(patch: Partial<Page> = {}): Page {
 }
 
 describe('Notion property system: system timestamps, checkbox, url, display modes, sorting', () => {
+  it('lists every stored type exactly once and only treats text and numbers as quantities', () => {
+    expect(TYPE_CATALOG.map(t => t.type).sort()).toEqual(Object.keys(TYPE_NAMES).sort())
+    for (const meta of TYPE_CATALOG) {
+      const { type } = meta
+      expect(TYPE_NAMES[type]).toBeTruthy()
+      expect(meta.icon).toBeTruthy()
+      expect(meta.icon).toBe(TYPE_ICONS[type])
+      expect(meta.group === 'system').toBe(isSystemPropType(type))
+      const prop = { id: 'q', type, name: 'Количество' }
+      expect(isQuantityProp(prop)).toBe(type === 'text' || type === 'number')
+      expect(isQuantityProp({ ...prop, name: 'Цена' })).toBe(false)
+    }
+  })
+
   it('exposes basic and system groups in TYPE_CATALOG with 1-tap quickCreate', () => {
     const basic = TYPE_CATALOG.filter(t => t.group === 'basic').map(t => t.type)
     const system = TYPE_CATALOG.filter(t => t.group === 'system').map(t => t.type)
@@ -95,6 +113,55 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
     expect(safeHref('   ')).toBeNull()
     expect(shortUrl('https://www.notion.so/help/')).toBe('notion.so/help')
     expect(shortUrl('https://example.com/very/long/path/that/exceeds/thirty-two/chars').endsWith('…')).toBe(true)
+  })
+
+  it('keeps intranet paths, queries and fragments distinct when adding converted choices to an existing page', () => {
+    const addresses = ['intranet/Ab', 'intranet/ab', 'intranet?q=Ab', 'intranet#Ab', 'intranet#ab']
+    const rows = addresses.map((_, i) => makeRec(String(i)))
+    let n = 0
+    const converted = convertValues({ id: 'url', type: 'url', name: 'Адрес' }, 'select',
+      rows.map((r, i) => [r.id, addresses[i]!]), NOW, () => String(++n))
+    const file = parseSnapshot(JSON.stringify({
+      app: 'cerulean', version: 1, pages: [makePage({ props: [converted.prop] })],
+      records: rows.map(r => ({ ...r, values: { url: converted.values.get(r.id) } }))
+    }))
+    const local = makePage({ id: 'here', props: [{ id: 'link', type: 'select', name: 'Адрес', options: [
+      { id: 'lower', name: 'intranet/ab' }, { id: 'upper', name: 'intranet/Ab' }, { id: 'query', name: 'intranet?q=ab' }
+    ] }] })
+    const merged = mergeSnapshot({ pages: [local], records: [], sections: [], learned: {} }, file)
+    const link = merged.changed[0]!.props[0]!
+    expect(link.options).toHaveLength(6)
+    expect(merged.records.map(r => formatRecordProp(link, r, NOW))).toEqual(addresses)
+    expect(merged.records.slice(0, 2).map(r => r.values.link)).toEqual(['upper', 'lower'])
+  })
+
+  it('prefers exact choice names before matching ordinary labels case-insensitively', () => {
+    const field = (names: string[]): PropDef => ({
+      id: 'label', type: 'select', name: 'Метка', options: names.map((name, i) => ({ id: String(i), name }))
+    })
+    const local = makePage({ id: 'here', props: [field(['ABC', 'abc', 'Готово?'])] })
+    const file = parseSnapshot(JSON.stringify({
+      app: 'cerulean', version: 1, pages: [makePage({ props: [field(['abc', 'готово?'])] })],
+      records: ['0', '1'].map(label => makeRec(label, { values: { label } }))
+    }))
+    const merged = mergeSnapshot({ pages: [local], records: [], sections: [], learned: {} }, file)
+    expect(merged.records.map(r => r.values.label)).toEqual(['1', '2'])
+    expect(merged.changed).toEqual([])
+  })
+
+  it('reuses renamed system fields by type when adding a legacy copy', () => {
+    const local = makePage({ id: 'here', props: [
+      { id: 'first', type: 'created', name: 'Начало' },
+      { id: 'last', type: 'updated', name: 'Правка' }
+    ] })
+    const old = makePage({ props: [
+      { id: 'cr', type: 'created', name: 'Создано' },
+      { id: 'up', type: 'updated', name: 'Изменено' }
+    ] })
+    const file = parseSnapshot(JSON.stringify({ app: 'cerulean', version: 1, pages: [old], records: [makeRec('r')] }))
+    const merged = mergeSnapshot({ pages: [local], records: [], sections: [], learned: {} }, file)
+    expect(merged.records[0]?.pageId).toBe(local.id)
+    expect(merged.changed).toEqual([])
   })
 
   it('formats checkbox, url, created, and updated via formatValue and formatRecordProp', () => {
@@ -169,6 +236,45 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
 describe('Data store inline option creation and page hasDone toggle', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+  })
+
+  it.each([
+    { type: 'text', input: 2.5, stored: '2,5', label: '2,5' },
+    { type: 'number', input: '2,5', stored: 2.5, label: '2,5' },
+    { type: 'select', input: 'Кофе', stored: 'coffee', label: 'Кофе' },
+    { type: 'date', input: '2026-10-25', stored: '2026-10-25', label: '25 октября' },
+    { type: 'checkbox', input: 'Да', stored: true, label: 'Да' },
+    { type: 'url', input: 'https://www.example.org/Ab/', stored: 'https://www.example.org/Ab/', label: 'example.org/Ab' },
+    { type: 'created', input: 'old', stored: undefined, label: undefined },
+    { type: 'updated', input: 'old', stored: undefined, label: undefined }
+  ] as const)('converts records and templates to $type and displays the saved value after reopening', async ({ type, input, stored, label }) => {
+    const dbName = `converted-${type}`
+    const data = useDataStore()
+    await data.init({ dbName })
+    const page = data.createPage({ title: 'Планы' })
+    const prop = data.addProp(page.id, {
+      name: 'Поле',
+      type: type === 'text' ? 'number' : 'text',
+      ...(type === 'select' ? { stash: [{ id: 'coffee', name: 'Кофе' }] } : {})
+    })!
+    const id = data.addRecord({ pageId: page.id, text: 'Утро', values: { [prop.id]: input }, addedAt: NOW }).id
+    data.makeTemplate(id)
+    expect((await data.retypeProp(page.id, prop.id, type))?.dropped).toBe(stored === undefined ? 1 : 0)
+    await data.flush()
+
+    const reopened = useDataStore(createPinia())
+    await reopened.init({ dbName })
+    const copy = parseSnapshot(toJSON(reopened.snapshot()))
+    const host = copy.pages.find(p => p.id === page.id)!
+    const record = copy.records.find(r => r.id === id)!
+    const field = host.props.find(p => p.id === prop.id)!
+    expect(field.type).toBe(type)
+    expect(record.values[prop.id]).toBe(stored)
+    expect(host.templates![0]!.values?.[prop.id]).toBe(stored)
+    const display = label ?? formatAdded(type === 'created' ? record.addedAt : record.updatedAt!, NOW)
+    expect(formatRecordProp(field, record, NOW)).toBe(display)
+    const exported = type === 'url' || type === 'date' || type === 'number' ? stored : display
+    expect(toMarkdown([host], [record], [], NOW)).toContain(`Поле: ${exported}`)
   })
 
   it.each(['text', 'select'] as const)('keeps full URLs through %s conversion, reload and JSON export', async (type) => {

@@ -44,6 +44,97 @@ async function openCounterPage(p, layout) {
   return id
 }
 
+async function selectStockTab(p, name) {
+  const tab = p.getByRole('tab', { name, exact: true })
+  // Tapping the current tab opens its settings.
+  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click()
+}
+
+// Repeat the same inventory cycle on the demo record. Only a tick in «Купить» is a purchase.
+async function stockCycle(p, id, surface) {
+  const pageId = await store(p, async (data, { id, surface }) => {
+    const apple = data.records[id]
+    const { amountProp, buyViewId, stockViewId } = data.pages[apple.pageId].stocks[0]
+    const layout = surface === 'record' ? 'list' : surface
+    for (const viewId of [buyViewId, stockViewId]) {
+      data.updateView(apple.pageId, viewId, { layout, groupBy: layout === 'board' ? 'due' : null })
+    }
+    data.updateRecord(id, { values: { ...apple.values, [amountProp]: 0.5 } })
+    await data.flush()
+    return apple.pageId
+  }, { id, surface })
+  async function check(amount, done) {
+    const state = await store(p, (data, id) => {
+      const rec = data.records[id]
+      const { amountProp, normProp } = data.pages[rec.pageId].stocks[0]
+      return [rec.values[amountProp], rec.values[normProp], rec.stockUnits?.[amountProp], rec.done]
+    }, id)
+    expect(state.join() === [amount, 3, 'кг', done].join(), `${surface}: expected ${amount}/3 кг, done=${done}, got ${state}`)
+  }
+  const button = name => p.getByRole('button', { name, exact: true })
+  const purchase = p.getByRole('checkbox', { name: /«Яблоки»/ })
+  async function checkRowFields(visible) {
+    if (surface !== 'list' && surface !== 'calendar') return
+    const row = rowOf(p, 'Яблоки')
+    for (const text of ['2 кг', 'Для пирога']) {
+      expect(await row.getByText(text, { exact: true }).isVisible() === visible, `${surface}: expected ${text} visible=${visible}`)
+    }
+  }
+  async function inventory(amount) {
+    if (surface === 'record') {
+      await store(p, data => data.flush())
+      await open(p, `/r/${id}`, false)
+      await button(`Осталось: ${amount} из 3 кг`).waitFor()
+      return
+    }
+    await selectStockTab(p, 'Запасы')
+    if (surface === 'board') await p.locator('[data-board-pill="none"][aria-selected="true"]').waitFor()
+    if (surface === 'calendar') await button('Свернуть до недели').waitFor()
+    if (surface === 'list') await p.locator(`[data-tree-row="${id}"]`).waitFor()
+    const row = surface === 'calendar' || surface === 'list' ? rowOf(p, 'Яблоки') : null
+    const height = row && (await row.boundingBox()).height
+    if (surface === 'table') await button(`Осталось: ${amount}/3 кг — Яблоки`).waitFor()
+    else await button(`Осталось ${amount}/3 кг: Яблоки`).click()
+    await checkRowFields(true)
+    if (row) expect((await row.boundingBox()).height === height, `${surface}: stock controls moved the next row`)
+    expect(!await purchase.count(), `${surface}: inventory has a completion checkbox`)
+  }
+  async function decrement() {
+    if (surface === 'table') {
+      await p.getByRole('row').filter({ hasText: 'Яблоки' }).getByRole('button', { name: /Осталось/ }).click()
+      const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
+      await editor.getByRole('button', { name: 'Уменьшить остаток' }).click()
+      await editor.getByRole('button', { name: 'Готово' }).click()
+      await editor.waitFor({ state: 'hidden' })
+    } else {
+      await button(surface === 'record' ? 'Уменьшить «Осталось»' : 'Уменьшить остаток: Яблоки').click()
+    }
+  }
+  async function buy() {
+    await store(p, data => data.flush())
+    await open(p, `/p/${pageId}`, false)
+    await selectStockTab(p, 'Купить')
+    await purchase.waitFor()
+    await checkRowFields(false)
+    expect(!await purchase.isChecked(), `${surface}: purchase still checked`)
+  }
+
+  await inventory('0,5')
+  await decrement()
+  await check(0, false)
+  await decrement()
+  await check(0, false)
+  await buy()
+  await purchase.click()
+  await purchase.waitFor({ state: 'detached' })
+  await check(3, true)
+  await inventory('3')
+  await decrement()
+  await check(2, false)
+  await buy()
+  await check(2, false)
+}
+
 export default [
   { id: 'np-cut-child', device: MOBILE, run: p => cutNote(p, true) },
   { id: 'np-cut-page', device: MOBILE, run: p => cutNote(p, false) },
@@ -314,12 +405,15 @@ export default [
     const starters = p.locator('[data-starters]')
     await starters.waitFor()
     expect(await starters.getByRole('button').count() === 6, 'a page title alone hid starter actions')
+    const search = p.getByRole('button', { name: 'Найти на странице' })
+    expect(!await search.count(), 'a fresh page offered search before there was anything to find')
     const views = await store(p, (data, id) => data.pages[id].views, id)
     for (const change of [{ named: true, name: 'Романы' }, { dues: ['today'] }, { sort: 'name' }, { shown: [] }]) {
       await store(p, (data, { id, views, change }) => {
         data.updatePage(id, { views: [{ ...views[0], ...change }, views[1]] })
       }, { id, views, change })
       expect(!await starters.count(), `starters could overwrite ${JSON.stringify(change)}`)
+      expect(await search.isVisible(), 'an empty configured view lost search')
     }
     await store(p, (data, { id, views }) => {
       data.updatePage(id, { views })
@@ -587,6 +681,27 @@ export default [
     expect(!(await p.locator('[data-page-bar] [role="tablist"]').count()), 'deleting second view did not hide tablist')
   } },
 
+  { id: 'np-inline-link', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Книги', props: [{ id: 'url', type: 'url', name: 'Адрес' }] })
+      data.updateView(page.id, page.views[0].id, { shown: ['url'] })
+      data.addRecord({ pageId: page.id, text: 'Книга', values: { url: 'ftp://example.org' } })
+      await data.flush()
+      return page.id
+    })
+    await open(p, `/p/${id}`, false)
+    await p.getByRole('button', { name: /^Адрес:/ }).tap()
+    const form = p.getByRole('dialog')
+    await form.getByRole('textbox').fill('example.org/Read')
+    await form.getByRole('button', { name: 'Готово' }).tap()
+    await form.waitFor({ state: 'hidden' })
+    await store(p, data => data.flush())
+    await open(p, `/p/${id}`, false)
+    const link = p.getByRole('link', { name: /^Адрес:/ })
+    expect(await link.getAttribute('href') === 'https://example.org/Read', 'bare link did not survive inline editing')
+  } },
+
   // 4. Inline row editing for Select options and Due dates without leaving the list
   { id: 'np-4-inline-row-edit', device: MOBILE, run: async (p) => {
     await open(p, '/', true)
@@ -684,16 +799,18 @@ export default [
 
   { id: 'np-stock-board-calendar', device: MOBILE, run: async (p) => {
     await open(p, '/', true)
-    const id = await store(p, async (data) => {
+    const { id, pageId } = await store(p, async (data) => {
       const apple = data.liveRecords.find(r => r.text === 'Яблоки')
       const { amountProp, buyViewId, stockViewId } = data.pages[apple.pageId].stocks[0]
-      data.updateRecord(apple.id, { stockUnits: { [amountProp]: 'кг' } })
-      data.updateView(apple.pageId, buyViewId, { layout: 'board', shown: [amountProp] })
-      data.updateView(apple.pageId, stockViewId, { layout: 'calendar' })
+      const qty = data.pages[apple.pageId].props.find(p => p.name === 'Количество')
+      data.updateRecord(apple.id, { values: { ...apple.values, [qty.id]: '2 кг' }, stockUnits: { [amountProp]: 'кг' } })
+      data.setBody({ kind: 'record', id: apple.id }, { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Для пирога' }] }] })
+      data.updateView(apple.pageId, buyViewId, { layout: 'board', shown: [amountProp], noteOff: true })
+      data.updateView(apple.pageId, stockViewId, { layout: 'calendar', shown: [amountProp, qty.id], noteOff: false })
       await data.flush()
-      return apple.pageId
+      return { id: apple.id, pageId: apple.pageId }
     })
-    await open(p, `/p/${id}`, false)
+    await open(p, `/p/${pageId}`, false)
     const card = p.locator('[data-board-card]', { hasText: 'Яблоки' })
     const button = name => p.getByRole('button', { name, exact: true })
     const step = direction => button(`${direction} остаток: Яблоки`).click()
@@ -727,8 +844,10 @@ export default [
     await step('Уменьшить')
     await store(p, data => data.flush())
     await p.reload()
-    await p.getByRole('tab', { name: 'Купить' }).click()
+    await selectStockTab(p, 'Купить')
     await button('Осталось 2/3 кг: Яблоки').waitFor()
+
+    for (const surface of ['board', 'list', 'calendar', 'table', 'record']) await stockCycle(p, id, surface)
   } },
 
   { id: 'np-stock-table-record', device: MOBILE, run: async (p) => {

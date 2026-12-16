@@ -44,7 +44,7 @@ import ListLayout from './layouts/ListLayout.vue'
 import { matchTree } from './layouts/listTree'
 import ViewTabs from './ViewTabs.vue'
 import NewViewTiles from './NewViewTiles.vue'
-import { insertView, isUnconfiguredPage } from './viewTabsModel'
+import { insertView, isUnconfiguredPage, listGroupLabel } from './viewTabsModel'
 import RecordLine from '../record/RecordLine.vue'
 import RecordLinks from '../record/RecordLinks.vue'
 import CollectRow from '../record/CollectRow.vue'
@@ -242,11 +242,7 @@ const doneView = computed(() => doneViewOf(props.page))
 const glance = computed(() => props.container === 'glance')
 /** What the records area draws: a glance shows any view as a list */
 const layout = computed(() => glance.value ? 'list' : view.value.layout)
-const activeGroupLabel = computed(() => {
-  if (!view.value.groupBy || view.value.layout !== 'list') return ''
-  if (view.value.groupBy === 'due') return 'По сроку'
-  return props.page.props.find(p => p.id === view.value.groupBy)?.name ?? ''
-})
+const activeGroupLabel = computed(() => listGroupLabel(props.page, view.value))
 const sort = computed(() => viewSort(props.page, view.value))
 const activeSortLabel = computed(() => sort.value.active ? sort.value.summary : '')
 watch(() => props.page.id, () => {
@@ -1101,6 +1097,7 @@ defineExpose({
         class="mr-1"
       />
       <button
+        v-if="searching || !undecided"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :class="toolSize"
@@ -1482,7 +1479,7 @@ defineExpose({
         <EmptyRows />
       </TableLayout>
       <CalendarLayout
-        v-else
+        v-else-if="layout === 'calendar'"
         :searching="hasQuery"
         :page="page"
         :view="view"

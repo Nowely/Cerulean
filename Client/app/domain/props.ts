@@ -22,16 +22,7 @@ const BUILTINS: { key: BuiltinProp, name: string, type: PropType }[] = [
   { key: 'note', name: 'Заметка', type: 'text' }
 ]
 
-export const TYPE_NAMES: Record<PropType, string> = {
-  text: 'текст',
-  number: 'число',
-  select: 'выбор',
-  date: 'дата',
-  checkbox: 'флажок',
-  url: 'ссылка',
-  created: 'создано',
-  updated: 'изменено'
-}
+export { TYPE_NAMES } from './types'
 
 export const TYPE_ICONS: Record<PropType, string> = {
   text: 'i-lucide-text',

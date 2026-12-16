@@ -28,6 +28,13 @@ export const LAYOUTS = (Object.keys(layoutOptions) as Layout[]).map(value => ({
   value, label: LAYOUT_NAMES[value], ...layoutOptions[value]
 }))
 
+/** Collected rows form a flat list. Keep the saved grouping for the page's own rows. */
+export function listGroupLabel(page: Page, view: ViewDef): string {
+  if (!view.groupBy || view.layout !== 'list' || collects(view)) return ''
+  if (view.groupBy === 'due') return 'По сроку'
+  return page.props.find(p => p.id === view.groupBy && p.type === 'select')?.name ?? ''
+}
+
 const GENERIC_LAYOUT_RE = new RegExp(`^(${Object.values(LAYOUT_NAMES).join('|')})(?: \\d+)?$`)
 const followsLayout = (view: ViewDef) => !view.named && GENERIC_LAYOUT_RE.test(view.name.trim())
 
@@ -39,8 +46,8 @@ export function layoutPatch(views: ViewDef[], current: ViewDef, layout: Layout):
 /** Keep a later layout choice unless the restored source cannot use it. */
 export function undoSourcePatch(before: ViewDef, current: ViewDef, forcedLayout?: Layout): Partial<ViewDef> {
   const { from, pages, layout, name } = before
-  const incompatible = collects(before) && !layoutOptions[current.layout].canCollect
-  if (current.layout !== forcedLayout && !incompatible) return { from, pages }
+  const incompatible = collects(before) && layoutOptions[current.layout]?.canCollect === false
+  if ((!forcedLayout || current.layout !== forcedLayout) && !incompatible) return { from, pages }
   return { from, pages, layout, ...(followsLayout(current) ? { name } : {}) }
 }
 
