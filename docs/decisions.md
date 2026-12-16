@@ -451,6 +451,22 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Refresh after a property conflict.** Keep the other tab's version and ask the person to check the changes and repeat the action. On an open card, «Обновить» shows the latest saved record, including its new page and parents if moved. Close the editor if the property disappeared. If another tab replaced the whole dataset, prompt for a page reload.
 
+- **2026-12-16 · Keep the place in a list.** Back and Forward restore the scroll position of the matching history entry. A new navigation starts at the top. The shell keeps at most 60 positions and shares its navigation listener across screens. Opening and closing a layer does not create a second list position.
+
+- **2026-12-16 · Start on an unconfigured page.** Keep all six starters on a fresh page, including one with a title. Stop offering replacements as soon as the person configures the list, adds a view or enters content, including a divider. Flush a pending note before deciding whether an untitled page can be discarded. Newly generated Quick Start examples distinguish page search from global search and restoring the original from creating a new example.
+
+- **2026-12-16 · Keep controls in reach.** On phones with several Inbox views, move «Разобрать» next to the heading. Keep the selected tab in view. Let fields wrap within a row and long card titles break without pushing controls off screen. Space on a row title follows the same completion rules as the visible mark.
+
+- **2026-12-16 · Keep search local to its view.** Returning from a global result restores the query, section and status. A fresh search starts at «Все». In-page search temporarily reveals matching list and table subitems under eligible roots, across folded groups. The board shows matches across columns and the calendar lists matching days without changing the destination of a new entry. During a search, selection follows the visible results and the partial list cannot be reordered. Clearing the query restores the previous folds, column and calendar day. Completed dated subitems stay in «Выполнено сегодня».
+
+- **2026-12-16 · The calendar day follows the month.** Move to the same day number when paging by month, clamping to the last available day and restoring the preferred number in longer months. Picking a day, choosing «Сегодня» or moving by week sets a new preferred number. Keep the selected day, its list and the default date for new entries together. An explicit deadline still wins.
+
+- **2026-12-16 · Distinguish rules from manual order.** Changing a stage by button, menu or horizontal keyboard navigation on a sorted board keeps the sort and other cards' positions. Dragging to an explicit position can switch to manual order, including when promoting a subitem. Undo respects a later sort choice. User filters on stock amounts remain visible, editable and removable, including when tracking is disabled. Preserve the built-in rules of the canonical purchase archive and stock view. Display the sort the current source actually uses.
+
+- **2026-12-16 · Keep the context of a draft.** If reloading on the first visible view could change the draft's inferred day, board column or collecting destination, defer the app update and ask the person to save the entry first. Keep transferring drafts whose explicit destination and date survive the update.
+
+- **2026-12-16 · Keep the Inbox available when connecting a second device.** Publish the switch to the bucket's Inbox in a single change to the page index after the first merge commits. Apply the same rule in other open tabs. The desktop quick capture field always has an Inbox, even while the old and new IDs are being reconciled.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.
