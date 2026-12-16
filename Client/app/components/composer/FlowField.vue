@@ -36,6 +36,7 @@ import { useCollecting } from '~/composables/useCollecting'
 import { useCalendarDay } from '~/composables/useCalendarDay'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { collects, firstDay, onlyCollects } from '~/domain/collect'
+import { collectingDestination, isChoosable } from '~/domain/picker'
 import { visiblePageViews } from '~/domain/migrate'
 import { boardProp } from '~/domain/views'
 import { extractCapture } from '~/domain/capture'
@@ -147,11 +148,12 @@ watch(title, (t) => {
 // ---------- where it goes ----------
 
 const page = computed(() => props.pageId ? data.pages[props.pageId] : undefined)
+const pickedLive = computed(() => picked.value && isChoosable(data.pages[picked.value]) ? picked.value : null)
 /** The view this page shows while it collects from other pages (v24): Авто chooses, unless it collects from one page */
 const collecting = useCollecting()
 const collectView = computed(() => {
   const c = collecting.value
-  if (!c || props.mode !== 'page' || picked.value || c.pageId !== props.pageId) return null
+  if (!c || props.mode !== 'page' || pickedLive.value || c.pageId !== props.pageId) return null
   const v = data.pages[c.pageId]?.views.find(x => x.id === c.viewId)
   return v && collects(v) ? v : null
 })
@@ -159,7 +161,7 @@ const collectView = computed(() => {
 const calendar = useCalendarDay()
 const day = computed(() => {
   const c = calendar.value
-  if (c && props.mode === 'page' && c.pageId === props.pageId && !picked.value) return c.date
+  if (c && props.mode === 'page' && c.pageId === props.pageId && !pickedLive.value) return c.date
   if (collectView.value) return firstDay(collectView.value, now.value)
   return null
 })
@@ -167,16 +169,13 @@ const day = computed(() => {
 const home = computed<{ pageId: Id, by: 'page' } | null>(() => {
   if (desktopHome.value && !(auto.value && modelOn.value)) return { pageId: data.inbox.id, by: 'page' }
   const v = collectView.value
-  if (v) return v.from === 'pick' && v.pages?.length === 1 ? { pageId: v.pages[0]!, by: 'page' } : null
-  if (props.mode === 'page' && page.value) return { pageId: page.value.id, by: 'page' }
+  if (v) {
+    const pageId = collectingDestination(v, data.pages)
+    return pageId ? { pageId, by: 'page' } : null
+  }
+  if (props.mode === 'page' && page.value && isChoosable(page.value)) return { pageId: page.value.id, by: 'page' }
   if (props.mode === 'today' && todo.value) return { pageId: todo.value.id, by: 'page' }
   return null
-})
-/** A page picked by hand that was deleted meanwhile is no place: the chip is back to Входящие (or Авто) */
-const pickedLive = computed(() => {
-  const id = picked.value
-  const p = id ? data.pages[id] : undefined
-  return p && !p.deletedAt && !onlyCollects(p) ? id : null
 })
 const place = computed<LineContext['place']>(() => pickedLive.value ? { pageId: pickedLive.value, by: 'user' } : home.value)
 
@@ -629,7 +628,7 @@ function restore(draft: UpdateDraft) {
   manualDue.value = draft.manualDue ?? null
   noDate.value = draft.noDate ?? null
   noModelDue.value = draft.noModelDue ?? null
-  picked.value = draft.picked && data.pages[draft.picked] ? draft.picked : null
+  picked.value = draft.picked && isChoosable(data.pages[draft.picked]) ? draft.picked : null
   auto.value = !!draft.auto
   byTemplate.value = draft.byTemplate ?? null
   rows.value = draft.rows ?? {}

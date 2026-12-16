@@ -8,7 +8,8 @@ import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { boardProp, groupOptions } from '~/domain/views'
 import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
-import { collects, filterWords, onlyCollects, SOURCES, togglePicked } from '~/domain/collect'
+import { collects, filterWords, SOURCES, togglePicked } from '~/domain/collect'
+import { isChoosable } from '~/domain/picker'
 import { fold } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
@@ -136,10 +137,15 @@ const sourceLabel = computed(() => {
   }
   return SOURCES.find(s => s.value === from.value)?.label ?? 'Эта страница'
 })
-const pickablePages = computed(() =>
-  data.livePages.filter(p => (p.kind === 'page' && !onlyCollects(p)) || p.kind === 'inbox')
-)
+const hasOwnRecords = computed(() => data.liveRecords.some(r => r.pageId === props.page.id))
 const pickedPageSet = computed(() => new Set(props.view.pages ?? []))
+const pickablePages = computed(() => {
+  // Keep the page's own records selectable even after its last view starts collecting.
+  const live = data.livePages.filter(p => isChoosable(p) || pickedPageSet.value.has(p.id)
+    || (p.id === props.page.id && hasOwnRecords.value))
+  const missing = [...pickedPageSet.value].filter(id => !data.pages[id] || data.pages[id].deletedAt)
+  return [...live, ...missing.map(id => ({ id, title: 'Недоступная страница', glyph: null }))]
+})
 
 function toggleSourcePage(pageId: Id) {
   patch({ pages: togglePicked(props.view, pageId) })
@@ -149,10 +155,9 @@ function setFrom(v: ViewSource) {
   if (v === from.value) return
   const { id: pageId } = props.page
   const before = props.view
-  const own = data.liveRecords.some(r => r.pageId === pageId)
   const first = v === 'pick' && !props.view.pages?.length
   const fixLayout = v !== 'self' && !currentLayoutMeta.value.canCollect ? layoutPatch(props.page.views, props.view, 'list') : {}
-  patch({ from: v, ...fixLayout, ...(first ? { pages: own ? [pageId] : [] } : {}) })
+  patch({ from: v, ...fixLayout, ...(first ? { pages: hasOwnRecords.value ? [pageId] : [] } : {}) })
   notify(`Вид «${fixLayout.name ?? before.name}»: ${SOURCES.find(s => s.value === v)!.notice}`, {
     label: 'Отменить',
     run: () => {

@@ -368,6 +368,69 @@ export default [
     expect(await panel.getByRole('button', { name: 'Все', exact: true }).getAttribute('aria-pressed') === 'true', 'a new search inherited the old status')
   } },
 
+  { id: 'find-url-mention', device: { ...MOBILE, viewport: { width: 320, height: 640 } }, run: async (p) => {
+    await p.clock.install({ time: new Date('2026-12-15T12:00:00+03:00') })
+    await open(p, '/', false)
+    const tail = 'pioneer-8293'
+    const url = `https://example.test/guide/archive/${'W'.repeat(40)}/${tail}`
+    const { source, pages } = await store(p, async (data, address) => {
+      const page = data.createPage({ title: 'Чтение', props: [{ id: 'link', type: 'url', name: 'Ссылка' }] })
+      const overview = data.createPage({ title: 'Подборка' })
+      data.updateView(page.id, page.views[0].id, { dues: ['today'] })
+      data.updateView(overview.id, overview.views[0].id, { from: 'pick', pages: [page.id], dues: ['today'] })
+      const target = data.addRecord({ pageId: page.id, text: 'Созвездие' })
+      const due = { date: '2026-12-15' }
+      const source = data.addRecord({ pageId: page.id, text: 'Атлас', due, values: { link: address } })
+      data.addRecord({ pageId: page.id, text: 'Карта', due, values: { link: address.slice(0, -1) + '4' } })
+      const hidden = data.addRecord({ pageId: page.id, text: 'Без срока' })
+      for (const { id } of [source, hidden]) {
+        const mention = { type: 'mention', attrs: { id: target.id, label: target.text, mentionSuggestionChar: '@' } }
+        data.setBody({ kind: 'record', id }, { type: 'doc', content: [{ type: 'paragraph', content: [mention] }] })
+      }
+      data.updateRecord(target.id, { text: 'Полярная звезда' })
+      await data.flush()
+      return { source: source.id, pages: [page.id, overview.id, data.livePages.find(x => x.kind === 'today').id] }
+    }, url)
+    await p.getByRole('button', { name: 'Найти', exact: true }).tap()
+    const panel = p.getByRole('dialog', { name: 'Поиск' })
+    const global = panel.getByRole('searchbox')
+    const result = panel.getByRole('button', { name: /Атлас/ })
+    const wide = 'W'.repeat(21) + '/'
+    for (const [query, hasText] of [[url, /^https:.*pioneer-8293$/], [wide, /^W.*W\/$/], [tail, /^pioneer-8293$/]]) {
+      await global.fill(query)
+      const mark = result.locator('mark').filter({ hasText })
+      await mark.waitFor()
+      expect(await mark.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        const line = el.parentElement.getBoundingClientRect()
+        return rect.left >= line.left && rect.right <= Math.min(innerWidth, line.right)
+      }), 'the highlighted URL was clipped on a narrow phone')
+      expect(await panel.getByText('Карта', { exact: true }).count() === (query === wide ? 1 : 0), 'wrong matches for identical chips')
+    }
+    await result.tap()
+    await p.waitForURL(`**/r/${source}`)
+    await p.goBack()
+    await result.waitFor()
+    expect(await global.inputValue() === tail, 'Back lost the URL query')
+    for (const id of pages) {
+      await open(p, `/p/${id}`, false)
+      await p.getByRole('button', { name: 'Найти на странице' }).tap()
+      const search = p.getByRole('textbox', { name: 'Найти на странице' })
+      const row = text => p.locator('[data-rows]').getByText(text, { exact: true })
+      await row('Карта').waitFor()
+      await search.fill(tail)
+      await row('Карта').waitFor({ state: 'hidden' })
+      await row('Атлас').waitFor()
+      await search.fill('Созвездие')
+      await row('Атлас').waitFor({ state: 'hidden' })
+      await search.fill('Полярная звезда')
+      await row('Атлас').waitFor()
+      expect(!await row('Без срока').isVisible(), 'a mention bypassed the due filter')
+      await row('Атлас').tap()
+      await p.waitForURL(`**/r/${source}`)
+    }
+  } },
+
   { id: 'ag-desktop-find-enter', device: DESKTOP, run: async (p) => {
     await open(p, '/', true)
     await p.getByRole('button', { name: 'Найти', exact: true }).first().click()

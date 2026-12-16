@@ -1,9 +1,9 @@
 // Поиск: pages and records by title, body, formatted properties, and due dates; recent groups
 import type { Id, Page, Rec } from './types'
 import { addDays, dayKey, formatDue } from './dates'
-import { fold } from './text'
+import { clip, fold } from './text'
 import { plainName, searchText, snippet, type NameOf, type Snippet } from './body'
-import { formatRecordProp } from './props'
+import { propSearchValues } from './props'
 
 /** A found page or record; `snippet` when it was found in its body or a property, not its name */
 export type Hit = { kind: 'page', page: Page, snippet?: Snippet } | { kind: 'record', rec: Rec, snippet?: Snippet }
@@ -23,14 +23,26 @@ export interface SearchOptions {
   nameOf?: NameOf
 }
 
-/** Match formatted custom properties or due date on a record, returning a clean highlighted snippet */
+/** Allow 19 wide characters plus an ellipsis before the 320px phone row clips the match. */
+function urlSnippet({ pre, mid, post }: Snippet): Snippet {
+  const room = 19 - mid.length
+  if (room < 0) return { pre: '', mid: `${mid.slice(0, 6)}…${mid.slice(-13)}`, post: '' }
+  return {
+    pre: pre.length > room ? `…${pre.slice(pre.length - room)}` : pre,
+    mid,
+    post: clip(post.replace(/[?&#].*$/, '…'), 32)
+  }
+}
+
+/** Match custom properties or due date on a record, returning a clean highlighted snippet */
 function propHit(rec: Rec, page: Page | undefined, q: string, now: number): Snippet | null {
   if (page) {
     for (const p of page.props) {
-      const val = formatRecordProp(p, rec, now)
-      if (!val) continue
-      const hit = snippet(`${p.name}: ${val}`, q)
-      if (hit) return hit
+      for (const val of propSearchValues(p, rec, now)) {
+        if (!val) continue
+        const hit = snippet(`${p.name}: ${val}`, q)
+        if (hit) return p.type === 'url' ? urlSnippet(hit) : hit
+      }
     }
   }
   if (rec.due) {

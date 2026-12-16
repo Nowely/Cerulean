@@ -487,6 +487,10 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Read explicit numbers consistently.** Number editors and numeric filters accept a sign, a decimal comma or point and an optional exponent. For example, `1e3` means 1000. An empty field can clear a value. Malformed or non-finite input leaves the saved value intact. Stock amounts and norms stay non-negative. Text quantities such as «2 л», automatic recognition and property type conversions keep their existing rules.
 
+- **2026-12-16 · Show where the next record will go.** A collecting view can still display the page's own records when all its views collect. Keep that source available in «Выбранные» so the person can remove it and select it again. The composer can target a single writable source. Without a model or a manual choice, show «Входящие» when the source cannot receive records. The address above the field and the confirmation after sending must agree.
+
+- **2026-12-16 · Find a record by the original address or the current mention.** Global and in-page search match the full saved URL property, including the protocol and the end of a long path. Keep the compact label in lists and show the matching fragment in global results. A link behind a text label in a note remains searchable by its visible words. Both searches read a mention by the name shown today and fall back to the saved label when the target is gone. Keep each search within its existing scope and filters.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

@@ -226,6 +226,13 @@ export function formatRecordProp(prop: PropDef, rec: Rec, now: number): string {
   return formatValue(prop, rec.values[prop.id], now)
 }
 
+/** Prefer the visible chip in search results, but also match the complete address. */
+export function propSearchValues(prop: PropDef, rec: Rec, now: number): string[] {
+  const label = formatRecordProp(prop, rec, now)
+  const url = prop.type === 'url' && rec.values[prop.id]
+  return typeof url === 'string' && url !== label ? [label, url] : [label]
+}
+
 /** Keep automatic values and type conversions decimal-only. */
 export function readNumber(text: string): number | null {
   const t = text.trim()

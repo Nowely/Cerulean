@@ -11,7 +11,7 @@ import { collectLead, collected, collects, filterWords, firstCollects, firstDay,
 import { dueThisWeek, dueToday, pageSubline } from '~/domain/summary'
 import { filterRecords } from '~/domain/views'
 import { applyTemplate, STARTERS, TEMPLATES } from '~/domain/templates'
-import { choosable } from '~/domain/picker'
+import { choosable, collectingDestination } from '~/domain/picker'
 
 // Monday 19 October 2026, 9:14: the moment of the mockups
 const NOW = new Date(2026, 9, 19, 9, 14).getTime()
@@ -135,6 +135,32 @@ describe('«Фильтр» (v24 items 8, 20, 27)', () => {
 })
 
 describe('the composer of a collecting page (v24 item 10)', () => {
+  it('defaults only to a single selected source that can receive new records', () => {
+    const w = world()
+    const ideas = w.page('Идеи')
+    const tasks = w.page('Задачи')
+    const inbox = w.page('Входящие')
+    const view: ViewDef = { ...ideas.views[0]!, from: 'pick', pages: [ideas.id] }
+    const owner = { ...ideas, views: [view] }
+    const pages = Object.fromEntries(w.pages.map(p => [p.id, p === ideas ? owner : p]))
+    const destination = (...ids: string[]) => collectingDestination({ ...view, pages: ids }, pages)
+
+    expect(collected(view, w.records, NOW, owner).map(r => r.text)).toContain('Семейный бюджет в приложении')
+    expect(destination(ideas.id)).toBeNull()
+    expect(destination()).toBeNull()
+    expect(destination(tasks.id, ideas.id)).toBeNull()
+    expect(destination(tasks.id, inbox.id)).toBeNull()
+    expect(destination('missing')).toBeNull()
+    expect(destination(w.page('Сегодня').id)).toBeNull()
+    expect(destination(inbox.id)).toBe(inbox.id)
+    expect(destination(tasks.id)).toBe(tasks.id)
+    expect(collectingDestination({ ...view, from: 'all', pages: [tasks.id] }, pages)).toBeNull()
+    pages[tasks.id] = { ...tasks, deletedAt: NOW }
+    expect(destination(tasks.id)).toBeNull()
+    pages[ideas.id] = { ...ideas, views: [view, ...ideas.views] }
+    expect(destination(ideas.id)).toBe(ideas.id)
+  })
+
   let n = 0
   async function fresh() {
     setActivePinia(createPinia())

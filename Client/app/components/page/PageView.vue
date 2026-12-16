@@ -527,7 +527,7 @@ const toolSize = computed(() => multiView.value && !searching.value ? 'size-11 l
 const query = ref('')
 const hasQuery = computed(() => Boolean(query.value.trim()))
 function matchesOwnerQuery(r: Rec) {
-  return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], now.value)
+  return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], now.value, data.nameOf)
 }
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 async function toggleSearch() {

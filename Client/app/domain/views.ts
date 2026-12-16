@@ -2,8 +2,8 @@
 import type { Due, DueChip, FilterRule, GroupBy, Id, Page, PropDef, Rec, ViewDef } from './types'
 import { addDays, dayKey, formatDue } from './dates'
 import { fold, ofProp } from './text'
-import { searchText } from './body'
-import { formatRecordProp } from './props'
+import { searchText, type NameOf } from './body'
+import { propSearchValues } from './props'
 import { matchesStock } from './stock'
 
 export interface Group {
@@ -375,15 +375,14 @@ export function groupOptions(page: Page): { value: GroupBy, label: string }[] {
 }
 
 /** Search inside one page: title, body, formatted property values, and due date */
-export function matchesQuery(rec: Rec, q: string, page?: Page, now = Date.now()): boolean {
+export function matchesQuery(rec: Rec, q: string, page?: Page, now = Date.now(), nameOf?: NameOf): boolean {
   const f = fold(q.trim())
   if (!f) return true
-  if (fold(rec.text).includes(f) || fold(searchText(rec)).includes(f)) return true
+  if (fold(rec.text).includes(f) || fold(searchText(rec, nameOf)).includes(f)) return true
   if (rec.due && fold(formatDue(rec.due, now)).includes(f)) return true
   if (page) {
     for (const p of page.props) {
-      const val = formatRecordProp(p, rec, now)
-      if (val && fold(val).includes(f)) return true
+      if (propSearchValues(p, rec, now).some(val => fold(val).includes(f))) return true
     }
   }
   return false

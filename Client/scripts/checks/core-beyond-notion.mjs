@@ -10,6 +10,64 @@ function enteredRows(p, pageId) {
 }
 
 export default [
+  { id: 'cbn-collect-destination-phone', device: MOBILE, run: async (p) => {
+    await open(p, '/')
+    const { ideas, tasks, inbox } = await store(p, data => ({
+      ideas: data.livePages.find(q => q.title === 'Идеи').id,
+      tasks: data.livePages.find(q => q.title === 'Задачи').id,
+      inbox: data.inbox.id
+    }))
+    await open(p, `/p/${ideas}`, false)
+    const sources = async () => {
+      await p.locator('[data-page-customize]').click()
+      await p.getByRole('button', { name: /Источник записей/ }).click()
+    }
+    const closeSettings = async () => {
+      await p.keyboard.press('Escape')
+      await p.getByRole('button', { name: /Источник записей/ }).waitFor()
+      await p.keyboard.press('Escape')
+      await p.getByRole('dialog').waitFor({ state: 'hidden' })
+    }
+    const field = p.getByRole('textbox', { name: 'Запись', exact: true })
+    const chip = p.locator('[data-chip="main"]')
+    const submit = async (text, name, id) => {
+      await field.fill(text)
+      expect((await chip.innerText()).trim() === name, `wrong destination before sending «${text}»`)
+      await p.keyboard.press('Enter')
+      await flush(p)
+      expect((await enteredRows(p, id)).some(r => r.text === text), `«${text}» did not land in ${name}`)
+    }
+
+    await sources()
+    await p.getByRole('radio', { name: 'Выбранные' }).click()
+    const own = p.getByRole('checkbox', { name: 'Идеи', exact: true })
+    expect(await own.isChecked(), 'the existing source was hidden or unchecked')
+    await own.click()
+    expect(!await own.isChecked(), 'could not deselect the page and keep it available')
+    await own.click()
+    await p.getByRole('radio', { name: 'Все страницы' }).click()
+    await p.locator('[data-notice]').getByRole('button', { name: 'Отменить' }).click()
+    expect(await own.isChecked(), 'undo lost the selected source')
+    await closeSettings()
+    await p.getByText('Семейный бюджет в приложении', { exact: true }).waitFor()
+    await field.click()
+    await submit('План поездки', 'Входящие', inbox)
+    await chip.click()
+    const places = p.locator('[data-places]')
+    expect(!await places.getByRole('button', { name: 'Идеи' }).count(), 'a read-only source was offered for writing')
+    await places.getByRole('button', { name: 'Задачи', exact: true }).click()
+    await submit('Проверить рейс', 'Задачи', tasks)
+    expect((await chip.innerText()).trim() === 'Входящие', 'manual destination outlived its send')
+
+    await p.keyboard.press('Escape')
+    await sources()
+    await own.click()
+    await p.getByRole('checkbox', { name: 'Задачи', exact: true }).click()
+    await closeSettings()
+    await field.click()
+    await submit('Забрать билеты', 'Задачи', tasks)
+  } },
+
   ...[MOBILE, DESKTOP].map(device => ({
     id: `cbn-record-copy-${device === MOBILE ? 'phone' : 'desktop'}`,
     device,
