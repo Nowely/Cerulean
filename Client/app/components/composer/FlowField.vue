@@ -36,6 +36,8 @@ import { useCollecting } from '~/composables/useCollecting'
 import { useCalendarDay } from '~/composables/useCalendarDay'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { collects, firstDay, onlyCollects } from '~/domain/collect'
+import { visiblePageViews } from '~/domain/migrate'
+import { boardProp } from '~/domain/views'
 import { extractCapture } from '~/domain/capture'
 import ComposerField from './ComposerField.vue'
 import ComposerTray from './ComposerTray.vue'
@@ -633,9 +635,31 @@ function restore(draft: UpdateDraft) {
   skippedProps.value = new Set(draft.skippedProps)
 }
 
+/** A reload reopens the first visible view. The snapshot only carries explicit choices. */
+function canRestoreContext() {
+  const p = page.value
+  if (props.mode !== 'page' || !p) return true
+  const first = visiblePageViews(p, p.views)[0]
+  if (!pickedLive.value) {
+    const collector = collects(first) ? first : null
+    if (collector?.id !== collectView.value?.id) return false
+    if (!manualDue.value) {
+      const initialDay = first?.layout === 'calendar' ? dayKey(now.value) : collector ? firstDay(collector, now.value) : null
+      if (initialDay !== day.value) return false
+    }
+  }
+
+  // Only records filed on this page inherit its column. A board reopens on the first column with cards.
+  if (place.value && place.value.pageId !== p.id && !Object.values(rows.value).includes(p.id)) return true
+  const stage = useBoardStage().value
+  if (stage?.pageId === p.id && (stage.optionId || (stage.dueDate && !manualDue.value))) return false
+  if (first?.layout !== 'board') return true
+  return first.groupBy === 'due' ? !!manualDue.value : !boardProp(p, first.groupBy)
+}
+
 const kept = takeDraft(draftAt)
 if (kept) restore(kept)
-useUpdateHold(() => hasDraft.value, probe => keepDraft(snapshot(), probe))
+useUpdateHold(() => hasDraft.value, probe => canRestoreContext() && keepDraft(snapshot(), probe))
 
 /** After a send: Главная's cards light up, and the notice names where the records went that do not show here */
 function landed(f: Filed, drafts: LineDraft[], typed: UpdateDraft | null, late = false) {
