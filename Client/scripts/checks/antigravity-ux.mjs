@@ -350,6 +350,24 @@ export default [
     }
   } },
 
+  { id: 'ag-phone-find-status', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    const find = p.getByRole('button', { name: 'Найти', exact: true })
+    await find.tap()
+    const panel = p.getByRole('dialog', { name: 'Поиск' })
+    const due = panel.getByRole('button', { name: 'Со сроком' })
+    await due.tap()
+    await panel.getByText('Вернуть книгу в библиотеку', { exact: true }).tap()
+    await p.waitForURL(/\/r\//)
+    await p.goBack()
+    await due.waitFor()
+    expect(await due.getAttribute('aria-pressed') === 'true', 'returning to recent results lost the status')
+    expect(!await panel.getByRole('searchbox').evaluate(el => el === document.activeElement), 'Back raised the keyboard')
+    await panel.getByRole('button', { name: 'Отмена' }).tap()
+    await find.tap()
+    expect(await panel.getByRole('button', { name: 'Все', exact: true }).getAttribute('aria-pressed') === 'true', 'a new search inherited the old status')
+  } },
+
   { id: 'ag-desktop-find-enter', device: DESKTOP, run: async (p) => {
     await open(p, '/', true)
     await p.getByRole('button', { name: 'Найти', exact: true }).first().click()
@@ -475,5 +493,32 @@ export default [
       return { overflowY: cs.overflowY, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
     })
     expect(tableScroll.overflowY === 'hidden' && tableScroll.scrollHeight === tableScroll.clientHeight, `table traps vertical scroll: ${JSON.stringify(tableScroll)}`)
+  } },
+
+  { id: 'ag-8-mobile-scroll-history', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Чтение' })
+      for (let i = 0; i < 40; i++) data.addRecord({ pageId: page.id, text: `Книга ${i}` })
+      await data.flush()
+      return page.id
+    })
+    await open(p, `/p/${id}`, false)
+    const row = p.locator('main [data-row-text]').nth(18)
+    const top = () => p.locator('main .scroll-fade').first().evaluate(el => el.scrollTop)
+    await row.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const saved = await top()
+    expect(saved > 0, 'row should be below the fold')
+    await row.click()
+    const link = p.getByRole('link', { name: 'Чтение', exact: true })
+    await link.waitFor()
+    await p.goBack()
+    await row.waitFor()
+    await p.waitForFunction(y => document.querySelector('main .scroll-fade')?.scrollTop === y, saved)
+    expect(await p.locator('[data-header-hidden]').count() === 0, 'restoring scroll hid the header')
+    await p.goForward()
+    await link.click()
+    await row.waitFor()
+    expect(await top() === 0, 'opening the page as a new entry restored an old offset')
   } }
 ]

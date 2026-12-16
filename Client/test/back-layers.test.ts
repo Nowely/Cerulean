@@ -2,7 +2,7 @@ import { setImmediate as nextTask } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { createRouter, type Router, type RouterHistory, type HistoryState } from 'vue-router'
-import { useBackHistory, useBackLayer } from '../app/composables/useBackLayer'
+import { useBackHistory, useBackLayer, useScreenScroll } from '../app/composables/useBackLayer'
 import { withBackLayers } from '../app/utils/backHistory'
 
 const current = vi.hoisted(() => ({ router: null as Router | null }))
@@ -90,6 +90,46 @@ async function setup() {
 }
 
 describe('system Back layers', () => {
+  it('restores each visit on Back and Forward, but starts a fresh push at the top', async () => {
+    const { router, history, tick } = await setup()
+    const currentScroll = useScreenScroll()
+    currentScroll().top = 500
+    await router.push('/record')
+    currentScroll().top = 80
+    await router.push('/page')
+    expect(currentScroll().top).toBe(0)
+    currentScroll().top = 300
+    for (const [step, top] of [[-1, 80], [-1, 500], [1, 80], [1, 300], [-1, 80]] as const) {
+      history.go(step)
+      await tick()
+      expect(currentScroll().top).toBe(top)
+    }
+    // Same URL and position as the discarded Forward entry.
+    await router.push('/page')
+    expect(currentScroll().top).toBe(0)
+  })
+
+  it('keeps the underlying scroll position through menus and query overlays', async () => {
+    const { router, history, layer, tick } = await setup()
+    const currentScroll = useScreenScroll()
+    const page = currentScroll()
+    page.top = 500
+    layer().active.value = true
+    await tick()
+    history.go(-1)
+    await tick()
+    expect(currentScroll()).toBe(page)
+    await router.push('/page?find')
+    expect(currentScroll()).toBe(page)
+    await router.push('/record')
+    history.go(-1)
+    await tick()
+    expect(currentScroll().top).toBe(500)
+    history.go(-1)
+    await tick()
+    expect(currentScroll().top).toBe(500)
+  })
+
   it('closes places before the field, then returns to the previous route', async () => {
     const { router, history, layer, tick } = await setup()
     const navigate = vi.fn(() => undefined)

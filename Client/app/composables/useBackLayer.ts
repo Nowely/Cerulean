@@ -1,6 +1,6 @@
 import { onScopeDispose, watch } from 'vue'
 import { useRouter } from '#imports'
-import type { Router } from 'vue-router'
+import type { RouteLocationNormalized, Router } from 'vue-router'
 import { onBackPop } from '../utils/backHistory'
 
 type Layer = { id: number, active: () => boolean, close: () => void, order: number, keep: () => boolean }
@@ -32,6 +32,24 @@ function createCoordinator(router: Router) {
   let popRoute: string | undefined
   let retained: Layer[] = []
   let disposed = false
+
+  // Screens can remount on each route change. Keep only the offset per entry,
+  // sharing it across query-only overlays such as search.
+  const offsets = new Map<string, { top: number }>()
+  let scroll = { top: 0 }
+
+  function enter(to: RouteLocationNormalized, from?: RouteLocationNormalized) {
+    const position = Number(history.state.position) - (marker(history.state)?.ids.length ?? 0)
+    const key = `${position}:${to.path}`
+    if (to.path !== from?.path) {
+      const saved = popRoute === to.fullPath ? offsets.get(key) : undefined
+      scroll = saved ?? { top: 0 }
+    }
+    offsets.delete(key)
+    offsets.set(key, scroll)
+    if (offsets.size > 60) offsets.delete(offsets.keys().next().value!)
+  }
+  enter(router.currentRoute.value)
 
   function travel(count: number) {
     pending ??= new Promise<void>((resolve) => {
@@ -126,10 +144,7 @@ function createCoordinator(router: Router) {
   const removePop = onBackPop(history, pop)
 
   const removeGuard = router.beforeEach(async (to) => {
-    if (popRoute === to.fullPath) {
-      popRoute = undefined
-      return
-    }
+    if (popRoute === to.fullPath) return
     if (pending) await pending
     if (stack.length) {
       retained = stack.filter(layer => layer.keep() && layer.active())
@@ -138,13 +153,14 @@ function createCoordinator(router: Router) {
       await travel(-stack.length)
     }
   })
-  const removeAfter = router.afterEach((_to, _from, failure) => {
-    popRoute = undefined
+  const removeAfter = router.afterEach((to, from, failure) => {
     if (!failure) {
       owner = crypto.randomUUID()
       // Router.replace preserves custom history state from the previous entry.
       history.replace(history.location, { [KEY]: null })
+      enter(to, from)
     }
+    popRoute = undefined
     for (const layer of retained) {
       if (layer.active()) wanted.set(layer.id, layer)
     }
@@ -156,6 +172,7 @@ function createCoordinator(router: Router) {
   if (stale) void travel(-stale.ids.length)
 
   return {
+    currentScroll: () => scroll,
     register(active: () => boolean, close: () => void, order: number, keep: () => boolean) {
       const layer: Layer = { id: ++sequence, active, close, order, keep }
       return {
@@ -195,6 +212,11 @@ function coordinator(router: Router) {
 export function useBackHistory() {
   const value = coordinator(useRouter())
   onScopeDispose(value.dispose)
+}
+
+/** Capture the active entry before another route takes its place. */
+export function useScreenScroll() {
+  return coordinator(useRouter()).currentScroll
 }
 
 /** Lower order is beneath popovers; keep preserves a shared field across route push/replace. */

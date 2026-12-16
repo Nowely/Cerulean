@@ -7,17 +7,19 @@ export function useFind() {
   const router = useRouter()
   const isOpen = computed(() => route.query.find !== undefined)
 
+  function withoutFind() {
+    const { find: _f, in: _i, findStatus: _s, ...query } = route.query
+    return query
+  }
+
   function open() {
-    if (!isOpen.value) void router.push({ query: { ...route.query, find: null } })
+    if (!isOpen.value) void router.push({ query: { ...withoutFind(), find: null } })
   }
 
   function close() {
     if (!isOpen.value) return
     if (window.history.state?.back) router.back()
-    else {
-      const { find: _, ...query } = route.query
-      void router.replace({ query })
-    }
+    else void router.replace({ query: withoutFind() })
   }
 
   return { isOpen, open, close }
