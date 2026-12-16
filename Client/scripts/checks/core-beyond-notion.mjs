@@ -135,6 +135,30 @@ export default [
 
   { id: 'cbn-page-capture-quantity', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
+    const shop = await store(p, data => data.livePages.find(page => page.template === 'shop'))
+    await open(p, `/p/${shop.id}`, false)
+    await send(p, 'Молоко 2 л')
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('button', { name: /^Поля и свойства/ }).tap()
+    await p.getByRole('button', { name: 'Изменить свойство «Количество»' }).tap()
+    const name = p.locator('#prop-name')
+    await name.fill('Объём')
+    await name.press('Enter')
+    await flush(p)
+    await open(p, `/p/${shop.id}`, false)
+    await send(p, 'Кефир 2 л')
+    const products = await enteredRows(p, shop.id)
+    expect(products.length === 2, 'expected two products after reopening')
+    for (const product of ['Молоко', 'Кефир']) {
+      expect(products.find(row => row.text === product)?.values[shop.quantityPropId] === '2 л', `missing quantity on ${product}`)
+      await p.getByRole('button', { name: `Количество 2 л: ${product}` }).tap()
+      const stepper = p.getByRole('button', { name: `Изменить количество: ${product}` })
+      expect(await stepper.getByText('Объём', { exact: true }).isVisible(), 'counter lost the new name')
+      await p.getByRole('button', { name: `Больше: ${product}` }).tap()
+      const row = (await enteredRows(p, shop.id)).find(row => row.text === product)
+      expect(row.values[shop.quantityPropId] === '3 л', `counter lost the unit on ${product}`)
+    }
+
     const [litres, flag] = await store(p, data => ['number', 'checkbox'].map((type) => {
       const prop = { id: 'qty', name: 'Количество', type }
       const view = { shown: ['qty'] }
@@ -149,6 +173,7 @@ export default [
     await flush(p)
     await open(p, `/p/${litres}`, false)
     await send(p, 'Молоко 2 л')
+    await store(p, (data, id) => data.updateProp(id, 'qty', { name: 'Объём' }), litres)
     await flush(p)
     await open(p, `/p/${litres}`, false)
     const milk = await enteredRows(p, litres)

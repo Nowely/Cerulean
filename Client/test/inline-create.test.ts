@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { TabSync } from '~/db/sync'
 import { parseSnapshot, toJSON } from '~/domain/export'
 import { newPage, newRecord, newSection } from '~/domain/factory'
+import { neededSchema } from '~/domain/importUndo'
+import { quantityProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 
 async function tab(dbName: string) {
@@ -205,15 +207,18 @@ it.each([false, true])('uses the original field after TabSync delivers schema un
   const data = await tab(name)
   const page = data.createPage({ title: 'Packing' })
   const file = parseSnapshot(toJSON({ ...data.snapshot(), pages: [page], records: [] }))
-  file.pages[0]!.props.push({ id: 'size', type: 'number', name: 'Size' }, { id: 'other', type: 'text', name: 'Other' })
+  file.pages[0]!.props.push({ id: 'size', type: 'number', name: 'Объём' }, { id: 'other', type: 'text', name: 'Other' })
+  file.pages[0]!.quantityPropId = 'size'
   const added = await data.addSnapshot(file)
   const peer = await tab(name)
+  expect(peer.pages[page.id]!.quantityPropId).toBe('size')
   const disk = refuse()
   const row = peer.addRecord({ pageId: page.id, text: 'Bag', values: { size: 0 } }, 'inline')
   expect(await peer.canReload()).toBe(false)
   disk.mockRestore()
   await data.takeBack(added)
   await vi.waitFor(() => expect(peer.pages[page.id]!.props).toEqual([]))
+  expect(peer.pages[page.id]!.quantityPropId).toBeUndefined()
   if (edited) {
     data.updatePage(page.id, { title: 'Renamed' })
     await data.flush()
@@ -221,6 +226,7 @@ it.each([false, true])('uses the original field after TabSync delivers schema un
   await peer.retryEdits()
   const next = await tab(name)
   expect(next.pages[page.id]!.props.map(p => p.id)).toEqual(edited ? [] : ['size'])
+  expect(next.pages[page.id]!.quantityPropId).toBe(edited ? undefined : 'size')
   if (edited) {
     expect(next.pages[page.id]!.title).toBe('Renamed')
     expect(peer.editConflict).toBe(true)
@@ -228,5 +234,21 @@ it.each([false, true])('uses the original field after TabSync delivers schema un
   } else {
     expect(next.records[row.id]!.values).toEqual({ size: 0 })
     expect(peer.unsaved).toBe(false)
+  }
+})
+
+it('restores a quantity role only with its field and keeps a local counter', () => {
+  const before = newPage()
+  const imported = newPage({ id: before.id, quantityPropId: 'size', props: [
+    { id: 'size', type: 'number', name: 'Объём' }, { id: 'other', type: 'text', name: 'Other' }
+  ] })
+  const row = newRecord({ pageId: before.id, text: 'Packing', values: { other: 'Bag' } })
+  expect(neededSchema(before, imported, [row])!.quantityPropId).toBeUndefined()
+  expect(neededSchema({ ...before, props: [imported.props[0]!] }, imported, [row])!.quantityPropId).toBeUndefined()
+  const local = newPage({ id: before.id, props: [{ id: 'local', type: 'text', name: 'Количество' }] })
+  for (const name of ['Объём', 'Количество']) {
+    const source = { ...imported, props: [{ ...imported.props[0]!, name }] }
+    const restored = neededSchema(local, source, [{ ...row, values: { size: 0 } }])!
+    expect(quantityProp(restored)?.id).toBe('local')
   }
 })

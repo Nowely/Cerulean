@@ -6,7 +6,7 @@ import { cleanRecordText, dropListVerb, dropPrefix, dueWords, parseDue, parseQty
 import { dayKey } from './dates'
 import { capitalize, fold } from './text'
 import { applyDepartment, departmentProp } from './departmentMemory'
-import { isQuantityProp, isSystemPropType, readDate, readNumber, safeHref } from './props'
+import { isListPage, isSystemPropType, quantityProp, readDate, readNumber, safeHref } from './props'
 import { extractCapture, type CaptureResult } from './capture'
 
 /** A part of a send and where the rules put it; no page: the part goes to Входящие */
@@ -35,10 +35,7 @@ function splitRoute(text: string, pages: Page[], learned: Learned, recent: Id[],
   })
 }
 
-/** Pages that hold lists of things split «молоко, яйца и сыр» into three records */
-export function isListPage(page: Page): boolean {
-  return page.template === 'shop' || page.props.some(p => p.name === 'Количество')
-}
+export { isListPage }
 
 export interface Draft {
   text: string
@@ -54,12 +51,12 @@ function linesFor(text: string, page: Page, live = false): string[] {
 
 /** One line as a record on a page: its date (unless `dates` is off), the quantity and the department */
 function draftOf(line: string, page: Page, now: number, dates: boolean, department: boolean, capture?: CaptureResult): Draft | null {
-  const qtyProp = !capture && page.props.find(p => isQuantityProp(p) && p.type === 'text')
+  const qtyProp = capture ? undefined : quantityProp(page)
   const select = departmentProp(page)
   const { due, rest } = dates ? parseDue(line, now) : { due: null, rest: line }
   const values: Rec['values'] = capture?.values ?? {}
   let body = capture?.rest ?? rest
-  if (qtyProp) {
+  if (qtyProp?.type === 'text') {
     const q = parseQty(body)
     if (q.qty) {
       values[qtyProp.id] = q.qty
@@ -302,11 +299,10 @@ function fromModel(item: ModelItem, page: Page, department = true, now = Date.no
       }
     }
   }
-  const qtyProp = page.props.find(p => isQuantityProp(p) && p.type === 'text')
-  if (item.qty && qtyProp && !(qtyProp.id in values)) values[qtyProp.id] = item.qty
+  const qtyProp = quantityProp(page)
+  if (item.qty && qtyProp?.type === 'text' && !(qtyProp.id in values)) values[qtyProp.id] = item.qty
   if (item.option) {
-    const shopDept = isListPage(page) ? page.props.find(p => p.type === 'select') : undefined
-    for (const prop of page.props.filter(p => p.type === 'select' && (department || p !== shopDept))) {
+    for (const prop of page.props.filter(p => p.type === 'select' && (department || p !== deptProp))) {
       if (prop.id in values) continue
       const o = prop.options?.find(x => fold(x.name) === fold(item.option!))
       if (o) values[prop.id] = o.id

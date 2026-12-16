@@ -754,6 +754,27 @@ export default [
     await editor.getByRole('button', { name: 'Отмена' }).click()
   } },
 
+  { id: 'np-numeric-input', device: MOBILE, run: async (p) => {
+    const id = await openCounterPage(p, 'list')
+    const row = rowOf(p, 'Кисти')
+    const editor = p.getByRole('dialog', { name: 'Наборы', exact: true })
+    const input = editor.getByPlaceholder('Наборы')
+    const edit = async (before, text) => {
+      await row.getByRole('button', { name: `Наборы: ${before} — Кисти` }).tap()
+      await row.getByRole('button', { name: /Изменить «Наборы»/ }).tap()
+      await input.fill(text)
+      await editor.getByRole('button', { name: 'Готово' }).tap()
+      await editor.waitFor({ state: 'hidden' })
+    }
+    await edit('2', '1e3')
+    await edit('1000', '0x10')
+    await store(p, data => data.flush())
+    await open(p, `/p/${id}`, false)
+    await row.getByRole('button', { name: 'Наборы: 1000 — Кисти' }).waitFor()
+    expect(await store(p, (data, id) => data.recordsOf(id).find(r => r.text === 'Кисти').values.sets, id) === 1000,
+      'invalid input changed the saved numeric value')
+  } },
+
   { id: 'np-counter-fields', device: MOBILE, run: async (p) => {
     await p.setViewportSize({ width: 320, height: 844 })
     const id = await openCounterPage(p, 'list')

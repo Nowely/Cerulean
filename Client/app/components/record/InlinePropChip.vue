@@ -6,7 +6,7 @@ import type { Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { formatDue, isOverdue } from '~/domain/dates'
-import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
+import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
 import CheckBox from '../common/CheckBox.vue'
@@ -128,12 +128,8 @@ function saveDraft() {
     editOpen.value = false
     return
   }
-  const clean = draft.value.trim()
-  if (props.prop.type === 'number') {
-    setValue(clean === '' ? null : readNumber(clean) ?? value.value)
-  } else {
-    setValue(clean || null)
-  }
+  const next = props.prop.type === 'number' ? readNumberInput(draft.value) : draft.value.trim() || null
+  if (next !== undefined) setValue(next)
   editOpen.value = false
   closeStep()
 }

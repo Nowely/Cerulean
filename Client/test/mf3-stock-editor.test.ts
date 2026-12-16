@@ -22,13 +22,18 @@ describe('stock editor draft and patch', () => {
     expect(stepStockInput('', 1)).toBe(1)
     expect(stepStockInput(' 2,3 ', -1)).toBe(1.3)
     expect(stepStockInput(' 0.5 ', 1)).toBe(1.5)
-    expect(stepStockInput('1e3', 1)).toBe(1001)
+    const rec = record()
+    const initial = stockDraft(rec, stock)
+    for (const [amount, value] of [['1e3', 1000], ['1,5', 1.5], ['.5', 0.5], ['+2', 2], ['2.', 2], ['0', 0]] as const) {
+      expect(stockEditorPatch(rec, stock, initial, { ...initial, amount })).toEqual({ values: { amount: value } })
+      expect(stepStockInput(amount, 1)).toBe(value + 1)
+    }
   })
 
   it('rejects the entire edit for invalid or non-finite changed numbers', () => {
     const rec = record({ amount: 1, norm: 2 })
     const initial = stockDraft(rec, stock)
-    for (const invalid of ['-1', 'Infinity', '1e309', '1,2,3', 'abc', '.', '0x10']) {
+    for (const invalid of ['-1', '−1', 'NaN', 'Infinity', '1e309', '1,2,3', 'abc', '.', '0x10']) {
       expect(stockEditorPatch(rec, stock, initial, { ...initial, amount: invalid, unit: 'л' })).toBeNull()
       expect(stockEditorPatch(rec, stock, initial, { ...initial, norm: invalid, unit: 'л' })).toBeNull()
       expect(stepStockInput(invalid, 1)).toBeNull()

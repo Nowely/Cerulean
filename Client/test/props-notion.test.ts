@@ -7,10 +7,10 @@ import {
   formatRecordProp,
   formatValue,
   hasValue,
-  isQuantityProp,
   isSystemPropType,
   pageHasSubitems,
   propDisplayOf,
+  quantityProp,
   safeHref,
   shortUrl,
   subitemsDisplayOf,
@@ -20,6 +20,10 @@ import {
   uniquePropName
 } from '~/domain/props'
 import { sortRecords } from '~/domain/views'
+import { isListPage, readLine, readModel } from '~/domain/auto'
+import { readResult } from '~/domain/prompt'
+import { departmentProp } from '~/domain/departmentMemory'
+import { emptySide, fileOf, mergeSides, parseFile } from '~/domain/bucket'
 import { mergeSnapshot, parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { applyTemplate, listView } from '~/domain/templates'
 import { newPage, newRecord } from '~/domain/factory'
@@ -57,8 +61,10 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
       expect(meta.icon).toBe(TYPE_ICONS[type])
       expect(meta.group === 'system').toBe(isSystemPropType(type))
       const prop = { id: 'q', type, name: 'Количество' }
-      expect(isQuantityProp(prop)).toBe(type === 'text' || type === 'number')
-      expect(isQuantityProp({ ...prop, name: 'Цена' })).toBe(false)
+      const expected = type === 'text' || type === 'number' ? prop : undefined
+      expect(quantityProp({ props: [prop] })).toBe(expected)
+      expect(quantityProp({ props: [prop], quantityPropId: prop.id })).toBe(expected)
+      expect(quantityProp({ props: [{ ...prop, name: 'Цена' }] })).toBeUndefined()
     }
   })
 
@@ -230,6 +236,106 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
     expect(md).toContain('Готово: Да')
     expect(md).toContain('Ссылка: https://notion.so')
     expect(md).toContain('Создано: сегодня')
+  })
+})
+
+describe('Quantity role', () => {
+  const qty: PropDef = { id: 'qty', name: 'Количество', type: 'text' }
+  const context = (page: Page) => ({
+    pages: [page], inboxId: 'inbox', learned: {}, recent: [], now: NOW,
+    place: { pageId: page.id, by: 'page' as const }
+  })
+
+  it('pins the shopping starter and never picks a legacy counter by order or from stock', () => {
+    const starter = makePage(applyTemplate(makePage(), 'shop'))
+    expect(starter.quantityPropId).toBeDefined()
+    expect(starter.views[0]!.shown).toEqual([starter.quantityPropId])
+    const other = { ...qty, id: 'other' }
+    for (const props of [[qty, other], [other, qty]]) {
+      const page = makePage({ props })
+      expect(quantityProp(page)).toBeUndefined()
+      expect(isListPage(page)).toBe(false)
+      const [input] = readLine('Кефир 2 л', '', context(page)).drafts
+      expect(input?.text).toBe('Кефир 2 л')
+      expect(input?.values).toEqual({})
+    }
+    const amount: PropDef = { ...qty, type: 'number', normProp: 'norm' }
+    const norm: PropDef = { ...amount, id: 'norm', normProp: undefined }
+    for (const quantityPropId of [amount.id, norm.id]) {
+      expect(quantityProp({ props: [amount, norm], quantityPropId })).toBeUndefined()
+      expect(quantityProp({
+        props: [{ ...amount, normProp: undefined }, norm], quantityPropId,
+        stocks: [{ amountProp: amount.id, normProp: norm.id }]
+      })).toBeUndefined()
+    }
+  })
+
+  it('keeps the original counter through rename, reload, copy and a FORMAT 1 round trip', async () => {
+    const dbName = 'quantity-rename'
+    const data = useDataStore(createPinia())
+    await data.init({ dbName })
+    const { id } = data.createPage({ title: 'Продукты', props: [qty] })
+    expect(data.pages[id]!.quantityPropId).toBeUndefined()
+    const milk = readLine('Молоко 2 л', '', context(data.pages[id]!)).drafts[0]!
+    expect(milk.values).toEqual({ qty: '2 л' })
+    const rec = data.addRecord({ pageId: id, text: milk.text, values: milk.values })
+    data.updateProp(id, qty.id, { name: 'Объём' })
+    const other = data.addProp(id, { name: qty.name, type: 'text' })!
+    data.moveProp(id, other.id, 0)
+    await data.flush()
+    const reopened = useDataStore(createPinia())
+    await reopened.init({ dbName })
+    expect(reopened.records[rec.id]!.values).toEqual({ qty: '2 л' })
+    const copy = parseSnapshot(toJSON(reopened.snapshot())).pages.find(p => p.id === id)!
+    const file = fileOf({ ...emptySide(), pages: [reopened.pages[id]!] })
+    expect(file.format).toBe(1)
+    const [remote] = mergeSides(emptySide(), parseFile(JSON.stringify(file)).side).take.pages
+    for (const page of [reopened.pages[id]!, copy, remote!]) {
+      expect(page.quantityPropId).toBe(qty.id)
+      const input = readLine('Кефир 2 л', '', context(page))
+      expect(input.capture?.chips).toMatchObject([{ propId: qty.id, propName: 'Объём' }])
+      expect(input.drafts[0]?.text).toBe('Кефир')
+      expect(input.drafts[0]!.values).toEqual({ qty: '2 л' })
+      const item = { text: 'Кефир', pageId: id, qty: '2 л' }
+      expect(readModel(readResult({ items: [item] }), 'Кефир 2 л', '', context(page))[0]!.values).toEqual({ qty: '2 л' })
+    }
+  })
+
+  it('removes and restores the binding with incompatible changes and deletion', async () => {
+    const data = useDataStore(createPinia())
+    const page = data.createPage({ props: [qty, { id: 'dept', name: 'Отдел', type: 'select' }] })
+    data.updateProp(page.id, qty.id, { name: 'Объём' })
+    expect(departmentProp(page)?.id).toBe('dept')
+    await data.retypeProp(page.id, qty.id, 'number')
+    expect(quantityProp(page)?.type).toBe('number')
+    const changed = await data.retypeProp(page.id, qty.id, 'checkbox')
+    expect(page.quantityPropId).toBeUndefined()
+    expect(departmentProp(page)).toBeUndefined()
+    expect(await changed!.undo()).toBe(true)
+    expect(quantityProp(page)?.id).toBe(qty.id)
+    const removed = await data.removeProp(page.id, qty.id)
+    expect(page.quantityPropId).toBeUndefined()
+    expect(await removed!.undo()).toBe(true)
+    expect(quantityProp(page)?.id).toBe(qty.id)
+  })
+
+  it('uses the mapped ID when merging and keeps a local quantity even if inferred by name', () => {
+    const renamed = { ...qty, name: 'Объём' }
+    const source = makePage({ props: [renamed], quantityPropId: qty.id })
+    const file = parseSnapshot(JSON.stringify({
+      app: 'cerulean', version: 1, pages: [source], records: [makeRec('r', { values: { qty: '2 л' } })]
+    }))
+    const merge = (local: Page) => mergeSnapshot({ pages: [local], records: [], sections: [], learned: {} }, file)
+    const local = makePage({ id: 'here', props: [{ ...renamed, id: 'volume' }] })
+    const result = merge(local)
+    expect(result.changed[0]?.quantityPropId).toBe('volume')
+    expect(result.records[0]?.values).toEqual({ volume: '2 л' })
+    const ambiguous = makePage({ id: 'here', props: [...local.props, { ...renamed, id: 'other' }] })
+    expect(merge(ambiguous).changed).toEqual([])
+    for (const quantityPropId of [undefined, 'local']) {
+      const here = makePage({ id: 'here', quantityPropId, props: [{ ...qty, id: 'local' }] })
+      expect(quantityProp(merge(here).changed[0]!)?.id).toBe('local')
+    }
   })
 })
 

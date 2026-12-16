@@ -5,7 +5,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec, RecTemplate } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { isStockProperty, isSystemPropType, optionColor, pageHasSubitems, readNumber, TYPE_ICONS } from '~/domain/props'
+import { isStockProperty, isSystemPropType, optionColor, pageHasSubitems, readNumberInput, TYPE_ICONS } from '~/domain/props'
 import { formatDue } from '~/domain/dates'
 import { useNow } from '~/composables/useNow'
 import TitleField from '../common/TitleField.vue'
@@ -44,9 +44,8 @@ function setVal(propId: Id, val: Rec['values'][Id]) {
 }
 
 function setNumber(propId: Id, input: HTMLInputElement) {
-  if (!input.value.trim()) return setVal(propId, null)
-  const n = readNumber(input.value)
-  if (n === null) input.value = String(values.value[propId] ?? '')
+  const n = readNumberInput(input.value)
+  if (n === undefined) input.value = String(values.value[propId] ?? '')
   else setVal(propId, n)
 }
 

@@ -7,6 +7,7 @@
 //   «make `localStorage.setItem` throw»; the client keeps its data in IndexedDB, so this is the same check here.
 // - `keeping(persisted)`: a StorageManager that answers `persisted()` as given and counts `persist()` calls.
 // Two tabs are two pages of one browser context: they share IndexedDB and BroadcastChannel like two real tabs.
+import { readFile } from 'node:fs/promises'
 import { DESKTOP, MOBILE, expect, open, send, shows, store } from './lib.mjs'
 
 const DAY = 86400000
@@ -741,6 +742,38 @@ export default [
   // 29: the record open here waits with «Запись изменили в другой вкладке» · «Обновить»
   { id: 'v22-29-record', device: MOBILE, run: p => recordWaits(p) },
   { id: 'v22-29-record-desk', device: DESKTOP, run: p => recordWaits(p) },
+  { id: 'unsaved-edit-recovery', device: MOBILE, run: async (p) => {
+    const first = await p.context().newPage()
+    await first.setViewportSize({ width: 320, height: 640 })
+    await fillStorage(first)
+    await open(first, '/')
+    const id = await store(first, data => data.liveRecords.find(r => r.text === 'Яйца').id)
+    await open(first, `/r/${id}`, false)
+    await first.evaluate(() => {
+      window.__rejectTitle = 'Яйца С0'
+    })
+    const field = first.getByRole('textbox', { name: 'Текст записи' })
+    await field.fill('Яйца С0')
+    await field.blur()
+    const notice = first.locator('[data-notice]', { hasText: 'Запись «Яйца С0»' })
+    await notice.getByRole('button', { name: 'Повторить' }).waitFor()
+    const download = first.waitForEvent('download')
+    await notice.getByRole('button', { name: 'Скачать копию' }).click()
+    const snapshot = JSON.parse(await readFile(await (await download).path(), 'utf8'))
+    expect(snapshot.records.some(r => r.id === id && r.text === 'Яйца С0'), 'ordinary failure download lost the edit')
+    await first.reload()
+    await notice.getByRole('button', { name: 'Восстановить' }).waitFor()
+    expect(await field.inputValue() === 'Яйца', 'reload replaced the saved title without consent')
+    expect(await notice.evaluate(el => el.scrollWidth <= el.clientWidth), 'recovery actions overflowed at 320px')
+    await first.close()
+    await open(p, `/r/${id}`, false)
+    await p.locator('[data-notice]').getByRole('button', { name: 'Восстановить' }).tap()
+    await p.locator('[data-notice]').waitFor({ state: 'hidden' })
+    expect(await p.getByRole('textbox', { name: 'Текст записи' }).inputValue() === 'Яйца С0', 'held card missed recovery')
+    await open(p, '/', false)
+    expect(await store(p, (data, id) => !data.recovery && data.records[id].text === 'Яйца С0'
+      && data.liveRecords.filter(r => r.text === 'Яйца С0').length === 1, id), 'recovery did not persist exactly once')
+  } },
   { id: 'unsaved-card-refresh', device: MOBILE, run: async (p) => {
     await fillStorage(p)
     await open(p, '/')

@@ -4,7 +4,7 @@ import type { PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
-import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue, TYPE_ICONS } from '~/domain/props'
+import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue, TYPE_ICONS } from '~/domain/props'
 import { stockUnit, stockView } from '~/domain/stock'
 import { stepperPatch } from './stock-stepper'
 import DueButton from './DueButton.vue'
@@ -98,9 +98,8 @@ async function edit() {
 
 function saveText() {
   if (!editing.value) return
-  const t = draft.value.trim()
-  // A number keeps what reads as one; anything else leaves the old value
-  setValue(props.prop!.type === 'number' ? (t === '' ? null : readNumber(t) ?? value.value) : t || null)
+  const next = props.prop!.type === 'number' ? readNumberInput(draft.value) : draft.value.trim() || null
+  if (next !== undefined) setValue(next)
   editing.value = false
   emit('closed')
 }

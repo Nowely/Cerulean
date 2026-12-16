@@ -481,6 +481,12 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Follow system links during first sync.** When the Inbox or Today changes ID, remap references in both the open record and the waiting version. Before the notification arrives, record edits and retries check the saved ID pairs in the write transaction. A delayed note save or undo follows the same page. Other edits from the peer still wait for «Обновить». If a failed edit keeps a conflict pending while the card is closed, subsequent notifications update the version offered on return.
 
+- **2026-12-16 · Recover a refused edit after reopening.** When IndexedDB rejects a record or page edit, offer a retry and a JSON download. Keep a local recovery copy of the affected object when browser storage allows it. After reopening, let the person restore or discard the copy. Check the dataset and saved version again when restoring. A conflicting version remains available for download without overwriting newer work. Clear copies on successful save, explicit discard or dataset replacement. If the browser also refuses the recovery copy, warn the person before they leave. This applies to failed writes, not text still in a composer.
+
+- **2026-12-16 · Keep the quantity counter through a rename.** New shopping pages identify their quantity property by ID. Older pages can use a single eligible text or number field called «Количество». Renaming it to «Объём» keeps capture, display and stepping together. A second field with the old name cannot take over an assigned role. Stock fields have their own controls. Removing the field or changing it to an incompatible type releases the role, and undo restores it.
+
+- **2026-12-16 · Read explicit numbers consistently.** Number editors and numeric filters accept a sign, a decimal comma or point and an optional exponent. For example, `1e3` means 1000. An empty field can clear a value. Malformed or non-finite input leaves the saved value intact. Stock amounts and norms stay non-negative. Text quantities such as «2 л», automatic recognition and property type conversions keep their existing rules.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

@@ -10,7 +10,7 @@ import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
 import { DEFAULT_SETTINGS } from './factory'
 import { homeOrder, type HomePosition } from './homeOrder'
-import { isStockProperty, isSystemPropType, safeHref } from './props'
+import { isStockProperty, isSystemPropType, quantityProp, safeHref } from './props'
 
 export interface Snapshot {
   app: 'cerulean'
@@ -446,11 +446,13 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
     props = next
     update({ ...page, props })
   }
+  const matches = (p: PropDef, f: PropDef) =>
+    p.type === f.type && (isSystemPropType(f.type) || normalize(p.name) === normalize(f.name))
+    && !isStockProperty(page, p.id) && ![...stockIds].some(id => out.get(id)?.id === p.id)
   for (const f of source.props) {
     let mine = stockIds.has(f.id)
       ? (sameStockIds.has(f.id) ? props.find(p => p.id === f.id && p.type === f.type) : undefined)
-      : props.find(p => p.type === f.type && (isSystemPropType(f.type) || normalize(p.name) === normalize(f.name))
-        && !isStockProperty(page, p.id) && ![...stockIds].some(id => out.get(id)?.id === p.id))
+      : props.find(p => matches(p, f))
     if (!mine) {
       // The options come over one by one below
       mine = { ...f, id: props.some(p => p.id === f.id) ? uid('f') : f.id, name: stockIds.has(f.id) ? uniqueStockName(f.name, props.map(p => p.name)) : f.name, options: f.options ? [] : undefined }
@@ -512,6 +514,19 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
     const stockViewId = stock && makeView(stock)
     stocks.push({ amountProp: amount, normProp: norm, ...(buyViewId ? { buyViewId } : {}), ...(stockViewId ? { stockViewId } : {}) })
   }
-  if (props !== page.props || views !== page.views || stocks.length !== (page.stocks?.length ?? 0)) update({ ...page, props, views, ...(stocks.length ? { stocks } : {}) })
+  const merged = { ...page, props, views, ...(stocks.length ? { stocks } : {}) }
+  // Keep the local counter even when an imported namesake makes a legacy page ambiguous.
+  const local = quantityProp(page)
+  const incoming = quantityProp(source)
+  if (local && quantityProp(merged)?.id !== local.id) merged.quantityPropId = local.id
+  else if (!local && incoming) {
+    // The value map can use the first matching column. A role needs a unique match.
+    const id = out.get(incoming.id)?.id
+    if (id && !props.some(p => p.id !== id && matches(p, incoming))) {
+      merged.quantityPropId = quantityProp({ ...merged, quantityPropId: id })?.id
+    }
+  }
+  if (props !== page.props || views !== page.views || stocks.length !== (page.stocks?.length ?? 0)
+    || merged.quantityPropId !== page.quantityPropId) update(merged)
   return out
 }

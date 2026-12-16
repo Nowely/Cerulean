@@ -10,7 +10,7 @@ import { useNotify } from '~/composables/useNotify'
 import { useInlineCapture, type CapturePreview } from '~/composables/useInlineCapture'
 import { computeViewSummary, filterRecords, sortRecords } from '~/domain/views'
 import { isInventoryRecord } from '~/domain/stock'
-import { propList, TYPE_ICONS } from '~/domain/props'
+import { propList, quantityProp, TYPE_ICONS } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
 import CheckBox from '../../common/CheckBox.vue'
@@ -182,6 +182,7 @@ const cols = computed(() => propList(props.page).filter(p =>
   && !(props.view.hiddenCols ?? []).includes(p.key)
 ))
 const showNote = computed(() => !props.view.noteOff)
+const quantityId = computed(() => quantityProp(props.page)?.id)
 const totalCols = computed(() => 1 + cols.value.length + (showNote.value ? 1 : 0) + (props.readonly ? 0 : 1))
 
 function width(col: ListedProp): number {
@@ -189,7 +190,7 @@ function width(col: ListedProp): number {
   if (col.type === 'created' || col.type === 'updated') return 148
   if (col.type === 'checkbox') return 108
   if (col.prop?.normProp) return 120
-  if (col.prop?.name === 'Количество') return 124
+  if (col.key === quantityId.value) return 124
   if (col.type === 'select') return 156
   if (col.type === 'number') return 112
   return 184

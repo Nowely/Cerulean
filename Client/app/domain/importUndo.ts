@@ -3,6 +3,7 @@ import type { Id, Page, Rec } from './types'
 import type { Merge, Snapshot } from './export'
 import type { Learned } from './rules'
 import { mentionIds } from './body'
+import { quantityProp } from './props'
 import { clip, count, RECORD_FORMS } from './text'
 
 /** Match by the IDs assigned during the merge, but use today's names. A manually added
@@ -112,6 +113,7 @@ export function neededSchema(before: Page, imported: Page, records: Rec[]): Page
   const pairs = imported.stocks?.filter(s => !before.stocks?.some(old => old.amountProp === s.amountProp)
     && (used(s.amountProp) || used(s.normProp)))
   let props = before.props
+  let restoredQuantity: Id | undefined
   for (const prop of imported.props) {
     const old = before.props.find(p => p.id === prop.id)
     const options = prop.options?.filter(o => records.some(r => r.values[prop.id] === o.id) && !old?.options?.some(x => x.id === o.id))
@@ -119,11 +121,15 @@ export function neededSchema(before: Page, imported: Page, records: Rec[]): Page
       if (options?.length) props = props.map(p => p === old ? { ...p, options: [...(p.options ?? []), ...options] } : p)
     } else if (used(prop.id) || pairs?.some(s => s.amountProp === prop.id || s.normProp === prop.id)) {
       props = [...props, { ...prop, options }]
+      if (prop.id === imported.quantityPropId) restoredQuantity = prop.id
     }
   }
   if (props === before.props) return
   const page = { ...before, props }
   if (pairs?.length) page.stocks = [...(before.stocks ?? []), ...pairs.map(({ amountProp, normProp }) => ({ amountProp, normProp }))]
+  const local = quantityProp(before)
+  if (local && !quantityProp(page)) page.quantityPropId = local.id
+  else if (!local && restoredQuantity) page.quantityPropId = quantityProp({ ...page, quantityPropId: restoredQuantity })?.id
   return page
 }
 

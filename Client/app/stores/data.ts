@@ -8,6 +8,7 @@ import { bodyOf, isEmptyDoc, mentionIds, mentionReason, remapMentions, unmention
 import { nextRepeatDate } from '~/domain/dates'
 import { KINDS, plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
 import { TabSync, type Change } from '~/db/sync'
+import { RecoveryCopies, hasDestination, matchesBase, type Recovery } from '~/db/recovery'
 import { mergeSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
 import { neededSchema, pageEdit, receipt, undoImport, type Added, type ImportData, type Retained } from '~/domain/importUndo'
 import { firstMerge, mergeSides, noneGone, remapRecord, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings } from '~/domain/bucket'
@@ -20,7 +21,7 @@ import { addLeaving, doneIn, dropOrder, dropPlace, groupRecords, leavingWithStoc
 import { purchaseStock } from '~/domain/stock'
 import { buildQuickStart } from '~/domain/quickStart'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
-import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList } from '~/domain/props'
+import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList, quantityProp } from '~/domain/props'
 import { uid } from '~/domain/ids'
 import { copyDoc, findTemplate } from '~/domain/recordTemplates'
 import { retitle } from '~/domain/mention'
@@ -316,6 +317,99 @@ export const useDataStore = defineStore('data', () => {
     & ({ base: number, path?: never } | { base?: never, path: RecordPath })
   const edits = shallowReactive(new Map<string, Edit>())
   const unsaved = computed(() => edits.size > 0)
+  let copies: RecoveryCopies
+  const unprotected = shallowReactive(new Set<string>())
+  const noBackup = computed(() => unprotected.size > 0)
+
+  function remember(key: string, edit: Edit) {
+    edits.set(key, edit)
+    const value = (edit.kind === 'pages' ? pages.value : records.value)[edit.id]
+    // Keep an inline row, never its in-memory path (which includes the whole host and its ancestors).
+    if (value && copies.save(key, { kind: edit.kind, base: edit.base ?? null, value, conflict: edit.conflict })) {
+      unprotected.delete(key)
+    } else unprotected.add(key)
+  }
+
+  function forget(key: string) {
+    if (edits.delete(key)) copies.remove(key)
+    unprotected.delete(key)
+  }
+
+  // Previous sessions stay separate from the editor, sync and ordinary exports until explicitly restored.
+  const pendingCopies = shallowRef<Recovery[]>([])
+  const recovery = computed(() => {
+    // A row can become eligible after restoring its parent or its page's missing fields.
+    const available = pendingCopies.value.find((copy) => {
+      const { kind, value } = copy
+      const stored = kind === 'pages' ? pages.value[value.id] : storedRecords.value[value.id]
+      if (copy.conflict || !matchesBase(copy, stored, gone.value)) return false
+      return !('pageId' in value) || hasDestination(value, pages.value[value.pageId], value.parentId ? storedRecords.value[value.parentId] : undefined)
+    })
+    const copy = available ?? pendingCopies.value[0]
+    return copy ? { ...copy, conflict: !available, more: pendingCopies.value.length - 1 } : null
+  })
+
+  // A successful retry elsewhere retires its proposal here. Never offer new edits from a live peer.
+  function refreshRecovery() {
+    if (pendingCopies.value.length) pendingCopies.value = pendingCopies.value.filter(copy => copies.current(copy))
+  }
+
+  function discardRecovery(copy: Recovery) {
+    copies.discard(copy)
+    refreshRecovery()
+  }
+
+  async function restoreRecovery() {
+    const db = storage.value
+    const copy = recovery.value
+    if (!db || !copy || copy.conflict || replacing || retrying || unsaved.value) return
+    const { kind, value } = copy
+    const key = `${kind}:${value.id}`
+    const dataset = datasetId
+    const start = seq
+    const current = () => !replacing && datasetId === dataset && (touched.get(key) ?? 0) <= start && copies.current(copy)
+    const publish: (() => void)[] = []
+    retrying = true
+    try {
+      const result = await db.batch(async (writer, getMeta, getAll) => {
+        if (await getMeta('datasetId') !== dataset) return 'replaced'
+        const [stored] = await getAll(kind, value.id)
+        const deleted = copy.base === null ? await getMeta('gone') as Gone | undefined : undefined
+        if (!matchesBase(copy, stored, deleted)) return 'conflict'
+        if ('pageId' in value) {
+          const [host] = await getAll('pages', value.pageId)
+          const [parent] = value.parentId ? await getAll('records', value.parentId) : []
+          if (!hasDestination(value, host, parent)) return 'conflict'
+        }
+        if (!current()) return 'changed'
+        saveMany(kind, [{ ...value }], {
+          writer, publish, start,
+          publishHeld: (row) => {
+            delete waiting.value[row.id]
+            into(records.value, row.id, row)
+          }
+        })
+        return 'saved'
+      }, current)
+      if (dataset !== datasetId) return
+      if (result === 'replaced') return await receive({ all: true })
+      if (result === 'conflict') {
+        refreshRecovery()
+        pendingCopies.value = pendingCopies.value.map(item => item.key === copy.key ? { ...item, conflict: true } : item)
+      } else if (result === 'saved') {
+        for (const update of publish) update()
+        changed()
+        discardRecovery(copy)
+      } else refreshRecovery()
+    } catch {
+      // An aborted transaction must leave the original copy available for another attempt.
+      refreshRecovery()
+      return false
+    } finally {
+      retrying = false
+    }
+  }
+
   // Name the first edit the notice can retry. Once only conflicts remain, offer their local copy.
   const firstEdit = computed(() => {
     const pending = [...edits.values()]
@@ -405,7 +499,7 @@ export const useDataStore = defineStore('data', () => {
             const replaced = await committedSwitch(systemPagesOf(row), getMeta, getAll)
             if (edits.get(key) !== edit) continue
             if (!replaced) {
-              edits.set(key, { ...edit, conflict: true })
+              remember(key, { ...edit, conflict: true })
               continue
             }
             value = remapRecord(row, replaced)
@@ -423,8 +517,8 @@ export const useDataStore = defineStore('data', () => {
         if (edits.get(key) !== edit) continue
         const value = (edit.kind === 'pages' ? pages.value : records.value)[edit.id]
         // A correction queued while the put was in flight now has a newer base.
-        if (value && stampOf(value) !== base) edits.set(key, { kind: edit.kind, id: edit.id, base })
-        else edits.delete(key)
+        if (value && stampOf(value) !== base) remember(key, { kind: edit.kind, id: edit.id, base })
+        else forget(key)
         tell(edit.kind, [edit.id])
       }
       if (saved.length) changed()
@@ -560,19 +654,19 @@ export const useDataStore = defineStore('data', () => {
     // A parent still waiting for its first save has no row on disk or import undo marker.
     const parent = row.parentId ? edits.get(`records:${row.parentId}`) : undefined
     if (parent?.path) {
-      edits.set(key, { kind: 'records', id: row.id, path, conflict: parent.conflict })
+      remember(key, { kind: 'records', id: row.id, path, conflict: parent.conflict })
       return
     }
     creating.set(row.id, path)
     try {
       await writeNewRecord(db, row, path, !!edit)
       if (edits.get(key) !== edit || !records.value[row.id]) return
-      if (edit && stampOf(row) !== base) edits.set(key, { kind: 'records', id: row.id, base })
-      else edits.delete(key)
+      if (edit && stampOf(row) !== base) remember(key, { kind: 'records', id: row.id, base })
+      else forget(key)
       tell('records', [row.id])
       changed()
     } catch (e) {
-      if (e instanceof DestinationConflict && edit && edits.get(key) === edit) edits.set(key, { ...edit, conflict: true })
+      if (e instanceof DestinationConflict && edit && edits.get(key) === edit) remember(key, { ...edit, conflict: true })
     } finally {
       creating.delete(row.id)
     }
@@ -593,6 +687,7 @@ export const useDataStore = defineStore('data', () => {
         if (!edit) return true
         row.updatedAt = stamp()
         touched.set(key, ++seq)
+        remember(key, edit)
         if (!edit.path && !edit.conflict) retry.push(key)
         return false
       })
@@ -621,9 +716,9 @@ export const useDataStore = defineStore('data', () => {
       if (!editing || (kind !== 'pages' && kind !== 'records')) return
       ids.forEach((id, i) => {
         const key = `${kind}:${id}`
-        if (ok) edits.delete(key)
+        if (ok) forget(key)
         else if ((kind === 'pages' ? pages.value : records.value)[id] && !edits.has(key)) {
-          edits.set(key, { kind, id, base: bases[i]!, conflict })
+          remember(key, { kind, id, base: bases[i]!, conflict })
         }
       })
     }
@@ -704,7 +799,7 @@ export const useDataStore = defineStore('data', () => {
       return
     }
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
-    for (const id of ids) edits.delete(`${kind}:${id}`)
+    for (const id of ids) forget(`${kind}:${id}`)
     tell(kind, ids)
     saveMeta('gone', gone.value, false, writer)
     changed()
@@ -726,7 +821,7 @@ export const useDataStore = defineStore('data', () => {
       if (path) {
         // A child queued before the parent's first put failed can retry once the parent is saved.
         const parent = path.parentId ? edits.get(`records:${path.parentId}`) : undefined
-        edits.set(key, { kind: 'records', id, path, conflict: parent?.path ? parent.conflict : e instanceof DestinationConflict })
+        remember(key, { kind: 'records', id, path, conflict: parent?.path ? parent.conflict : e instanceof DestinationConflict })
       }
     }
     const was = writeFailed.value
@@ -835,6 +930,7 @@ export const useDataStore = defineStore('data', () => {
       const loaded = await db.load()
       apply(loaded)
       readMeta(loaded.meta, true)
+      copies = copies.replace(datasetId)
       waiting.value = {}
       if (!change.remote) changed()
       return
@@ -882,6 +978,7 @@ export const useDataStore = defineStore('data', () => {
       readMeta(new Map(keys.flatMap((k, i) => mine('meta', k) ? [] : [[k, values[i]] as const])))
       applied = true
     }
+    refreshRecovery()
     // Non-leader tab edits wake the leader tab's cloud sync without re-triggering on S3 pulls
     if (applied && !change.remote) changed()
   }
@@ -946,7 +1043,7 @@ export const useDataStore = defineStore('data', () => {
     if (!(id in waiting.value)) return
     const rec = waiting.value[id]
     delete waiting.value[id]
-    edits.delete(`records:${id}`)
+    forget(`records:${id}`)
     into(records.value, id, rec ?? undefined)
   }
 
@@ -955,6 +1052,8 @@ export const useDataStore = defineStore('data', () => {
   function apply(data: Dataset) {
     switched = {}
     edits.clear()
+    unprotected.clear()
+    pendingCopies.value = []
     startupPurge = false
     // A replacement in either tab can be uploaded before the next startup.
     for (const kind of SYNC_KINDS) for (const x of data[kind]) see(x.updatedAt)
@@ -991,11 +1090,15 @@ export const useDataStore = defineStore('data', () => {
         apply(data)
         // The copy reminder counts records from here
         settings.value = { ...settings.value, startedAt: Date.now(), folded: opts.demo ? [] : quickStartFolds(data.records) }
-        await storage.value.replaceAll(data, new Map<string, unknown>([['settings', settings.value], ['schemaVersion', MIGRATION_VERSION]]))
+        datasetId = uid()
+        await storage.value.replaceAll(data, new Map<string, unknown>([['settings', settings.value], ['schemaVersion', MIGRATION_VERSION], ['datasetId', datasetId]]))
       }
+      copies = new RecoveryCopies(name, datasetId)
+      pendingCopies.value = copies.load()
       sync = new TabSync(name, change => void receive(change))
       void readPersisted()
     } catch (e) {
+      copies = new RecoveryCopies(name, datasetId)
       storageError.value = e instanceof Error ? e.message : String(e)
       apply(opts.demo ? demo() : firstRun(Date.now(), madeOnDesk()))
     }
@@ -1198,8 +1301,9 @@ export const useDataStore = defineStore('data', () => {
     const expected = plain(page)
     const recordsHere = allOf(pageId)
     const affected = new Map(recordsHere.filter(affects).map(r => [r.id, plain(r)]))
-    const { props, views, propOrder, templates } = expected
-    const before: PropertyState = { page: { props, views, propOrder, templates }, values: new Map() }
+    const { props, views, propOrder, templates, quantityPropId } = expected
+    const before: PropertyState = { page: { props, views, propOrder, templates, quantityPropId }, values: new Map() }
+    if (quantityPropId && !quantityProp({ ...expected, ...patch })) patch.quantityPropId = undefined
     for (const r of recordsHere) {
       before.values.set(r.id, Object.fromEntries(propIds.filter(id => id in r.values).map(id => [id, r.values[id]!])))
     }
@@ -1249,7 +1353,13 @@ export const useDataStore = defineStore('data', () => {
       if (!Object.keys(safe).length) return
       patch = safe
     }
-    updatePage(pageId, { props: page.props.map(p => p.id === propId ? { ...p, ...patch } : p) })
+    const props = page.props.map(p => p.id === propId ? { ...p, ...patch } : p)
+    // Pin an older page's counter before its original name disappears.
+    const pin = patch.name !== undefined && patch.name !== prop?.name && quantityProp(page)?.id === propId
+    if (pin || page.quantityPropId === propId) {
+      const quantityPropId = quantityProp({ ...page, props, quantityPropId: propId })?.id
+      updatePage(pageId, { props, quantityPropId })
+    } else updatePage(pageId, { props })
   }
 
   /** Reorders «Свойства», Срок and Заметка included; `to` is the place in the list as it shows (without «Норма») */
@@ -2810,6 +2920,7 @@ export const useDataStore = defineStore('data', () => {
     }
     apply(safeData)
     readMeta(meta, true)
+    copies = copies.replace(datasetId)
     waiting.value = {}
     sync?.post({ all: true })
   }
@@ -3184,6 +3295,7 @@ export const useDataStore = defineStore('data', () => {
   return {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
     unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, canReload,
+    noBackup, recovery, restoreRecovery, discardRecovery,
     livePages, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,

@@ -215,7 +215,7 @@ export function computeViewSummary(page: Page, records: Rec[], summary: ViewDef[
   }
   const total = nums.reduce((acc, n) => acc + n, 0)
   const raw = summary.op === 'avg' ? (nums.length ? total / nums.length : 0) : total
-  const value = Math.round(raw * 100) / 100
+  const value = Number.isInteger(raw) ? raw : Math.round(raw * 100) / 100
   const numText = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value)
   const formatted = prop.unit ? `${numText} ${prop.unit}` : numText
   const prefix = summary.op === 'avg' ? 'Среднее' : 'Итого'

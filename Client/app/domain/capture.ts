@@ -1,6 +1,6 @@
 // Capture unambiguous URLs, unit-matched numbers and shopping quantities on the target page.
 import type { Id, Page, Rec } from './types'
-import { isNorm, isQuantityProp, isStockProperty, safeHref, shortUrl } from './props'
+import { isNorm, isStockProperty, quantityProp, safeHref, shortUrl } from './props'
 import { cleanRecordText, quantityTokens } from './parse'
 
 export interface CapturedChip {
@@ -78,9 +78,10 @@ export function extractCapture(text: string, page: Page | undefined, opts: {
     }
   }
 
+  const quantity = quantityProp(page)
   for (const prop of page.props) {
-    if (isQuantityProp(prop) && opts.includeQuantity === false) continue
-    if (prop.type === 'text' && isQuantityProp(prop)) {
+    if (prop === quantity && opts.includeQuantity === false) continue
+    if (prop.type === 'text' && prop === quantity) {
       // Protect URLs even when dismissed, and avoid reading the positive tail of a signed number.
       for (const { start, raw, qty } of quantityTokens(text)) {
         if (start && !/\s/.test(text[start - 1]!)) continue

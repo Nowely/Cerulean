@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import type { DueChip, FilterRule, Id, Page, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { collects, doneChoice, DUE_CHIPS } from '~/domain/collect'
-import { isNorm, optionColor, readNumber, TYPE_ICONS } from '~/domain/props'
+import { isNorm, optionColor, readNumberInput, TYPE_ICONS } from '~/domain/props'
 import { filterRecords } from '~/domain/views'
 import { fold, plural } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
@@ -138,7 +138,8 @@ function applyTextContains() {
 
 function applyNumCompare() {
   if (!activeProp.value) return
-  const n = readNumber(numDraft.value)
+  const n = readNumberInput(numDraft.value)
+  if (n === undefined) return
   setPropRule(activeProp.value.id, n !== null ? { field: activeProp.value.id, op: numOp.value, value: n } : null)
 }
 
