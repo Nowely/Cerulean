@@ -2,6 +2,7 @@
 // on one bucket in memory. Keys are made up (the signer's vector is AWS's own documentation example).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { watch } from 'vue'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
 import { amzDateOf, authorization, failOf, sha256 } from '~/domain/s3'
@@ -254,6 +255,39 @@ describe('two devices on one bucket', () => {
     expect(data.records[rec.id]!.text).toBe('Second edit')
     expect(data.unsaved).toBe(true)
     expect(bucketFile().records.find(r => r.id === rec.id)?.text).toBe('Remote')
+  })
+
+  it('switches the desktop Inbox directly to the phone Inbox in both open tabs on first connect', async () => {
+    const phone = await device({ manual: true })
+    const pageId = phone.data.inbox.id
+    const remote = phone.data.addRecord({ pageId, text: 'Phone' })
+    expect((await phone.cloud.connect(FORM)).ok).toBe(true)
+
+    const desktop = await device({ manual: true })
+    const initial = desktop.data.inbox.id
+    const local = desktop.data.addRecord({ pageId: initial, text: 'Desktop' })
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    // The desktop composer reads inbox.id synchronously, even between mutations in a single tick.
+    const tabs = [desktop.data, peer.data].map((data) => {
+      const seen: string[] = []
+      const inboxIds = () => data.livePages.filter(p => p.kind === 'inbox').map(p => p.id).join()
+      const stop = watch(inboxIds, ids => seen.push(ids), { immediate: true, flush: 'sync' })
+      return { data, seen, stop }
+    })
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      await vi.waitFor(() => expect(peer.data.records[remote.id]?.pageId).toBe(pageId))
+      for (const { data, seen } of tabs) {
+        expect.soft(seen).toEqual([initial, pageId])
+        expect(data.inbox.id).toBe(pageId)
+        for (const id of [remote.id, local.id]) expect(data.records[id]?.pageId).toBe(pageId)
+      }
+      await phone.cloud.roundTrip()
+      expect(phone.data.records[local.id]?.pageId).toBe(pageId)
+    } finally {
+      for (const tab of tabs) tab.stop()
+    }
   })
 
   it('retries first connect from the bucket after a record transaction aborts and the app reopens', async () => {

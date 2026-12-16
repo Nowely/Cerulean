@@ -727,12 +727,16 @@ export const useDataStore = defineStore('data', () => {
       const ids = change[kind]
       if (!ids?.length) continue
       const values = await db.getMany(kind, ids)
+      const nextPages = kind === 'pages' && ids.some((id, i) => !values[i] && pages.value[id]?.kind === 'inbox')
+        ? { ...pages.value }
+        : undefined
       ids.forEach((id, i) => {
         if (!mine(kind, id)) {
-          take(kind, id, values[i])
+          take(kind, id, values[i], nextPages)
           applied = true
         }
       })
+      if (nextPages) pages.value = nextPages
     }
     const keys = change.meta
     if (keys?.length) {
@@ -744,7 +748,7 @@ export const useDataStore = defineStore('data', () => {
     if (applied && !change.remote) changed()
   }
 
-  function take(kind: Kind, id: Id, value: Page | Rec | Section | Entry | undefined) {
+  function take(kind: Kind, id: Id, value: Page | Rec | Section | Entry | undefined, pageMap = pages.value) {
     see(value?.updatedAt)
     const key = `${kind}:${id}`
     const edit = edits.get(key)
@@ -755,7 +759,7 @@ export const useDataStore = defineStore('data', () => {
       }
       return
     }
-    if (kind === 'pages') into(pages.value, id, value && migratePage(value as Page).page)
+    if (kind === 'pages') into(pageMap, id, value && migratePage(value as Page).page)
     else if (kind === 'sections') into(sections.value, id, value as Section | undefined)
     else if (kind === 'records') {
       const rec = value ? migrateRecord(value as Rec).rec : undefined
@@ -2880,20 +2884,20 @@ export const useDataStore = defineStore('data', () => {
   /** Stage a pull and, on first connect, any starter removals and renamed references before it.
    * Publishing separately lets a connection wait for commit without exposing a partial merge. */
   function writeRemote(m: Merged, writer: SyncWriter, first?: First) {
-    const publish: (() => void)[] = []
+    const publish: ((pageMap?: Record<Id, Page>) => void)[] = []
     function put(kind: Kind, values: (Page | Rec | Section | Entry)[]) {
       if (!values.length) return
       writer.putMany(kind, values)
-      publish.push(() => {
-        for (const v of values) take(kind, v.id, plain(v))
+      publish.push((pageMap) => {
+        for (const v of values) take(kind, v.id, plain(v), pageMap)
         tell(kind, values.map(v => v.id), true)
       })
     }
     function remove(kind: Kind, ids: Id[]) {
       if (!ids.length) return
       writer.delete(kind, ids)
-      publish.push(() => {
-        for (const id of ids) take(kind, id, undefined)
+      publish.push((pageMap) => {
+        for (const id of ids) take(kind, id, undefined, pageMap)
         tell(kind, ids, true)
       })
     }
@@ -2924,7 +2928,10 @@ export const useDataStore = defineStore('data', () => {
     for (const [key, value] of meta) writer.setMeta(key, value)
     return () => {
       see(m.top)
-      for (const update of publish) update()
+      // The desktop composer reads inbox.id synchronously. Swap the page index once, keeping existing page objects.
+      const nextPages = first?.dropped.pages.some(id => pages.value[id]?.kind === 'inbox') ? { ...pages.value } : undefined
+      for (const update of publish) update(nextPages)
+      if (nextPages) pages.value = nextPages
       readMeta(meta)
       if (meta.size) tell('meta', [...meta.keys()], true)
       return m.settings?.value ?? null
