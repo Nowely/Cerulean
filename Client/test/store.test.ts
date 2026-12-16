@@ -37,6 +37,9 @@ describe('data store', () => {
     expect(start.hasSubitems).toBe(true)
     expect(start.subitemsDisplay).toBe('nonEmpty')
     expect(bodyOf(start)).not.toBeNull()
+    const help = docText(bodyOf(start))
+    expect(help).toContain('Лупа на Главной ищет по всем страницам')
+    expect(help).toContain('Лупа на странице ищет в текущем виде')
     expect(start.views.map(v => [v.name, v.layout])).toEqual([
       ['Шаги', 'list'],
       ['Доска', 'board'],
@@ -51,6 +54,8 @@ describe('data store', () => {
     const steps = data.recordsOf(start.id)
     expect(steps).toHaveLength(7)
     expect(steps.every(r => r.seed && !r.done)).toBe(true)
+    expect(help).not.toContain(steps[0]!.text)
+    expect(docText(bodyOf(steps[3]))).not.toContain('10 мин')
     // Step 2 has a weekly due date tomorrow so Сегодня stays clean on day one
     expect(steps[1]!.due?.repeat).toEqual({ every: 1, unit: 'week' })
     expect(steps[1]!.due?.time).toBe('10:00')
@@ -89,9 +94,19 @@ describe('data store', () => {
     expect(data.subitemsOf(steps[2]!.id)).toHaveLength(2)
     expect(data.settings.folded).toContain(`record:${steps[2]!.id}`)
     // Custom title typed before picking the starter is preserved
+    const shop = data.livePages.find(p => p.template === 'shop')!
+    data.updatePage(shop.id, { title: 'Продукты' })
     const named = data.createPage({ title: 'Мой песочный лист' })
     data.applyQuickStart(named.id)
     expect(data.pages[named.id]!.title).toBe('Мой песочный лист')
+    const sample = data.recordsOf(named.id)
+    expect(docText(bodyOf(sample[4]))).toContain('Продукты')
+    expect(sample[4]!.text).not.toContain('«Покупки»')
+    expect(sample[6]!.text).not.toContain('«Быстрый старт»')
+    const cleanup = docText(bodyOf(sample[6]))
+    expect(cleanup).toContain('Переместите свои записи')
+    expect(cleanup).toContain('из Корзины в течение 30 дней')
+    expect(cleanup).toContain('только примеры')
   })
 
   it('takes a ticked row out of its list after a moment; a second tap before that keeps it (Josh 28 Oct, 12)', async () => {

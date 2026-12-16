@@ -10,12 +10,20 @@ const noteBox = p => p.getByRole('textbox', { name: 'Заметка', exact: tru
 const mainChip = p => p.locator('[data-chip="main"]')
 const places = p => p.locator('[data-places]')
 const tray = p => p.locator('[data-composer-tray]')
+const deadline = p => p.locator('[data-context-bar] [data-date-chip]')
 const notice = p => p.locator('[data-notice]')
 const text = l => l.innerText().then(t => t.replace(/\s+/g, ' ').trim())
 const isFocused = l => l.evaluate(e => e === document.activeElement || e.contains(document.activeElement))
 const recs = (p, page) => store(p, (data, name) => data.liveRecords
   .filter(r => !r.seed && (!name || data.pages[r.pageId]?.title === name))
   .map(r => ({ text: r.text, page: data.pages[r.pageId]?.title, due: r.due, note: (r.body?.content ?? []).map(b => (b.content ?? []).map(c => c.text ?? '').join('')).join('\n') })), page)
+
+async function openToday(p) {
+  await p.getByRole('link', { name: 'Сегодня' }).first().tap()
+  await p.waitForURL(/\/p\//)
+  await p.waitForFunction(() => document.title.startsWith('Сегодня ·'))
+  await p.locator('[aria-placeholder="Записать на сегодня…"]').tap()
+}
 
 async function hold(p, locator) {
   const box = await locator.boundingBox()
@@ -138,8 +146,7 @@ export default [
     await p.locator('[data-composer-add]').click()
     await addMenu.getByRole('menuitem', { name: 'Завтра' }).click()
     await p.waitForTimeout(120)
-    expect(await tray(p).isVisible(), 'adaptive footer did not appear for manual due date')
-    expect(await text(p.locator('[data-date-chip]')) === 'завтра', `date chip: ${await text(p.locator('[data-date-chip]'))}`)
+    expect(await text(deadline(p)) === 'завтра' && !await tray(p).count(), 'manual date must appear only beside the page')
     await titleBox(p).click()
     await p.keyboard.type('Забрать заказ')
     await noteBox(p).click()
@@ -151,7 +158,8 @@ export default [
   } },
 
   // 4. Without a model, schedule words stay in the title. Only an explicit date opens the date chip.
-  { id: 'ag-4-adaptive-tray-dept', device: MOBILE, run: async (p) => {
+  { id: 'ag-4-adaptive-tray-dept', device: { ...MOBILE, viewport: { width: 320, height: 640 }, colorScheme: 'dark' }, run: async (p) => {
+    await p.clock.install({ time: new Date('2026-12-16T12:00:00+03:00') })
     await open(p, '/', false)
     const train = 'Поезд завтра в 07:30'
     await titleBox(p).click()
@@ -178,6 +186,77 @@ export default [
     await p.waitForTimeout(120)
     expect(!(await p.locator('[data-date-chip]').count()), 'date chip did not clear')
     expect((await text(titleBox(p))).includes('завтра в 10'), 'dropping date erased typed words')
+    await p.keyboard.press('Escape')
+    await openToday(p)
+    await titleBox(p).fill(train)
+    expect(await text(mainChip(p)) === 'Задачи' && await text(deadline(p)) === 'сегодня', 'Today hid the actual destination or day')
+    await p.locator('[data-composer-add]').tap()
+    await p.getByRole('menuitem', { name: 'Завтра' }).tap()
+    expect(await text(deadline(p)) === 'завтра' && !await p.locator('[data-composer-tray], .date-mark').count(), 'manual day duplicated or in the wrong place')
+    const [page, date, field] = await Promise.all([mainChip(p).boundingBox(), deadline(p).boundingBox(), p.locator('[data-composer]').boundingBox()])
+    expect(page.x + page.width <= date.x && page.y === date.y && date.y + date.height <= field.y && date.x + date.width <= field.x + field.width, 'page and date must fit one row above the field')
+    await mainChip(p).tap()
+    await places(p).getByRole('button', { name: 'Идеи', exact: true }).tap()
+    expect(await text(deadline(p)) === 'завтра', 'a place change lost the manual date')
+    await p.locator('[data-date-chip-clear]').tap()
+    expect(await text(mainChip(p)) === 'Идеи' && await text(deadline(p)) === 'сегодня' && !await p.locator('[data-date-chip-clear]').count(), 'Today did not restore its day')
+    await p.keyboard.press('Enter')
+    expect((await recs(p, 'Идеи')).some(r => r.text === train && r.due?.date === '2026-12-16' && !r.due.time), 'Today changed the words, destination or default day')
+  } },
+
+  { id: 'ag-4-inline-due', device: MOBILE, run: async (p) => {
+    await p.clock.install({ time: new Date('2026-12-16T12:00:00+03:00') })
+    await open(p, '/', false)
+    await openToday(p)
+    await store(p, data => data.setSettings({ provider: 'custom', baseUrl: location.origin + '/composer-test', apiKey: 'fixture', modelId: 'fixture', keyState: 'ok' }))
+    let reply = { text: 'Поезд', date: '2026-12-17', time: '19:30' }
+    await p.route('**/composer-test/chat/completions', (route) => {
+      const content = JSON.stringify({ kind: 'record', items: [{ ...reply, note: 'Ответ модели' }] })
+      return route.fulfill({ json: { choices: [{ message: { content } }] } })
+    })
+    const train = 'Поезд завтра в 07:30'
+    const mark = p.locator('.date-mark')
+    const picker = p.locator('[data-date-picker]')
+    for (const dismiss of [false, true]) {
+      await titleBox(p).fill(train)
+      await noteBox(p).waitFor() // The model has returned its cleaned title and a conflicting evening time.
+      expect(await text(mark) === 'завтра в 07:30' && !await deadline(p).count() && !await tray(p).count(), 'expected a single inline date')
+      await mark.tap()
+      expect(await picker.locator('[aria-label="2026-12-17"]').getAttribute('aria-pressed') === 'true'
+        && await picker.getByLabel('Своё время').inputValue() === '07:30', 'wrong day or time in the date picker')
+      await picker.getByRole('button', { name: dismiss ? 'Оставить текстом' : 'Готово' }).tap()
+      await picker.waitFor({ state: 'hidden' })
+      if (dismiss) expect(!await mark.count() && await text(titleBox(p)) === train && await text(deadline(p)) === 'сегодня', 'dismissal lost the words or the view day')
+      await p.getByRole('button', { name: 'Записать', exact: true }).tap()
+    }
+    await store(p, data => data.flush())
+    await open(p, '/', false)
+    const saved = await recs(p, 'Задачи')
+    expect(saved.some(r => r.text === 'Поезд' && r.due?.date === '2026-12-17' && r.due.time === '7:30'), 'the morning deadline did not survive reload')
+    expect(saved.some(r => r.text === train && r.due?.date === '2026-12-16' && !r.due.time), 'dismissal did not survive reload')
+
+    // Choose a day before typing. Send once before a reading, then with a model-only date.
+    await titleBox(p).tap()
+    reply = { text: 'Атлас', date: '2026-12-18', time: '12:00' }
+    for (const line of ['Подарок Оле завтра в 07:30', 'Атлас после лекции']) {
+      await p.locator('[data-composer-add]').tap()
+      await p.getByRole('menuitem', { name: 'Завтра' }).tap()
+      await titleBox(p).fill(line)
+      if (line.startsWith('Атлас')) await noteBox(p).waitFor()
+      expect(await text(mainChip(p)) === 'Авто' && await text(deadline(p)) === 'завтра' && !await mark.count(), 'a hidden date redirected the preview')
+      await p.keyboard.press('Enter')
+      expect((await recs(p, 'Входящие')).some(r => r.text === line && r.due?.date === '2026-12-17' && !r.due.time), 'the manual day, words or destination changed on send')
+    }
+
+    // A mention is one indivisible node, so a date inside its name needs the button.
+    await store(p, data => data.createPage({ title: 'Выставка завтра' }).id)
+    await titleBox(p).fill('Посетить @Выставка')
+    await p.getByRole('button', { name: 'Упомянуть «Выставка завтра»' }).tap()
+    expect(await text(deadline(p)) === 'завтра' && !await mark.count(), 'deadline inside a mention is inaccessible')
+    await deadline(p).getByRole('button', { name: /^Срок:/ }).tap()
+    await picker.getByRole('button', { name: 'Оставить текстом' }).tap()
+    await picker.waitFor({ state: 'hidden' })
+    expect(!await deadline(p).count() && await titleBox(p).locator('.mention').isVisible(), 'date dismissal broke the mention')
   } },
 
   // 5. Density switcher in HomeHeader «⋯» & borderless Notion Settings (AI switches disabled without API key)
@@ -350,6 +429,87 @@ export default [
     }
   } },
 
+  { id: 'ag-phone-find-status', device: MOBILE, run: async (p) => {
+    await open(p, '/', true)
+    const find = p.getByRole('button', { name: 'Найти', exact: true })
+    await find.tap()
+    const panel = p.getByRole('dialog', { name: 'Поиск' })
+    const due = panel.getByRole('button', { name: 'Со сроком' })
+    await due.tap()
+    await panel.getByText('Вернуть книгу в библиотеку', { exact: true }).tap()
+    await p.waitForURL(/\/r\//)
+    await p.goBack()
+    await due.waitFor()
+    expect(await due.getAttribute('aria-pressed') === 'true', 'returning to recent results lost the status')
+    expect(!await panel.getByRole('searchbox').evaluate(el => el === document.activeElement), 'Back raised the keyboard')
+    await panel.getByRole('button', { name: 'Отмена' }).tap()
+    await find.tap()
+    expect(await panel.getByRole('button', { name: 'Все', exact: true }).getAttribute('aria-pressed') === 'true', 'a new search inherited the old status')
+  } },
+
+  { id: 'find-url-mention', device: { ...MOBILE, viewport: { width: 320, height: 640 } }, run: async (p) => {
+    await p.clock.install({ time: new Date('2026-12-15T12:00:00+03:00') })
+    await open(p, '/', false)
+    const tail = 'pioneer-8293'
+    const url = `https://example.test/guide/archive/${'W'.repeat(40)}/${tail}`
+    const { source, pages } = await store(p, async (data, address) => {
+      const page = data.createPage({ title: 'Чтение', props: [{ id: 'link', type: 'url', name: 'Ссылка' }] })
+      const overview = data.createPage({ title: 'Подборка' })
+      data.updateView(page.id, page.views[0].id, { dues: ['today'] })
+      data.updateView(overview.id, overview.views[0].id, { from: 'pick', pages: [page.id], dues: ['today'] })
+      const target = data.addRecord({ pageId: page.id, text: 'Созвездие' })
+      const due = { date: '2026-12-15' }
+      const source = data.addRecord({ pageId: page.id, text: 'Атлас', due, values: { link: address } })
+      data.addRecord({ pageId: page.id, text: 'Карта', due, values: { link: address.slice(0, -1) + '4' } })
+      const hidden = data.addRecord({ pageId: page.id, text: 'Без срока' })
+      for (const { id } of [source, hidden]) {
+        const mention = { type: 'mention', attrs: { id: target.id, label: target.text, mentionSuggestionChar: '@' } }
+        data.setBody({ kind: 'record', id }, { type: 'doc', content: [{ type: 'paragraph', content: [mention] }] })
+      }
+      data.updateRecord(target.id, { text: 'Полярная звезда' })
+      await data.flush()
+      return { source: source.id, pages: [page.id, overview.id, data.livePages.find(x => x.kind === 'today').id] }
+    }, url)
+    await p.getByRole('button', { name: 'Найти', exact: true }).tap()
+    const panel = p.getByRole('dialog', { name: 'Поиск' })
+    const global = panel.getByRole('searchbox')
+    const result = panel.getByRole('button', { name: /Атлас/ })
+    const wide = 'W'.repeat(21) + '/'
+    for (const [query, hasText] of [[url, /^https:.*pioneer-8293$/], [wide, /^W.*W\/$/], [tail, /^pioneer-8293$/]]) {
+      await global.fill(query)
+      const mark = result.locator('mark').filter({ hasText })
+      await mark.waitFor()
+      expect(await mark.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        const line = el.parentElement.getBoundingClientRect()
+        return rect.left >= line.left && rect.right <= Math.min(innerWidth, line.right)
+      }), 'the highlighted URL was clipped on a narrow phone')
+      expect(await panel.getByText('Карта', { exact: true }).count() === (query === wide ? 1 : 0), 'wrong matches for identical chips')
+    }
+    await result.tap()
+    await p.waitForURL(`**/r/${source}`)
+    await p.goBack()
+    await result.waitFor()
+    expect(await global.inputValue() === tail, 'Back lost the URL query')
+    for (const id of pages) {
+      await open(p, `/p/${id}`, false)
+      await p.getByRole('button', { name: 'Найти на странице' }).tap()
+      const search = p.getByRole('textbox', { name: 'Найти на странице' })
+      const row = text => p.locator('[data-rows]').getByText(text, { exact: true })
+      await row('Карта').waitFor()
+      await search.fill(tail)
+      await row('Карта').waitFor({ state: 'hidden' })
+      await row('Атлас').waitFor()
+      await search.fill('Созвездие')
+      await row('Атлас').waitFor({ state: 'hidden' })
+      await search.fill('Полярная звезда')
+      await row('Атлас').waitFor()
+      expect(!await row('Без срока').isVisible(), 'a mention bypassed the due filter')
+      await row('Атлас').tap()
+      await p.waitForURL(`**/r/${source}`)
+    }
+  } },
+
   { id: 'ag-desktop-find-enter', device: DESKTOP, run: async (p) => {
     await open(p, '/', true)
     await p.getByRole('button', { name: 'Найти', exact: true }).first().click()
@@ -475,5 +635,49 @@ export default [
       return { overflowY: cs.overflowY, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }
     })
     expect(tableScroll.overflowY === 'hidden' && tableScroll.scrollHeight === tableScroll.clientHeight, `table traps vertical scroll: ${JSON.stringify(tableScroll)}`)
+  } },
+
+  { id: 'ag-8-mobile-scroll-history', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    await store(p, async (data) => {
+      const page = data.createPage({ title: 'Чтение' })
+      data.updatePage(page.id, { views: [page.views[0], { ...page.views[0], id: 'later', name: 'На потом' }] })
+      for (let i = 0; i < 200; i++) data.addRecord({ pageId: page.id, text: `Книга ${i}` })
+      await data.flush()
+    })
+    const homeLink = card(p, 'Чтение').locator('a')
+    await homeLink.click()
+    const tab = p.getByRole('tab', { name: 'На потом' })
+    await tab.click()
+    const rows = p.locator('main [data-row-text]')
+    expect(await rows.count() === 100, 'the first visit should show 100 rows')
+    await p.getByRole('button', { name: 'Показать ещё 100' }).click()
+    const row = rows.nth(179)
+    const top = () => p.locator('main .scroll-fade').first().evaluate(el => el.scrollTop)
+    await row.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const saved = await top()
+    expect(saved > 0, 'row should be below the fold')
+    await row.click()
+    const link = p.getByRole('link', { name: 'Чтение', exact: true })
+    await link.waitFor()
+    const checkReturn = async () => {
+      await tab.waitFor()
+      expect(await tab.getAttribute('aria-selected') === 'true', 'the second view was lost')
+      expect(await rows.count() === 200, 'the expanded list was lost')
+      await p.waitForFunction(y => document.querySelector('main .scroll-fade')?.scrollTop === y, saved)
+      expect(await p.locator('[data-header-hidden]').count() === 0, 'restoring scroll hid the header')
+    }
+    await p.goBack()
+    await checkReturn()
+    await p.goBack()
+    await homeLink.waitFor()
+    await p.goForward()
+    await checkReturn()
+    await p.goForward()
+    await link.click()
+    await tab.waitFor()
+    expect(await tab.getAttribute('aria-selected') === 'false', 'a new visit kept the second view')
+    expect(await rows.count() === 100, 'a new visit kept the expanded limit')
+    expect(await top() === 0, 'opening the page as a new entry restored an old offset')
   } }
 ]

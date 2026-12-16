@@ -526,6 +526,7 @@ const actions: BodyActions = {
 
 const session: BodySession = {
   owner: { ...props.owner },
+  flush,
   root: null as unknown as HTMLElement,
   canSub: props.owner.kind !== 'template' && (props.owner.kind !== 'record' || recordDepth(props.owner.id) < 2),
   subLabel: props.owner.kind === 'record' ? 'Сделать подпунктом' : 'Сделать записью',

@@ -2,11 +2,19 @@ import { setImmediate as nextTask } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { createRouter, type Router, type RouterHistory, type HistoryState } from 'vue-router'
-import { useBackHistory, useBackLayer } from '../app/composables/useBackLayer'
+import { useBackHistory, useBackLayer, useScreenScroll } from '../app/composables/useBackLayer'
+import { useRecordFrom } from '../app/composables/useRightPage'
+import { newRecord } from '../app/domain/factory'
 import { withBackLayers } from '../app/utils/backHistory'
 
 const current = vi.hoisted(() => ({ router: null as Router | null }))
-vi.mock('#imports', () => ({ useRouter: () => current.router }))
+vi.mock('#imports', () => ({ useRouter: () => current.router, useRoute: () => current.router!.currentRoute.value }))
+vi.mock('~/stores/data', () => ({
+  useDataStore: () => ({
+    pages: { tasks: { id: 'tasks' } },
+    routePage: (id: string) => id === 'old-today' ? { id: 'today' } : undefined
+  })
+}))
 
 const scopes: ReturnType<typeof effectScope>[] = []
 afterEach(() => {
@@ -90,6 +98,90 @@ async function setup() {
 }
 
 describe('system Back layers', () => {
+  it('resolves a record’s previous page after Today changes its ID', async () => {
+    const { router } = await setup()
+    await router.push('/record')
+    const state = { back: '/p/old-today' }
+    vi.stubGlobal('window', { history: { state } })
+    const from = useRecordFrom()
+    const record = newRecord({ pageId: 'tasks', text: 'Task' })
+    expect(from(record)?.id).toBe('today')
+    state.back = '/p/missing'
+    expect(from(record)?.id).toBe('tasks')
+  })
+
+  it('keeps the mounted list entry only when replacing the same system page', async () => {
+    const { router, history, tick } = await setup()
+    router.addRoute({
+      path: '/p/:id',
+      component: {},
+      meta: { key: route => route.path.endsWith('-inbox') ? '/p/system/inbox' : route.path }
+    })
+    await router.push('/p/old-inbox')
+    const currentScroll = useScreenScroll()
+    const list = currentScroll()
+    await router.replace('/p/new-inbox')
+    expect(currentScroll()).toBe(list)
+    list.viewId = 'later'
+    list.listLimit = 200
+    currentScroll().top = 500
+    await router.push('/record')
+    history.go(-1)
+    await tick()
+    expect(currentScroll()).toEqual({ viewId: 'later', listLimit: 200, top: 500 })
+    await router.push('/p/old-inbox')
+    expect(currentScroll()).toEqual({ top: 0 })
+    currentScroll().top = 80
+    await router.replace('/p/other')
+    expect(currentScroll()).toEqual({ top: 0 })
+  })
+
+  it('restores each visit on Back and Forward, but starts a fresh push at the top', async () => {
+    const { router, history, tick } = await setup()
+    const currentScroll = useScreenScroll()
+    currentScroll().top = 500
+    currentScroll().viewId = 'later'
+    currentScroll().listLimit = 300
+    await router.push('/record')
+    currentScroll().top = 80
+    await router.push('/page')
+    expect(currentScroll().top).toBe(0)
+    expect(currentScroll().viewId).toBeUndefined()
+    expect(currentScroll().listLimit).toBeUndefined()
+    currentScroll().top = 300
+    for (const [step, top] of [[-1, 80], [-1, 500], [1, 80], [1, 300], [-1, 80]] as const) {
+      history.go(step)
+      await tick()
+      expect(currentScroll().top).toBe(top)
+      expect(currentScroll().viewId).toBe(top === 500 ? 'later' : undefined)
+      expect(currentScroll().listLimit).toBe(top === 500 ? 300 : undefined)
+    }
+    // Same URL and position as the discarded Forward entry.
+    await router.push('/page')
+    expect(currentScroll().top).toBe(0)
+  })
+
+  it('keeps the underlying scroll position through menus and query overlays', async () => {
+    const { router, history, layer, tick } = await setup()
+    const currentScroll = useScreenScroll()
+    const page = currentScroll()
+    page.top = 500
+    layer().active.value = true
+    await tick()
+    history.go(-1)
+    await tick()
+    expect(currentScroll()).toBe(page)
+    await router.push('/page?find')
+    expect(currentScroll()).toBe(page)
+    await router.push('/record')
+    history.go(-1)
+    await tick()
+    expect(currentScroll().top).toBe(500)
+    history.go(-1)
+    await tick()
+    expect(currentScroll().top).toBe(500)
+  })
+
   it('closes places before the field, then returns to the previous route', async () => {
     const { router, history, layer, tick } = await setup()
     const navigate = vi.fn(() => undefined)

@@ -22,7 +22,8 @@ const items = computed<MenuItem[][]>(() => [
   ]
 ])
 
-defineExpose({ currentTab: () => strip.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null })
+const currentTab = () => strip.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null
+defineExpose({ currentTab })
 
 // ---------- opening the menu ----------
 
@@ -82,11 +83,23 @@ function measure() {
   const el = strip.value
   more.value = !!el && el.scrollLeft + el.clientWidth < el.scrollWidth - 1
 }
+/** Scroll only the strip. Leave room for the 32px fade, keeping the start of an oversized label visible. */
+function revealCurrent() {
+  const el = strip.value
+  const tab = currentTab()
+  if (!el || !tab) return
+  const box = el.getBoundingClientRect()
+  const label = tab.getBoundingClientRect()
+  const left = label.left - box.left
+  if (left < 0) el.scrollLeft += left
+  else if (label.right > box.right - 32) el.scrollLeft += Math.min(left, label.right - box.right + 32)
+  measure()
+}
 let ro: ResizeObserver | null = null
 onMounted(() => {
-  measure()
+  revealCurrent()
   if (strip.value && typeof ResizeObserver !== 'undefined') {
-    ro = new ResizeObserver(measure)
+    ro = new ResizeObserver(revealCurrent)
     ro.observe(strip.value)
   }
 })
@@ -95,7 +108,7 @@ onBeforeUnmount(() => {
   ro?.disconnect()
   ro = null
 })
-watch(() => props.views.map(v => v.name).join(), () => nextTick(measure))
+watch([() => props.current.id, () => props.views.map(v => v.name).join()], revealCurrent, { flush: 'post' })
 </script>
 
 <template>

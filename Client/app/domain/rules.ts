@@ -190,13 +190,6 @@ export function guessOption(text: string, prop: PropDef): Id | null {
   return prop.options?.find(o => o.name === rule[0])?.id ?? null
 }
 
-/** Taught stems after the user moved a record: its words now point at the page */
-export function learn(learned: Learned, text: string, pageId: Id): Learned {
-  const next = { ...learned }
-  for (const s of stems(text)) next[s] = pageId
-  return next
-}
-
 /**
  * A place picked by hand on send teaches Авто one word, silently (main flow, item 5): the title's first word longer
  * than two letters, past «купить», by its stem. «Подарок Оле» → Идеи makes «Подарок Пете» go to Идеи as well

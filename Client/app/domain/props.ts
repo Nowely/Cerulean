@@ -14,6 +14,8 @@ export interface ListedProp {
   name: string
   type: PropType
   builtin: boolean
+  /** Effective visibility for property rows on the record card. The note lives in the document body. */
+  display?: PropDisplay
   prop?: PropDef
 }
 
@@ -22,16 +24,7 @@ const BUILTINS: { key: BuiltinProp, name: string, type: PropType }[] = [
   { key: 'note', name: 'Заметка', type: 'text' }
 ]
 
-export const TYPE_NAMES: Record<PropType, string> = {
-  text: 'текст',
-  number: 'число',
-  select: 'выбор',
-  date: 'дата',
-  checkbox: 'флажок',
-  url: 'ссылка',
-  created: 'создано',
-  updated: 'изменено'
-}
+export { TYPE_NAMES } from './types'
 
 export const TYPE_ICONS: Record<PropType, string> = {
   text: 'i-lucide-text',
@@ -69,10 +62,20 @@ export const TYPE_CATALOG: PropTypeMeta[] = [
 /** True for read-only auto-computed system property types (`created`, `updated`). */
 export const isSystemPropType = (type: PropType | undefined): boolean => type === 'created' || type === 'updated'
 
-/** Effective record-card visibility mode for a property. */
-export function propDisplayOf(prop: PropDef): PropDisplay {
+export const DISPLAY_MODES: { value: PropDisplay, label: string }[] = [
+  { value: 'always', label: 'Всегда' },
+  { value: 'nonEmpty', label: 'Если заполнено' },
+  { value: 'never', label: 'Скрывать' }
+]
+
+/** Effective record-card visibility mode for a saved property or a draft. */
+export function propDisplayOf(prop: Pick<PropDef, 'type' | 'display'>): PropDisplay {
   if (prop.display) return prop.display
   return isSystemPropType(prop.type) || prop.type === 'checkbox' ? 'always' : 'nonEmpty'
+}
+
+export function dueDisplayOf(page: Page): PropDisplay {
+  return page.dueDisplay ?? (page.kind === 'inbox' ? 'always' : 'nonEmpty')
 }
 
 /** Whether opt-in subitems are active for a page (explicit toggle, legacy goal template, or existing subitems). */
@@ -99,15 +102,25 @@ export function uniquePropName(page: Page, base: string): string {
 const isBuiltin = (k: string): k is BuiltinProp => k === 'due' || k === 'note'
 
 /** A number's «Норма» goes with its number: it is not listed on its own and leaves with it */
-export const isNorm = (page: Page, p: PropDef) => page.props.some(x => x.normProp === p.id)
+export const isNorm = (page: Pick<Page, 'props'>, p: PropDef) => page.props.some(x => x.normProp === p.id)
 
 /** Explicit stock properties are identified by their configured IDs, never by name. */
-export const isStockProperty = (page: Page, id: Id): boolean =>
+export const isStockProperty = (page: Pick<Page, 'stocks'>, id: Id): boolean =>
   !!page.stocks?.some(s => s.amountProp === id || s.normProp === id)
 
-/** Quantity controls accept shopping text and ordinary numeric counters only. */
-export const isQuantityProp = (p: PropDef) =>
-  p.name === 'Количество' && (p.type === 'text' || p.type === 'number')
+/** Resolve once per page, before filtering by the current view. Never guess by column order. */
+export function quantityProp(page: Pick<Page, 'props' | 'quantityPropId' | 'stocks'>): PropDef | undefined {
+  const matches = page.props.filter(p =>
+    (page.quantityPropId === undefined ? p.name === 'Количество' : p.id === page.quantityPropId)
+    && (p.type === 'text' || p.type === 'number')
+    && !p.normProp && !isNorm(page, p) && !isStockProperty(page, p.id))
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+/** Shopping behaviour also applies to ordinary pages with a quantity counter. */
+export function isListPage(page: Page): boolean {
+  return page.template === 'shop' || !!quantityProp(page)
+}
 
 /**
  * Every key in order: what `propOrder` knows, then a property it does not know yet right after the last own one,
@@ -139,12 +152,12 @@ export function propList(page: Page, opts: { norms?: boolean } = {}): ListedProp
   for (const key of propKeys(page)) {
     const b = BUILTINS.find(x => x.key === key)
     if (b) {
-      out.push({ ...b, builtin: true })
+      out.push({ ...b, builtin: true, display: key === 'due' ? dueDisplayOf(page) : undefined })
       continue
     }
     const prop = page.props.find(p => p.id === key)!
     if (!opts.norms && isNorm(page, prop)) continue
-    out.push({ key, name: prop.name, type: prop.type, builtin: false, prop })
+    out.push({ key, name: prop.name, type: prop.type, builtin: false, prop, display: propDisplayOf(prop) })
   }
   return out
 }
@@ -225,12 +238,28 @@ export function formatRecordProp(prop: PropDef, rec: Rec, now: number): string {
   return formatValue(prop, rec.values[prop.id], now)
 }
 
-/** A number as written, only the number: «2,5» reads, «2 л» does not */
+/** Prefer the visible chip in search results, but also match the complete address. */
+export function propSearchValues(prop: PropDef, rec: Rec, now: number): string[] {
+  const label = formatRecordProp(prop, rec, now)
+  const url = prop.type === 'url' && rec.values[prop.id]
+  return typeof url === 'string' && url !== label ? [label, url] : [label]
+}
+
+/** Keep automatic values and type conversions decimal-only. */
 export function readNumber(text: string): number | null {
   const t = text.trim()
   if (!/^-?\d+([.,]\d+)?$/.test(t)) return null
   const value = Number(t.replace(',', '.'))
   return Number.isFinite(value) ? value : null
+}
+
+/** An explicit number field: null clears it, undefined rejects the edit. */
+export function readNumberInput(text: string): number | null | undefined {
+  const t = text.trim().replaceAll('−', '-')
+  if (!t) return null
+  if (!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(t)) return undefined
+  const value = Number(t.replace(',', '.'))
+  return Number.isFinite(value) ? value : undefined
 }
 
 /** Only an empty counter starts from zero. A malformed stored value needs an explicit edit. */

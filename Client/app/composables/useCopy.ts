@@ -2,6 +2,7 @@
 import { useDataStore } from '~/stores/data'
 import { toJSON, toMarkdown } from '~/domain/export'
 import { dayKey } from '~/domain/dates'
+import type { Page, Rec } from '~/domain/types'
 
 export type CopyFormat = 'json' | 'md'
 
@@ -29,5 +30,10 @@ export function useCopy() {
     data.setSettings({ copiedAt: Date.now() })
   }
 
-  return { saveCopy }
+  /** One local edit, not a database snapshot. Do not reset the ordinary copy reminder. */
+  function saveEdit(value: Page | Rec) {
+    download(`cerulean-edit-${dayKey(Date.now())}.json`, JSON.stringify(value, null, 2), 'application/json')
+  }
+
+  return { saveCopy, saveEdit }
 }

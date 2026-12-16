@@ -2,15 +2,14 @@
 // Universal Notion-style Filter & Sort sheet: supports sorting by built-ins or ANY property with ↑/↓ direction,
 // and filtering by Сделано, Срок, Выбор, and every custom/system property type (checkbox, number, text, url, date, created, updated).
 import { computed, ref, watch } from 'vue'
-import type { DueChip, FilterRule, Id, Page, PropDef, ViewDef } from '~/domain/types'
+import type { DueChip, FilterRule, Id, Page, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { collects, doneChoice, DUE_CHIPS } from '~/domain/collect'
-import { isNorm, optionColor, readNumber, TYPE_ICONS } from '~/domain/props'
+import { isNorm, optionColor, readNumberInput, TYPE_ICONS } from '~/domain/props'
 import { filterRecords } from '~/domain/views'
 import { fold, plural } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
-
-export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'sort' | 'due' | 'done' }
+import { doneFilter, type FilterField, propChoices, propFilter, propRuleWords, resetFilters, SORT_ITEMS, viewFilters, viewSort } from './viewFilterModel'
 
 const props = defineProps<{ page: Page, view: ViewDef, field: FilterField | null }>()
 const emit = defineEmits<{ open: [field: FilterField] }>()
@@ -26,18 +25,13 @@ const collecting = computed(() => collects(props.view))
 const sortableProps = computed(() => collecting.value ? [] : props.page.props.filter(p => !isNorm(props.page, p)))
 const sortItems = computed(() => [
   ...(collecting.value ? [] : [{ label: 'Вручную', value: 'manual' }]),
-  { label: 'По сроку', value: 'due' },
-  { label: 'По названию', value: 'name' },
-  { label: 'Сначала новые', value: 'created' },
-  { label: 'По изменению', value: 'updated' },
+  ...SORT_ITEMS,
   ...sortableProps.value.map(p => ({ label: p.name, value: `prop:${p.id}` }))
 ])
 
+const sort = computed(() => viewSort(props.page, props.view))
 const sortKey = computed({
-  get: () => {
-    if (collecting.value) return props.view.sort === 'manual' ? 'due' : props.view.sort
-    return props.view.sortProp ? `prop:${props.view.sortProp}` : props.view.sort
-  },
+  get: () => sort.value.key,
   set: (v: string) => {
     if (v.startsWith('prop:')) {
       const propId = v.slice(5)
@@ -50,19 +44,9 @@ const sortKey = computed({
   }
 })
 
-const isSorted = computed(() => collecting.value ? true : (!!props.view.sortProp || props.view.sort !== 'manual'))
-const effectiveDir = computed<'asc' | 'desc'>(() => {
-  if (props.view.sortDir) return props.view.sortDir
-  if (props.view.sort === 'created' || props.view.sort === 'updated') return 'desc'
-  return 'asc'
-})
-const sortLabel = computed(() => {
-  const base = sortItems.value.find(i => i.value === sortKey.value)?.label ?? (collecting.value ? 'По сроку' : 'Вручную')
-  if (!isSorted.value) return base
-  return `${base} ${effectiveDir.value === 'desc' ? '↓' : '↑'}`
-})
+const isSorted = computed(() => sortKey.value !== 'manual')
 function toggleDir() {
-  patch({ sortDir: effectiveDir.value === 'asc' ? 'desc' : 'asc' })
+  patch({ sortDir: sort.value.dir === 'asc' ? 'desc' : 'asc' })
 }
 
 // ---------- Filters ----------
@@ -74,24 +58,21 @@ function toggleDue(key: DueChip) {
 }
 
 const shop = computed(() => props.page.template === 'shop')
-const hasDone = computed(() => props.page.hasDone || collecting.value)
+const filters = computed(() => viewFilters(props.page, props.view))
+const hasDone = computed(() => props.page.hasDone || collecting.value || filters.value.nonDefaultDone)
 const dones = computed(() => [
   { value: 'open' as const, label: shop.value ? 'Не куплено' : 'Не сделано' },
   { value: 'done' as const, label: shop.value ? 'Куплено' : 'Сделано' },
   { value: 'all' as const, label: 'Все' }
 ])
 const done = computed(() => doneChoice(props.view))
-function setDone(v: 'open' | 'done' | 'all') {
-  const rest = props.view.filter.filter(r => r.field !== 'done' || r.op !== 'is' || typeof r.value !== 'boolean')
-  const rule: FilterRule[] = v === 'all' ? [] : [{ field: 'done', op: 'is', value: v === 'done' }]
-  patch({ filter: [...rule, ...rest] })
-}
 
 const selections = computed(() => props.view.selectFilters ?? {})
-const selectProps = computed(() => collecting.value ? [] : props.page.props.filter(p => p.type === 'select'))
-const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
-const otherProps = computed(() => collecting.value ? [] : props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)))
-const orphanFields = computed(() => collecting.value ? [] : Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
+// Collectors still apply saved local filters. Offer those fields for editing, without adding new ones.
+const selectProps = computed(() => props.page.props.filter(p => p.type === 'select' && (!collecting.value || selections.value[p.id]?.length)))
+const otherProps = computed(() => props.page.props.filter(p => p.type !== 'select' && !isNorm(props.page, p)
+  && (!collecting.value || filters.value.rules.has(p.id))))
+const orphanFields = computed(() => Object.entries(selections.value).filter(([id, values]) => values.length && !selectProps.value.some(p => p.id === id)))
 
 const propQuery = ref('')
 watch(() => [props.page.id, props.view.id], () => {
@@ -115,50 +96,32 @@ const hasFilteredRows = computed(() =>
   || showDueRow.value
 )
 
-const propRuleOf = (id: Id): FilterRule | undefined =>
-  props.view.filter.find(r => r.field === id && !(r.op === 'empty' && stockAmountIds.value.has(id)))
-
 function setPropRule(id: Id, rule: FilterRule | null) {
-  const rest = props.view.filter.filter(r => r.field !== id || (r.op === 'empty' && stockAmountIds.value.has(id)))
-  patch({ filter: rule ? [...rest, rule] : rest })
+  patch(propFilter(props.page, props.view, id, rule))
 }
 
-function propRuleWords(p: PropDef): string {
-  const r = propRuleOf(p.id)
-  if (!r) return 'Любой'
-  if (p.type === 'checkbox') return r.op === 'is' && r.value === true ? 'Отмечено' : r.op === 'is' && r.value === false ? 'Не отмечено' : 'Любой'
-  if (p.type === 'created' || p.type === 'updated') return r.value === 'today' ? 'Сегодня' : r.value === 'week' ? 'На неделе' : 'Любой'
-  if (r.op === 'notEmpty') return 'Заполнено'
-  if (r.op === 'empty') return 'Пусто'
-  if (r.op === 'gt') return `> ${r.value}`
-  if (r.op === 'lt') return `< ${r.value}`
-  if (r.op === 'contains') return `«${r.value}»`
-  return String(r.value ?? 'Любой')
-}
-
-const activePropRulesCount = computed(() => otherProps.value.filter(p => !!propRuleOf(p.id)).length)
-const defaultDone = computed<'open' | 'all'>(() =>
-  props.view.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collects(props.view)) ? 'open' : 'all'
-)
-const nonDefaultDone = computed(() => hasDone.value && done.value !== defaultDone.value)
-const filterCount = computed(() =>
-  Object.values(selections.value).filter(values => values.length).length
-  + activePropRulesCount.value
-  + Number(dues.value.length > 0)
-  + Number(nonDefaultDone.value)
-)
+const filterCount = computed(() => filters.value.chips.length)
 
 const fieldId = computed(() => (props.field?.kind === 'select' || props.field?.kind === 'prop') ? props.field.id : '')
-const property = computed(() => selectProps.value.find(p => p.id === fieldId.value))
-const activeProp = computed(() => otherProps.value.find(p => p.id === fieldId.value))
-const activeRule = computed(() => activeProp.value ? propRuleOf(activeProp.value.id) : undefined)
+const activeProp = computed(() => props.page.props.find(p => p.id === fieldId.value))
+const property = computed(() => activeProp.value?.type === 'select' ? activeProp.value : undefined)
+const activeRule = computed(() => filters.value.rules.get(fieldId.value))
+const presenceOptions = computed(() => {
+  const field = fieldId.value
+  const inventory = props.view.stock?.mode === 'stock' && props.view.stock.amountProp === field
+  const any = { key: 'any', label: 'Любой', rule: null }
+  const empty = { key: 'empty', label: 'Пусто', rule: { field, op: 'empty' as const } }
+  // Inventory always requires an amount. Keep a saved conflict visible until it is cleared.
+  if (inventory) return activeRule.value?.op === 'empty' ? [any, empty] : [any]
+  return [any, { key: 'notEmpty', label: 'Заполнено', rule: { field, op: 'notEmpty' as const } }, empty]
+})
 
 const textDraft = ref('')
 const numDraft = ref('')
 const numOp = ref<'gt' | 'lt'>('gt')
 
 watch(activeProp, (p) => {
-  const r = p ? propRuleOf(p.id) : undefined
+  const r = activeRule.value
   if (p && (p.type === 'text' || p.type === 'url')) {
     textDraft.value = r?.op === 'contains' && typeof r.value === 'string' ? r.value : ''
   } else if (p && p.type === 'number') {
@@ -175,7 +138,8 @@ function applyTextContains() {
 
 function applyNumCompare() {
   if (!activeProp.value) return
-  const n = readNumber(numDraft.value)
+  const n = readNumberInput(numDraft.value)
+  if (n === undefined) return
   setPropRule(activeProp.value.id, n !== null ? { field: activeProp.value.id, op: numOp.value, value: n } : null)
 }
 
@@ -212,11 +176,6 @@ const choiceCounts = computed(() => {
   }
   return counts
 })
-function resetFilters() {
-  const stockRules = props.view.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
-  const defaultDoneRule: FilterRule[] = defaultDone.value === 'open' ? [{ field: 'done', op: 'is', value: false }] : []
-  patch({ selectFilters: {}, dues: [], filter: [...defaultDoneRule, ...stockRules] })
-}
 </script>
 
 <template>
@@ -230,7 +189,7 @@ function resetFilters() {
         <button
           type="button"
           class="hit-44 relative cursor-pointer font-medium text-accent-ink hover:underline"
-          @click="resetFilters"
+          @click="patch(resetFilters(page, view))"
         >
           Сбросить
         </button>
@@ -241,7 +200,7 @@ function resetFilters() {
             type="button"
             class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
             aria-haspopup="dialog"
-            :aria-label="`Сортировка: ${sortLabel}`"
+            :aria-label="`Сортировка: ${sort.label}`"
             @click="emit('open', { kind: 'sort' })"
           >
             <UIcon
@@ -253,7 +212,7 @@ function resetFilters() {
             <span
               class="max-w-[50%] truncate text-right text-13"
               :class="isSorted ? 'font-medium text-accent-ink' : 'text-toned'"
-            >{{ sortLabel }}</span>
+            >{{ sort.label }}</span>
             <UIcon
               name="i-lucide-chevron-right"
               class="size-4 shrink-0 text-dimmed"
@@ -263,11 +222,11 @@ function resetFilters() {
             v-if="isSorted"
             type="button"
             class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-            :aria-label="effectiveDir === 'asc' ? 'По возрастанию. Переключить на убывание' : 'По убыванию. Переключить на возрастание'"
+            :aria-label="sort.dir === 'asc' ? 'По возрастанию. Переключить на убывание' : 'По убыванию. Переключить на возрастание'"
             @click="toggleDir"
           >
             <UIcon
-              :name="effectiveDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
+              :name="sort.dir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
               class="size-4"
             />
           </button>
@@ -325,12 +284,12 @@ function resetFilters() {
         <UIcon
           name="i-lucide-circle-check"
           class="size-4 shrink-0"
-          :class="nonDefaultDone ? 'text-accent-ink' : 'text-dimmed'"
+          :class="filters.nonDefaultDone ? 'text-accent-ink' : 'text-dimmed'"
         />
         <span class="flex-1 text-highlighted">{{ shop ? 'Куплено' : 'Сделано' }}</span>
         <span
           class="text-13"
-          :class="nonDefaultDone ? 'font-medium text-accent-ink' : 'text-toned'"
+          :class="filters.nonDefaultDone ? 'font-medium text-accent-ink' : 'text-toned'"
         >{{ dones.find(d => d.value === done)?.label }}</span>
         <UIcon
           name="i-lucide-chevron-right"
@@ -390,13 +349,13 @@ function resetFilters() {
         <UIcon
           :name="TYPE_ICONS[p.type]"
           class="size-4 shrink-0"
-          :class="propRuleOf(p.id) ? 'text-accent-ink' : 'text-dimmed'"
+          :class="filters.rules.has(p.id) ? 'text-accent-ink' : 'text-dimmed'"
         />
         <span class="flex-1 truncate text-highlighted">{{ p.name }}</span>
         <span
           class="min-w-0 truncate text-13"
-          :class="propRuleOf(p.id) ? 'font-medium text-accent-ink' : 'text-toned'"
-        >{{ propRuleWords(p) }}</span>
+          :class="filters.rules.has(p.id) ? 'font-medium text-accent-ink' : 'text-toned'"
+        >{{ propRuleWords(p, filters.rules.get(p.id)) }}</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -471,11 +430,11 @@ function resetFilters() {
           @click="toggleDir"
         >
           <UIcon
-            :name="effectiveDir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
+            :name="sort.dir === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'"
             class="size-4 shrink-0 text-accent-ink"
           />
           <span class="flex-1">Направление</span>
-          <span class="text-13 font-medium text-accent-ink">{{ effectiveDir === 'asc' ? 'По возрастанию' : 'По убыванию' }}</span>
+          <span class="text-13 font-medium text-accent-ink">{{ sort.dir === 'asc' ? 'По возрастанию' : 'По убыванию' }}</span>
         </button>
       </template>
     </template>
@@ -544,55 +503,23 @@ function resetFilters() {
     <!-- Universal non-select property filters -->
     <template v-else-if="field.kind === 'prop' && activeProp">
       <div
-        v-if="activeProp.type === 'checkbox'"
+        v-if="activeProp.type === 'checkbox' || activeProp.type === 'created' || activeProp.type === 'updated'"
         role="radiogroup"
         :aria-label="activeProp.name"
         class="flex flex-col"
       >
         <button
-          v-for="opt in [
-            { key: 'any', label: 'Любой', rule: null },
-            { key: 'yes', label: 'Отмечено', rule: { field: activeProp.id, op: 'is' as const, value: true } },
-            { key: 'no', label: 'Не отмечено', rule: { field: activeProp.id, op: 'is' as const, value: false } }
-          ]"
-          :key="opt.key"
+          v-for="opt in propChoices(activeProp, activeRule)"
+          :key="opt.label"
           type="button"
           role="radio"
-          :aria-checked="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
+          :aria-checked="opt.checked"
           class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="setPropRule(activeProp.id, opt.rule)"
         >
           <span class="flex-1">{{ opt.label }}</span>
           <UIcon
-            v-if="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
-            name="i-lucide-check"
-            class="size-4 shrink-0 text-accent-ink"
-          />
-        </button>
-      </div>
-
-      <div
-        v-else-if="activeProp.type === 'created' || activeProp.type === 'updated'"
-        role="radiogroup"
-        :aria-label="activeProp.name"
-        class="flex flex-col"
-      >
-        <button
-          v-for="opt in [
-            { key: 'any', label: 'Любое время', rule: null },
-            { key: 'today', label: 'Сегодня', rule: { field: activeProp.id, op: 'is' as const, value: 'today' } },
-            { key: 'week', label: 'За последние 7 дней', rule: { field: activeProp.id, op: 'is' as const, value: 'week' } }
-          ]"
-          :key="opt.key"
-          type="button"
-          role="radio"
-          :aria-checked="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-          @click="setPropRule(activeProp.id, opt.rule)"
-        >
-          <span class="flex-1">{{ opt.label }}</span>
-          <UIcon
-            v-if="opt.rule ? (activeRule?.op === 'is' && activeRule.value === opt.rule.value) : !activeRule"
+            v-if="opt.checked"
             name="i-lucide-check"
             class="size-4 shrink-0 text-accent-ink"
           />
@@ -604,11 +531,7 @@ function resetFilters() {
         class="flex flex-col gap-1"
       >
         <button
-          v-for="opt in [
-            { key: 'any', label: 'Любой', rule: null },
-            { key: 'notEmpty', label: 'Заполнено', rule: { field: activeProp.id, op: 'notEmpty' as const } },
-            { key: 'empty', label: 'Пусто', rule: { field: activeProp.id, op: 'empty' as const } }
-          ]"
+          v-for="opt in presenceOptions"
           :key="opt.key"
           type="button"
           role="radio"
@@ -745,7 +668,7 @@ function resetFilters() {
           role="radio"
           :aria-checked="done === d.value"
           class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-          @click="setDone(d.value)"
+          @click="patch(doneFilter(view.filter, d.value))"
         >
           <span class="flex-1">{{ d.label }}</span>
           <UIcon

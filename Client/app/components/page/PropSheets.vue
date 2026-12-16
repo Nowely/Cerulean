@@ -61,6 +61,7 @@ const overlayBack = computed(() => {
 
 const overlayTitle = computed(() => {
   if (!editing.value) return 'Свойства'
+  if (sheet.value?.propId === 'due') return 'Срок'
   if (confirming.value) return ''
   if (pickingType.value) return 'Тип свойства'
   return isNew.value ? 'Новое свойство' : 'Свойство'

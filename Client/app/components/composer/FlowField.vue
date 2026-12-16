@@ -5,7 +5,7 @@
 // left column starts each thought in Входящие, independent of the page on the right.
 // Inside the crisp elevated card: title input (inline date highlights, «@» mentions), progressive-disclosure «+» menu
 // (note line, quick due dates, mentions, templates), mic on phone when empty, and the accent circular send button.
-// Beneath the white card, the soft outer tray adaptively shows active sub-context (due date, shopping department,
+// Beneath the white card, the soft outer tray adaptively shows active sub-context (shopping department,
 // template, calendar/collecting day) with zero empty chrome at rest. No screen-dimming wash blocks the list above.
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch, watchEffect } from 'vue'
 import { useRoute } from '#imports'
@@ -36,6 +36,9 @@ import { useCollecting } from '~/composables/useCollecting'
 import { useCalendarDay } from '~/composables/useCalendarDay'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { collects, firstDay, onlyCollects } from '~/domain/collect'
+import { collectingDestination, isChoosable } from '~/domain/picker'
+import { visiblePageViews } from '~/domain/migrate'
+import { boardProp } from '~/domain/views'
 import { extractCapture } from '~/domain/capture'
 import ComposerField from './ComposerField.vue'
 import ComposerTray from './ComposerTray.vue'
@@ -50,6 +53,7 @@ const props = withDefaults(defineProps<{
   /** home: Главная · page: a page's own field · today: Сегодня (Задачи, due today) */
   mode: 'home' | 'page' | 'today'
   pageId?: Id
+  switchingPage?: boolean
 }>(), { pageId: undefined })
 
 const route = useRoute()
@@ -81,7 +85,7 @@ const noteOpen = ref(false)
 const noteBy = ref<'model' | null>(null)
 /** A due date chosen explicitly from the «+» menu */
 const manualDue = ref<Due | null>(null)
-/** The date words dropped with a tap on the date chip: while typed the same, no date */
+/** Keep the dismissed phrase as ordinary text until its words change. */
 const noDate = ref<string | null>(null)
 /** The model's own date dropped the same way, for the words it was read from */
 const noModelDue = ref<string | null>(null)
@@ -113,7 +117,7 @@ const rightPage = computed(() => {
 
 /** Over the resting field, where a notice shows, and gone while a notice holds the slot */
 const banner = computed(() => updateStale.value && !bannerHidden.value && !open.value && !ui.notice && !data.unsaved)
-const draftAt = props.mode === 'home' ? 'home' : `${props.mode}:${props.pageId ?? ''}`
+const draftAt = () => props.mode === 'home' ? 'home' : `${props.mode}:${props.pageId ?? ''}`
 /** Places picked on rows of the list, by the row's title */
 const rows = ref<Record<string, Id>>({})
 /** The places popover: over the chip, or over multi-record row `i`'s chip */
@@ -129,7 +133,7 @@ useBackLayer(() => !isDesktop.value && addMenu.value, () => {
   addMenu.value = false
 }, 1)
 // Only mobile pushes a history layer for field focus; desktop uses Escape directly without mutating browser history
-useBackLayer(() => !isDesktop.value && open.value, close, 0)
+useBackLayer(() => !isDesktop.value && open.value, close, 0, () => !!props.switchingPage)
 
 watch(title, (t) => {
   if (t.trim()) return
@@ -144,11 +148,12 @@ watch(title, (t) => {
 // ---------- where it goes ----------
 
 const page = computed(() => props.pageId ? data.pages[props.pageId] : undefined)
+const pickedLive = computed(() => picked.value && isChoosable(data.pages[picked.value]) ? picked.value : null)
 /** The view this page shows while it collects from other pages (v24): Авто chooses, unless it collects from one page */
 const collecting = useCollecting()
 const collectView = computed(() => {
   const c = collecting.value
-  if (!c || props.mode !== 'page' || picked.value || c.pageId !== props.pageId) return null
+  if (!c || props.mode !== 'page' || pickedLive.value || c.pageId !== props.pageId) return null
   const v = data.pages[c.pageId]?.views.find(x => x.id === c.viewId)
   return v && collects(v) ? v : null
 })
@@ -156,7 +161,7 @@ const collectView = computed(() => {
 const calendar = useCalendarDay()
 const day = computed(() => {
   const c = calendar.value
-  if (c && props.mode === 'page' && c.pageId === props.pageId && !picked.value) return c.date
+  if (c && props.mode === 'page' && c.pageId === props.pageId && !pickedLive.value) return c.date
   if (collectView.value) return firstDay(collectView.value, now.value)
   return null
 })
@@ -164,16 +169,13 @@ const day = computed(() => {
 const home = computed<{ pageId: Id, by: 'page' } | null>(() => {
   if (desktopHome.value && !(auto.value && modelOn.value)) return { pageId: data.inbox.id, by: 'page' }
   const v = collectView.value
-  if (v) return v.from === 'pick' && v.pages?.length === 1 ? { pageId: v.pages[0]!, by: 'page' } : null
-  if (props.mode === 'page' && page.value) return { pageId: page.value.id, by: 'page' }
+  if (v) {
+    const pageId = collectingDestination(v, data.pages)
+    return pageId ? { pageId, by: 'page' } : null
+  }
+  if (props.mode === 'page' && page.value && isChoosable(page.value)) return { pageId: page.value.id, by: 'page' }
   if (props.mode === 'today' && todo.value) return { pageId: todo.value.id, by: 'page' }
   return null
-})
-/** A page picked by hand that was deleted meanwhile is no place: the chip is back to Входящие (or Авто) */
-const pickedLive = computed(() => {
-  const id = picked.value
-  const p = id ? data.pages[id] : undefined
-  return p && !p.deletedAt && !onlyCollects(p) ? id : null
 })
 const place = computed<LineContext['place']>(() => pickedLive.value ? { pageId: pickedLive.value, by: 'user' } : home.value)
 
@@ -193,6 +195,7 @@ const ctx = computed<LineContext>(() => ({
   place: place.value,
   rows: rows.value,
   noDate: noDate.value,
+  noModelDue: noModelDue.value,
   today: props.mode === 'today',
   skippedProps: skippedProps.value,
   day: manualDue.value ? null : day.value,
@@ -203,7 +206,8 @@ const ctx = computed<LineContext>(() => ({
 }))
 
 /** The rules' reading, at once on every key; the word being typed is not a detail word yet */
-const rules = computed(() => readLine(title.value, note.value, { ...ctx.value, live: true }))
+const live = computed(() => readLine(title.value, note.value, { ...ctx.value, live: true }))
+const date = computed(() => live.value.date)
 
 // ---------- the model reads after a pause in typing ----------
 
@@ -212,7 +216,27 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let reader: AbortController | null = null
 /** What the person typed since the last reading: that reading is old, its list dims and its chips wait */
 const fresh = computed(() => !!reading.value && reading.value.stamp === title.value)
-const modelDrafts = computed(() => reading.value ? readModel(reading.value.result, reading.value.stamp, note.value, ctx.value) : null)
+/** A day supplied by the view is not a date extracted by the model. */
+const modelDate = computed(() => {
+  if (!fresh.value || !ctx.value.split || date.value || noModelDue.value === title.value) return false
+  const items = reading.value?.result.items
+  if (items?.length !== 1 || !(items[0]?.date || items[0]?.repeat)) return false
+  return !noDate.value || !readDue(title.value, now.value).due
+})
+/** A manual date can be picked before typing. Keep the hidden phrase as text both when routing and filing. */
+const singleCtx = computed(() => {
+  if (manualDue.value && date.value) return { ...ctx.value, noDate: date.value.words }
+  if (manualDue.value && modelDate.value) return { ...ctx.value, noModelDue: title.value }
+  return ctx.value
+})
+const rules = computed(() => manualDue.value && date.value && live.value.drafts.length === 1
+  ? readLine(title.value, note.value, { ...singleCtx.value, live: true })
+  : live.value)
+const modelDrafts = computed(() => {
+  if (!reading.value) return null
+  const { result, stamp } = reading.value
+  return readModel(result, stamp, note.value, result.items.length === 1 ? singleCtx.value : ctx.value)
+})
 
 watch(title, (t) => {
   clearTimeout(timer)
@@ -288,29 +312,20 @@ const chipSparkles = computed(() => props.mode === 'home' && modelOn.value && !p
 const autoRow = computed(() => props.mode === 'home' && modelOn.value && pop.value === 'main' ? { on: !place.value } : null)
 const targetTemplates = computed(() => chipPageObj.value?.templates ?? [])
 const template = computed(() => targetTemplates.value.find(t => t.id === byTemplate.value) ?? null)
-const chipToday = computed(() => props.mode === 'today' && !pickedLive.value)
-const chipName = computed(() => {
-  if (chipToday.value) return 'Сегодня'
-  if (chipSparkles.value) return 'Авто'
-  return chipPageObj.value?.title || 'Без названия'
-})
-const chipGlyph = computed(() => chipToday.value ? 'cal' : chipPageObj.value?.glyph ?? null)
-const chipColor = computed(() => chipToday.value ? null : pageColor(chipPageObj.value))
+const chipName = computed(() => chipSparkles.value ? 'Авто' : chipPageObj.value?.title || 'Без названия')
 
-/** The date in the title line (reused from rules.value), explicit manual due, or the model's own; null once cleared */
-const date = computed(() => rules.value.date)
-const modelDue = computed(() => {
-  if (!fresh.value || !single.value?.due || noModelDue.value === title.value || date.value) return null
-  if (noDate.value && readDue(title.value, now.value).due) return null
-  return single.value.due
-})
-const due = computed(() => manualDue.value ?? date.value?.due ?? modelDue.value)
+const due = computed(() => manualDue.value ?? (date.value || modelDate.value ? single.value?.due ?? date.value?.due : null))
 const dueText = computed(() => {
-  if (!due.value) return ''
+  if (!due.value) return props.mode === 'today' ? 'сегодня' : ''
   const base = formatDue(due.value, now.value)
   return due.value.repeat ? `${base} · ${formatRepeat(due.value.repeat)}` : base
 })
-const marks = computed(() => date.value?.spans ?? [])
+const marks = computed(() => manualDue.value || list.value ? [] : date.value?.spans ?? [])
+const clearLabel = computed(() => {
+  if (!due.value) return ''
+  if (marks.value.length) return 'Оставить текстом'
+  return props.mode === 'today' ? 'Вернуть на сегодня' : 'Без срока'
+})
 const quickDues = computed(() => dueChoices(now.value))
 
 /** Offline, the same reading supplies both the chips and the final record. */
@@ -330,7 +345,7 @@ const detectedDept = computed(() => {
   if (!prop) return null
   return optionOf(prop, d.values[prop.id])?.name ?? null
 })
-/** Calendar or collecting-view day when no explicit due date is set (Сегодня already shows itself on the chip) */
+/** Calendar or collecting-view day when no explicit due date is set */
 const screenDay = computed(() => {
   if (due.value || list.value || props.mode === 'today') return null
   return day.value ? dayAim(day.value, now.value) : null
@@ -340,14 +355,15 @@ const inputActive = computed(() => open.value || pop.value !== null || addMenu.v
 /** Stacked multi-row form layout while active, showing a split list, or holding an unsent note */
 const expanded = computed(() => inputActive.value || !!list.value || !!(noteOpen.value || note.value.trim()))
 /** Adaptive interior metadata footer: appears only during active input when useful context is present */
-const showTray = computed(() => inputActive.value && !list.value && !!(due.value || detectedDept.value || captured.value.chips.length || template.value || screenDay.value || (modelOn.value && chipAuto.value && hasWords.value)))
+const showAiHint = computed(() => modelOn.value && chipAuto.value && hasWords.value && !due.value && !detectedDept.value && !captured.value.chips.length && !template.value)
+const showTray = computed(() => inputActive.value && !list.value && !!(detectedDept.value || captured.value.chips.length || template.value || screenDay.value || showAiHint.value))
 
 const anyRecord = computed(() => data.liveRecords.some(r => !r.seed))
 const hasWords = computed(() => !!title.value.trim())
 const hasDraft = computed(() => hasWords.value || !!note.value.trim())
 const showPlace = computed(() => !list.value && (inputActive.value || (desktopHome.value && pickedLive.value && hasDraft.value)))
 const placeholder = computed(() => {
-  if (props.mode === 'today') return 'Записать на сегодня…'
+  if (props.mode === 'today' && !manualDue.value) return 'Записать на сегодня…'
   if (props.mode === 'home' && chipPage.value === data.inbox.id) {
     if (desktopHome.value && place.value) return 'Записать во Входящие…'
     if (!isDesktop.value && !anyRecord.value) return modelOn.value ? 'Купить хлеб и позвонить маме завтра' : 'Записать во Входящие…'
@@ -480,11 +496,14 @@ function pickNew(name: string) {
   pick(listPage(name).id)
 }
 const popCurrent = computed(() => autoRow.value?.on ? null : typeof pop.value === 'number' ? list.value?.drafts[pop.value]?.pageId ?? chipPage.value : chipPage.value)
-/** A tap on the date drops it: the words stay as typed, and editing them reads the date again */
-function dropDate() {
-  manualDue.value = null
+/** Keep the words when dismissing a date or replacing it with a manual choice. */
+function dismissReading() {
   if (date.value) noDate.value = date.value.words
-  else if (modelDue.value) noModelDue.value = title.value
+  else if (modelDate.value) noModelDue.value = title.value
+}
+function dropDate() {
+  dismissReading()
+  manualDue.value = null
   focusTitle()
 }
 async function toggleNoteField() {
@@ -506,13 +525,12 @@ function dismissNote() {
 }
 function pickQuickDue(dateKey: string) {
   addMenu.value = false
-  if (manualDue.value?.date === dateKey && !manualDue.value.time && !manualDue.value.repeat) {
-    manualDue.value = null
-  } else {
-    if (date.value) noDate.value = date.value.words
-    manualDue.value = { date: dateKey }
-  }
+  if (manualDue.value?.date === dateKey && !manualDue.value.time && !manualDue.value.repeat) return dropDate()
+  onDuePicked({ date: dateKey })
   focusTitle()
+}
+function onFieldClick(event: MouseEvent) {
+  if ((event.target as Element).closest('.date-mark') && window.getSelection()?.isCollapsed) openDuePicker()
 }
 function openDuePicker() {
   addMenu.value = false
@@ -525,7 +543,7 @@ function onDuePicked(next: Due | null) {
     dropDate()
     return
   }
-  if (date.value) noDate.value = date.value.words
+  dismissReading()
   manualDue.value = next
 }
 function dropCaptured(propId: Id) {
@@ -600,7 +618,7 @@ const NOTICE_MS = 6000
 
 function snapshot(): UpdateDraft {
   return {
-    where: draftAt,
+    where: draftAt(),
     title: title.value,
     links: links.value,
     note: note.value,
@@ -626,16 +644,38 @@ function restore(draft: UpdateDraft) {
   manualDue.value = draft.manualDue ?? null
   noDate.value = draft.noDate ?? null
   noModelDue.value = draft.noModelDue ?? null
-  picked.value = draft.picked && data.pages[draft.picked] ? draft.picked : null
+  picked.value = draft.picked && isChoosable(data.pages[draft.picked]) ? draft.picked : null
   auto.value = !!draft.auto
   byTemplate.value = draft.byTemplate ?? null
   rows.value = draft.rows ?? {}
   skippedProps.value = new Set(draft.skippedProps)
 }
 
-const kept = takeDraft(draftAt)
+/** A reload reopens the first visible view. The snapshot only carries explicit choices. */
+function canRestoreContext() {
+  const p = page.value
+  if (props.mode !== 'page' || !p) return true
+  const first = visiblePageViews(p, p.views)[0]
+  if (!pickedLive.value) {
+    const collector = collects(first) ? first : null
+    if (collector?.id !== collectView.value?.id) return false
+    if (!manualDue.value) {
+      const initialDay = first?.layout === 'calendar' ? dayKey(now.value) : collector ? firstDay(collector, now.value) : null
+      if (initialDay !== day.value) return false
+    }
+  }
+
+  // Only records filed on this page inherit its column. A board reopens on the first column with cards.
+  if (place.value && place.value.pageId !== p.id && !Object.values(rows.value).includes(p.id)) return true
+  const stage = useBoardStage().value
+  if (stage?.pageId === p.id && (stage.optionId || (stage.dueDate && !manualDue.value))) return false
+  if (first?.layout !== 'board') return true
+  return first.groupBy === 'due' ? !!manualDue.value : !boardProp(p, first.groupBy)
+}
+
+const kept = takeDraft(draftAt())
 if (kept) restore(kept)
-useUpdateHold(() => hasDraft.value, probe => keepDraft(snapshot(), probe))
+useUpdateHold(() => hasDraft.value, probe => canRestoreContext() && keepDraft(snapshot(), probe))
 
 /** After a send: Главная's cards light up, and the notice names where the records went that do not show here */
 function landed(f: Filed, drafts: LineDraft[], typed: UpdateDraft | null, late = false) {
@@ -672,7 +712,10 @@ onBeforeUnmount(() => {
 })
 
 /** The words of a record whose own note was typed: the title as typed, cleaned by the rules */
-const typedTitle = (t: string) => rules.value.drafts.length === 1 ? rules.value.drafts[0]!.text : cleanRecordText(readDue(t, Date.now()).rest || t)
+function typedTitle(t: string) {
+  if (rules.value.drafts.length === 1) return rules.value.drafts[0]!.text
+  return cleanRecordText(date.value && !manualDue.value ? readDue(t, Date.now()).rest || t : t)
+}
 
 /** Send what is typed; `stay` keeps the field focused and empty for the next record */
 function send(stay = true) {
@@ -692,10 +735,10 @@ function send(stay = true) {
     const d0 = m![0]!
     const shown = noteBy.value === 'model' || !d0.note
     const mergedValues = cap.chips.length ? { ...cap.values, ...d0.values } : d0.values
-    drafts = [{ ...d0, text: shown ? d0.text : typedTitle(t), note: note.value.trim(), due: due.value, pageId: chipPage.value, values: mergedValues, by: place.value?.by ?? 'auto' }]
+    drafts = [{ ...d0, text: shown ? d0.text : typedTitle(t), note: note.value.trim(), due: manualDue.value ?? d0.due, pageId: chipPage.value, values: mergedValues, by: place.value?.by ?? 'auto' }]
   } else {
     const sourceTitle = !ready && cap.chips.length && rules.value.drafts.length <= 1 ? cap.rest : title.value
-    drafts = ready ? m! : readLine(sourceTitle, note.value, ctx.value).drafts
+    drafts = ready ? m! : readLine(sourceTitle, note.value, rules.value.drafts.length === 1 ? singleCtx.value : ctx.value).drafts
     if (drafts.length === 1) {
       const d0 = drafts[0]!
       const targetCap = cap.chips.length ? extractCapture(title.value, data.pages[d0.pageId], { skip: skippedProps.value, includeQuantity: false }) : null
@@ -983,13 +1026,13 @@ function titleKey(e: KeyboardEvent) {
       <!-- A desktop draft can be sent without focusing it again. Keep its manual destination visible. -->
       <div
         v-if="showPlace"
-        class="relative mb-1.5 flex items-center px-0.5"
+        class="relative mb-1.5 flex items-center gap-2 pl-2 text-13 font-medium text-toned"
         data-context-bar
       >
         <PlaceChip
           :name="chipName"
-          :glyph="chipGlyph"
-          :color="chipColor"
+          :glyph="chipPageObj?.glyph ?? null"
+          :color="pageColor(chipPageObj)"
           :sparkles="chipSparkles"
           :auto="chipAuto && !template"
           data-places-chip
@@ -998,6 +1041,47 @@ function titleKey(e: KeyboardEvent) {
           :aria-expanded="pop === 'main'"
           @click="togglePlaces('main')"
         />
+        <template v-if="dueText && !field?.hasDateMark">
+          <span
+            class="mr-1.5 size-0.75 shrink-0 rounded-full bg-faint"
+            aria-hidden="true"
+          />
+          <span
+            class="inline-flex max-w-[65%] min-w-0 items-center"
+            data-date-chip
+          >
+            <button
+              type="button"
+              class="relative inline-flex h-7.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-item hover:text-highlighted after:absolute after:inset-x-0 after:-inset-y-1.75"
+              :aria-label="`Срок: ${dueText}. Изменить срок`"
+              aria-haspopup="dialog"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="openDuePicker"
+            >
+              <UIcon
+                :name="due?.repeat ? 'i-lucide-repeat' : 'i-lucide-calendar'"
+                class="size-3.5 shrink-0"
+              />
+              <span class="truncate">{{ dueText }}</span>
+            </button>
+            <button
+              v-if="due"
+              type="button"
+              class="relative inline-flex h-7.5 w-11 shrink-0 cursor-pointer items-center justify-center rounded-item hover:text-highlighted after:absolute after:inset-x-0 after:-inset-y-1.75"
+              :aria-label="`Убрать срок ${dueText}`"
+              data-date-chip-clear
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="dropDate"
+            >
+              <UIcon
+                name="i-lucide-x"
+                class="size-3.5"
+              />
+            </button>
+          </span>
+        </template>
         <PlacesPopover
           v-if="pop === 'main'"
           :pages="places"
@@ -1033,6 +1117,7 @@ function titleKey(e: KeyboardEvent) {
             field-class="px-0.5 py-0.5"
             text-class="text-input leading-5.5"
             :marks="marks"
+            @click="onFieldClick"
             @enter="send()"
             @keydown="titleKey"
             @focus="v => v && (open = true)"
@@ -1194,16 +1279,12 @@ function titleKey(e: KeyboardEvent) {
         <!-- Adaptive interior metadata footer inside the single card (hidden when empty) -->
         <ComposerTray
           v-if="showTray"
-          :due="due"
-          :due-text="dueText"
           :screen-day="screenDay"
           :detected-dept="detectedDept"
           :captured="captured.chips"
           :template="template"
-          :show-ai-hint="modelOn && chipAuto && hasWords && !due && !detectedDept && !captured.chips.length && !template"
+          :show-ai-hint="showAiHint"
           :has-words="hasWords"
-          @edit-due="openDuePicker"
-          @drop-due="dropDate"
           @drop-captured="dropCaptured"
           @drop-template="byTemplate = null; focusTitle()"
         />
@@ -1221,9 +1302,10 @@ function titleKey(e: KeyboardEvent) {
       @closed="focusTitle"
     >
       <DatePicker
-        :date="due?.date ?? null"
+        :date="due?.date ?? (mode === 'today' ? dayKey(now) : null)"
         :time="due?.time"
         :repeat="due?.repeat"
+        :clear-label="clearLabel"
         show-time
         show-repeat
         @change="onDuePicked"

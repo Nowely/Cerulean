@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // «Срок» changed by a tap: opens the unified compact DatePicker (1-tap presets, full month calendar,
 // custom HH:MM time, and native recurrence pills). Renders a subtle repeat icon when recurring.
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type FunctionalComponent } from 'vue'
 import type { Due, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
@@ -18,17 +18,26 @@ const props = withDefaults(defineProps<{
   /** Read, not changed (the preview in Поиск): the date as plain words */
   readonly?: boolean
 }>(), { variant: 'line', day: false, readonly: false })
-const emit = defineEmits<{ closed: [] }>()
+const emit = defineEmits<{ 'closed': [], 'open-change': [open: boolean] }>()
 
 const data = useDataStore()
 const now = useNow()
-const open = ref(false)
+// An undated Inbox can have hundreds of rows. Mount the overlay only on the first tap.
+const TriggerOnly: FunctionalComponent = (_, { slots }) => slots.trigger?.()
+TriggerOnly.inheritAttrs = false
+const open = ref<boolean>()
+const calendar = computed(() => props.variant === 'line' && !props.rec.due)
+const deferred = computed(() => calendar.value && open.value === undefined)
+watch(open, on => emit('open-change', !!on))
+onBeforeUnmount(() => {
+  if (open.value) emit('open-change', false)
+})
 
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const repeatText = computed(() => formatRepeat(props.rec.due?.repeat))
 const text = computed(() => {
   const due = props.rec.due
-  if (!due) return props.variant === 'table' ? 'Пусто' : 'Добавить срок'
+  if (!due) return props.variant === 'table' ? 'Выбрать дату' : 'Добавить срок'
   if (props.variant === 'table') return late.value ? `было ${formatDue(due, now.value)}` : formatDueLong(due, now.value).split(' · ')[0]!
   if (props.day && !late.value) return due.time ?? formatDue(due, now.value)
   return late.value ? `было ${formatDue(due, now.value)}` : formatDue(due, now.value)
@@ -68,7 +77,8 @@ defineExpose({ show: () => open.value = true })
     class="size-3 shrink-0 opacity-75"
     :aria-label="repeatText"
   /></span>
-  <AdaptiveOverlay
+  <component
+    :is="deferred ? TriggerOnly : AdaptiveOverlay"
     v-else
     v-model:open="open"
     title="Срок"
@@ -85,20 +95,25 @@ defineExpose({ show: () => open.value = true })
           late ? 'text-warn' : rec.due ? (variant === 'table' ? 'text-highlighted' : 'text-accent-ink') : 'text-toned',
           variant === 'card' ? '-mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : 'gap-1',
           variant === 'table' ? '-ml-2 min-h-8 max-w-full rounded-item px-2 text-record transition-colors hover:bg-hover active:bg-pressed' : '',
-          variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-meta hover:bg-hover active:bg-pressed' : '',
-          rec.due && variant === 'line' ? 'font-medium' : ''
+          rec.due && variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-meta font-medium hover:bg-hover active:bg-pressed' : '',
+          calendar ? 'hit-44 h-6.5 w-11 justify-center rounded-chip active:bg-pressed lg:w-9 lg:hover:bg-hover' : '',
+          calendar && !open ? 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100' : ''
         ]"
-        :aria-label="rec.due ? `Срок: ${text}${repeatText ? `, ${repeatText}` : ''}. Изменить` : 'Добавить срок'"
-        :aria-expanded="open"
+        :aria-label="rec.due ? `Срок: ${text}${repeatText ? `, ${repeatText}` : ''}. Изменить` : calendar ? `Добавить срок: ${rec.text}` : text"
+        :aria-expanded="!!open"
+        @click="deferred && (open = true)"
       >
         <UIcon
-          v-if="(rec.due && variant !== 'table') || variant === 'card'"
-          :name="variant === 'card' ? 'i-lucide-calendar' : 'i-lucide-clock-3'"
+          v-if="variant !== 'table'"
+          :name="calendar || variant === 'card' ? 'i-lucide-calendar' : 'i-lucide-clock-3'"
           class="shrink-0"
-          :class="variant === 'card' ? 'size-4' : 'size-3'"
+          :class="calendar || variant === 'card' ? 'size-4' : 'size-3'"
         />
         <!-- On a narrow phone the date stays whole and «через 6 дней» gives way -->
-        <span :class="variant === 'card' ? '' : after ? 'shrink-0' : 'truncate'">{{ text }}</span>
+        <span
+          v-if="!calendar"
+          :class="variant === 'card' ? '' : after ? 'shrink-0' : 'truncate'"
+        >{{ text }}</span>
         <UIcon
           v-if="rec.due?.repeat && variant !== 'table'"
           name="i-lucide-repeat"
@@ -122,5 +137,5 @@ defineExpose({ show: () => open.value = true })
       @change="set"
       @close="open = false"
     />
-  </AdaptiveOverlay>
+  </component>
 </template>

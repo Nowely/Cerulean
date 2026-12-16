@@ -9,6 +9,7 @@ import { computed, nextTick, onBeforeUnmount, provide, readonly, ref, useSlots, 
 import { useRoute } from '#imports'
 import { useScroll } from '@vueuse/core'
 import NoticeSlot from './NoticeSlot.vue'
+import { useScreenScroll } from '~/composables/useBackLayer'
 import { useBodyEditing } from '~/composables/useBodyEditing'
 import { coverHeight, DOCK_LINE } from '~/composables/useDockEdge'
 import { useScreen } from '~/composables/useScreen'
@@ -22,38 +23,6 @@ import {
 } from '~/composables/useScrollHeader'
 import { useSide } from '~/composables/useSide'
 
-// Shared per-history-position scroll memory for main screen scrollers (capped at 60 entries)
-const scrollMemory = new Map<string, number>()
-let popActive = false
-let popTimer: ReturnType<typeof setTimeout> | undefined
-let popBound = false
-
-function bindPopstate() {
-  if (popBound || typeof window === 'undefined') return
-  popBound = true
-  window.addEventListener('popstate', () => {
-    popActive = true
-    clearTimeout(popTimer)
-    popTimer = setTimeout(() => {
-      popActive = false
-    }, 300)
-  })
-}
-
-function historyKey(path: string): string {
-  const pos = typeof window !== 'undefined' ? (window.history.state?.position ?? 0) : 0
-  return `${pos}:${path}`
-}
-
-function saveScroll(key: string, top: number) {
-  scrollMemory.delete(key)
-  scrollMemory.set(key, top)
-  if (scrollMemory.size > 60) {
-    const oldest = scrollMemory.keys().next().value
-    if (oldest !== undefined) scrollMemory.delete(oldest)
-  }
-}
-
 const props = withDefaults(defineProps<{ home?: boolean }>(), { home: false })
 const slots = useSlots()
 const route = useRoute()
@@ -62,7 +31,6 @@ const headerBox = useTemplateRef<HTMLElement>('headerBox')
 const { arrivedState, measure: measureEnds } = useScroll(scroller)
 const side = useSide()
 const { isDesktop } = useScreen()
-bindPopstate()
 
 // ---------- mobile auto-hiding overlay header (Approach 1B) ----------
 
@@ -176,7 +144,8 @@ const screenStyle = computed(() => overlayHeader.value
     }
   : undefined)
 
-let currentKey = historyKey(route.path)
+const currentScroll = useScreenScroll()
+let scroll = currentScroll()
 
 watch([scroller, overlayHeader], ([el], _prev, onCleanup) => {
   if (!el) return
@@ -184,7 +153,7 @@ watch([scroller, overlayHeader], ([el], _prev, onCleanup) => {
   headerHidden.value = false
   headerScrolled.value = headerState.scrolled
   const onScroll = () => {
-    if (!side) saveScroll(currentKey, el.scrollTop)
+    if (!side) scroll.top = el.scrollTop
     syncHeaderState()
   }
   el.addEventListener('scroll', onScroll, { passive: true })
@@ -200,26 +169,24 @@ watch([scroller, overlayHeader], ([el], _prev, onCleanup) => {
   })
 }, { immediate: true, flush: 'post' })
 
-// Restore scroll position on Back/Forward and reset to top on forward navigation
-watch(() => route.path, (nextPath, prevPath) => {
-  if (side) return
-  const el = scroller.value
-  if (prevPath !== undefined && el) saveScroll(currentKey, el.scrollTop)
-  const key = historyKey(nextPath)
-  currentKey = key
-  const saved = popActive ? scrollMemory.get(key) : undefined
-  if (popActive) popActive = false
+// Nuxt may finish navigation before the new screen's scroller is mounted.
+// Also handle a path change that reuses the same scroller.
+watch([() => route.path, scroller], ([, el], [, previous]) => {
+  if (side || !el) return
+  if (previous) scroll.top = previous.scrollTop
+  scroll = currentScroll()
+  const saved = scroll.top
   cancelAnimationFrame(restoreFrame)
   restoreFrame = 0
-  if (saved !== undefined) freezeHeader('scroll-restore', true)
-  else revealHeader()
+  freezeHeader('scroll-restore', saved > 0)
+  if (!saved) revealHeader()
   void nextTick(() => {
     const box = scroller.value
     if (!box) {
       freezeHeader('scroll-restore', false)
       return
     }
-    if (saved !== undefined) {
+    if (saved > 0) {
       box.scrollTop = saved
       restoreFrame = requestAnimationFrame(() => {
         restoreFrame = 0
@@ -227,12 +194,12 @@ watch(() => route.path, (nextPath, prevPath) => {
         freezeHeader('scroll-restore', false)
         revealHeader()
       })
-    } else if (prevPath !== undefined) {
+    } else if (previous) {
       box.scrollTop = 0
       revealHeader()
     }
   })
-}, { immediate: true })
+})
 
 const body = useBodyEditing()
 const hard = computed(() => body.active.value)
@@ -276,7 +243,7 @@ watch([covering, scroller], ([on, el], _prev, onCleanup) => {
   })
 })
 onBeforeUnmount(() => {
-  if (!side && scroller.value) saveScroll(currentKey, scroller.value.scrollTop)
+  if (!side && scroller.value) scroll.top = scroller.value.scrollTop
   cancelAnimationFrame(frame)
   cancelAnimationFrame(restoreFrame)
 })

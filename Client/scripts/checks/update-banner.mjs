@@ -259,6 +259,66 @@ export default [
     }
   } },
 
+  // A page reopens on its first view. A closed draft must keep the day, column or destination it would get on send.
+  { id: 'ub-10-page-context', device: MOBILE, run: async (p) => {
+    await ready(p)
+    const { id, target } = await store(p, (data) => {
+      const target = data.livePages.find(x => x.title === 'Задачи').id
+      const page = data.createPage({ title: 'План', props: [
+        { id: 'stage', name: 'Этап', type: 'select', options: [{ id: 'new', name: 'Новое' }, { id: 'review', name: 'Проверка' }] }
+      ] })
+      const list = page.views[0]
+      data.updatePage(page.id, { views: [
+        list,
+        { ...list, id: 'calendar', name: 'Дни', layout: 'calendar' },
+        { ...list, id: 'board', name: 'Этапы', layout: 'board', groupBy: 'stage' },
+        { ...list, id: 'due', name: 'Сроки', layout: 'board', groupBy: 'due' },
+        { ...list, id: 'collect', name: 'Сбор', from: 'pick', pages: [target] }
+      ] })
+      return { id: page.id, target }
+    })
+    await goPage(p, 'План')
+    const update = banner(p).getByRole('button', { name: 'Обновить' })
+    const sent = async (name, choice) => {
+      await p.getByRole('tab', { name, exact: true }).click()
+      if (choice) await choice.click()
+      await openField(p)
+      await title(p).fill(name)
+      await title(p).blur()
+      await pill(p).waitFor()
+      await update.click()
+      await notice(p).filter({ hasText: 'Сначала сохраните запись' }).waitFor({ timeout: 5000 })
+      expect(await titleText(p) === name, `lost draft on ${name}`)
+      expect(await p.evaluate(() => !sessionStorage.getItem('cerulean:update-draft')), 'blocked update left a stale draft')
+      await openField(p)
+      await title(p).press('Enter')
+      await title(p).blur()
+      await p.clock.runFor(6500)
+      return store(p, (data, text) => data.liveRecords.find(r => r.text === text), name)
+    }
+    const day = await sent('Дни', p.getByRole('button', { name: '23 октября', exact: true }))
+    expect(day?.pageId === id && day.due?.date === '2026-10-23', 'lost calendar day')
+    const stage = await sent('Этапы', p.locator('[data-board-pill="review"]'))
+    expect(stage?.pageId === id && stage.values.stage === 'review', 'lost stage')
+    const due = await sent('Сроки', p.locator('[data-board-pill="tomorrow"]'))
+    expect(due?.pageId === id && due.due?.date === '2026-10-20', 'lost due column')
+    const collected = await sent('Сбор')
+    expect(collected?.pageId === target, 'lost collecting destination')
+
+    // A manually picked date travels with the draft and no longer depends on the calendar.
+    await p.getByRole('tab', { name: 'Дни', exact: true }).click()
+    await p.getByRole('button', { name: /^23 октября/ }).click()
+    await openField(p)
+    await title(p).fill('Явный срок')
+    await p.locator('[data-composer-add]').click()
+    await p.getByRole('menuitem', { name: 'Завтра' }).click()
+    await title(p).blur()
+    await pill(p).waitFor()
+    await Promise.all([p.waitForEvent('load'), update.click()])
+    await p.getByRole('button', { name: 'Записать', exact: true }).click()
+    expect(await store(p, data => data.liveRecords.find(r => r.text === 'Явный срок')?.due?.date === '2026-10-20'), 'lost explicit date on reload')
+  } },
+
   // 8. «Обновить» reloads on the same page and the field keeps its words
   { id: 'ub-8-update', device: MOBILE, run: async (p) => {
     await ready(p)

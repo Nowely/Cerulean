@@ -2,6 +2,7 @@
 // on one bucket in memory. Keys are made up (the signer's vector is AWS's own documentation example).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { watch } from 'vue'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
 import { amzDateOf, authorization, failOf, sha256 } from '~/domain/s3'
@@ -54,6 +55,12 @@ async function device(opts: { demo?: boolean, dbName?: string, manual?: boolean 
 
 const bucketFile = () => JSON.parse(s3.objects.get(`cerulean-test/${DATA_KEY}`)!.body) as Side & { format: number }
 const pageNamed = (d: ReturnType<typeof useDataStore>, title: string) => d.livePages.filter(p => p.title === title)
+
+const note = (text: string, ...ids: string[]) => ({
+  type: 'doc' as const, content: [{ type: 'paragraph', content: [
+    { type: 'text', text }, ...ids.map(id => ({ type: 'mention', attrs: { id } }))
+  ] }]
+})
 
 function remoteEdit(id: string, updatedAt: number) {
   const remote = bucketFile()
@@ -254,6 +261,383 @@ describe('two devices on one bucket', () => {
     expect(data.records[rec.id]!.text).toBe('Second edit')
     expect(data.unsaved).toBe(true)
     expect(bucketFile().records.find(r => r.id === rec.id)?.text).toBe('Remote')
+  })
+
+  it.each(['inbox', 'page'])('switches to the phone Inbox in both open tabs while editing a record (host: %s)', async (host) => {
+    const phone = await device({ manual: true })
+    const pageId = phone.data.inbox.id
+    const remote = phone.data.addRecord({ pageId, text: 'Phone' })
+    expect((await phone.cloud.connect(FORM)).ok).toBe(true)
+
+    const desktop = await device({ manual: true })
+    const initial = desktop.data.inbox.id
+    const today = desktop.data.livePages.find(p => p.kind === 'today')!.id
+    const other = desktop.data.createPage({ title: 'Plans' })
+    const refs = (inbox: string, day: string) => ({
+      links: [inbox, other.id], guesses: [inbox], mentions: [day],
+      body: { type: 'doc' as const, content: [{ type: 'paragraph', content: [{ type: 'mention', attrs: { id: day } }] }] }
+    })
+    const local = desktop.data.addRecord({ pageId: host === 'inbox' ? initial : other.id, text: 'Desktop', ...refs(initial, today) })
+    const switched = {
+      pageId: host === 'inbox' ? pageId : other.id,
+      ...refs(pageId, phone.data.livePages.find(p => p.kind === 'today')!.id)
+    }
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    desktop.data.hold(local.id)
+    peer.data.hold(local.id)
+    // The desktop composer reads inbox.id synchronously, even between mutations in a single tick.
+    const tabs = [desktop.data, peer.data].map((data) => {
+      const seen: string[] = []
+      const inboxIds = () => data.livePages.filter(p => p.kind === 'inbox').map(p => p.id).join()
+      const stop = watch(inboxIds, ids => seen.push(ids), { immediate: true, flush: 'sync' })
+      return { data, seen, stop }
+    })
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      await vi.waitFor(() => expect(peer.data.records[remote.id]?.pageId).toBe(pageId))
+      for (const { data, seen } of tabs) {
+        expect.soft(seen).toEqual([initial, pageId])
+        expect(data.inbox.id).toBe(pageId)
+        expect(data.routePage(initial)).toBe(data.inbox)
+        expect(data.routePage(today)?.id).toBe(phone.data.livePages.find(p => p.kind === 'today')!.id)
+        expect.soft(data.waiting[local.id]).toBeUndefined()
+        expect(data.records[remote.id]?.pageId).toBe(pageId)
+        expect(data.records[local.id]).toMatchObject(switched)
+      }
+      peer.data.updateRecord(local.id, { text: 'Still editing' })
+      await peer.data.flush()
+      const reopened = await device({ dbName: peer.dbName, manual: true })
+      expect(reopened.data.records[local.id]).toMatchObject({ ...switched, text: 'Still editing' })
+      await peer.cloud.roundTrip()
+      await phone.cloud.roundTrip()
+      expect(phone.data.records[local.id]).toMatchObject({ ...switched, text: 'Still editing' })
+    } finally {
+      for (const tab of tabs) tab.stop()
+    }
+  })
+
+  it('remaps mentions in a delayed editor save and its undo after the Inbox switch', async () => {
+    const phone = await device({ manual: true })
+    expect((await phone.cloud.connect(FORM)).ok).toBe(true)
+    const { data, cloud, dbName } = await device({ manual: true })
+    const old = data.inbox.id
+    const next = phone.data.inbox.id
+    const other = data.createPage({ title: 'Plans' })
+    const row = data.addRecord({ pageId: other.id, text: 'Open' })
+    const owner = { kind: 'record' as const, id: row.id }
+    const before = note('Before', old, other.id)
+    data.hold(row.id)
+    data.setBody(owner, before)
+    expect((await cloud.connect(FORM)).ok).toBe(true)
+    data.setBody(owner, note('Typing', old, other.id, next))
+    await data.flush()
+    expect.soft(row).toMatchObject({ body: note('Typing', next, other.id, next), mentions: [next, other.id] })
+    data.setBody(owner, before)
+    await data.flush()
+    const reopened = await device({ dbName, manual: true })
+    expect(reopened.data.records[row.id]).toMatchObject({ body: note('Before', next, other.id), mentions: [next, other.id] })
+  })
+
+  it.each(['notification', '304'])('late page changes never expose a missing or duplicate Inbox before a %s', async (via) => {
+    const phone = await device({ manual: true })
+    await phone.cloud.connect(FORM)
+    const desktop = await device({ manual: true })
+    const other = desktop.data.createPage({ title: 'Plans' })
+    const row = desktop.data.addRecord({ pageId: desktop.data.inbox.id, text: 'Open', links: [desktop.data.inbox.id] })
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    peer.data.hold(row.id)
+    desktop.data.updateRecord(row.id, { text: 'Peer edit', links: [desktop.data.inbox.id, other.id] })
+    await desktop.data.flush()
+    await vi.waitFor(() => expect(peer.data.waiting[row.id]?.text).toBe('Peer edit'))
+    const old = peer.data.inbox.id
+    const next = phone.data.inbox.id
+    const today = peer.data.livePages.find(p => p.kind === 'today')!
+    const plans = peer.data.pages[other.id]
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const seen: string[] = []
+    let pendingAtSwitch: string | undefined
+    const ids = () => peer.data.livePages.filter(p => p.kind === 'inbox').map(p => p.id).join()
+    const stop = watch(ids, (value) => {
+      seen.push(value)
+      if (value === next) pendingAtSwitch = peer.data.waiting[row.id]?.pageId
+    }, { immediate: true, flush: 'sync' })
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      await desktop.data.flush()
+      const change = sent.mock.calls.find(([message]) => message.pages?.includes(old))![0]
+      // These partial notifications are delivered after commit, before the complete remap.
+      desktop.data.updatePage(other.id, { title: 'Updated' })
+      await desktop.data.flush()
+      const partial = [[old], [next], [old, old], [next, next], [old, other.id], [today.id, today.id]]
+      for (const pages of via === 'notification' ? partial : partial.reverse()) {
+        const applied = new Promise<void>((resolve) => {
+          const off = peer.data.onChange(() => {
+            off()
+            resolve()
+          })
+        })
+        post({ pages })
+        await applied
+        if (pages.includes(other.id)) expect(plans?.title).toBe('Updated')
+        expect.soft(ids()).toBe(old)
+        expect.soft(peer.data.routePage(today.id)).toBe(today)
+        expect(peer.data.records[row.id]).toMatchObject({ pageId: old, text: 'Open' })
+        expect(peer.data.waiting[row.id]).toMatchObject({ pageId: old, text: 'Peer edit' })
+      }
+      desktop.data.updatePage(other.id, { title: 'Remote' })
+      await desktop.data.flush()
+      post({ pages: [next, other.id], remote: true })
+      await vi.waitFor(() => expect(plans?.title).toBe('Remote'))
+      expect.soft(ids()).toBe(old)
+      if (via === 'notification') post(change)
+      else {
+        post({ meta: ['cloud'] })
+        await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+        await peer.cloud.roundTrip()
+      }
+      await vi.waitFor(() => expect(peer.data.inbox.id).toBe(next))
+      expect(seen).toEqual([old, next])
+      expect(pendingAtSwitch).toBe(next)
+      expect(peer.data.records[row.id]).toMatchObject({ pageId: next, text: 'Open', links: [next] })
+      await vi.waitFor(() => expect(peer.data.waiting[row.id]).toMatchObject({ pageId: next, text: 'Peer edit', links: [next, other.id] }))
+      peer.data.takeWaiting(row.id)
+      expect(peer.data.records[row.id]).toMatchObject({ pageId: next, text: 'Peer edit', links: [next, other.id] })
+    } finally {
+      stop()
+      sender.close()
+    }
+  })
+
+  it('keeps both independent Inboxes and their records on a regular pull and the next upload', async () => {
+    const a = await device({ manual: true })
+    const b = await device({ manual: true })
+    const local = a.data.addRecord({ pageId: a.data.inbox.id, text: 'Here' })
+    const other = b.data.addRecord({ pageId: b.data.inbox.id, text: 'There' })
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    const peer = await device({ dbName: a.dbName, manual: true })
+    // Two first connections read an empty bucket. The next GET finds the other device's file.
+    s3.objects.set(`cerulean-test/${DATA_KEY}`, { body: JSON.stringify(fileOf(b.data.side())), etag: '"other"' })
+    await a.cloud.roundTrip()
+    const reopened = await device({ dbName: a.dbName, manual: true })
+    await vi.waitFor(() => expect(peer.data.records[other.id]).toBeDefined())
+    expect(peer.data.livePages.filter(p => p.kind === 'inbox').map(p => p.id).sort())
+      .toEqual([local.pageId, other.pageId].sort())
+    for (const row of [local, other]) {
+      for (const { data } of [a, peer, reopened]) {
+        expect.soft(data.liveRecords.some(r => r.id === row.id)).toBe(true)
+      }
+      expect.soft(bucketFile().records.find(r => r.id === row.id)?.pageId).toBe(row.pageId)
+      expect.soft(bucketFile().pages.find(p => p.id === row.pageId)?.kind).toBe('inbox')
+    }
+  })
+
+  it.each(['new', 'existing', 'legacy', '304', '304 existing'])('follows the remapped Inbox past an independent one (%s target)', async (via) => {
+    const desktop = await device({ manual: true })
+    const old = desktop.data.inbox
+    const row = desktop.data.addRecord({ pageId: old.id, text: 'Open' })
+    const other = desktop.data.createPage({ id: 'z-other', kind: 'inbox', order: old.order })
+    const target = { ...old, id: 'z-target' }
+    if (via.includes('existing')) desktop.data.createPage(target)
+    const file = fileOf({ ...emptySide(), pages: [target] })
+    s3.objects.set(`cerulean-test/${DATA_KEY}`, { body: JSON.stringify(file), etag: '"other"' })
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    const ids = () => peer.data.livePages.filter(p => p.kind === 'inbox').map(p => p.id)
+    const before = ids()
+    expect(before.slice(0, 2)).toEqual([old.id, other.id])
+    desktop.data.hold(row.id)
+    peer.data.hold(row.id)
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      expect.soft(desktop.data.routePage(old.id)?.id).toBe(target.id)
+      expect.soft(desktop.data.inbox.id).toBe(target.id)
+      expect.soft(desktop.data.records[row.id]?.pageId).toBe(target.id)
+      const applied = new Promise<void>((resolve) => {
+        const off = peer.data.onChange(() => {
+          off()
+          resolve()
+        })
+      })
+      post({ pages: [old.id] })
+      await applied
+      expect.soft(ids()).toEqual(before)
+      expect.soft(peer.data.records[row.id]?.pageId).toBe(old.id)
+      peer.data.updateRecord(row.id, { text: 'Saved in gap' })
+      await peer.data.flush()
+      if (via.startsWith('304')) {
+        post({ meta: ['cloud'] })
+        await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+        await peer.cloud.roundTrip()
+      } else {
+        const change = sent.mock.calls.find(([message]) => message.pages?.includes(old.id))![0]
+        post(via === 'legacy' ? { ...change, system: undefined } : change)
+        await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+      }
+      expect.soft(ids().sort()).toEqual([other.id, target.id])
+      expect.soft(peer.data.routePage(old.id)?.id).toBe(target.id)
+      expect.soft(peer.data.inbox.id).toBe(target.id)
+      expect.soft(peer.data.records[row.id]?.pageId).toBe(target.id)
+      const reopened = await device({ dbName: peer.dbName, manual: true })
+      expect(reopened.data.records[row.id]).toMatchObject({ pageId: target.id, text: 'Saved in gap' })
+    } finally {
+      sender.close()
+    }
+  })
+
+  it('keeps empty system pages on their exact routes when a 304 precedes the tab message', async () => {
+    const desktop = await device({ manual: true })
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    const old = peer.data.livePages.filter(p => p.kind !== 'page')
+    expect(old.map(p => p.kind).sort()).toEqual(['inbox', 'today'])
+    expect(peer.data.liveRecords.some(r => old.some(p => p.id === r.pageId))).toBe(false)
+    // Two independent devices. The first page in the bucket sorts last in IndexedDB.
+    const pages = old.flatMap(p => ['z', 'a'].map(prefix => ({ ...p, id: `${prefix}-${p.kind}` })))
+    const file = fileOf({ ...emptySide(), pages })
+    const key = `cerulean-test/${DATA_KEY}`
+    s3.objects.set(key, { body: JSON.stringify(file), etag: '"other"' })
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const checkRoutes = () => {
+      for (const p of old) expect.soft(peer.data.routePage(p.id)?.id).toBe(`z-${p.kind}`)
+      expect.soft(peer.data.inbox.id).toBe('z-inbox')
+    }
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      const change = sent.mock.calls.find(([message]) => message.pages?.includes(old[0]!.id))![0]
+      post({ meta: ['cloud'] })
+      await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+      const etag = s3.objects.get(key)!.etag
+      s3.log.length = 0
+      await peer.cloud.roundTrip()
+      expect(s3.log[0]?.headers['if-none-match']).toBe(etag)
+      checkRoutes()
+      const before = peer.data.cloud
+      post(change)
+      await vi.waitFor(() => expect(peer.data.cloud !== before).toBe(true))
+      checkRoutes()
+      for (const p of old) {
+        expect(JSON.stringify(bucketFile())).not.toContain(p.id)
+        expect(toJSON(peer.data.snapshot())).not.toContain(p.id)
+      }
+    } finally {
+      sender.close()
+    }
+  })
+
+  it.each(['release', 'edit again', 'conflict'])('saves an edit between the Inbox switch and its notification (%s)', async (action) => {
+    const conflict = action === 'conflict'
+    const phone = await device({ manual: true })
+    expect((await phone.cloud.connect(FORM)).ok).toBe(true)
+    const desktop = await device({ manual: true })
+    const old = desktop.data.inbox.id
+    const row = desktop.data.addRecord({ pageId: old, text: 'Open', links: [old] })
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    peer.data.hold(row.id)
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    try {
+      if (conflict) desktop.data.updateRecord(row.id, { text: 'Other edit' })
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      expect(peer.data.inbox.id).toBe(old)
+      peer.data.updateRecord(row.id, { text: 'Saved in gap' })
+      await peer.data.flush()
+      expect(peer.data.writeFailed).toBeNull()
+      expect.soft(peer.data.editConflict).toBe(conflict)
+      post(sent.mock.calls.find(([message]) => message.pages?.includes(old))![0])
+      await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+      const pageId = phone.data.inbox.id
+      expect.soft(peer.data.records[row.id]).toMatchObject({ pageId, text: 'Saved in gap', links: [pageId] })
+      const text = action === 'edit again' ? 'After switch' : 'Saved in gap'
+      if (action === 'edit again') {
+        peer.data.updateRecord(row.id, { text })
+        await peer.data.flush()
+      }
+      peer.data.release(row.id)
+      expect.soft(peer.data.records[row.id]).toMatchObject({ pageId, text })
+      expect.soft(peer.data.editConflict).toBe(conflict)
+      const reopened = await device({ dbName: desktop.dbName, manual: true })
+      const saved = { pageId, links: [pageId], text: conflict ? 'Other edit' : text }
+      expect.soft(reopened.data.liveRecords.find(r => r.id === row.id)).toMatchObject(saved)
+      await reopened.cloud.roundTrip()
+      expect(bucketFile().records.find(r => r.id === row.id)).toMatchObject(saved)
+    } finally {
+      sender.close()
+    }
+  })
+
+  it.each([
+    ['inbox', 'note'], ['inbox', 'retry'], ['page', 'title'], ['page', 'note'], ['page', 'links'], ['page', 'guesses']
+  ])('keeps system references on a %s record edited before the switch notification (%s)', async (host, edit) => {
+    const phone = await device({ manual: true })
+    expect((await phone.cloud.connect(FORM)).ok).toBe(true)
+    const desktop = await device({ manual: true })
+    const old = desktop.data.inbox.id
+    const day = desktop.data.livePages.find(p => p.kind === 'today')!.id
+    const other = desktop.data.createPage({ title: 'Plans' })
+    // A title edit carries existing references. On a regular page each new reference can also stand alone.
+    const before = (inbox: string, today: string) => ({
+      pageId: host === 'inbox' ? inbox : other.id, text: 'Open',
+      ...(host === 'inbox' || edit === 'title'
+        ? { body: note('Before', inbox), mentions: [inbox], links: [inbox], guesses: [today] }
+        : {})
+    })
+    const change = (inbox: string, today: string) => {
+      if (edit === 'title') return { text: 'Saved in gap' }
+      if (edit === 'links') return { links: [today, inbox] }
+      if (edit === 'guesses') return { guesses: [inbox] }
+      return { body: note('Typing', inbox, today), mentions: [inbox, today] }
+    }
+    const row = desktop.data.addRecord(before(old, day))
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    peer.data.hold(row.id)
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const disk = await Storage.open(desktop.dbName)
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      expect(peer.data.inbox.id).toBe(old)
+      if (edit === 'retry') {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        afterNextPut(tx => tx.abort())
+      }
+      const patch = change(old, day)
+      if (patch.body) peer.data.setBody({ kind: 'record', id: row.id }, patch.body)
+      else peer.data.updateRecord(row.id, patch)
+      await peer.data.flush()
+      if (edit === 'retry') {
+        expect(peer.data.unsaved).toBe(true)
+        await peer.data.retryEdits()
+        expect(peer.data.unsaved).toBe(false)
+      }
+      const inbox = phone.data.inbox.id
+      const today = phone.data.livePages.find(p => p.kind === 'today')!.id
+      const saved = { ...before(inbox, today), ...change(inbox, today) }
+      expect.soft((await disk.getMany('records', [row.id]))[0]).toMatchObject(saved)
+      post(sent.mock.calls.find(([message]) => message.pages?.includes(old))![0])
+      await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+      expect.soft(peer.data.waiting[row.id]).toBeUndefined()
+      peer.data.release(row.id)
+      expect.soft(peer.data.records[row.id]).toMatchObject(saved)
+      const reopened = await device({ dbName: desktop.dbName, manual: true })
+      expect.soft(reopened.data.records[row.id]).toMatchObject(saved)
+      await reopened.cloud.roundTrip()
+      expect(bucketFile().records.find(r => r.id === row.id)).toMatchObject(saved)
+    } finally {
+      disk.close()
+      sender.close()
+    }
   })
 
   it('retries first connect from the bucket after a record transaction aborts and the app reopens', async () => {
@@ -551,6 +935,46 @@ describe('two devices on one bucket', () => {
     expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT', 'GET'])
     data.release(held.id)
     expect(data.records[held.id]?.text).toBe('Peer')
+  })
+
+  it('a 304 reconciles a peer deletion and addition even when the record count stays the same', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    const pageId = data.inbox.id
+    const old = data.addRecord({ pageId, text: 'Old' })
+    await cloud.connect(FORM)
+    const peer = await device({ dbName, manual: true })
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    peer.data.purgeRecords([old.id])
+    const added = peer.data.addRecord({ pageId, text: 'New' })
+    await peer.data.flush()
+    expect(Object.keys(data.records)).toHaveLength(Object.keys(peer.data.records).length)
+    expect(data.records[old.id]).toBeDefined()
+    expect(data.records[added.id]).toBeUndefined()
+    s3.log.length = 0
+    await cloud.roundTrip()
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT'])
+    expect(data.records[old.id]).toBeUndefined()
+    expect(data.records[added.id]?.text).toBe('New')
+    expect(bucketFile().records.some(r => r.id === old.id)).toBe(false)
+    expect(bucketFile().records.some(r => r.id === added.id)).toBe(true)
+  })
+
+  it('a held record accepts quiet order changes but defers a property also named order', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    const row = data.addRecord({ pageId: data.inbox.id, text: 'Open', doneAt: undefined })
+    await cloud.connect(FORM)
+    data.hold(row.id)
+    const db = await Storage.open(dbName)
+    // Saving drops undefined fields. Only the top-level order changed.
+    await db.putMany('records', [{ ...row, order: 42 }])
+    await cloud.roundTrip()
+    expect(row.order).toBe(42)
+    expect(data.waiting[row.id]).toBeUndefined()
+    await db.putMany('records', [{ ...row, values: { order: 7 } }])
+    await cloud.roundTrip()
+    expect(row.values).toEqual({})
+    expect(data.waiting[row.id]?.values).toEqual({ order: 7 })
+    db.close()
   })
 
   it('checks old trash against the bucket before purging after a month offline', async () => {

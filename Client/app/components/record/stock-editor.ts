@@ -1,4 +1,5 @@
-import { editStock, stepStockNumber, validStockNumber } from '../../domain/stock'
+import { readNumberInput } from '../../domain/props'
+import { editStock, stepStockNumber } from '../../domain/stock'
 import type { Rec, StockConfig } from '../../domain/types'
 
 export interface StockDraft {
@@ -16,16 +17,8 @@ export function stockDraft(rec: Rec, stock: StockConfig): StockDraft {
   }
 }
 
-function numberInput(text: string): number | null | undefined {
-  const value = text.trim()
-  if (!value) return null
-  if (!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(value)) return undefined
-  const number = Number(value.replace(',', '.'))
-  return validStockNumber(number) ? number : undefined
-}
-
 export function stepStockInput(text: string, delta: -1 | 1): number | null {
-  const value = numberInput(text)
+  const value = readNumberInput(text)
   if (value === undefined) return null
   return value === null ? Math.max(0, delta) : stepStockNumber(value, delta)
 }
@@ -34,12 +27,12 @@ export function stepStockInput(text: string, delta: -1 | 1): number | null {
 export function stockEditorPatch(rec: Rec, stock: StockConfig, initial: StockDraft, draft: StockDraft): Partial<Rec> | null {
   const edit: { amount?: number | null, norm?: number | null, unit?: string } = {}
   if (draft.amount !== initial.amount) {
-    const amount = numberInput(draft.amount)
+    const amount = readNumberInput(draft.amount)
     if (amount === undefined) return null
     edit.amount = amount
   }
   if (draft.norm !== initial.norm) {
-    const norm = numberInput(draft.norm)
+    const norm = readNumberInput(draft.norm)
     if (norm === undefined) return null
     edit.norm = norm
   }

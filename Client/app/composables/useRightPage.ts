@@ -19,7 +19,7 @@ export function useRecordFrom() {
     if (!rec) return undefined
     const prev = typeof window === 'undefined' ? null : window.history.state?.back
     const id = typeof prev === 'string' ? PAGE.exec(prev)?.[1] : undefined
-    const from = id ? data.pages[id] : undefined
+    const from = id ? data.routePage(id) : undefined
     return from && !from.deletedAt ? from : data.pages[rec.pageId]
   }
 }

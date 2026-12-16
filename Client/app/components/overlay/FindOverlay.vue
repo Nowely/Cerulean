@@ -1,8 +1,7 @@
 <script setup lang="ts">
 // Поиск. A full screen on a phone; on desktop a Ctrl K dialog with the found item previewed on the right.
 // Both share FindHitRow and useFindRows (one result look, one filter set, one empty-state copy).
-// A result opens as a preview (it is a link, not navigation); «Открыть» or ↵ opens it full. Поиск stays in
-// history with its query and section (?find=…&in=…), so back from a result returns to the same results (v22, G11).
+// Opening a result keeps the search query, section and status one step back in history (v22, G11).
 // Nothing found offers «Искать везде» with a section chosen, and «Записать «…»», a send from Главная (v22, N19).
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from '#imports'
@@ -68,12 +67,13 @@ watch(open, async (v) => {
   clearTimeout(qTimer)
   const kept = route.query.find
   const inSection = route.query.in
-  restored.value = typeof kept === 'string' && !!kept
+  // ?find opens a fresh search. ?find= restores the recent list without raising the phone keyboard.
+  restored.value = typeof kept === 'string'
   const nextQ = typeof kept === 'string' ? kept : ''
   q.value = nextQ
   debouncedQ.value = nextQ
   sectionId.value = typeof inSection === 'string' && data.sections[inSection] ? inSection : null
-  status.value = 'all'
+  status.value = FIND_STATUSES.find(s => s.value === route.query.findStatus)?.value ?? 'all'
   active.value = 0
   activeKey.value = null
   await nextTick()
@@ -156,14 +156,17 @@ const emptyCopy = computed(() => findEmptyMessage({
 
 const targetOf = (h: Hit): Target => h.kind === 'page' ? { kind: 'page', id: h.page.id } : { kind: 'record', id: h.rec.id }
 
-/**
- * Opens a result directly and keeps Поиск one step back with its query and section so «‹» returns cleanly.
- */
 async function go(h: Hit) {
   const t = targetOf(h)
-  const { find: _f, in: _i, peek: _p, ...rest } = route.query
-  const kept = { ...rest, find: q.value.trim() || null, ...(sectionId.value ? { in: sectionId.value } : {}) }
-  await router.replace({ query: kept })
+  await router.replace({
+    query: {
+      ...route.query,
+      peek: undefined,
+      find: q.value.trim(),
+      in: sectionId.value ?? undefined,
+      findStatus: status.value === 'all' ? undefined : status.value
+    }
+  })
   await router.push(pathOf(t))
 }
 

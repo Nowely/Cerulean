@@ -3,19 +3,24 @@ import { dayAim, formatDue, formatDueLong, formatAdded } from '~/domain/dates'
 import { cleanRecordText, dropPrefix, parseDue, parseQty, splitItems, splitParts } from '~/domain/parse'
 import { plural, lowerFirst, genitive } from '~/domain/text'
 import { demo } from '~/domain/seed'
+import { newPage, newRecord } from '~/domain/factory'
 import { pageSubline, recordSummary } from '~/domain/summary'
 import { classify, guessOption, pageNamed } from '~/domain/rules'
 import { recent } from '~/domain/search'
-import { applyView, boardProp, noValueLabel } from '~/domain/views'
-import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber, stepNumberValue } from '~/domain/props'
+import { applyView, boardProp, computeViewSummary, filterRecords, noValueLabel } from '~/domain/views'
+import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber, readNumberInput, stepNumberValue } from '~/domain/props'
 import { findGlyphs, pageColor } from '~/domain/look'
 import { applyTemplate, DONE_VIEW, listView, readPage, TEMPLATES } from '~/domain/templates'
 import { GLYPH_WORDS, GLYPHS, PAGE_COLORS } from '~/domain/types'
 import type { PropDef } from '~/domain/types'
-import { toMarkdown, parseSnapshot, toJSON } from '~/domain/export'
+import { toMarkdown, parseSnapshot, toJSON, type Snapshot } from '~/domain/export'
 
 // Sunday 19 October 2026, 9:14: the moment of the mockups
 const NOW = new Date(2026, 9, 19, 9, 14).getTime()
+const settings: Snapshot['settings'] = {
+  model: 'fast', rulesFirst: true, aiRoute: true, aiSplit: true, aiDepartment: true, aiIcon: true,
+  homeRows: 'summary', dismissed: [], folded: []
+}
 
 /** The demo as the app shows it: what is in Корзина is left out */
 function liveDemo() {
@@ -49,6 +54,10 @@ describe('parse', () => {
     expect(parseDue('позвонить стоматологу сегодня в 10', NOW)).toEqual({ due: { date: '2026-10-19', time: '10:00' }, rest: 'позвонить стоматологу' })
     expect(parseDue('пробежка в 7', NOW).due).toEqual({ date: '2026-10-19', time: '19:00' })
     expect(parseDue('встреча в 7 утра', NOW).due).toEqual({ date: '2026-10-20', time: '7:00' })
+    expect(parseDue('встреча в 7 вечера', NOW).due).toEqual({ date: '2026-10-19', time: '19:00' })
+    expect(parseDue('встреча в 7:30 вечера', NOW).due).toEqual({ date: '2026-10-19', time: '19:30' })
+    expect(parseDue('Поезд завтра 7:30 вечера', NOW)).toEqual({ due: { date: '2026-10-20', time: '19:30' }, rest: 'Поезд' })
+    expect(parseDue('поезд 7:30', NOW)).toEqual({ due: { date: '2026-10-20', time: '7:30' }, rest: 'поезд' })
     expect(parseDue('вернуть книгу в субботу', NOW)).toEqual({ due: { date: '2026-10-24' }, rest: 'вернуть книгу' })
     expect(parseDue('записаться на забег до 1 ноября', NOW)).toEqual({ due: { date: '2026-11-01' }, rest: 'записаться на забег' })
     expect(parseDue('оплатить через неделю', NOW).due).toEqual({ date: '2026-10-26' })
@@ -183,7 +192,7 @@ describe('demo summaries match the spec', () => {
     expect(md).toContain('### Покупки')
     expect(md).toContain('- [ ] Молоко · Отдел: Молочное, Количество: 2 л')
     expect(md).toContain('  - [ ] Взять два десятка, если будет скидка')
-    const json = toJSON({ ...d, settings: { model: 'fast', rulesFirst: true, aiRoute: true, aiSplit: true, aiDepartment: true, aiIcon: true, homeRows: 'summary', dismissed: [], folded: [] }, learned: {} }, NOW)
+    const json = toJSON({ ...d, settings, learned: {} }, NOW)
     expect(json).not.toContain('apiKey')
     expect(parseSnapshot(json).pages).toHaveLength(d.pages.length)
     expect(() => parseSnapshot('{"a":1}')).toThrow('Это не файл экспорта Cerulean')
@@ -283,10 +292,38 @@ describe('properties (v22 item 30)', () => {
     expect(again.values.get('a')).toBe(lenta!.id)
   })
 
-  it('accepts only finite decimal property values', () => {
+  it('reads a whole signed decimal with an optional exponent in an explicit number field', () => {
+    for (const [text, value] of [
+      ['1e3', 1000], ['1,5', 1.5], ['.5', 0.5], ['+2', 2], ['2.', 2], ['0', 0],
+      ['-1', -1], ['−1', -1], [' 1,5E-2 ', 0.015], ['1e308', 1e308]
+    ] as const) expect(readNumberInput(text)).toBe(value)
+    for (const empty of ['', '  ']) expect(readNumberInput(empty)).toBeNull()
+    for (const invalid of ['1e309', '0x10', 'NaN', '1,2,3', '2 л', '1e', '1 000', '.']) {
+      expect(readNumberInput(invalid)).toBeUndefined()
+    }
+    expect(stepNumberValue(readNumberInput('1e3'), 1)).toBe(1001)
+  })
+
+  it.each([['1e3', 1000], ['1e308', 1e308]] as const)('filters and sums %s after a JSON round trip', (input, expected) => {
+    const view = listView('Список', { filter: [{ field: 'price', op: 'gt', value: readNumberInput('9e2')! }] })
+    const page = newPage({ props: [{ id: 'price', type: 'number', name: 'Цена' }], views: [view] })
+    const records = [input, '1,5'].map(text =>
+      newRecord({ pageId: page.id, text, values: { price: readNumberInput(text)! } }))
+    const json = toJSON({ pages: [page], records, sections: [], entries: [], settings, learned: {} })
+    const copy = parseSnapshot(json)
+    const [reopened] = copy.pages
+    const visible = filterRecords(copy.records, reopened!.views[0]!)
+    expect(visible.map(r => r.values.price)).toEqual([expected])
+    const sum = computeViewSummary(reopened!, visible, { propId: 'price', op: 'sum' })
+    expect(sum?.value).toBe(expected)
+    if (expected === 1000) expect(sum?.formatted).toMatch(/^1\s000$/)
+  })
+
+  it('keeps decimal-only parsing for automatic values and type changes', () => {
     expect(readNumber(' -2,5 ')).toBe(-2.5)
     expect(readNumber(' 0.25 ')).toBe(0.25)
     for (const invalid of ['0x10', '1e3', '9'.repeat(309)]) expect(readNumber(invalid)).toBeNull()
+    expect(convertValues(qty, 'number', [['a', '1e3']], NOW, id).dropped).toEqual(['a'])
   })
 
   it('does not overflow when stepping a large finite counter', () => {

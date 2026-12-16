@@ -3,7 +3,7 @@
 // and glance (beside search results). Preview reads and ticks only: no composer, no swipe, no editing
 // of the title. Glance is a look before opening: the first view as a plain list, no tabs.
 import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
-import { useOnline } from '@vueuse/core'
+import { createReusableTemplate, useOnline } from '@vueuse/core'
 import { useRouter } from '#imports'
 import type { Due, Id, Layout, Page, PropDef, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -11,15 +11,16 @@ import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
+import { useBodyEditing } from '~/composables/useBodyEditing'
 import { takePlaceholder } from '~/composables/useCreatePage'
 import { usePeek } from '~/composables/usePeek'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { dueToday, dueThisWeek, overdue } from '~/domain/summary'
-import { collected, collects, doneChoice, DUE_CHIPS, onlyCollects } from '~/domain/collect'
+import { collected, collects, onlyCollects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
 import { dayKey, formatDue, weekday } from '~/domain/dates'
-import { bodyOf, docText, isEmptyDoc } from '~/domain/body'
+import { bodyOf, docText } from '~/domain/body'
 import { filterRecords, groupByDue, matchesQuery } from '~/domain/views'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
@@ -31,7 +32,7 @@ import { pageColor, suggestedGlyphs } from '~/domain/look'
 import { askIcon } from '~/domain/iconModel'
 import { clip, count, nb, RECORD_FORMS } from '~/domain/text'
 import { useLater } from '~/composables/useLater'
-import { useBackLayer } from '~/composables/useBackLayer'
+import { useBackLayer, useScreenScroll } from '~/composables/useBackLayer'
 import { usePinHeader } from '~/composables/useScreenHeader'
 import type { MenuItem } from '../overlay/ActionMenu.vue'
 import PageTile from '../common/PageTile.vue'
@@ -40,16 +41,17 @@ import GlyphPicker from './GlyphPicker.vue'
 import AddRow from '../common/AddRow.vue'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import ListLayout from './layouts/ListLayout.vue'
+import { matchTree } from './layouts/listTree'
 import ViewTabs from './ViewTabs.vue'
 import NewViewTiles from './NewViewTiles.vue'
-import { insertView } from './viewTabsModel'
+import { insertView, isUnconfiguredPage, listGroupLabel } from './viewTabsModel'
 import RecordLine from '../record/RecordLine.vue'
 import RecordLinks from '../record/RecordLinks.vue'
 import CollectRow from '../record/CollectRow.vue'
 import PageNote from '../body/PageNote.vue'
 import PageStarters from './PageStarters.vue'
 import type { ViewSettingsScreen } from './ViewSettings.vue'
-import type { FilterField } from './ViewFilter.vue'
+import { type FilterField, removeFilter, resetFilters, viewFilters, viewSort } from './viewFilterModel'
 
 // A list is what most pages show; non-list views and overlay chunks preload on idle or before first open so
 // popovers measure their real content height on frame 1 instead of jumping after mounting.
@@ -87,6 +89,7 @@ const router = useRouter()
 const peek = usePeek()
 const later = useLater()
 const { isDesktop } = useScreen()
+const { session: bodySession } = useBodyEditing()
 
 const full = computed(() => props.container === 'full')
 const records = computed(() => data.recordsOf(props.page.id))
@@ -107,12 +110,12 @@ const gathers = computed(() => props.page.views.some(collects))
  */
 const autoApplied = ref(props.page.autoGlyph ? props.page.glyph : null)
 const bodyText = computed(() => docText(bodyOf(props.page)).trim())
-/** Genuinely blank user page: offers inline starters while keeping toolbar, note, and record creation ready */
+/** Keep the note and matching-title shortcut available even after configuring a list. */
 const blank = computed(() =>
   full.value && props.page.kind === 'page' && !hasOwn.value && !props.page.template
   && !gathers.value && !props.page.props.length && view.value.layout === 'list'
 )
-const undecided = computed(() => blank.value && !bodyText.value)
+const undecided = computed(() => blank.value && isUnconfiguredPage(props.page))
 /**
  * Under the title only the warn word «1 просрочено» (main flow, acceptance 1): no count and no source line. The list
  * shows itself, and the count is on Главная's card
@@ -126,13 +129,7 @@ const late = computed(() => {
 // «Открыть» also works when renaming an existing page. Only «+» can leave a disposable placeholder.
 const placeholder = full.value && takePlaceholder(props.page) ? { ...props.page } : null
 function pristine(p: Page) {
-  return p.kind === 'page' && !p.deletedAt
-    && !p.description.trim() && isEmptyDoc(bodyOf(p))
-    && !p.template && p.favorite === null && !p.color
-    && !p.props.length && !p.templates?.length && !p.stocks?.length
-    && p.hasDone && !p.hasSubitems && !p.propOrder?.length
-    && p.views.length <= 2 && (p.views[0]?.layout ?? 'list') === 'list'
-    && !p.views.some(v => v.from && v.from !== 'self')
+  return isUnconfiguredPage(p) && p.favorite === null && !p.color
     && !Object.values(data.records).some(r => r.pageId === p.id)
 }
 function disposable(p: Page | undefined, title: string) {
@@ -228,33 +225,26 @@ const TODAY_VIEW: ViewDef = listView('Сегодня и просрочено', {
 const allViews = computed(() => today.value ? [TODAY_VIEW] : props.page.views.length ? props.page.views : [listView('Список')])
 const views = computed(() => today.value ? [TODAY_VIEW] : visiblePageViews(props.page, allViews.value, viewId.value))
 const multiView = computed(() => !today.value && views.value.length > 1)
-const viewId = ref<Id | null>(null)
+const currentScroll = useScreenScroll()
+const entry = full.value ? currentScroll() : undefined
+if (entry?.viewId && !props.page.views.some(v => v.id === entry.viewId)) {
+  // A deleted view's offset and expanded rows do not belong to the fallback.
+  entry.viewId = undefined
+  entry.listLimit = undefined
+  entry.top = 0
+}
+const viewId = ref<Id | null>(entry?.viewId ?? null)
 const view = computed(() => views.value.find(v => v.id === viewId.value) ?? views.value[0]!)
+watch(() => view.value.id, (id) => {
+  if (entry && !today.value && props.page.views.length) entry.viewId = id
+}, { immediate: true })
 const doneView = computed(() => doneViewOf(props.page))
 const glance = computed(() => props.container === 'glance')
 /** What the records area draws: a glance shows any view as a list */
 const layout = computed(() => glance.value ? 'list' : view.value.layout)
-const activeGroupLabel = computed(() => {
-  if (!view.value.groupBy || view.value.layout !== 'list') return ''
-  if (view.value.groupBy === 'due') return 'По сроку'
-  return props.page.props.find(p => p.id === view.value.groupBy)?.name ?? ''
-})
-const SORT_LABELS: Partial<Record<ViewDef['sort'], string>> = {
-  due: 'По сроку',
-  name: 'По названию',
-  created: 'Сначала новые',
-  updated: 'По изменению'
-}
-const activeSortLabel = computed(() => {
-  if (view.value.layout === 'calendar') return ''
-  const dirArrow = view.value.sortDir === 'desc' ? ' ↓' : view.value.sortDir === 'asc' ? ' ↑' : ''
-  if (view.value.sortProp) {
-    const p = props.page.props.find(x => x.id === view.value.sortProp)
-    return p ? `${p.name}${dirArrow}` : ''
-  }
-  const base = SORT_LABELS[view.value.sort] ?? ''
-  return base ? `${base}${view.value.sortDir ? dirArrow : ''}` : ''
-})
+const activeGroupLabel = computed(() => listGroupLabel(props.page, view.value))
+const sort = computed(() => viewSort(props.page, view.value))
+const activeSortLabel = computed(() => sort.value.active ? sort.value.summary : '')
 watch(() => props.page.id, () => {
   viewId.value = null
 })
@@ -264,7 +254,7 @@ watch(() => props.page.id, () => {
  * «Фильтр»; the rows open as a preview over this page. The page's composer follows it (useCollecting)
  */
 const collecting = computed(() => !today.value && collects(view.value))
-const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, now.value, data.leaving) : [])
+const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, now.value, props.page, data.leaving) : [])
 const collectedRows = computed(() => hasQuery.value ? collectedAll.value.filter(matchesOwnerQuery) : collectedAll.value)
 const collectingNow = useCollecting()
 watch([() => props.page.id, () => view.value.id, collecting, full], ([pageId, id, on, isFull]) => {
@@ -380,6 +370,7 @@ const settingsTitle = computed(() => {
   if (cur.kind === 'stock-setup') return 'Включить запасы'
   if (cur.kind === 'prop-create') return propPickingType.value ? 'Тип свойства' : 'Новое свойство'
   if (cur.kind === 'prop-edit') {
+    if (cur.id === 'due') return 'Срок'
     if (propConfirming.value) return ''
     if (propPickingType.value) return 'Тип свойства'
     return props.page.props.find(p => p.id === cur.id)?.name || 'Свойство'
@@ -390,82 +381,14 @@ const settingsTitle = computed(() => {
 const settingsSubtitle = computed(() =>
   currentSettings.value.kind === 'main' && multiView.value ? view.value.name : undefined
 )
-const stockAmountIds = computed(() => new Set((props.page.stocks ?? []).map(s => s.amountProp)))
-const defaultDone = computed<'open' | 'all'>(() =>
-  view.value.stock?.mode === 'stock' ? 'all' : (props.page.hasDone || collecting.value) ? 'open' : 'all'
-)
-const filterChips = computed(() => {
-  const chips: { key: string, label: string, field: FilterField }[] = []
-  if ((props.page.hasDone || collecting.value) && !today.value) {
-    const done = doneChoice(view.value)
-    if (done !== defaultDone.value) {
-      const shop = props.page.template === 'shop'
-      const label = done === 'done'
-        ? (shop ? 'Только купленные' : 'Только сделанные')
-        : done === 'open'
-          ? (shop ? 'Не купленные' : 'Не сделанные')
-          : (shop ? 'Все (с купленными)' : 'Все (со сделанными)')
-      chips.push({ key: 'done', label, field: { kind: 'done' } })
-    }
-  }
-  for (const [id, values] of Object.entries(view.value.selectFilters ?? {})) {
-    if (!values.length) continue
-    const p = props.page.props.find(p => p.id === id && p.type === 'select')
-    const names = values.map(value => p?.options?.find(o => o.id === value)?.name ?? `Удалённый вариант: ${value}`)
-    chips.push({ key: `select:${id}`, label: `${p?.name ?? `Удалённое свойство: ${id}`}: ${names.join(', ')}`, field: { kind: 'select', id } })
-  }
-  for (const rule of view.value.filter) {
-    if (rule.field === 'done' || rule.field === 'due') continue
-    if (rule.op === 'empty' && stockAmountIds.value.has(rule.field)) continue
-    const p = props.page.props.find(x => x.id === rule.field)
-    if (!p) continue
-    const val = p.type === 'checkbox'
-      ? (rule.value === true ? 'отмечено' : 'не отмечено')
-      : (p.type === 'created' || p.type === 'updated')
-          ? (rule.value === 'today' ? 'сегодня' : 'на неделе')
-          : rule.op === 'notEmpty'
-            ? 'заполнено'
-            : rule.op === 'empty'
-              ? 'пусто'
-              : rule.op === 'gt'
-                ? `> ${rule.value}`
-                : rule.op === 'lt'
-                  ? `< ${rule.value}`
-                  : rule.op === 'contains'
-                    ? `«${rule.value}»`
-                    : String(rule.value ?? '')
-    chips.push({ key: `prop:${p.id}`, label: `${p.name}: ${val}`, field: { kind: 'prop', id: p.id } })
-  }
-  if (view.value.dues?.length) chips.push({ key: 'due', label: `Срок: ${DUE_CHIPS.filter(c => view.value.dues?.includes(c.key)).map(c => c.label).join(', ')}`, field: { kind: 'due' } })
-  return chips
-})
+const filterChips = computed(() => viewFilters(props.page, view.value).chips)
 const hasUserFilters = computed(() => filterChips.value.length > 0)
-const hasFilterOrSortActive = computed(() => hasUserFilters.value || Boolean(activeSortLabel.value))
-function removeFilter(field: FilterField) {
+const hasFilterOrSortActive = computed(() => hasUserFilters.value || sort.value.active)
+function clearFilters(field?: FilterField) {
   const page = data.pages[props.page.id]
   const current = page?.views.find(v => v.id === view.value.id)
   if (!page || !current) return
-  if (field.kind === 'done') {
-    const rest = current.filter.filter(r => r.field !== 'done' || r.op !== 'is' || typeof r.value !== 'boolean')
-    const nextDone = defaultDone.value === 'open' ? [{ field: 'done', op: 'is' as const, value: false }] : []
-    data.updateView(page.id, current.id, { filter: [...nextDone, ...rest] })
-  } else if (field.kind === 'select') {
-    const selectFilters = { ...current.selectFilters }
-    delete selectFilters[field.id]
-    data.updateView(page.id, current.id, { selectFilters })
-  } else if (field.kind === 'prop') {
-    data.updateView(page.id, current.id, { filter: current.filter.filter(r => r.field !== field.id || (r.op === 'empty' && stockAmountIds.value.has(r.field))) })
-  } else if (field.kind === 'due') {
-    data.updateView(page.id, current.id, { dues: [] })
-  }
-}
-function resetAllFilters() {
-  const page = data.pages[props.page.id]
-  const current = page?.views.find(v => v.id === view.value.id)
-  if (!page || !current) return
-  const stockRules = current.filter.filter(r => r.op === 'empty' && stockAmountIds.value.has(r.field))
-  const nextDone = defaultDone.value === 'open' ? [{ field: 'done', op: 'is' as const, value: false }] : []
-  data.updateView(page.id, current.id, { selectFilters: {}, dues: [], filter: [...nextDone, ...stockRules] })
+  data.updateView(page.id, current.id, field ? removeFilter(page, current, field) : resetFilters(page, current))
 }
 /** Desktop: the page «⋯» it was opened from, where the popover stands; else the view bar's button */
 const settingsAnchor = ref<HTMLElement | null>(null)
@@ -598,11 +521,14 @@ const searching = ref(false)
  * The view bar (tabs or unified customize control, search, filter); Сегодня shows it only while searching; a collecting page always.
  */
 const bar = computed(() => !glance.value && (!today.value || searching.value))
+const [DefineTriage, TriageButton] = createReusableTemplate()
+const canTriage = computed(() => full.value && openInboxRecords.value.length >= 2)
+const triageInTitle = computed(() => canTriage.value && multiView.value && !isDesktop.value)
 const toolSize = computed(() => multiView.value && !searching.value ? 'size-11 lg:size-8' : 'hit-44 size-8')
 const query = ref('')
 const hasQuery = computed(() => Boolean(query.value.trim()))
 function matchesOwnerQuery(r: Rec) {
-  return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], now.value)
+  return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], now.value, data.nameOf)
 }
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 async function toggleSearch() {
@@ -613,7 +539,15 @@ async function toggleSearch() {
     searchInput.value?.focus()
   }
 }
-const shown = computed(() => query.value.trim() ? records.value.filter(r => matchesQuery(r, query.value, props.page, now.value)) : records.value)
+const treeMatches = computed(() => {
+  if (!hasQuery.value || collecting.value || (layout.value !== 'list' && layout.value !== 'table')) return
+  return matchTree(records.value, data.subitemsOf, r => r.pageId === props.page.id && matchesOwnerQuery(r))
+})
+const shown = computed(() => {
+  if (!hasQuery.value) return records.value
+  const found = treeMatches.value
+  return records.value.filter(r => found ? found.has(r.id) : matchesOwnerQuery(r))
+})
 /** Completed items folded cleanly at the bottom of an open checkbox list view instead of a permanent tab */
 const inlineDoneRecords = computed(() => {
   if (!showsInlineDone(props.page, view.value)) return []
@@ -633,7 +567,7 @@ const todayDone = computed(() => {
   if (!today.value) return []
   const key = dayKey(now.value)
   return data.liveRecords
-    .filter(r => !r.parentId && r.done && !(r.id in data.leaving) && r.doneAt && dayKey(r.doneAt) === key && matchesOwnerQuery(r))
+    .filter(r => (!r.parentId || r.due) && r.done && !(r.id in data.leaving) && r.doneAt && dayKey(r.doneAt) === key && matchesOwnerQuery(r))
     .sort((a, b) => (b.doneAt ?? b.addedAt) - (a.doneAt ?? a.addedAt))
 })
 function rescueOverdue() {
@@ -704,6 +638,9 @@ function openRecord(rec: Rec) {
 // title still being typed is kept: this runs before the field's own blur would save it
 onBeforeUnmount(() => {
   cancelIcon()
+  // Browser Back can skip blur. The child editor unmounts after this check.
+  const session = bodySession.value
+  if (full.value && session?.owner.kind === 'page' && session.owner.id === props.page.id) session.flush()
   const typed = titleDraft.value.replace(/\s+/g, ' ').trim()
   if (full.value && data.pages[props.page.id] && typed && typed !== props.page.title) data.updatePage(props.page.id, { title: typed })
   const p = data.pages[props.page.id]
@@ -711,10 +648,12 @@ onBeforeUnmount(() => {
   if (full.value && p && !p.title.trim() && pristine(p)) data.purgePages([p.id])
 })
 
-/** Nothing describes an empty page (main flow, item 2): only search, active filters or a view of ticked records says it found nothing */
+const [DefineEmpty, EmptyRows] = createReusableTemplate()
 const emptyText = computed(() => {
-  if (query.value.trim()) return 'Ничего не нашлось'
+  if (hasQuery.value) return 'Ничего не нашлось'
+  if (collecting.value) return 'Под этот фильтр пока ничего не подходит.'
   if (hasUserFilters.value) return 'По фильтру ничего не найдено.'
+  if (layout.value === 'table') return full.value && isDesktop.value && openView.value ? '' : 'Записей нет.'
   const done = view.value.filter.find(r => r.field === 'done')
   if (done?.value === true) return records.value.length ? 'Пока ничего не отмечено.' : ''
   if (done?.value === false && records.value.length) return 'Всё сделано.'
@@ -840,7 +779,7 @@ const bulk = computed(() => ({
   count: selectedRecords.value.length,
   total: visibleIds.value.length,
   extraSubitems: extraSubitems.value,
-  columnOnly: layout.value === 'board' && !isDesktop.value,
+  columnOnly: layout.value === 'board' && !isDesktop.value && !hasQuery.value,
   canDone: selectedRecords.value.length
     ? bulkCompletable.value.length > 0
     : (view.value.stock?.mode !== 'stock' && (props.page.hasDone || collecting.value)),
@@ -950,6 +889,38 @@ defineExpose({
 </script>
 
 <template>
+  <DefineTriage>
+    <button
+      type="button"
+      class="hit-44 relative inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-chip bg-accent-soft px-2.5 text-13 font-medium text-accent-ink transition-colors hover:bg-accent/15 active:bg-accent/20"
+      data-inbox-triage-btn
+      @click="triageOpen = true"
+    >
+      <UIcon
+        :name="journal.hasModel() && online ? 'i-lucide-sparkles' : 'i-lucide-folder-input'"
+        class="size-3.5 shrink-0"
+      />
+      <span>Разобрать</span>
+    </button>
+  </DefineTriage>
+  <DefineEmpty>
+    <div
+      v-if="emptyText"
+      class="px-5 py-6 lg:px-0"
+    >
+      <p class="text-meta text-toned">
+        {{ emptyText }}
+      </p>
+      <button
+        v-if="full && hasUserFilters && !hasQuery"
+        type="button"
+        class="hit-44 relative -mx-2 mt-1.5 inline-flex h-8 cursor-pointer items-center rounded-chip px-2 text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+        @click="clearFilters()"
+      >
+        Сбросить фильтры
+      </button>
+    </div>
+  </DefineEmpty>
   <div
     class="pb-4 max-lg:sunk"
     :style="!full ? '--row-bg: var(--ui-bg)' : undefined"
@@ -961,7 +932,10 @@ defineExpose({
       data-title-block
     >
       <!-- The page glyph keeps its slot over the check circles without a permanent plate. -->
-      <div class="flex items-center gap-2 lg:gap-1.5 lg:pl-1">
+      <div
+        class="flex items-center gap-2 lg:gap-1.5 lg:pl-1"
+        :class="{ 'min-h-11': triageInTitle }"
+      >
         <GlyphPicker
           v-if="full && page.kind === 'page'"
           v-model:open="glyphOpen"
@@ -1013,6 +987,7 @@ defineExpose({
         >
           {{ page.title || 'Без названия' }}
         </h1>
+        <TriageButton v-if="triageInTitle && !searching" />
       </div>
       <p
         v-if="taken"
@@ -1118,20 +1093,12 @@ defineExpose({
           @keydown.esc="toggleSearch"
         >
       </div>
+      <TriageButton
+        v-if="canTriage && !triageInTitle && !searching"
+        class="mr-1"
+      />
       <button
-        v-if="full && !searching && page.kind === 'inbox' && openInboxRecords.length >= 2"
-        type="button"
-        class="hit-44 relative mr-1 inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-chip bg-accent-soft px-2.5 text-13 font-medium text-accent-ink transition-colors hover:bg-accent/15 active:bg-accent/20"
-        data-inbox-triage-btn
-        @click="triageOpen = true"
-      >
-        <UIcon
-          :name="journal.hasModel() && online ? 'i-lucide-sparkles' : 'i-lucide-folder-input'"
-          class="size-3.5 shrink-0"
-        />
-        <span>Разобрать</span>
-      </button>
-      <button
+        v-if="searching || !undecided"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :class="toolSize"
@@ -1278,7 +1245,7 @@ defineExpose({
           type="button"
           class="flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-accent/10"
           :aria-label="`Убрать фильтр ${chip.label}`"
-          @click="removeFilter(chip.field)"
+          @click="clearFilters(chip.field)"
         >
           <UIcon
             name="i-lucide-x"
@@ -1436,22 +1403,7 @@ defineExpose({
           @select="startSelect(r.id)"
           @toggle-select="s => toggleSelect(r.id, s)"
         />
-        <div
-          v-if="!collectedRows.length"
-          class="px-5 py-6 lg:px-0"
-        >
-          <p class="text-meta text-toned">
-            {{ query.trim() ? 'Ничего не нашлось' : 'Под этот фильтр пока ничего не подходит.' }}
-          </p>
-          <button
-            v-if="hasUserFilters && !query.trim()"
-            type="button"
-            class="hit-44 relative -mx-2 mt-1.5 inline-flex h-8 cursor-pointer items-center rounded-chip px-2 text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
-            @click="resetAllFilters"
-          >
-            Сбросить фильтры
-          </button>
-        </div>
+        <EmptyRows v-if="!collectedRows.length" />
       </div>
       <template v-else-if="layout === 'list'">
         <ListLayout
@@ -1461,10 +1413,9 @@ defineExpose({
           :done-records="inlineDoneRecords"
           :done-view="doneView"
           :done-label="inlineDoneLabel"
-          :searching="!!query.trim()"
+          :matches="treeMatches"
           :since="openedAt"
           :readonly="!full"
-          :clearable="!query.trim()"
           :seen="full ? seen : undefined"
           :selecting="selecting"
           :selected-ids="selectedIds"
@@ -1475,22 +1426,7 @@ defineExpose({
           @visible-ids="ids => layoutVisibleIds = ids"
         >
           <template #empty>
-            <div
-              v-if="emptyText"
-              class="px-5 py-6 lg:px-0"
-            >
-              <p class="text-meta text-toned">
-                {{ emptyText }}
-              </p>
-              <button
-                v-if="hasUserFilters && !query.trim()"
-                type="button"
-                class="hit-44 relative -mx-2 mt-1.5 inline-flex h-8 cursor-pointer items-center rounded-chip px-2 text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
-                @click="resetAllFilters"
-              >
-                Сбросить фильтры
-              </button>
-            </div>
+            <EmptyRows />
           </template>
           <template #after-active>
             <AddRow
@@ -1507,11 +1443,12 @@ defineExpose({
       </template>
       <BoardLayout
         v-else-if="layout === 'board'"
+        :matches="hasQuery ? matchesOwnerQuery : undefined"
         :page="page"
         :view="view"
-        :records="collecting ? collectedRows : shown"
+        :records="collecting ? collectedAll : records"
         :readonly="!full"
-        :can-add="full && !collecting && openView && !query.trim()"
+        :can-add="full && !collecting && openView && !hasQuery"
         :preview="preview"
         :selecting="selecting"
         :selected-ids="selectedIds"
@@ -1520,14 +1457,17 @@ defineExpose({
         @start-select="startSelect"
         @toggle-select="toggleSelect"
         @visible-ids="ids => layoutVisibleIds = ids"
-      />
+      >
+        <EmptyRows />
+      </BoardLayout>
       <TableLayout
         v-else-if="layout === 'table'"
+        :matches="treeMatches"
         :page="page"
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
-        :can-add="full && isDesktop && !collecting && openView && !query.trim()"
+        :can-add="full && isDesktop && !collecting && openView && !hasQuery"
         :preview="preview"
         :selecting="selecting"
         :selected-ids="selectedIds"
@@ -1536,18 +1476,23 @@ defineExpose({
         @toggle-select="toggleSelect"
         @toggle-all="toggleSelectAll"
         @visible-ids="ids => layoutVisibleIds = ids"
-      />
+      >
+        <EmptyRows />
+      </TableLayout>
       <CalendarLayout
-        v-else
+        v-else-if="layout === 'calendar'"
+        :searching="hasQuery"
         :page="page"
         :view="view"
         :records="collecting ? collectedRows : shown"
         :readonly="!full"
-        :can-add="full && !collecting && openView && !query.trim()"
+        :can-add="full && !collecting && openView && !hasQuery"
         :preview="preview"
         @open="openRecord"
         @add="addHere"
-      />
+      >
+        <EmptyRows />
+      </CalendarLayout>
       <AddRow
         v-if="canAdd && (today || collecting || layout !== 'list')"
         ref="adder"

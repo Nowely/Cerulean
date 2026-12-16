@@ -94,7 +94,7 @@ export function pageSubline(page: Page, records: Rec[], now: number, today: Rec[
     return [`${count(due.length, DEAL)} со всех страниц`, late ? `${late} просрочено` : ''].filter(Boolean).join(' · ')
   }
   if (firstCollects(page)) {
-    const rows = collected(page.views[0]!, today, now)
+    const rows = collected(page.views[0]!, today, now, page)
     const late = overdue(rows, now).length
     return [collectLead(page, page.views[0]!, rows.length), late ? `${late} просрочено` : ''].filter(Boolean).join(' · ')
   }
@@ -184,7 +184,7 @@ export function cardLine(page: Page, records: Rec[], now: number, all: Rec[] = [
   }
   const own = records.filter(r => !r.parentId && !r.deletedAt)
   const collecting = firstCollects(page)
-  const list = collecting ? collected(page.views[0]!, all, now) : own
+  const list = collecting ? collected(page.views[0]!, all, now, page) : own
   const open = list.filter(r => !r.done)
   const isNew = own.some(r => isNewRecord(r, page))
   if (!own.length && !collecting) {

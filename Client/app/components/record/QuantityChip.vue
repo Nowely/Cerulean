@@ -4,7 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Page, PropDef, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { readNumber, stepNumberValue } from '~/domain/props'
+import { readNumberInput, stepNumberValue } from '~/domain/props'
 import { COMMON_UNITS, formatQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import StockEditor from './StockEditor.vue'
@@ -38,13 +38,13 @@ const stockOpen = ref(false)
 const draft = ref('')
 const numberDraft = computed(() => {
   const clean = draft.value.trim()
+  const number = readNumberInput(clean)
+  if (number !== undefined) return number
   const unit = props.prop?.unit?.trim()
-  const number = readNumber(clean) ?? (unit && clean.toLowerCase().endsWith(unit.toLowerCase())
-    ? readNumber(clean.slice(0, -unit.length))
-    : null)
-  return Number.isFinite(number) ? number : null
+  if (!unit || !clean.toLowerCase().endsWith(unit.toLowerCase())) return undefined
+  return readNumberInput(clean.slice(0, -unit.length)) ?? undefined
 })
-const invalidDraft = computed(() => props.prop?.type === 'number' && !!draft.value.trim() && numberDraft.value === null)
+const invalidDraft = computed(() => props.prop?.type === 'number' && numberDraft.value === undefined)
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -113,8 +113,9 @@ function saveEditor() {
     editOpen.value = false
     return
   }
-  if (invalidDraft.value) return
-  write(props.prop.type === 'number' ? numberDraft.value : draft.value.trim() || null)
+  const next = props.prop.type === 'number' ? numberDraft.value : draft.value.trim() || null
+  if (next === undefined) return
+  write(next)
   editOpen.value = false
   closeStepper()
 }

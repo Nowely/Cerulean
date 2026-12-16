@@ -48,6 +48,10 @@ const NORMALIZED_UNITS = UNITS.map(([re, unit]) => [new RegExp(`^(?:${re.source}
 const QUANTITY = new RegExp(String.raw`(\d+(?:[.,]\d+)?)\s*(${QUANTITY_UNIT})\.?(?=[\s,]|$)`, 'gi')
 const DAY_MONTH = new RegExp(String.raw`\s(до\s+|к\s+)?(?!\d+\.\d+\s*${QUANTITY_UNIT}\.?(?=[\s,]|$))(\d{1,2})[.\s](\d{1,2}|январ[яь]|феврал[яь]|марта?|апрел[яь]|ма[йя]|июн[яь]|июл[яь]|августа?|сентябр[яь]|октябр[яь]|ноябр[яь]|декабр[яь]|янв|фев|мар|апр|июн|июл|авг|сен|окт|ноя|дек)\.?(?:[.\s](\d{4}))?(?=[\s,.!]|$)`, 'i')
 
+const TIME_SUFFIX = String.raw`(?:\s+(утра|дня|вечера|ночи))?(?=[\s,.!]|$)`
+const TIME_WITH_PREPOSITION = new RegExp(String.raw`\s(?:в|к|до)\s+(\d{1,2})(?:[:.](\d{2}))?${TIME_SUFFIX}`, 'i')
+const CLOCK = new RegExp(String.raw`\s(\d{1,2}):(\d{2})${TIME_SUFFIX}`, 'i')
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 /** A run of the typed text the date was read from, as [start, end) in that text */
@@ -174,21 +178,15 @@ export function readDue(text: string, now: number): { due: Due | null, rest: str
     }
   }
 
-  let hour: string | undefined
-  let min: string | undefined
-  let part = ''
-  ;[rest, m] = strip(rest, /\s(?:в|к|до)\s+(\d{1,2})(?:[:.](\d{2}))?(?:\s+(утра|дня|вечера|ночи))?(?=[\s,.!]|$)/i, spans)
+  ;[rest, m] = strip(rest, TIME_WITH_PREPOSITION, spans)
+  if (!m) [rest, m] = strip(rest, CLOCK, spans)
   if (m) {
-    [hour, min, part] = [m[1], m[2], (m[3] ?? '').toLowerCase()]
-  } else {
-    ;[rest, m] = strip(rest, /\s(\d{1,2}):(\d{2})(?=[\s,.!]|$)/, spans)
-    if (m) [hour, min] = [m[1], m[2]]
-  }
-  if (hour !== undefined) {
-    let h = Number(hour)
+    let h = Number(m[1])
+    const min = m[2]
+    const part = m[3]?.toLowerCase()
     if (h <= 23) {
       if ((part === 'вечера' || part === 'дня') && h < 12) h += 12
-      else if (!part && h >= 1 && h <= 7) h += 12
+      else if (!part && min === undefined && h >= 1 && h <= 7) h += 12
       time = `${h}:${min ?? '00'}`
       if (!date && !repeat) {
         const nowD = new Date(now)
@@ -230,7 +228,7 @@ function joinSpans(text: string, spans: Span[]): Span[] {
   return out
 }
 
-/** The words a date was read from, as one string: what a tap on the date chip drops («завтра в 10») */
+/** The words a date was read from, as one string for dismissal («завтра в 10») */
 export function dueWords(text: string, spans: Span[]): string {
   return spans.map(([a, b]) => text.slice(a, b)).join(' ')
 }

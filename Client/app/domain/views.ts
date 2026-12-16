@@ -2,8 +2,8 @@
 import type { Due, DueChip, FilterRule, GroupBy, Id, Page, PropDef, Rec, ViewDef } from './types'
 import { addDays, dayKey, formatDue } from './dates'
 import { fold, ofProp } from './text'
-import { searchText } from './body'
-import { formatRecordProp } from './props'
+import { searchText, type NameOf } from './body'
+import { propSearchValues } from './props'
 import { matchesStock } from './stock'
 
 export interface Group {
@@ -12,6 +12,8 @@ export interface Group {
   /** Due groups: «Просрочено» is written in warn */
   tone?: 'warn'
   records: Rec[]
+  /** First manual position among roots behind «Показать ещё». */
+  minHiddenOrder?: number
 }
 
 function matches(rec: Rec, rule: FilterRule, page?: Page, now = Date.now()): boolean {
@@ -213,7 +215,7 @@ export function computeViewSummary(page: Page, records: Rec[], summary: ViewDef[
   }
   const total = nums.reduce((acc, n) => acc + n, 0)
   const raw = summary.op === 'avg' ? (nums.length ? total / nums.length : 0) : total
-  const value = Math.round(raw * 100) / 100
+  const value = Number.isInteger(raw) ? raw : Math.round(raw * 100) / 100
   const numText = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value)
   const formatted = prop.unit ? `${numText} ${prop.unit}` : numText
   const prefix = summary.op === 'avg' ? 'Среднее' : 'Итого'
@@ -274,6 +276,43 @@ export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leav
   return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
 }
 
+/** Keep new rows and the last drop visible without revealing the entire gap between them. */
+export function limitGroups(groups: Group[], limit: number, since = Infinity, lastPlaced?: Id): Group[] {
+  const shown: Group[] = []
+  let i = 0
+  for (const group of groups) {
+    let minHiddenOrder = Infinity
+    const records: Rec[] = []
+    for (const rec of group.records) {
+      if (i++ < limit || rec.addedAt >= since || (lastPlaced && rec.id === lastPlaced)) records.push(rec)
+      else minHiddenOrder = Math.min(minHiddenOrder, rec.order)
+    }
+    if (records.length) shown.push({ ...group, records, minHiddenOrder })
+  }
+  return shown
+}
+
+/** Only an explicit position replaces a sort. A column command puts the card first on a manual board. */
+export function dropOrder(view: ViewDef, groups: Group[], index: number | null) {
+  const { sort, sortProp, sortDir } = view
+  const sorted = sort !== 'manual' || Boolean(sortProp)
+  const previousSort = sorted && index !== null ? { sort, sortProp, sortDir } : null
+  const positions = new Map<Id, number>()
+  if (previousSort) {
+    // Leave room for a drop after the last visible row without rewriting the hidden tail.
+    let start = 0
+    let count = 0
+    for (const group of groups) {
+      count += group.records.length
+      if (group.minHiddenOrder !== undefined) start = Math.min(start, group.minHiddenOrder - count - 1)
+    }
+    for (const group of groups) {
+      for (const rec of group.records) positions.set(rec.id, start + positions.size)
+    }
+  }
+  return { previousSort, positions, index: sorted ? index : index ?? 0 }
+}
+
 /**
  * Where a row dropped at `index` of the group `to` goes (drag, Alt+↑/↓): the `order` between its new neighbours,
  * read from `orders`, and the group's value when it crosses into another group of a «Выбор» property. Null when
@@ -284,7 +323,7 @@ export function dropPlace(
   prop: PropDef | undefined,
   rec: Rec,
   to: string,
-  index: number,
+  index: number | null,
   orders: (r: Rec) => number = r => r.order,
   allowUntypedCross = false
 ): { order: number, values: Rec['values'], into: Group | null } | null {
@@ -293,12 +332,15 @@ export function dropPlace(
   if (!target) return null
   const into = from && from.key !== target.key ? target : null
   if (into && !prop && !allowUntypedCross) return null
-  const others = target.records.filter(r => r.id !== rec.id)
-  const before = others[index - 1]
-  const after = others[index]
-  const order = before && after
-    ? (orders(before) + orders(after)) / 2
-    : before ? orders(before) + 1 : after ? orders(after) - 1 : orders(rec)
+  let order = rec.order
+  if (index !== null) {
+    const others = target.records.filter(r => r.id !== rec.id)
+    const before = others[index - 1]
+    const after = others[index]
+    order = before && after
+      ? (orders(before) + orders(after)) / 2
+      : before ? orders(before) + 1 : after ? orders(after) - 1 : orders(rec)
+  }
   let values = rec.values
   if (into && prop) {
     if (into.key === 'none') {
@@ -333,15 +375,14 @@ export function groupOptions(page: Page): { value: GroupBy, label: string }[] {
 }
 
 /** Search inside one page: title, body, formatted property values, and due date */
-export function matchesQuery(rec: Rec, q: string, page?: Page, now = Date.now()): boolean {
+export function matchesQuery(rec: Rec, q: string, page?: Page, now = Date.now(), nameOf?: NameOf): boolean {
   const f = fold(q.trim())
   if (!f) return true
-  if (fold(rec.text).includes(f) || fold(searchText(rec)).includes(f)) return true
+  if (fold(rec.text).includes(f) || fold(searchText(rec, nameOf)).includes(f)) return true
   if (rec.due && fold(formatDue(rec.due, now)).includes(f)) return true
   if (page) {
     for (const p of page.props) {
-      const val = formatRecordProp(p, rec, now)
-      if (val && fold(val).includes(f)) return true
+      if (propSearchValues(p, rec, now).some(val => fold(val).includes(f))) return true
     }
   }
   return false

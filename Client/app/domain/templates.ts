@@ -1,6 +1,7 @@
 // Starting points for a page. After a template is applied the page is an ordinary page.
 import type { Glyph, Layout, Page, PageColor, PropDef, TemplateKey, ViewDef } from './types'
 import { uid } from './ids'
+import { quantityProp } from './props'
 
 export const RECORD_NOUN: Page['noun'] = ['запись', 'записи', 'записей']
 
@@ -74,13 +75,16 @@ export const TEMPLATES: Template[] = [
     hasDone: true,
     noun: ['купить', 'купить', 'купить'],
     props: shoppingProps,
-    views: props => [
-      listView('Купить', {
-        filter: [{ field: 'done', op: 'is', value: false }],
-        shown: props.filter(p => p.name === 'Количество').map(p => p.id)
-      }),
-      listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }], shown: [] })
-    ]
+    views: (props) => {
+      const quantity = quantityProp({ props })
+      return [
+        listView('Купить', {
+          filter: [{ field: 'done', op: 'is', value: false }],
+          shown: quantity ? [quantity.id] : []
+        }),
+        listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }], shown: [] })
+      ]
+    }
   },
   {
     key: 'todo',
@@ -157,6 +161,7 @@ export function applyTemplate(page: Page, key: TemplateKey): Partial<Page> {
     ...(t.hasSubitems ? { hasSubitems: true } : {}),
     noun: t.noun,
     props,
+    quantityPropId: quantityProp({ props })?.id,
     views,
     stocks: []
   }

@@ -131,6 +131,21 @@ describe('stock domain', () => {
     expect(disabled.views[0]!.filter).toEqual([{ field: 'done', op: 'is', value: false }])
   })
 
+  it('disables stock without erasing ordinary amount filters on the unlocked property', () => {
+    const p = page()
+    const buy = p.views.find(v => v.id === 'buy')!
+    const empty = { field: 'left', op: 'empty' } as const
+    buy.filter.push(empty)
+    const archive = listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }, empty] })
+    const custom = listView('Запасы', { filter: [{ field: 'left', op: 'notEmpty' }] })
+    p.views.push(archive, custom)
+    const { views } = disableStock(p)
+    expect(views.find(v => v.id === buy.id)?.filter).toContainEqual(empty)
+    expect(views.find(v => v.id === custom.id)?.filter).toEqual(custom.filter)
+    expect(views.find(v => v.id === archive.id)?.filter).toEqual([{ field: 'done', op: 'is', value: true }])
+    expect(archive.filter).toHaveLength(2)
+  })
+
   it('round trips JSON and merges separate stock configurations by ID, not by name', () => {
     const source = page()
     const row = rec(5, 5, { stockUnits: { left: 'уп' }, stockBuy: { left: true } })

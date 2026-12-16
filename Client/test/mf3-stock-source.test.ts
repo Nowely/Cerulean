@@ -18,10 +18,10 @@ describe('stock views and collecting', () => {
     const picked = { ...buy, from: 'pick' as const, pages: ['other'] }
     expect(collects(buy)).toBe(false)
     expect(collects(all)).toBe(true)
-    expect(collected(all, records, 1).map(r => r.id)).toEqual(['own', 'outside'])
-    expect(collected(picked, records, 1).map(r => r.id)).toEqual(['outside'])
+    expect(collected(all, records, 1, page).map(r => r.id)).toEqual(['own', 'outside'])
+    expect(collected(picked, records, 1, page).map(r => r.id)).toEqual(['outside'])
     expect(filterRecords(records.filter(r => r.pageId === 'shop'), buy).map(r => r.id)).toEqual(['own'])
-    expect(collected({ ...stock, from: 'all' }, records, 1).map(r => r.id)).toEqual(['own', 'full'])
+    expect(collected({ ...stock, from: 'all' }, records, 1, page).map(r => r.id)).toEqual(['own', 'full'])
     expect(all.stock).toEqual(buy.stock)
     expect(all.filter).toEqual(buy.filter)
     expect(JSON.stringify({ page, records })).toBe(before)

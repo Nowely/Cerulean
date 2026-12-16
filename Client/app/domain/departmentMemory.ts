@@ -1,11 +1,10 @@
 import type { Page, PropDef, Rec } from './types'
+import { isListPage } from './props'
 import { fold, stems } from './text'
 
 /** The same property that the shopping rules and model use. */
 export function departmentProp(page: Page): PropDef | undefined {
-  return (page.template === 'shop' || page.props.some(p => p.name === 'Количество'))
-    ? page.props.find(p => p.type === 'select')
-    : undefined
+  return isListPage(page) ? page.props.find(p => p.type === 'select') : undefined
 }
 
 export function departmentStem(text: string): string | undefined {

@@ -1,0 +1,114 @@
+import { stampOf, type Gone } from '~/domain/bucket'
+import { uid } from '~/domain/ids'
+import type { Rec, Page } from '~/domain/types'
+
+interface Refused {
+  kind: 'records' | 'pages'
+  base: number | null
+  value: Page | Rec
+  conflict?: boolean
+}
+
+export interface Recovery extends Refused {
+  key: string
+  raw: string
+}
+
+/** Only an inline addition expects no existing object. A tombstone is not an empty slot. */
+export function matchesBase(copy: Refused, stored: Page | Rec | undefined, gone?: Gone) {
+  return copy.base === null
+    ? copy.kind === 'records' && !stored && !gone?.records[copy.value.id]
+    : !!stored && stampOf(stored) === copy.base
+}
+
+export function hasDestination(row: Rec, host?: Page, parent?: Rec) {
+  if (!host || host.deletedAt) return false
+  if (row.parentId && (!parent || parent.deletedAt || parent.pageId !== row.pageId)) return false
+  const fields = Object.keys({ ...row.values, ...row.stockBuy, ...row.stockUnits })
+  return fields.every(id => host.props.some(prop => prop.id === id))
+}
+
+/** One local key per failed edit and tab. Older databases have no dataset marker until their first replacement. */
+export class RecoveryCopies {
+  private readonly tab = uid()
+  private prefix: string
+
+  constructor(private name: string, dataset?: string) {
+    this.prefix = `${name}:recovery:${dataset ?? ''}:`
+  }
+
+  private own(key: string) {
+    return this.prefix + this.tab + ':' + key
+  }
+
+  save(key: string, copy: Refused) {
+    try {
+      localStorage.setItem(this.own(key), JSON.stringify(copy))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  remove(key: string) {
+    try {
+      localStorage.removeItem(this.own(key))
+    } catch { /* Site data blocked. */ }
+  }
+
+  private keys() {
+    try {
+      return Object.keys(localStorage).filter(key => key.startsWith(this.prefix))
+    } catch {
+      return []
+    }
+  }
+
+  load() {
+    const copies: Recovery[] = []
+    for (const key of this.keys()) {
+      if (key.startsWith(this.own(''))) continue
+      try {
+        const raw = localStorage.getItem(key)
+        if (!raw) continue
+        const copy = JSON.parse(raw) as Refused
+        const { kind, value, base } = copy
+        if (!value?.id || !key.endsWith(`:${kind}:${value.id}`) || !(base === null || Number.isFinite(base))) continue
+        if (kind === 'pages'
+          ? !('title' in value && Array.isArray(value.views) && Array.isArray(value.props))
+          : kind !== 'records' || !('pageId' in value && typeof value.text === 'string')) continue
+        copies.push({ ...copy, key, raw })
+      } catch { /* One unreadable copy must not prevent startup or hide another edit. */ }
+    }
+    return copies.sort((a, b) => stampOf(a.value) - stampOf(b.value))
+  }
+
+  current(copy: Recovery) {
+    try {
+      return localStorage.getItem(copy.key) === copy.raw
+    } catch {
+      return false
+    }
+  }
+
+  discard(copy: Recovery) {
+    // The original tab could still be typing.
+    if (this.current(copy)) {
+      try {
+        localStorage.removeItem(copy.key)
+      } catch { /* Site data blocked. */ }
+    }
+  }
+
+  replace(dataset?: string) {
+    const next = new RecoveryCopies(this.name, dataset)
+    if (next.prefix !== this.prefix) {
+      for (const key of this.keys()) {
+        try {
+          localStorage.removeItem(key)
+        } catch { /* A blocked cleanup cannot expose the old dataset in the new one. */ }
+      }
+    }
+    return next
+  }
+}
