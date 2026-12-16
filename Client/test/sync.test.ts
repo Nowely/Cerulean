@@ -265,9 +265,12 @@ describe('two devices on one bucket', () => {
 
     const desktop = await device({ manual: true })
     const initial = desktop.data.inbox.id
+    const today = desktop.data.livePages.find(p => p.kind === 'today')!.id
     const local = desktop.data.addRecord({ pageId: initial, text: 'Desktop' })
     await desktop.data.flush()
     const peer = await device({ dbName: desktop.dbName, manual: true })
+    desktop.data.hold(local.id)
+    peer.data.hold(local.id)
     // The desktop composer reads inbox.id synchronously, even between mutations in a single tick.
     const tabs = [desktop.data, peer.data].map((data) => {
       const seen: string[] = []
@@ -281,12 +284,80 @@ describe('two devices on one bucket', () => {
       for (const { data, seen } of tabs) {
         expect.soft(seen).toEqual([initial, pageId])
         expect(data.inbox.id).toBe(pageId)
+        expect(data.routePage(initial)).toBe(data.inbox)
+        expect(data.routePage(today)?.id).toBe(phone.data.livePages.find(p => p.kind === 'today')!.id)
+        expect.soft(data.waiting[local.id]).toBeUndefined()
         for (const id of [remote.id, local.id]) expect(data.records[id]?.pageId).toBe(pageId)
       }
+      peer.data.updateRecord(local.id, { text: 'Still editing' })
+      await peer.data.flush()
+      const reopened = await device({ dbName: peer.dbName, manual: true })
+      expect(reopened.data.records[local.id]).toMatchObject({ pageId, text: 'Still editing' })
+      await peer.cloud.roundTrip()
       await phone.cloud.roundTrip()
-      expect(phone.data.records[local.id]?.pageId).toBe(pageId)
+      expect(phone.data.records[local.id]).toMatchObject({ pageId, text: 'Still editing' })
     } finally {
       for (const tab of tabs) tab.stop()
+    }
+  })
+
+  it.each(['notification', '304'])('a late visit never exposes a missing or duplicate Inbox before a %s', async (via) => {
+    const phone = await device({ manual: true })
+    await phone.cloud.connect(FORM)
+    const desktop = await device({ manual: true })
+    const row = desktop.data.addRecord({ pageId: desktop.data.inbox.id, text: 'Open' })
+    await desktop.data.flush()
+    const peer = await device({ dbName: desktop.dbName, manual: true })
+    peer.data.hold(row.id)
+    desktop.data.updateRecord(row.id, { text: 'Peer edit' })
+    await desktop.data.flush()
+    await vi.waitFor(() => expect(peer.data.waiting[row.id]?.text).toBe('Peer edit'))
+    const old = peer.data.inbox.id
+    const next = phone.data.inbox.id
+    const sender = new TabSync(desktop.dbName, () => {})
+    const post = sender.post.bind(sender)
+    const sent = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const seen: string[] = []
+    let pendingAtSwitch: string | undefined
+    const ids = () => peer.data.livePages.filter(p => p.kind === 'inbox').map(p => p.id).join()
+    const stop = watch(ids, (value) => {
+      seen.push(value)
+      if (value === next) pendingAtSwitch = peer.data.waiting[row.id]?.pageId
+    }, { immediate: true, flush: 'sync' })
+    try {
+      expect((await desktop.cloud.connect(FORM)).ok).toBe(true)
+      await desktop.data.flush()
+      const change = sent.mock.calls.find(([message]) => message.pages?.includes(old))![0]
+      // These partial notifications are delivered after commit, before the complete remap.
+      for (const id of [old, next]) {
+        const applied = new Promise<void>((resolve) => {
+          const off = peer.data.onChange(() => {
+            off()
+            resolve()
+          })
+        })
+        post({ pages: [id] })
+        await applied
+        expect.soft(ids()).toBe(old)
+        expect(peer.data.records[row.id]?.text).toBe('Open')
+        expect(peer.data.waiting[row.id]?.text).toBe('Peer edit')
+      }
+      if (via === 'notification') post(change)
+      else {
+        post({ meta: ['cloud'] })
+        await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+        await peer.cloud.roundTrip()
+      }
+      await vi.waitFor(() => expect(peer.data.inbox.id).toBe(next))
+      expect(seen).toEqual([old, next])
+      expect(pendingAtSwitch).toBe(next)
+      expect(peer.data.records[row.id]).toMatchObject({ pageId: next, text: 'Open' })
+      await vi.waitFor(() => expect(peer.data.waiting[row.id]).toMatchObject({ pageId: next, text: 'Peer edit' }))
+      peer.data.takeWaiting(row.id)
+      expect(peer.data.records[row.id]).toMatchObject({ pageId: next, text: 'Peer edit' })
+    } finally {
+      stop()
+      sender.close()
     }
   })
 

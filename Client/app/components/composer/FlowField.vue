@@ -52,6 +52,7 @@ const props = withDefaults(defineProps<{
   /** home: Главная · page: a page's own field · today: Сегодня (Задачи, due today) */
   mode: 'home' | 'page' | 'today'
   pageId?: Id
+  switchingPage?: boolean
 }>(), { pageId: undefined })
 
 const route = useRoute()
@@ -115,7 +116,7 @@ const rightPage = computed(() => {
 
 /** Over the resting field, where a notice shows, and gone while a notice holds the slot */
 const banner = computed(() => updateStale.value && !bannerHidden.value && !open.value && !ui.notice && !data.unsaved)
-const draftAt = props.mode === 'home' ? 'home' : `${props.mode}:${props.pageId ?? ''}`
+const draftAt = () => props.mode === 'home' ? 'home' : `${props.mode}:${props.pageId ?? ''}`
 /** Places picked on rows of the list, by the row's title */
 const rows = ref<Record<string, Id>>({})
 /** The places popover: over the chip, or over multi-record row `i`'s chip */
@@ -131,7 +132,7 @@ useBackLayer(() => !isDesktop.value && addMenu.value, () => {
   addMenu.value = false
 }, 1)
 // Only mobile pushes a history layer for field focus; desktop uses Escape directly without mutating browser history
-useBackLayer(() => !isDesktop.value && open.value, close, 0)
+useBackLayer(() => !isDesktop.value && open.value, close, 0, () => !!props.switchingPage)
 
 watch(title, (t) => {
   if (t.trim()) return
@@ -602,7 +603,7 @@ const NOTICE_MS = 6000
 
 function snapshot(): UpdateDraft {
   return {
-    where: draftAt,
+    where: draftAt(),
     title: title.value,
     links: links.value,
     note: note.value,
@@ -657,7 +658,7 @@ function canRestoreContext() {
   return first.groupBy === 'due' ? !!manualDue.value : !boardProp(p, first.groupBy)
 }
 
-const kept = takeDraft(draftAt)
+const kept = takeDraft(draftAt())
 if (kept) restore(kept)
 useUpdateHold(() => hasDraft.value, probe => canRestoreContext() && keepDraft(snapshot(), probe))
 

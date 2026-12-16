@@ -717,6 +717,43 @@ export const useDataStore = defineStore('data', () => {
     outgoing[kind] = [...(outgoing[kind] ?? []), ...ids]
   }
 
+  // Only the previous IDs are needed while open system pages replace their route.
+  const systemKinds = ['inbox', 'today'] as const
+  let previousIds: Partial<Record<typeof systemKinds[number], Id>> = {}
+  function routePage(id: Id) {
+    if (pages.value[id]) return pages.value[id]
+    const kind = systemKinds.find(k => previousIds[k] === id)
+    return kind && livePages.value.find(p => p.kind === kind)
+  }
+
+  function switchesPage(id: Id, value?: Page) {
+    const current = pages.value[id]
+    return value ? value.kind !== 'page' && !current : current && current.kind !== 'page'
+  }
+
+  function publishPages(next: Record<Id, Page>) {
+    for (const kind of systemKinds) {
+      const before = livePages.value.find(p => p.kind === kind)
+      if (!before) continue
+      const after = Object.values(next).find(p => p.kind === kind && !p.deletedAt && p.id !== before.id)
+      // A late visit message may contain only one half of a committed switch. Wait for the pair.
+      if (!after) next[before.id] = before
+      else if (next[before.id]) delete next[after.id]
+      else {
+        previousIds[kind] = before.id
+        const held = holding.value && records.value[holding.value]
+        if (held && held.pageId === before.id) {
+          // Keep the editor mounted. Only the host identity follows immediately, not a peer's edits.
+          held.pageId = after.id
+          const pending = waiting.value[held.id]
+          if (pending?.pageId === before.id) pending.pageId = after.id
+          if (pending && same(held, pending, true)) take('records', held.id, pending)
+        }
+      }
+    }
+    pages.value = next
+  }
+
   async function receive(change: Change, start = seq) {
     const db = storage.value
     if (!db) return
@@ -734,7 +771,7 @@ export const useDataStore = defineStore('data', () => {
       const ids = change[kind]
       if (!ids?.length) continue
       const values = await db.getMany(kind, ids)
-      const nextPages = kind === 'pages' && ids.some((id, i) => !values[i] && pages.value[id]?.kind === 'inbox')
+      const nextPages = kind === 'pages' && ids.some((id, i) => switchesPage(id, values[i] as Page | undefined))
         ? { ...pages.value }
         : undefined
       ids.forEach((id, i) => {
@@ -743,7 +780,7 @@ export const useDataStore = defineStore('data', () => {
           applied = true
         }
       })
-      if (nextPages) pages.value = nextPages
+      if (nextPages) publishPages(nextPages)
     }
     const keys = change.meta
     if (keys?.length) {
@@ -821,6 +858,7 @@ export const useDataStore = defineStore('data', () => {
   let startupPurge = false
 
   function apply(data: Dataset) {
+    previousIds = {}
     edits.clear()
     startupPurge = false
     // A replacement in either tab can be uploaded before the next startup.
@@ -2936,9 +2974,9 @@ export const useDataStore = defineStore('data', () => {
     return () => {
       see(m.top)
       // The desktop composer reads inbox.id synchronously. Swap the page index once, keeping existing page objects.
-      const nextPages = first?.dropped.pages.some(id => pages.value[id]?.kind === 'inbox') ? { ...pages.value } : undefined
+      const nextPages = m.take.pages.some(p => switchesPage(p.id, p)) ? { ...pages.value } : undefined
       for (const update of publish) update(nextPages)
-      if (nextPages) pages.value = nextPages
+      if (nextPages) publishPages(nextPages)
       readMeta(meta)
       if (meta.size) tell('meta', [...meta.keys()], true)
       return m.settings?.value ?? null
@@ -2963,19 +3001,21 @@ export const useDataStore = defineStore('data', () => {
     let latest = 0
     for (const kind of SYNC_KINDS) {
       const ids = Object.keys(here[kind])
+      const nextPages = kind === 'pages' && saved.pages.some(p => switchesPage(p.id, p)) ? { ...pages.value } : undefined
       let missing = ids.length
       for (const value of saved[kind]) {
         // A nonnumeric stamp in an imported copy must not turn the whole maximum into NaN.
         const at = stampOf(value)
         if (at > latest) latest = at
         if (Object.hasOwn(here[kind], value.id)) missing--
-        if (!same(toRaw(here[kind][value.id]), value)) take(kind, value.id, value)
+        if (!same(toRaw(here[kind][value.id]), value)) take(kind, value.id, value, nextPages)
       }
       // IndexedDB keys are unique. Only build a lookup if some original IDs were absent.
       if (missing) {
         const present = new Set(saved[kind].map(value => value.id))
-        for (const id of ids) if (!present.has(id)) take(kind, id, undefined)
+        for (const id of ids) if (!present.has(id)) take(kind, id, undefined, nextPages)
       }
+      if (nextPages) publishPages(nextPages)
     }
     const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value }
     for (const [key, value] of Object.entries(localMeta)) {
@@ -3027,7 +3067,7 @@ export const useDataStore = defineStore('data', () => {
   return {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
     unsaved, hasUnsavedRecords, editConflict, retryEdits, canReload,
-    livePages, liveRecords, inbox, sectionList, recentlyMade, homePages, favorites, trash, recent,
+    livePages, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,

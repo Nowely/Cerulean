@@ -5,8 +5,8 @@
 // On a computer the page is on the right beside Главная (computer delta, items 4, 5, 17, 18): no way back, only «⋯» at
 // the window's top-right; no field of its own (Главная's is the one), the bar only for a selection, «@» or an address,
 // and «Начать с» sits under the title
-import { computed, ref, useTemplateRef } from 'vue'
-import { useHead, useRoute } from '#imports'
+import { computed, ref, useTemplateRef, watch } from 'vue'
+import { definePageMeta, useHead, useRoute, useRouter } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useScreen } from '~/composables/useScreen'
 import { useTitleCollapse } from '~/composables/useTitleCollapse'
@@ -20,10 +20,23 @@ import BulkActionBar from '~/components/page/BulkActionBar.vue'
 import EditingBar from '~/components/body/EditingBar.vue'
 import { useBodyEditing } from '~/composables/useBodyEditing'
 
+// A bucket can give an open system page a new ID. Keep its field mounted across the URL replacement.
+definePageMeta({
+  key: (route) => {
+    const kind = useDataStore().routePage(route.params.id as string)?.kind
+    return kind === 'inbox' || kind === 'today' ? `/p/system/${kind}` : route.path
+  }
+})
+
 const route = useRoute()
+const router = useRouter()
 const data = useDataStore()
 const { isDesktop } = useScreen()
-const page = computed(() => data.pages[route.params.id as string])
+const page = computed(() => data.routePage(route.params.id as string))
+const switching = computed(() => !!page.value && page.value.id !== route.params.id)
+watch(switching, (active) => {
+  if (active) void router.replace({ path: `/p/${page.value!.id}`, query: route.query, hash: route.hash })
+}, { immediate: true, flush: 'post' })
 const live = computed(() => page.value && !page.value.deletedAt)
 /** The «+ Новая запись» line has the caret: the field steps aside */
 const editing = ref(false)
@@ -112,7 +125,7 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
         <FlowField
           v-if="!isDesktop"
           v-show="!editing && !noting && !selecting"
-          :key="page.id"
+          :switching-page="switching"
           :mode="page.kind === 'today' ? 'today' : 'page'"
           :page-id="page.kind === 'today' ? undefined : page.id"
         />
