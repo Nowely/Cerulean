@@ -35,7 +35,7 @@ const props = withDefaults(defineProps<{
   container?: 'full' | 'glance'
 }>(), { container: 'full' })
 const data = useDataStore()
-const { undoNotice } = useRecordActions()
+const { undoNotice, applyPropertyChange } = useRecordActions()
 const router = useRouter()
 const peek = usePeek()
 const toggleRec = useToggleDone()
@@ -168,10 +168,10 @@ function disableSubitems() {
   data.updatePage(page.value.id, { hasSubitems: false })
 }
 
-function deleteProperty(prop: PropDef) {
+async function deleteProperty(prop: PropDef) {
   if (!page.value) return
   labelMenuKey.value = null
-  const done = data.removeProp(page.value.id, prop.id)
+  const done = await applyPropertyChange(data.removeProp(page.value.id, prop.id))
   if (!done) return
   const what = done.count ? ` (было в ${done.count} ${plural(done.count, RECORD_FORMS)})` : ''
   undoNotice(`Свойство «${prop.name}» удалено${what}`, done.undo)

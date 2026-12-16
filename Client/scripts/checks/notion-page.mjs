@@ -1,8 +1,25 @@
 // Unified Notion-like flexible page, collapsible «Сделано», inline row editors, 1-tap counter, and Notion record view.
-import { fillStorage } from './data.mjs'
+import { fillStorage, quietPeer } from './data.mjs'
 import { BASE, DESKTOP, MOBILE, expect, open, shows, store } from './lib.mjs'
 
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
+
+async function openShelfOption(p) {
+  await open(p, '/', false)
+  const id = await store(p, async (data) => {
+    const { id: pageId } = data.createPage({ title: 'Чтение', props: [{
+      id: 'shelf', name: 'Полка', type: 'select', display: 'always',
+      options: [{ id: 'a', name: 'Проза' }, { id: 'b', name: 'Эссе' }]
+    }] })
+    const rec = data.addRecord({ pageId, text: 'Сборник', values: { shelf: 'a' } })
+    await data.flush()
+    return rec.id
+  })
+  await open(p, `/r/${id}`, false)
+  await p.getByRole('button', { name: 'Полка: Проза' }).tap()
+  await p.getByRole('button', { name: 'Параметры варианта' }).first().tap()
+  return id
+}
 
 async function openCounterPage(p, layout) {
   await open(p, '/', false)
@@ -312,20 +329,43 @@ export default [
     await p.locator('[data-phone-table]').waitFor()
   } },
 
-  { id: 'np-option-undo-after-choice', device: MOBILE, run: async (p) => {
-    await open(p, '/', false)
-    const id = await store(p, async (data) => {
-      const { id: pageId } = data.createPage({ title: 'Чтение', props: [{
-        id: 'shelf', name: 'Полка', type: 'select', display: 'always',
-        options: [{ id: 'a', name: 'Проза' }, { id: 'b', name: 'Эссе' }]
-      }] })
-      const rec = data.addRecord({ pageId, text: 'Сборник', values: { shelf: 'a' } })
+  { id: 'np-option-peer-edit', device: MOBILE, run: async (p) => {
+    const id = await openShelfOption(p)
+    const peer = await quietPeer(p)
+    await store(peer, async (data, id) => {
+      data.updateRecord(id, { text: 'Новый сборник', values: { shelf: 'b' } })
       await data.flush()
-      return rec.id
-    })
-    await open(p, `/r/${id}`, false)
-    await p.getByRole('button', { name: 'Полка: Проза' }).tap()
+    }, id)
+    expect(await store(p, (data, id) => !(id in data.waiting) && data.records[id].values.shelf === 'a', id), 'peer edit was not delayed')
+    const remove = p.getByRole('button', { name: 'Удалить вариант «Проза»' })
+    await remove.tap()
+    const notice = p.locator('[data-notice]')
+    await notice.waitFor()
+    const undo = notice.getByRole('button', { name: 'Отменить' })
+    expect(!await undo.count(), 'a stale option deletion reported success')
+    expect(/обновите/i.test(await notice.innerText()), 'missing instructions to refresh the open card')
+    await open(peer, '/', false)
+    expect(await store(peer, (data, id) => {
+      const rec = data.records[id]
+      return rec.text === 'Новый сборник' && rec.values.shelf === 'b' && data.pages[rec.pageId].props[0].options.length === 2
+    }, id), 'a stale deletion changed the page or the peer edit')
+    await p.keyboard.press('Escape')
+    await p.getByRole('button', { name: 'Обновить', exact: true }).tap()
+    await p.getByRole('button', { name: 'Полка: Эссе' }).tap()
     await p.getByRole('button', { name: 'Параметры варианта' }).first().tap()
+    await remove.tap()
+    await undo.waitFor()
+    const option = p.getByText('Проза', { exact: true })
+    expect(!await option.count(), 'retry did not remove the option')
+    await undo.tap()
+    await option.waitFor()
+    await open(p, `/r/${id}`, false)
+    await p.getByRole('button', { name: 'Полка: Эссе' }).tap()
+    expect(await shows(option), 'retry and undo did not restore the option')
+  } },
+
+  { id: 'np-option-undo-after-choice', device: MOBILE, run: async (p) => {
+    const id = await openShelfOption(p)
     const name = p.getByRole('textbox', { name: 'Название варианта' })
     expect(await name.evaluate(el => document.activeElement === el), 'the active option did not receive focus')
     // A rename can arrive while the editor is focused but untouched.

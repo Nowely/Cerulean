@@ -18,7 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{ pick: [optionId: Id | null] }>()
 
 const data = useDataStore()
-const { undoNotice } = useRecordActions()
+const { undoNotice, applyPropertyChange } = useRecordActions()
 const query = ref('')
 const editingId = ref<Id | null>(null)
 const editName = ref<string>()
@@ -110,9 +110,9 @@ function setOptionColor(option: PropOption, color: PageColor) {
   })
 }
 
-function deleteOption(option: PropOption) {
+async function deleteOption(option: PropOption) {
   editingId.value = null
-  const done = data.removeOption(props.page.id, liveProp.value.id, option.id)
+  const done = await applyPropertyChange(data.removeOption(props.page.id, liveProp.value.id, option.id))
   if (!done) return
   const what = done.count ? `, ${done.count} ${plural(done.count, RECORD_FORMS)} без ${ofProp(liveProp.value.name)}` : ''
   undoNotice(`Вариант «${option.name}» удалён${what}`, done.undo)

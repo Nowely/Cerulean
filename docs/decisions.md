@@ -447,6 +447,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Reconcile once on an unchanged bucket.** Even on HTTP 304, another tab can have a committed edit whose notification is still pending. The client reads saved data under the existing transaction, compares plain values and derives the latest stamp during that pass, including journal items and deletions. A check that only changes the last check time leaves the displayed pending count cached. The bucket format stays at version 1.
 
+- **2026-12-16 · Check property changes before saving.** Removing an option, deleting a property and changing its type check the page and affected records in the same transaction that saves them. If another tab changed the data, keep its version and ask the person to check the changes and repeat the action. An open card keeps its existing «Обновить» control. A failed write leaves the page and values intact. Offer undo only after the change succeeds.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

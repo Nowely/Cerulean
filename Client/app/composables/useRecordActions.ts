@@ -25,6 +25,19 @@ export function useRecordActions() {
     return notify(title, { label: 'Отменить', run: () => runUndo(undo) })
   }
 
+  async function applyPropertyChange<T>(write: Promise<T | null>) {
+    try {
+      const done = await write
+      if (done) return done
+      if (data.unsaved) return // NoticeSlot already offers retry or export for the draft.
+      notify(Object.keys(data.waiting).length
+        ? 'Запись изменилась. Обновите её и повторите действие'
+        : 'Данные изменились. Проверьте их и повторите действие')
+    } catch {
+      notify('Не удалось изменить свойство. Попробуйте ещё раз')
+    }
+  }
+
   function remove(ids: Id[]) {
     const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
     if (!list.length) return
@@ -124,5 +137,5 @@ export function useRecordActions() {
     }
   }
 
-  return { remove, move, prepareInboxMove, prepareTriage, copy, copyAsText, favoriteItem, undoNotice, runUndo }
+  return { remove, move, prepareInboxMove, prepareTriage, copy, copyAsText, favoriteItem, undoNotice, runUndo, applyPropertyChange }
 }

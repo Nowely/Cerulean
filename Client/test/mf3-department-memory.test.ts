@@ -79,11 +79,11 @@ describe('mf3 department memory', () => {
     data.updatePage(shop.id, { title: 'Продукты' })
     data.updateProp(shop.id, prop.id, { name: 'Ряд', options: prop.options!.map(o => o.id === other ? { ...o, name: 'Другое' } : o) })
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)
-    const removed = data.removeOption(shop.id, prop.id, other)!
+    const removed = (await data.removeOption(shop.id, prop.id, other))!
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBeUndefined()
     await removed.undo()
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)
-    const retyped = data.retypeProp(shop.id, prop.id, 'text')!
+    const retyped = (await data.retypeProp(shop.id, prop.id, 'text'))!
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBeUndefined()
     await retyped.undo()
     expect(applyDepartment(shop, 'кофе', {})[prop.id]).toBe(other)

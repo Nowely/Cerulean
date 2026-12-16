@@ -404,7 +404,7 @@ describe('properties (v22 item 30)', () => {
     const { data, id, page, rec, dept } = await shop()
     const chem = dept.options!.find(o => o.name === 'Бытовая химия')!
     expect(data.propUsage(id, [dept.id], chem.id)).toBe(1)
-    const done = data.removeOption(id, dept.id, chem.id)!
+    const done = (await data.removeOption(id, dept.id, chem.id))!
     expect(done.count).toBe(1)
     expect(page().props.find(p => p.id === dept.id)!.options!.map(o => o.name)).not.toContain('Бытовая химия')
     expect(dept.id in rec('Порошок').values).toBe(false)
@@ -415,7 +415,7 @@ describe('properties (v22 item 30)', () => {
 
   it('changes a type, converting what it can, and undoes all of it', async () => {
     const { data, id, page, rec, qty, dept } = await shop()
-    const done = data.retypeProp(id, qty.id, 'number')!
+    const done = (await data.retypeProp(id, qty.id, 'number'))!
     expect(done.dropped).toBe(4)
     expect(qty.id in rec('Молоко').values).toBe(false)
     await done.undo()
@@ -423,11 +423,11 @@ describe('properties (v22 item 30)', () => {
     expect(rec('Молоко').values[qty.id]).toBe('2 л')
     // When «Купить» is grouped by Отдел: as text it loses the groups, as «Выбор» again it finds the same options
     data.updatePage(id, { views: page().views.map((v, i) => i === 0 ? { ...v, groupBy: dept.id } : v) })
-    const t = data.retypeProp(id, dept.id, 'text')!
+    const t = (await data.retypeProp(id, dept.id, 'text'))!
     expect(t.dropped).toBe(0)
     expect(page().views[0]!.groupBy).toBeNull()
     expect(rec('Молоко').values[dept.id]).toBe('Молочное')
-    data.retypeProp(id, dept.id, 'select')
+    await data.retypeProp(id, dept.id, 'select')
     expect(page().props.find(p => p.id === dept.id)!.options).toEqual(dept.options)
     expect(rec('Молоко').values[dept.id]).toBe(dept.options!.find(o => o.name === 'Молочное')!.id)
     await t.undo()
@@ -449,7 +449,7 @@ describe('properties (v22 item 30)', () => {
     const beforeValues = values()
     const n = data.propUsage(id, [left.id, norm.id])
     expect(n).toBeGreaterThan(0)
-    const done = data.removeProp(id, left.id)!
+    const done = (await data.removeProp(id, left.id))!
     expect(done.count).toBe(n)
     expect(page().props.map(p => p.name)).toEqual(['Отдел', 'Количество'])
     expect(page().views.some(v => v.shown.includes(left.id) || v.filter.some(f => f.field === left.id))).toBe(false)
@@ -564,19 +564,19 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     expect(made.tpl.values).toEqual({ [status.id]: 'opt-a', [score.id]: '42' })
 
     // Deleting an option removes it from templates too, and undo brings it back
-    const rmOpt = data.removeOption(p.id, status.id, 'opt-a')!
+    const rmOpt = (await data.removeOption(p.id, status.id, 'opt-a'))!
     expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBeUndefined()
     await rmOpt.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[status.id]).toBe('opt-a')
 
     // Retyping text -> number converts template values, and undo restores the string
-    const retyped = data.retypeProp(p.id, score.id, 'number')!
+    const retyped = (await data.retypeProp(p.id, score.id, 'number'))!
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe(42)
     await retyped.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')
 
     // Removing a property scrubs it from templates and restores on undo
-    const rmProp = data.removeProp(p.id, score.id)!
+    const rmProp = (await data.removeProp(p.id, score.id))!
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBeUndefined()
     await rmProp.undo()
     expect(data.pages[p.id]!.templates![0]!.values?.[score.id]).toBe('42')

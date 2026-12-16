@@ -41,7 +41,7 @@ describe('mf3 property filter cleanup', () => {
     onTestFinished(() => post.mockRestore())
     const { data, pageId, a, b, trash, dbName } = await world()
     const template = data.makeTemplate(a)!.tpl.id
-    const result = data.removeOption(pageId, 'colour', 'red')!
+    const result = (await data.removeOption(pageId, 'colour', 'red'))!
     expect(data.records[a]!.values.colour).toBeUndefined()
     await data.flush()
     setActivePinia(createPinia())
@@ -82,7 +82,7 @@ describe('mf3 property filter cleanup', () => {
   it('restores a property beside a later addition without overriding the new sort', async () => {
     const { data, pageId, a } = await world()
     data.updateView(pageId, 'one', { sortProp: 'colour', sortDir: 'asc' })
-    const result = data.removeProp(pageId, 'colour')!
+    const result = (await data.removeProp(pageId, 'colour'))!
     const added = data.addProp(pageId, { type: 'text', name: 'Проект' })!
     data.updateView(pageId, 'one', { sort: 'due' })
     expect(await result.undo()).toBe(false)
@@ -96,7 +96,7 @@ describe('mf3 property filter cleanup', () => {
 
   it.each(['row', 'template', 'summary'])('keeps the numeric type used by a later %s when undoing a conversion', async (usage) => {
     const { data, pageId, a } = await world()
-    const result = data.retypeProp(pageId, 'colour', 'number')!
+    const result = (await data.retypeProp(pageId, 'colour', 'number'))!
     const later = data.addRecord({ pageId, text: 'Число' })
     if (usage === 'row') data.updateRecord(later.id, { values: { colour: 42 } })
     if (usage === 'template') data.updateTemplate(data.makeTemplate(later.id)!.tpl.id, { values: { colour: 42 } })
@@ -116,7 +116,7 @@ describe('mf3 property filter cleanup', () => {
     const page = () => data.pages[pageId]!
     const before = clone(page())
     const records = clone([data.records[a], data.records[b], data.records[trash]])
-    const result = data.removeOption(pageId, 'colour', 'red')!
+    const result = (await data.removeOption(pageId, 'colour', 'red'))!
     expect(result.count).toBe(1)
     expect(page().views[0]!.selectFilters).toEqual({ colour: ['blue'], room: ['kitchen'] })
     expect(page().views[1]!.selectFilters).toEqual({})
@@ -138,7 +138,7 @@ describe('mf3 property filter cleanup', () => {
     const { data, pageId, a, b, trash, dbName } = await world()
     const before = clone(data.pages[pageId]!)
     const records = clone([data.records[a], data.records[b], data.records[trash]])
-    const result = operation === 'remove' ? data.removeProp(pageId, 'colour')! : data.retypeProp(pageId, 'colour', 'number')!
+    const result = operation === 'remove' ? (await data.removeProp(pageId, 'colour'))! : (await data.retypeProp(pageId, 'colour', 'number'))!
     const page = data.pages[pageId]!
     expect(page.views[0]!.selectFilters).toEqual({ room: ['kitchen'] })
     expect(page.views[1]!.selectFilters).toEqual({})
@@ -167,14 +167,14 @@ describe('mf3 property filter cleanup', () => {
     const { data, pageId } = await world()
     data.updateProp(pageId, 'colour', { type: 'text' })
     const selections = clone(data.pages[pageId]!.views.map(v => v.selectFilters))
-    data.retypeProp(pageId, 'colour', 'select')
+    await data.retypeProp(pageId, 'colour', 'select')
     expect(clone(data.pages[pageId]!.views.map(v => v.selectFilters))).toEqual(selections)
   })
 
   it('restores a removed selection even when retyping converts every value without a drop', async () => {
     const { data, pageId } = await world()
     const before = clone(data.pages[pageId]!.views)
-    const result = data.retypeProp(pageId, 'colour', 'text')!
+    const result = (await data.retypeProp(pageId, 'colour', 'text'))!
     expect(result.dropped).toBe(0)
     expect(result.filtersRemoved).toBe(3)
     expect(data.pages[pageId]!.views[0]!.selectFilters).toEqual({ room: ['kitchen'] })
@@ -186,16 +186,16 @@ describe('mf3 property filter cleanup', () => {
     const { data, pageId } = await world()
     const page = data.pages[pageId]!
     data.updatePage(pageId, { views: page.views.map(v => ({ ...v, selectFilters: { colour: [], room: ['kitchen'] } })) })
-    const toText = data.retypeProp(pageId, 'colour', 'text')!
+    const toText = (await data.retypeProp(pageId, 'colour', 'text'))!
     expect(toText.dropped).toBe(0)
     expect(toText.filtersRemoved).toBe(0)
-    expect(data.retypeProp(pageId, 'colour', 'select')!.filtersRemoved).toBe(0)
+    expect((await data.retypeProp(pageId, 'colour', 'select'))!.filtersRemoved).toBe(0)
   })
 
   it('reports both dropped values and removed filters while preserving unrelated later record and page fields on undo', async () => {
     const { data, pageId, a } = await world()
     const before = clone(data.pages[pageId]!.views)
-    const result = data.retypeProp(pageId, 'colour', 'number')!
+    const result = (await data.retypeProp(pageId, 'colour', 'number'))!
     expect(result.dropped).toBe(2)
     expect(result.filtersRemoved).toBe(3)
     data.updatePage(pageId, { description: 'новое описание' })
@@ -210,7 +210,7 @@ describe('mf3 property filter cleanup', () => {
   it('stamps deletion and undo as later versions for S3 merge', async () => {
     const { data, pageId } = await world()
     const before = clone(data.pages[pageId]!)
-    const result = data.removeOption(pageId, 'colour', 'red')!
+    const result = (await data.removeOption(pageId, 'colour', 'red'))!
     const changed = clone(data.pages[pageId]!)
     expect(changed.updatedAt!).toBeGreaterThan(before.updatedAt!)
     const local = { ...emptySide(), pages: [changed] }
@@ -234,7 +234,7 @@ describe('mf3 property filter cleanup', () => {
     try {
       cloud.start()
       expect((await cloud.connect({ bucket: 'cerulean-test', keyId, secret })).ok).toBe(true)
-      const result = data.removeOption(pageId, 'colour', 'red')!
+      const result = (await data.removeOption(pageId, 'colour', 'red'))!
       await cloud.roundTrip()
       const read = () => (JSON.parse(s3.objects.get(`cerulean-test/${DATA_KEY}`)!.body) as Side).pages.find(p => p.id === pageId)!
       expect(read().views[0]!.selectFilters).toEqual({ colour: ['blue'], room: ['kitchen'] })

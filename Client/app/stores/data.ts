@@ -542,7 +542,7 @@ export const useDataStore = defineStore('data', () => {
       mode.publish.push(() => {
         for (const v of values) {
           if (mode.start !== undefined && (touched.get(`${kind}:${v.id}`) ?? 0) > mode.start) continue
-          // A local undo already has current data. Legacy migration can re-enable disabled stock.
+          // A local property change already has current data. Legacy migration can re-enable disabled stock.
           if (kind === 'pages' && mode.localPage) into(pages.value, v.id, v as Page)
           else if (kind === 'records' && v.id === holding.value && mode.publishHeld) mode.publishHeld(v as Rec)
           else take(kind, v.id, v)
@@ -1041,32 +1041,45 @@ export const useDataStore = defineStore('data', () => {
     return liveRecords.value.filter(r => r.pageId === pageId && propIds.some(id => optionId ? r.values[id] === optionId : hasValue(r.values[id]))).length
   }
 
-  /** Capture both sides of the edit, without keeping copies of record bodies. */
-  function keepProps(pageId: Id, propIds: Id[]) {
-    function snapshot(): PropertyState {
-      const { props, views, propOrder, templates } = pages.value[pageId]!
-      const values = new Map<Id, Rec['values']>()
-      for (const r of allOf(pageId)) {
-        values.set(r.id, Object.fromEntries(propIds.filter(id => id in r.values).map(id => [id, r.values[id]!])))
-      }
-      return { page: plain({ props, views, propOrder, templates }), values }
-    }
-    const before = snapshot()
-    return () => {
-      const after = snapshot()
-      return recordUndo([...before.values.keys()], (rows, hosts) =>
-        undoProps(propIds, before, after, hosts[pageId], rows, editable, same), { pageId })
-    }
+  /** Keep only the projected fields for undo, including unchanged cells like an explicit false. */
+  function propertyUndo(pageId: Id, propIds: Id[], before: PropertyState, after: PropertyState) {
+    return prepareRecordChange([...before.values.keys()], (rows, hosts) =>
+      undoProps(propIds, before, after, hosts[pageId], rows, editable, same), { pageId, action: 'undo' })
   }
 
-  /** Sets (or with null drops) one property's value on many records */
-  function setValues(propId: Id, values: Map<Id, Rec['values'][string]>) {
-    for (const [id, v] of values) {
-      const rec = records.value[id]
-      if (!rec) continue
-      const { [propId]: _old, ...rest } = rec.values
-      updateRecord(id, { values: hasValue(v) ? { ...rest, [propId]: v } : rest })
+  /** Change the schema and every affected cell together. */
+  async function changeProps(page: Page, propIds: Id[], patch: PropertyState['page'],
+    affects: (row: Rec) => boolean, converted?: Map<Id, Rec['values'][string]>) {
+    const pageId = page.id
+    const expected = plain(page)
+    const recordsHere = allOf(pageId)
+    const affected = new Map(recordsHere.filter(affects).map(r => [r.id, plain(r)]))
+    const { props, views, propOrder, templates } = expected
+    const before: PropertyState = { page: { props, views, propOrder, templates }, values: new Map() }
+    for (const r of recordsHere) {
+      before.values.set(r.id, Object.fromEntries(propIds.filter(id => id in r.values).map(id => [id, r.values[id]!])))
     }
+    const after: PropertyState = { page: plain({ ...before.page, ...patch }), values: new Map(before.values) }
+    const commit = prepareRecordChange([...affected.keys()], (rows, hosts) => {
+      const saved = hosts[pageId]
+      const current = Object.values(rows).filter(r => r.pageId === pageId && affects(r))
+      // A visit can change the timestamps. Keep them and the latest record ordering from disk.
+      if (!saved || saved.deletedAt || !same(saved, { ...expected, seenAt: saved.seenAt, openedAt: saved.openedAt })
+        || current.length !== affected.size || current.some(r => !editable(r) || !same(r, affected.get(r.id), true))) {
+        return { updates: [], complete: false }
+      }
+      const updates = current.map((row) => {
+        const values = { ...row.values }
+        for (const id of propIds) delete values[id]
+        const next = converted?.get(row.id)
+        const cells = hasValue(next) ? { [propIds[0]!]: next } : {}
+        after.values.set(row.id, cells)
+        return { ...row, values: Object.assign(values, cells) }
+      })
+      return { page: { ...saved, ...patch }, updates, complete: true }
+    }, { pageId, action: 'edit' })
+    if (!await commit()) return null
+    return propertyUndo(pageId, propIds, before, after)
   }
 
   /** A new property goes after the page's own ones, before Срок and Заметка */
@@ -1144,18 +1157,17 @@ export const useDataStore = defineStore('data', () => {
   }
 
   /** Deleting an option: records and templates that had it lose the value */
-  function removeOption(pageId: Id, propId: Id, optionId: Id) {
+  async function removeOption(pageId: Id, propId: Id, optionId: Id) {
     const page = pages.value[pageId]
     const prop = page?.props.find(p => p.id === propId)
-    if (!page || !prop) return null
-    const finish = keepProps(pageId, [propId])
+    if (!page || !prop?.options?.some(o => o.id === optionId)) return null
     const count = propUsage(pageId, [propId], optionId)
     const templates = page.templates?.map((t) => {
       if (!t.values || t.values[propId] !== optionId) return t
       const { [propId]: _old, ...rest } = t.values
       return { ...t, values: Object.keys(rest).length ? rest : undefined }
     })
-    updatePage(pageId, {
+    const undo = await changeProps(page, [propId], {
       props: page.props.map(p => p.id === propId ? { ...p, options: (p.options ?? []).filter(o => o.id !== optionId) } : p),
       ...(templates ? { templates } : {}),
       views: page.views.map((v) => {
@@ -1169,18 +1181,16 @@ export const useDataStore = defineStore('data', () => {
         const filter = v.filter.filter(f => !(f.field === propId && f.op === 'is' && f.value === optionId))
         return { ...v, ...(selectFilters ? { selectFilters } : {}), filter }
       })
-    })
-    setValues(propId, new Map(allOf(pageId).filter(r => r.values[propId] === optionId).map(r => [r.id, null])))
-    return { count, undo: finish() }
+    }, r => r.values[propId] === optionId)
+    return undo && { count, undo }
   }
 
   /** A type change converts what it can; a grouping by a property that is no longer «Выбор» falls back to «Без групп» */
-  function retypeProp(pageId: Id, propId: Id, type: PropType) {
+  async function retypeProp(pageId: Id, propId: Id, type: PropType) {
     const page = pages.value[pageId]
     const prop = page?.props.find(p => p.id === propId)
     if (!page || !prop || prop.type === type || isStockProperty(page, propId)) return null
     if (isSystemPropType(type) && page.props.some(p => p.id !== propId && p.type === type)) return null
-    const finish = keepProps(pageId, [propId])
     const entries = allOf(pageId).map(r => [r.id, r.values[propId] ?? null] as [Id, Rec['values'][string]])
     const tplPrefix = '__tpl:'
     const tplEntries = (page.templates ?? [])
@@ -1195,7 +1205,8 @@ export const useDataStore = defineStore('data', () => {
       return { ...t, values: Object.keys(nextValues).length ? nextValues : undefined }
     })
     const filtersRemoved = type === 'select' ? 0 : page.views.filter(v => (v.selectFilters?.[propId]?.length ?? 0) > 0).length
-    updatePage(pageId, {
+    const live = new Set(liveRecords.value.map(r => r.id))
+    const undo = await changeProps(page, [propId], {
       props: page.props.map(p => p.id === propId ? out.prop : p),
       ...(templates ? { templates } : {}),
       // A filter on one value no longer matches anything; «пусто» and «не пусто» still mean the same
@@ -1211,20 +1222,17 @@ export const useDataStore = defineStore('data', () => {
           groupBy: v.groupBy === propId && type !== 'select' ? null : v.groupBy
         }
       })
-    })
-    setValues(propId, out.values)
-    const live = new Set(liveRecords.value.map(r => r.id))
-    return { dropped: out.dropped.filter(id => live.has(id)).length, filtersRemoved, undo: finish() }
+    }, r => hasValue(r.values[propId]), out.values)
+    return undo && { dropped: out.dropped.filter(id => live.has(id)).length, filtersRemoved, undo }
   }
 
   /** A property leaves with every value it had (a number takes its «Норма» along) and with its place in the views */
-  function removeProp(pageId: Id, propId: Id) {
+  async function removeProp(pageId: Id, propId: Id) {
     const page = pages.value[pageId]
     const prop = page?.props.find(p => p.id === propId)
     if (!page || !prop) return null
     const ids = [propId, ...(prop.normProp ? [prop.normProp] : [])]
     if (ids.some(id => isStockProperty(page, id))) return null
-    const finish = keepProps(pageId, ids)
     const count = propUsage(pageId, ids)
     const templates = page.templates?.map((t) => {
       if (!t.values || !ids.some(id => id in t.values!)) return t
@@ -1232,7 +1240,7 @@ export const useDataStore = defineStore('data', () => {
       for (const id of ids) delete rest[id]
       return { ...t, values: Object.keys(rest).length ? rest : undefined }
     })
-    updatePage(pageId, {
+    const undo = await changeProps(page, ids, {
       props: page.props.filter(p => !ids.includes(p.id)),
       propOrder: page.propOrder?.filter(k => !ids.includes(k)),
       ...(templates ? { templates } : {}),
@@ -1253,9 +1261,8 @@ export const useDataStore = defineStore('data', () => {
           groupBy: v.groupBy === propId ? null : v.groupBy
         }
       })
-    })
-    for (const id of ids) setValues(id, new Map(allOf(pageId).filter(r => id in r.values).map(r => [r.id, null])))
-    return { count, undo: finish() }
+    }, r => ids.some(id => id in r.values))
+    return undo && { count, undo }
   }
 
   // records
@@ -1565,9 +1572,9 @@ export const useDataStore = defineStore('data', () => {
     else updateRecord(recId, { links: [...(rec.links ?? []), targetId] })
   }
 
-  // A notice owns just one inverse. Read the result and write its safe part under the same lock,
+  // Read the latest state and write the safe changes under the same lock,
   // even when a peer's tab message has not reached us yet. Structural actions also need relatives.
-  type Inverse = (rows: Record<Id, Rec>, hosts: Record<Id, Page>) => { updates: Rec[], dropId?: Id, page?: Page, complete?: boolean }
+  type RecordChange = (rows: Record<Id, Rec>, hosts: Record<Id, Page>) => { updates: Rec[], dropId?: Id, page?: Page, complete?: boolean }
 
   interface Routing { before: Entry, after: Entry }
 
@@ -1583,7 +1590,7 @@ export const useDataStore = defineStore('data', () => {
     })
   }
 
-  function recordUndo(ids: Id[], inverse: Inverse, scope: 'fields' | 'delete' | 'move' | { pageId: Id }, route?: Routing) {
+  function prepareRecordChange(ids: Id[], change: RecordChange, scope: 'fields' | 'delete' | 'move' | { pageId: Id, action: 'edit' | 'undo' }, route?: Routing) {
     const dataset = datasetId
     const propPage = typeof scope === 'object' ? scope.pageId : undefined
     function restoreRoute(updates: Rec[], current?: Entry, batch?: Publication) {
@@ -1603,7 +1610,7 @@ export const useDataStore = defineStore('data', () => {
     return async () => {
       const db = storage.value
       if (!db) {
-        const { updates, dropId, page, complete } = inverse(records.value, pages.value)
+        const { updates, dropId, page, complete } = change(records.value, pages.value)
         if (page) updatePage(page.id, page)
         for (const r of updates) refill(records.value[r.id]!, r)
         saveMany('records', updates.map(r => records.value[r.id]!))
@@ -1630,11 +1637,13 @@ export const useDataStore = defineStore('data', () => {
           : await getAll('pages', propPage)
         const deleted = scope === 'move' ? await getMeta('gone') as Gone | undefined : undefined
         const entry = route && (await getAll('entries', route.after.id))[0]
+        // A stale edit asks for a fresh choice. Keep the retry action for an interrupted undo.
+        if (typeof scope === 'object' && scope.action === 'edit' && (!current() || unsaved.value)) return false
         if (!current()) throw new Error('Data changed during undo')
+        if (propPage && unsaved.value) throw new Error('Unsaved property changes')
         const batch = { writer, publish, start }
         const pagesById = Object.fromEntries(hosts.map(p => [p.id, p]))
-        if (propPage && unsaved.value) throw new Error('Unsaved property changes')
-        const { updates, dropId, page, complete } = inverse(byId, pagesById)
+        const { updates, dropId, page, complete } = change(byId, pagesById)
         if (page) {
           see(page.updatedAt)
           saveMany('pages', [page], { ...batch, localPage: true })
@@ -1646,13 +1655,17 @@ export const useDataStore = defineStore('data', () => {
         for (const id of ids) {
           if (!propPage || !same(records.value[id], byId[id])) skipped.set(id, byId[id])
         }
+        // A peer may have added a row that was not in the original selection.
+        if (propPage && !page) for (const row of rows) {
+          if (row.pageId === propPage && !same(records.value[row.id], row)) skipped.set(row.id, row)
+        }
         for (const row of updates) {
           skipped.delete(row.id)
           see(row.updatedAt)
         }
         saveMany('records', updates, {
           writer, publish, start,
-          // A local undo belongs on the open card before its old page disappears.
+          // Show a local change on the open card before its old page disappears.
           // A real peer edit still waits for «Обновить».
           publishHeld(row) {
             if (editable(byId[row.id])) refill(records.value[row.id]!, row)
@@ -1718,7 +1731,7 @@ export const useDataStore = defineStore('data', () => {
   type UndoField = (r: Rec) => Partial<Rec> | undefined
 
   function undoFields(changes: Map<Id, UndoField>) {
-    return recordUndo([...changes.keys()], (rows, hosts) => {
+    return prepareRecordChange([...changes.keys()], (rows, hosts) => {
       const updates: Rec[] = []
       for (const [id, patch] of changes) {
         const r = rows[id]
@@ -2095,7 +2108,7 @@ export const useDataStore = defineStore('data', () => {
     const branches = original.map(branch => branch.map(r => ({ id: r.id, before: placement(r) })))
     const made = created && plain(created)
     const after = new Map(updates.map(r => [r.id, plain(placement(r))]))
-    return recordUndo([...after.keys()], (rows, hosts) => {
+    return prepareRecordChange([...after.keys()], (rows, hosts) => {
       const updates: Rec[] = []
       const currentChildren = allChildren(rows)
       for (const branch of branches) {
@@ -2134,7 +2147,7 @@ export const useDataStore = defineStore('data', () => {
     while (used.has(now)) now++
     const removed = descendants(ids).filter(r => !r.deletedAt).map(r => r.id)
     for (const id of removed) updateRecord(id, { deletedAt: now })
-    return recordUndo(removed, (rows, hosts) => {
+    return prepareRecordChange(removed, (rows, hosts) => {
       const restore = new Set(removed.filter(id => editable(rows[id]) && rows[id]?.deletedAt === now))
       const fallback = Object.values(hosts).find(p => p.kind === 'inbox' && !p.deletedAt)
       const home = (r: Rec) => hosts[r.pageId] && !hosts[r.pageId]!.deletedAt ? r.pageId : fallback?.id

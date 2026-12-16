@@ -187,7 +187,7 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     data.makeTemplate(ids[0]!)
     data.removeRecords([ids[2]!])
 
-    expect(data.retypeProp(pageId, link.id, type)?.dropped).toBe(0)
+    expect((await data.retypeProp(pageId, link.id, type))?.dropped).toBe(0)
     await data.flush()
     setActivePinia(createPinia())
     const reopened = useDataStore()
@@ -209,7 +209,7 @@ describe('Data store inline option creation and page hasDone toggle', () => {
 
     if (type === 'select') {
       // Paths /A and /a are different choices, even with no other differences in the URL.
-      const removed = reopened.removeOption(pageId, link.id, saved.id)!
+      const removed = (await reopened.removeOption(pageId, link.id, saved.id))!
       expect(reopened.records[ids[0]!]!.values[link.id]).toBeUndefined()
       expect(reopened.records[ids[1]!]!.values[link.id]).toBe(records[1]!.values[link.id])
       expect(await removed.undo()).toBe(true)
@@ -217,7 +217,7 @@ describe('Data store inline option creation and page hasDone toggle', () => {
       expect(reopened.pages[pageId]!.templates![0]!.values?.[link.id]).toBe(saved.id)
     }
 
-    reopened.retypeProp(pageId, link.id, 'url')
+    await reopened.retypeProp(pageId, link.id, 'url')
     expect(ids.map(id => reopened.records[id]!.values[link.id])).toEqual(urls)
     expect(reopened.pages[pageId]!.templates![0]!.values?.[link.id]).toBe(urls[0])
     await reopened.flush()
@@ -254,9 +254,19 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     expect(data.pages[page.id]!.hasDone).toBe(false)
   })
 
-  it('allows at most one created and one updated system property per page', () => {
+  it('can undo a checkbox conversion when an unchecked value was stored explicitly', async () => {
     const data = useDataStore()
-    data.init()
+    const page = data.createPage({ title: 'Планы', props: [{ id: 'flag', type: 'checkbox', name: 'Проверить' }] })
+    const rec = data.addRecord({ text: 'Чай', pageId: page.id, values: { flag: false } })
+    const result = await data.retypeProp(page.id, 'flag', 'text')
+    expect(await result!.undo()).toBe(true)
+    expect(page.props[0]?.type).toBe('checkbox')
+    expect(rec.values.flag).toBe(false)
+  })
+
+  it('allows at most one created and one updated system property per page', async () => {
+    const data = useDataStore()
+    await data.init()
     const page = data.createPage({ title: 'Заметки', hasDone: false })
     const cr = data.addProp(page.id, { name: 'Создано', type: 'created' })
     expect(cr?.type).toBe('created')
@@ -268,9 +278,9 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     expect(data.addProp(page.id, { name: 'Изменено 2', type: 'updated' })).toBeNull()
     // Retyping a regular property into an already-present system type is rejected
     const txt = data.addProp(page.id, { name: 'Заметка', type: 'text' })!
-    expect(data.retypeProp(page.id, txt.id, 'created')).toBeNull()
+    expect(await data.retypeProp(page.id, txt.id, 'created')).toBeNull()
     // After removing the existing created property, adding it again succeeds
-    data.removeProp(page.id, cr!.id)
+    await data.removeProp(page.id, cr!.id)
     expect(data.addProp(page.id, { name: 'Создано', type: 'created' })?.type).toBe('created')
   })
 

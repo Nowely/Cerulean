@@ -20,7 +20,7 @@ const confirming = defineModel<boolean>('confirming', { default: false })
 const pickingType = defineModel<boolean>('pickingType', { default: false })
 const data = useDataStore()
 const notify = useNotify()
-const { undoNotice } = useRecordActions()
+const { undoNotice, applyPropertyChange } = useRecordActions()
 
 const UNIT_PRESETS = ['шт', 'кг', 'г', 'л', 'уп', 'мин', '₽'] as const
 const DISPLAY_MODES: { value: PropDisplay, label: string }[] = [
@@ -82,7 +82,7 @@ async function pickCatalogType(meta: PropTypeMeta) {
     return
   }
   pickingType.value = false
-  retype(meta.type)
+  await retype(meta.type)
 }
 
 let nameTimer: ReturnType<typeof setTimeout> | undefined
@@ -176,7 +176,7 @@ function setColor(o: PropOption, color: PageColor) {
   colorFor.value = null
 }
 
-function removeOption(o: PropOption) {
+async function removeOption(o: PropOption) {
   flushOptions()
   colorFor.value = null
   if (isNew.value || !o.name.trim()) {
@@ -184,7 +184,7 @@ function removeOption(o: PropOption) {
     return
   }
   const prop = saved.value!
-  const done = data.removeOption(props.page.id, prop.id, o.id)
+  const done = await applyPropertyChange(data.removeOption(props.page.id, prop.id, o.id))
   if (!done) return
   const what = done.count ? `, ${done.count} ${plural(done.count, RECORD_FORMS)} без ${ofProp(prop.name)}` : ''
   undoNotice(`Вариант «${o.name.trim()}» удалён${what}`, done.undo)
@@ -199,7 +199,7 @@ const drag = useDragSort({
   }
 })
 
-function retype(t: PropType) {
+async function retype(t: PropType) {
   flushName()
   flushOptions()
   colorFor.value = null
@@ -209,11 +209,12 @@ function retype(t: PropType) {
   }
   const page = data.pages[props.page.id]
   const prop = page?.props.find(p => p.id === props.propId)
-  if (page && prop && prop.type !== t && isStockProperty(page, prop.id)) {
+  if (!page || !prop || prop.type === t) return
+  if (isStockProperty(page, prop.id)) {
     notify(stockExplanation)
     return
   }
-  const done = data.retypeProp(props.page.id, props.propId!, t)
+  const done = await applyPropertyChange(data.retypeProp(page.id, prop.id, t))
   if (done) {
     const n = done.dropped
     const dropped = n ? `${n} ${plural(n, ['значение не подошло и удалено', 'значения не подошли и удалены', 'значений не подошли и удалены'])}` : ''
@@ -224,7 +225,7 @@ function retype(t: PropType) {
 }
 
 const usage = ref(0)
-function removeProp() {
+async function removeProp() {
   flushName()
   flushOptions()
   const page = data.pages[props.page.id]
@@ -241,9 +242,10 @@ function removeProp() {
     confirming.value = true
     return
   }
-  const done = data.removeProp(props.page.id, prop.id)
+  const done = await applyPropertyChange(data.removeProp(page.id, prop.id))
   confirming.value = false
-  if (done) undoNotice(`Свойство «${prop.name}» удалено`, done.undo)
+  if (!done) return
+  undoNotice(`Свойство «${prop.name}» удалено`, done.undo)
   emit('back')
 }
 

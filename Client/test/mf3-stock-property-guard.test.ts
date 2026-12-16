@@ -25,20 +25,20 @@ function world() {
 describe('stock property guard', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it.each(['left1', 'norm1', 'left2', 'norm2'])('rejects deleting and retyping %s without writing anything', (id) => {
+  it.each(['left1', 'norm1', 'left2', 'norm2'])('rejects deleting and retyping %s without writing anything', async (id) => {
     const { data, page, snap } = world()
     const before = snap()
-    expect(data.removeProp(page, id)).toBeNull()
-    expect(data.retypeProp(page, id, 'text')).toBeNull()
+    expect(await data.removeProp(page, id)).toBeNull()
+    expect(await data.retypeProp(page, id, 'text')).toBeNull()
     data.updateProp(page, id, { type: 'select' })
     data.updateProp(page, id, { type: undefined })
     expect(snap()).toEqual(before)
   })
 
-  it('does not delete a protected norm through another property’s normProp', () => {
+  it('does not delete a protected norm through another property’s normProp', async () => {
     const { data, page, snap } = world()
     const before = snap()
-    expect(data.removeProp(page, 'linked-other')).toBeNull()
+    expect(await data.removeProp(page, 'linked-other')).toBeNull()
     expect(snap()).toEqual(before)
   })
 
@@ -66,11 +66,11 @@ describe('stock property guard', () => {
     function snapOrdinary() {
       return clone({ props: data.pages[page]!.props, views: data.pages[page]!.views, values: data.records[filled]!.values, stocks: data.pages[page]!.stocks })
     }
-    const changed = data.retypeProp(page, 'ordinary', 'text')!
+    const changed = (await data.retypeProp(page, 'ordinary', 'text'))!
     expect(data.pages[page]!.props.find(p => p.id === 'ordinary')!.type).toBe('text')
     await changed.undo()
     expect(snapOrdinary()).toEqual(before)
-    const removed = data.removeProp(page, 'ordinary')!
+    const removed = (await data.removeProp(page, 'ordinary'))!
     expect(data.pages[page]!.props.some(p => p.id === 'ordinary')).toBe(false)
     await removed.undo()
     expect(snapOrdinary()).toEqual(before)

@@ -120,7 +120,7 @@ async function selectBoard(p) {
 }
 
 // Keep the first tab's picker on its original snapshot while the other tab finishes a write.
-async function quietPeer(p) {
+export async function quietPeer(p) {
   const peer = await p.context().newPage()
   await open(peer, '/', false)
   await peer.evaluate(() => {

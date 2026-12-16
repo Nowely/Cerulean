@@ -708,12 +708,129 @@ describe('page selection undo before a peer notification arrives', () => {
     expect(saved.records[changed.id]?.stockBuy?.a).toBeUndefined()
   })
 
+  async function propertyTabs() {
+    const here = await tab()
+    const { data, dbName } = here
+    const page = data.createPage({ title: 'Список', props: [{
+      id: 'colour', name: 'Цвет', type: 'select', options: [{ id: 'red', name: 'Красный' }, { id: 'blue', name: 'Синий' }]
+    }] })
+    const rec = data.addRecord({ text: 'Чай', pageId: page.id, values: { colour: 'red' } })
+    data.makeTemplate(rec.id)
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    return { ...here, page, rec, peer }
+  }
+
+  it.each(['waiting', 'delayed'])('protects an open card with a %s peer edit before deleting an option', async (message) => {
+    const { data, dbName, page, rec, peer } = await propertyTabs()
+    data.hold(rec.id)
+    if (message === 'waiting') vi.mocked(TabSync.prototype.post).mockRestore()
+    const edit = { text: 'Кофе', values: { colour: 'blue' } }
+    peer.updateRecord(rec.id, edit)
+    await peer.flush()
+    if (message === 'waiting') await vi.waitFor(() => expect(data.waiting[rec.id]).toMatchObject(edit))
+    else expect(data.waiting[rec.id]).toBeUndefined()
+    const remove = () => data.removeOption(page.id, 'colour', 'red')
+    const result = await remove()
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    expect(saved.records[rec.id]).toMatchObject(edit)
+    expect(saved.pages[page.id]).toEqual(peer.pages[page.id])
+    expect(page).toEqual(peer.pages[page.id])
+    expect(result).toBeNull()
+    expect(rec.values.colour).toBe('red')
+    expect(data.waiting[rec.id]).toMatchObject(edit)
+    data.takeWaiting(rec.id)
+    const done = await remove()
+    expect(page.props[0]!.options?.map(o => o.id)).toEqual(['blue'])
+    expect(await done!.undo()).toBe(true)
+    expect(rec).toMatchObject(edit)
+  })
+
+  it.each(['purge', 'move', 'new row', 'schema'])('refreshes a peer %s before deleting or converting a property', async (change) => {
+    const { data, dbName, page, rec, peer } = await propertyTabs()
+    if (change === 'purge') peer.purgeRecords([rec.id])
+    if (change === 'move') peer.updateRecord(rec.id, { pageId: peer.inbox.id })
+    if (change === 'new row') peer.addRecord({ pageId: page.id, text: 'Кофе', values: { colour: 'blue' } })
+    if (change === 'schema') peer.updateProp(page.id, 'colour', { name: 'Тон' })
+    await peer.flush()
+    const result = change === 'purge' ? await data.removeProp(page.id, 'colour') : await data.retypeProp(page.id, 'colour', 'text')
+    await data.flush()
+    const { data: saved } = await tab(dbName)
+    for (const store of [saved, data]) {
+      expect(store.records[rec.id]).toEqual(peer.records[rec.id])
+      expect(store.recordsOf(page.id)).toEqual(peer.recordsOf(page.id))
+      expect(store.pages[page.id]).toEqual(peer.pages[page.id])
+    }
+    expect(result).toBeNull()
+  })
+
+  it('keeps quiet changes when applying an option deletion on an open card', async () => {
+    const { data, page, rec, peer } = await propertyTabs()
+    data.hold(rec.id)
+    peer.updateRecord(rec.id, { order: 43 })
+    peer.updatePage(page.id, { seenAt: 123, openedAt: 456 })
+    await peer.flush()
+    const result = await data.removeOption(page.id, 'colour', 'red')
+    expect(page).toMatchObject({ seenAt: 123, openedAt: 456 })
+    expect(rec.order).toBe(43)
+    expect(rec.values).toEqual({})
+    expect(await result!.undo()).toBe(true)
+    expect(rec).toMatchObject({ order: 43, values: { colour: 'red' } })
+    expect(data.waiting).not.toHaveProperty(rec.id)
+  })
+
+  it('keeps a local page edit made while deleting a property', async () => {
+    const { data, dbName, page, rec, actions, ui } = await propertyTabs()
+    const attempt = actions.applyPropertyChange(data.removeProp(page.id, 'colour'))
+    data.updatePage(page.id, { title: 'На завтра' })
+    expect(await attempt).toBeUndefined()
+    expect(ui.notice?.action).toBeUndefined()
+    await data.flush()
+    for (const store of [data, (await tab(dbName)).data]) {
+      expect(store.pages[page.id]).toMatchObject({ title: 'На завтра', props: [{ id: 'colour' }] })
+      expect(store.records[rec.id]!.values.colour).toBe('red')
+    }
+  })
+
+  it('leaves a refused draft available for retry before a property change', async () => {
+    const { data, dbName, page, rec, actions } = await propertyTabs()
+    refusePut('records', rec.id)
+    data.updateRecord(rec.id, { text: 'Черновик' })
+    await data.flush()
+    vi.restoreAllMocks()
+    expect(await actions.applyPropertyChange(data.removeProp(page.id, 'colour'))).toBeUndefined()
+    expect(data.unsaved).toBe(true)
+    expect(rec.text).toBe('Черновик')
+    expect((await tab(dbName)).data.records[rec.id]?.text).toBe('Чай')
+    await data.retryEdits()
+    expect(await data.removeProp(page.id, 'colour')).toBeTruthy()
+    expect((await tab(dbName)).data.records[rec.id]?.text).toBe('Черновик')
+  })
+
+  it('rolls back a refused property write, then supports retry and undo', async () => {
+    const { data, dbName, page, rec, peer } = await propertyTabs()
+    refusePut('records', rec.id)
+    const change = () => data.retypeProp(page.id, 'colour', 'text')
+    await expect(change()).rejects.toThrow('Refused')
+    vi.restoreAllMocks()
+    const { data: saved } = await tab(dbName)
+    for (const store of [saved, data]) {
+      expect(store.records[rec.id]).toEqual(peer.records[rec.id])
+      expect(store.pages[page.id]).toEqual(peer.pages[page.id])
+    }
+    const result = await change()
+    expect(rec.values.colour).toBe('Красный')
+    expect(await result!.undo()).toBe(true)
+    expect(rec.values.colour).toBe('red')
+  })
+
   it('rolls back property and value together on a refused undo, then retries on the open card', async () => {
     const { data, dbName } = await tab()
     const page = data.createPage({ title: 'Список', props: [{ id: 'price', name: 'Цена', type: 'number' }] })
     const rec = data.addRecord({ text: 'Чай', pageId: page.id, values: { price: 42 } })
     data.hold(rec.id)
-    const { undo } = data.removeProp(page.id, 'price')!
+    const { undo } = (await data.removeProp(page.id, 'price'))!
     await data.flush()
     refusePut('records', rec.id)
     await expect(undo()).rejects.toThrow('Refused')
