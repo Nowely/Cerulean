@@ -253,7 +253,7 @@ function clear() {
       class="flex items-center justify-between gap-2 border-t border-line pt-2"
     >
       <button
-        v-if="date || allowClear"
+        v-if="clearLabel && (date || allowClear)"
         type="button"
         class="-ml-1.5 cursor-pointer rounded-item px-2 py-1 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted"
         @click="clear"

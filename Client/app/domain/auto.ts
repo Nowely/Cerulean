@@ -98,8 +98,10 @@ export interface LineContext {
   place?: { pageId: Id, by: 'user' | 'page' } | null
   /** Places picked by hand on rows of the list, by the record's title: a new reading of the same title keeps them */
   rows?: Record<string, Id>
-  /** The date words the person dropped with a tap on the date chip: while they are typed the same, no date */
+  /** While these words stay the same, keep them as text instead of a date. */
   noDate?: string | null
+  /** A model-only date has no known words. Its dismissal belongs to the whole title. */
+  noModelDue?: string | null
   /** The person chose to keep these properties in the title, even if a model reads them later. */
   skippedProps?: ReadonlySet<Id>
   /** Written on Сегодня: a record with no date of its own is due today */
@@ -233,19 +235,24 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
   const inbox = page(ctx.inboxId)!
   const chosen = page(ctx.place?.pageId ?? null)
   const skip = ctx.skippedProps
-  if (ctx.split === false) {
-    const target = ctx.route !== false && !chosen ? page(result.items[0]?.pageId ?? null) : undefined
-    const source = skip?.size ? extractCapture(title, chosen ?? target, { skip, includeQuantity: false }).rest : title
-    const drafts = readLine(source, note, { ...ctx, place: chosen ? ctx.place : target ? { pageId: target.id, by: 'page' } : null, split: false, route: false }).drafts
+  const first = result.items[0]!
+  const one = result.items.length === 1
+  // The model may already have removed the dismissed words, including separate day and time spans.
+  const keepWords = one && (dropped || (!date && ctx.noModelDue === title))
+  if (ctx.split === false || keepWords) {
+    const target = ctx.route !== false && !chosen ? page(first.pageId) : undefined
+    const capture = skip?.size || keepWords ? extractCapture(title, chosen ?? target, { skip, includeQuantity: false }) : null
+    const body = ctx.split !== false && !note.trim() ? first.note : note
+    const place = chosen ? ctx.place : target ? { pageId: target.id, by: 'page' as const } : null
+    const drafts = readLine(capture?.rest ?? title, body, { ...ctx, place, split: false, route: false }).drafts
     const draft = drafts[0]
     if (!draft) return drafts
     const to = page(draft.pageId)
-    const model = to && result.items.length === 1 ? fromModel(result.items[0]!, to, ctx.department !== false) : null
-    const values = model ? { ...draft.values, ...model.values } : draft.values
+    const model = to && one ? fromModel(first, to, ctx.department !== false) : null
+    const values = { ...(keepWords && capture?.values), ...draft.values, ...model?.values }
     if (skip) for (const id of skip) delete values[id]
     return [{ ...draft, by: target ? 'auto' : draft.by, values: to ? applyDepartment(to, draft.text, values, ctx.department !== false) : values }]
   }
-  const one = result.items.length === 1
   const drafts = result.items.map((item): LineDraft | null => {
     // A page or a hand pick holds one record; several records each go where the model put them
     const fixed = ctx.route === false ? chosen ?? inbox : one && chosen ? chosen : null

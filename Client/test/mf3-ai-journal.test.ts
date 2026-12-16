@@ -82,6 +82,18 @@ describe('mf3-ai-journal', () => {
     expect(data.records[id]).toMatchObject({ pageId: data.inbox.id, text: 'Позвонить', due: date!.due })
   })
 
+  it('keeps dismissed words and the view day when a late reply cleans the title', async () => {
+    const { data, journal, todo } = await fresh()
+    const title = 'Завтра поезд в 07:30'
+    const ctx = { ...context(data), sort: true, noDate: 'Завтра в 07:30', day: '2026-10-24' }
+    const filed = journal.write(title, readLine(title, '', ctx).drafts, { here: () => false })
+    const resolve = deferred()
+    const reading = journal.lateRead(filed, title, '', ctx, { here: () => false, keepTitle: d => d }, () => {})
+    resolve(response([{ text: 'Поезд', pageId: todo.id }]))
+    await reading
+    expect(data.records[filed.ids[0]!]).toMatchObject({ pageId: todo.id, text: title, due: { date: ctx.day } })
+  })
+
   it('keeps a destination chosen by hand when the late response splits the line', async () => {
     const { data, journal, shop, todo } = await fresh()
     const filed = journal.write('молоко и звонок', [line(shop.id, 'Молоко и звонок')], { here: () => false })

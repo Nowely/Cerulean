@@ -491,6 +491,12 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Find a record by the original address or the current mention.** Global and in-page search match the full saved URL property, including the protocol and the end of a long path. Keep the compact label in lists and show the matching fragment in global results. A link behind a text label in a note remains searchable by its visible words. Both searches read a mention by the name shown today and fall back to the saved label when the target is gone. Keep each search within its existing scope and filters.
 
+- **2026-12-16 · Keep the destination and deadline together.** In the single-record composer, show the actual destination with its icon above the field. Put a manually selected deadline beside it, with the clear action next to the date. On «Сегодня» show the effective day separately from the destination. Clearing an override restores the day supplied by the view. Keep the desktop quick field independent of the right pane.
+
+- **2026-12-16 · Show a recognized deadline once.** With an active model, highlight the scheduling words where they were typed. Tap them to inspect the date and time or choose «Оставить текстом». Preserve those words on send when dismissed. Show a deadline without a matching phrase beside the destination. Without an active model, schedule words remain plain text and the manual and view defaults still apply.
+
+- **2026-12-16 · Respect explicit clock times.** «Поезд завтра в 07:30» means half past seven in the morning when schedule recognition is active. Only an ambiguous bare hour such as «в 7» keeps the evening convention. Existing saved times stay as they were.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

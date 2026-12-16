@@ -224,12 +224,41 @@ describe('the field with a model (main flow, items 23–25)', () => {
     expect(readModel({ kind: 'question', items: [] }, 'где ключи', '', ctx())).toEqual([])
   })
 
-  it('drops the model\'s date when the date chip was tapped away (item 7)', () => {
+  it('keeps the explicit morning clock from preview through a single model reply', () => {
+    const { ctx } = day()
+    const title = 'Поезд завтра в 07:30'
+    const options = ctx({ sort: true, today: true })
+    const due = { date: TOMORROW, time: '7:30' }
+    const preview = readLine(title, '', { ...options, live: true })
+    expect(preview.date).toEqual({ words: 'завтра в 07:30', spans: [[6, title.length]], due })
+    expect(preview.drafts).toMatchObject([{ text: 'Поезд', due }])
+    const answer = item('Поезд', null, { date: TOMORROW, time: '19:30' })
+    expect(readModel({ kind: 'record', items: [answer] }, title, '', options)).toMatchObject([{ text: 'Поезд', due }])
+  })
+
+  it('keeps dismissed date words even when the model removes them (item 7)', () => {
     const { by, ctx } = day()
     const todo = by('Задачи')
     const title = 'Позвонить маме завтра в 10'
     const d = readModel({ kind: 'record', items: [item('Позвонить маме', todo.id, { date: TOMORROW, time: '10:00' })] }, title, '', ctx({ noDate: 'завтра в 10' }))
     expect(d[0]!.due).toBeNull()
+    expect(d[0]!.text).toBe(title)
+  })
+
+  it('keeps the chosen page, accepted properties and view day alongside dismissed words', () => {
+    const { by, ctx } = day()
+    const page = by('Задачи')
+    page.props.push({ id: 'price', name: 'Цена', type: 'number', unit: '₽' })
+    const title = 'Поезд завтра в 07:30 550 ₽'
+    const answer = item('Поезд', null, { date: TOMORROW, time: '7:30', note: 'Вагон 2' })
+    for (const split of [true, false]) {
+      const options = ctx({ sort: true, today: true, place: { pageId: page.id, by: 'user' }, split, noDate: 'завтра в 07:30' })
+      const drafts = readModel({ kind: 'record', items: [answer] }, title, '', options)
+      expect(drafts).toMatchObject([{
+        pageId: page.id, by: 'user', text: 'Поезд завтра в 07:30', due: { date: '2026-10-19' },
+        note: split ? 'Вагон 2' : '', values: { price: 550 }
+      }])
+    }
   })
 
   it('keeps the typed date of one item without spreading it to a split or losing model-only dates', () => {
@@ -242,6 +271,15 @@ describe('the field with a model (main flow, items 23–25)', () => {
     expect(readModel({ kind: 'record', items: [dated] }, 'Позвонить', '', ctx())[0]?.due).toEqual({ date: TOMORROW })
     expect(readModel({ kind: 'record', items: [one] }, 'Позвонить', '', ctx())[0]?.due).toBeNull()
     expect(readModel({ kind: 'record', items: [one, item('Письмо', null)] }, title + ', письмо', '', ctx()).map(d => d.due)).toEqual([null, null])
+  })
+
+  it('clears a model-only date for this title alone and falls back to the view day', () => {
+    const { ctx } = day()
+    const options = ctx({ sort: true, day: '2026-10-24', noModelDue: 'Позвонить' })
+    const answer = item('Позвонить', null, { date: TOMORROW, time: '10:00' })
+    const due = (title: string) => readModel({ kind: 'record', items: [answer] }, title, '', options)[0]?.due
+    expect(due('Позвонить')).toEqual({ date: options.day })
+    expect(due('Позвонить маме')).toEqual({ date: TOMORROW, time: '10:00' })
   })
 })
 

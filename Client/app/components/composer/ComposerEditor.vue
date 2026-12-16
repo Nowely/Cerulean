@@ -84,6 +84,7 @@ function pick(t: { id: Id, name: string }) {
 // ---------- the date's tint (main flow, item 7): runs of the text drawn over the words, which stay the words ----------
 
 const MARKS = new PluginKey('fieldMarks')
+const hasDateMark = ref(false)
 const Marks = Extension.create({
   name: 'fieldMarks',
   addProseMirrorPlugins() {
@@ -91,7 +92,10 @@ const Marks = Extension.create({
       key: MARKS,
       props: {
         decorations: (state) => {
-          if (!props.marks.length) return DecorationSet.empty
+          if (!props.marks.length) {
+            hasDateMark.value = false
+            return DecorationSet.empty
+          }
           // Where each text node starts in the field's words: lines joined by «\n», a chip read «@Name»
           const runs: { at: number, pos: number, len: number }[] = []
           let at = 0
@@ -111,6 +115,8 @@ const Marks = Extension.create({
               if (from < to) decos.push(Decoration.inline(r.pos + from - r.at, r.pos + to - r.at, { class: 'date-mark' }))
             }
           }
+          // A phrase entirely inside an @mention has no text to decorate. Keep the date button available.
+          hasDateMark.value = decos.length > 0
           return DecorationSet.create(state.doc, decos)
         }
       }
@@ -194,6 +200,7 @@ onBeforeUnmount(() => {
 })
 
 defineExpose({
+  hasDateMark,
   mention,
   pick,
   // Tiptap focuses a frame later; the view takes the focus now, so no key falls between (and iOS keeps the keyboard)
