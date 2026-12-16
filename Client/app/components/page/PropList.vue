@@ -73,9 +73,9 @@ function onSearchEsc(e: KeyboardEvent) {
         <button
           type="button"
           class="flex min-h-11 w-full items-center gap-2.5 rounded-item px-2.5 text-left transition-colors lg:min-h-9.5"
-          :class="p.builtin ? 'cursor-default' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
-          :aria-label="p.builtin ? (p.key === 'due' ? 'Срок, встроенное: Сегодня и календарь работают по нему' : `${p.name}, встроенное`) : `Изменить «${p.name}»`"
-          @click="p.builtin || emit('edit', p.key)"
+          :class="p.key === 'note' ? 'cursor-default' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
+          :aria-label="p.key === 'note' ? `${p.name}, встроенное` : `Изменить «${p.name}»`"
+          @click="p.key !== 'note' && emit('edit', p.key)"
         >
           <UIcon
             :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
@@ -84,7 +84,7 @@ function onSearchEsc(e: KeyboardEvent) {
           <span class="min-w-0 flex-1 truncate text-highlighted">{{ p.name }}</span>
           <span class="shrink-0 text-13 text-toned">{{ p.builtin ? 'встроенное' : TYPE_NAMES[p.type] }}</span>
           <UIcon
-            v-if="!p.builtin"
+            v-if="p.key !== 'note'"
             name="i-lucide-chevron-right"
             class="size-4 shrink-0 text-dimmed"
           />

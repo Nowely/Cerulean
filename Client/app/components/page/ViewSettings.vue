@@ -704,7 +704,7 @@ function turnOffStocks() {
         :class="LIFTED"
       >
         <button
-          v-if="!r.builtin && (page.kind === 'page' || page.kind === 'inbox')"
+          v-if="r.key !== 'note' && (page.kind === 'page' || page.kind === 'inbox')"
           type="button"
           class="-ml-1.5 flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-item px-1.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9"
           :aria-label="`Изменить свойство «${r.name}»`"

@@ -17,7 +17,7 @@ import { useScreen } from '~/composables/useScreen'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { nb, plural, RECORD_FORMS } from '~/domain/text'
-import { hasValue, isNorm, isStockProperty, isSystemPropType, pageHasSubitems, propDisplayOf, propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp } from '~/domain/props'
+import { DISPLAY_MODES, hasValue, isStockProperty, isSystemPropType, pageHasSubitems, propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp } from '~/domain/props'
 import RecordMark from '../common/RecordMark.vue'
 import TitleField from '../common/TitleField.vue'
 import PageTile from '../common/PageTile.vue'
@@ -80,11 +80,6 @@ watch([() => ui.focusTitle, titleField], async ([id, field]) => {
 }, { immediate: true })
 
 const PROP_FORMS: [string, string, string] = ['свойство', 'свойства', 'свойств']
-const DISPLAY_OPTIONS: { mode: PropDisplay, label: string }[] = [
-  { mode: 'always', label: 'Всегда' },
-  { mode: 'nonEmpty', label: 'Если заполнено' },
-  { mode: 'never', label: 'Скрывать' }
-]
 const SUBITEMS_KEY = '__subitems__'
 
 // A just-created empty property stays visible until its editor closes.
@@ -96,16 +91,11 @@ watch(() => props.rec.id, () => {
   showHidden.value = false
   labelMenuKey.value = null
 })
-const listed = computed(() => page.value ? propList(page.value) : [])
-const cardProps = computed(() => listed.value.filter(p => p.key !== 'note' && !(p.prop && isNorm(page.value!, p.prop))))
+const cardProps = computed(() => page.value ? propList(page.value).filter(p => p.display) : [])
 function isRowVisible(p: ListedProp): boolean {
-  if (added.value.includes(p.key)) return true
-  if (p.key === 'due') return !!props.rec.due
-  if (!p.prop) return false
-  const mode = propDisplayOf(p.prop)
-  if (mode === 'always') return true
-  if (mode === 'never') return false
-  return hasValue(props.rec.values[p.key])
+  if (added.value.includes(p.key) || p.display === 'always') return true
+  if (p.display === 'never') return false
+  return p.key === 'due' ? !!props.rec.due : hasValue(props.rec.values[p.key])
 }
 const visibleRows = computed(() => cardProps.value.filter(isRowVisible))
 const hiddenRows = computed(() => cardProps.value.filter(p => !isRowVisible(p)))
@@ -150,10 +140,10 @@ function editProperty(prop: PropDef) {
   propSheets.edit(page.value.id, prop.id, { from: 'record' })
 }
 
-function setDisplay(prop: PropDef, mode: PropDisplay) {
+function setDisplay(key: Id, mode: PropDisplay) {
   if (!page.value) return
   labelMenuKey.value = null
-  data.updateProp(page.value.id, prop.id, { display: mode })
+  data.setPropDisplay(page.value.id, key, mode)
 }
 
 function setSubitemsDisplay(mode: PropDisplay) {
@@ -309,9 +299,9 @@ function openPlace() {
           :key="p.key"
           class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
         >
-          <!-- Clickable property label for custom/system properties: edit, card visibility, delete -->
+          <!-- All card labels control visibility. Only page-defined properties can be edited or deleted. -->
           <AdaptiveOverlay
-            v-if="!glance && p.prop && page"
+            v-if="!glance && page"
             :open="labelMenuKey === p.key"
             :title="p.name"
             width="w-60"
@@ -327,7 +317,7 @@ function openPlace() {
                 data-prop-label
               >
                 <UIcon
-                  :name="p.prop.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
+                  :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
                   class="size-3.5 shrink-0 text-dimmed"
                 />
                 <span class="truncate">{{ p.name }}</span>
@@ -335,6 +325,7 @@ function openPlace() {
             </template>
             <div class="flex flex-col pb-1">
               <button
+                v-if="p.prop"
                 type="button"
                 class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
                 @click="editProperty(p.prop)"
@@ -345,26 +336,29 @@ function openPlace() {
                 />
                 <span>Изменить свойство</span>
               </button>
-              <div class="mx-3 my-1 border-t border-default" />
+              <div
+                v-if="p.prop"
+                class="mx-3 my-1 border-t border-line"
+              />
               <div class="px-3 pt-1 pb-1 text-xs font-medium text-dimmed">
                 На карточке записи
               </div>
               <button
-                v-for="opt in DISPLAY_OPTIONS"
-                :key="opt.mode"
+                v-for="opt in DISPLAY_MODES"
+                :key="opt.value"
                 type="button"
                 class="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-                :aria-pressed="propDisplayOf(p.prop) === opt.mode"
-                @click="setDisplay(p.prop, opt.mode)"
+                :aria-pressed="p.display === opt.value"
+                @click="setDisplay(p.key, opt.value)"
               >
                 <span class="min-w-0 flex-1 truncate">{{ opt.label }}</span>
                 <UIcon
-                  v-if="propDisplayOf(p.prop) === opt.mode"
+                  v-if="p.display === opt.value"
                   name="i-lucide-check"
                   class="size-4 shrink-0 text-accent"
                 />
               </button>
-              <template v-if="!isStockProperty(page, p.prop.id)">
+              <template v-if="p.prop && !isStockProperty(page, p.prop.id)">
                 <div class="mx-3 my-1 border-t border-default" />
                 <button
                   type="button"
@@ -438,16 +432,16 @@ function openPlace() {
                   На карточке записи
                 </div>
                 <button
-                  v-for="opt in DISPLAY_OPTIONS"
-                  :key="opt.mode"
+                  v-for="opt in DISPLAY_MODES"
+                  :key="opt.value"
                   type="button"
                   class="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-                  :aria-pressed="subitemsDisplay === opt.mode"
-                  @click="setSubitemsDisplay(opt.mode)"
+                  :aria-pressed="subitemsDisplay === opt.value"
+                  @click="setSubitemsDisplay(opt.value)"
                 >
                   <span class="min-w-0 flex-1 truncate">{{ opt.label }}</span>
                   <UIcon
-                    v-if="subitemsDisplay === opt.mode"
+                    v-if="subitemsDisplay === opt.value"
                     name="i-lucide-check"
                     class="size-4 shrink-0 text-accent"
                   />

@@ -1,11 +1,13 @@
 import type { Layout, Page, ViewDef } from '~/domain/types'
 import { bodyOf, isEmptyDoc } from '~/domain/body'
 import { collects } from '~/domain/collect'
+import { dueDisplayOf } from '~/domain/props'
 import { DONE_VIEW, LAYOUT_NAMES, listView, nameForLayout } from '~/domain/templates'
 
 /** Both starters and untitled-page cleanup can discard settings. Require the original list and its folded archive. */
 export function isUnconfiguredPage(page: Page): boolean {
   if (page.kind !== 'page' || page.deletedAt || page.template || page.description.trim() || !isEmptyDoc(bodyOf(page))) return false
+  if (dueDisplayOf(page) !== 'nonEmpty') return false
   if (!page.hasDone || page.hasSubitems || page.props.length || page.propOrder?.length || page.templates?.length || page.stocks?.length) return false
   return page.views.length === 2 && page.views.every((v, index) => {
     const done = index === 1

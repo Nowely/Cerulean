@@ -30,6 +30,7 @@ import CheckBox from '../common/CheckBox.vue'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 import PlacesPopover from '../composer/PlacesPopover.vue'
 import StockStepper from './StockStepper.vue'
+import DueButton from './DueButton.vue'
 import InlinePropChip from './InlinePropChip.vue'
 import QuantityChip from './QuantityChip.vue'
 
@@ -70,6 +71,7 @@ const emit = defineEmits<{
   'nest': [parent: Rec]
   'outdent': []
   'stock-open': [id: Id, open: boolean]
+  'due-open': [id: Id, open: boolean]
   'select': []
   'toggle-select': [shiftKey: boolean]
 }>()
@@ -127,6 +129,8 @@ onMounted(() => {
 })
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const inbox = computed(() => props.page.kind === 'inbox')
+const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
+const inboxDue = computed(() => moving.value && props.view?.layout === 'list' && props.view.shown.includes('due'))
 const qtyProp = computed(() => {
   const prop = quantityProp(props.page)
   return prop && props.view?.shown.includes(prop.id) ? prop : undefined
@@ -141,7 +145,7 @@ const right = computed(() => {
   for (const key of shown) {
     if (key === 'due') {
       const due = props.rec.due
-      if (!due) continue
+      if (!due || inboxDue.value) continue
       if (late.value || !props.day || due.time) out.push({ key, due: true })
       continue
     }
@@ -296,8 +300,6 @@ function toggle() {
   toggleRec(props.rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: props.purchase })
 }
 const allPlaces = usePlaces()
-/** Every open record in Входящие ends with it; a ticked one has none, and a preview only reads */
-const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
 const movePop = ref<ReturnType<typeof actions.prepareInboxMove> | null>(null)
 function moveTo(choice: { pageId: Id } | { newList: string }) {
   const move = movePop.value
@@ -486,7 +488,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
 
           <!-- On a phone, 26px controls plus 18px between lines keep the 44px hit areas apart. -->
           <span
-            v-if="subs.length || right.length"
+            v-if="subs.length || right.length || inboxDue"
             class="mt-2 flex max-w-full shrink-0 flex-wrap items-center gap-x-1.5 gap-y-4.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
             :class="{ 'pointer-events-none': selecting }"
           >
@@ -520,6 +522,11 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :due="r.due"
               :day="day"
               :readonly="readonly || selecting"
+            />
+            <DueButton
+              v-if="inboxDue"
+              :rec="rec"
+              @open-change="open => emit('due-open', rec.id, open)"
             />
           </span>
         </div>

@@ -9,6 +9,10 @@ describe('mf3 view tabs', () => {
   it('distinguishes a new list with its folded archive from configured pages', () => {
     const page = newPage({ title: 'Чтение' })
     expect(isUnconfiguredPage(page)).toBe(true)
+    expect(isUnconfiguredPage({ ...page, dueDisplay: 'nonEmpty' })).toBe(true)
+    for (const dueDisplay of ['always', 'never'] as const) {
+      expect(isUnconfiguredPage({ ...page, title: '', dueDisplay })).toBe(false)
+    }
     const changes: Partial<ViewDef>[] = [
       { named: true }, { name: 'Планы' }, { layout: 'table' }, { filter: [] }, { dues: ['today'] },
       { groupBy: 'due' }, { sort: 'name' }, { from: 'all' }, { from: 'self', pages: ['ideas'] },

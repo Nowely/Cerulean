@@ -7,7 +7,7 @@ import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { canCreate, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
+import { canCreate, DISPLAY_MODES, dueDisplayOf, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import ColorSwatches from '../common/ColorSwatches.vue'
@@ -23,13 +23,9 @@ const notify = useNotify()
 const { undoNotice, applyPropertyChange } = useRecordActions()
 
 const UNIT_PRESETS = ['шт', 'кг', 'г', 'л', 'уп', 'мин', '₽'] as const
-const DISPLAY_MODES: { value: PropDisplay, label: string }[] = [
-  { value: 'always', label: 'Всегда' },
-  { value: 'nonEmpty', label: 'Если заполнено' },
-  { value: 'never', label: 'Скрывать' }
-]
 
 const isNew = computed(() => !props.propId)
+const isDue = computed(() => props.propId === 'due')
 const saved = computed(() => props.propId ? props.page.props.find(p => p.id === props.propId) : undefined)
 // A local deletion and a peer deletion both leave the existing property's editor.
 watch(saved, (prop) => {
@@ -55,7 +51,7 @@ const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
 const kind = computed<PropType>(() => saved.value?.type ?? draft.type)
 const kindMeta = computed(() => TYPE_CATALOG.find(t => t.type === kind.value))
 const isSystem = computed(() => isSystemPropType(kind.value))
-const displayMode = computed<PropDisplay>(() => saved.value ? propDisplayOf(saved.value) : (draft.display ?? (isSystem.value || kind.value === 'checkbox' ? 'always' : 'nonEmpty')))
+const displayMode = computed(() => isDue.value ? dueDisplayOf(props.page) : propDisplayOf(saved.value ?? draft))
 const options = computed(() => kind.value === 'select' ? (saved.value ? saved.value.options ?? [] : draft.options) : [])
 const ready = computed(() => canCreate(draft))
 
@@ -127,7 +123,7 @@ function onUnit(v: string) {
 
 function setDisplay(mode: PropDisplay) {
   if (isNew.value) draft.display = mode
-  else data.updateProp(props.page.id, props.propId!, { display: mode })
+  else data.setPropDisplay(props.page.id, props.propId!, mode)
 }
 
 function setOptions(next: PropOption[]) {
@@ -322,57 +318,65 @@ defineExpose({ tidy })
     v-else
     class="flex flex-col px-2.5 pb-1.5"
   >
-    <label
-      for="prop-name"
-      class="block px-1 pt-1 pb-1 text-cap text-toned"
-    >Название</label>
-    <input
-      id="prop-name"
-      ref="nameInput"
-      :value="name ?? saved?.name ?? draft.name"
-      type="text"
-      placeholder="Например, Магазин"
-      autocomplete="off"
-      class="h-10 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9 lg:text-sm"
-      @input="e => onName((e.target as HTMLInputElement).value)"
-      @blur="finishName"
-      @keydown.enter.prevent="isNew ? create() : flushName()"
+    <p
+      v-if="isDue"
+      class="px-1 pt-1 text-sm text-toned"
     >
+      По сроку запись попадает в «Сегодня» и календарь. Настройка действует для всех записей страницы.
+    </p>
+    <template v-else>
+      <label
+        for="prop-name"
+        class="block px-1 pt-1 pb-1 text-cap text-toned"
+      >Название</label>
+      <input
+        id="prop-name"
+        ref="nameInput"
+        :value="name ?? saved?.name ?? draft.name"
+        type="text"
+        placeholder="Например, Магазин"
+        autocomplete="off"
+        class="h-10 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9 lg:text-sm"
+        @input="e => onName((e.target as HTMLInputElement).value)"
+        @blur="finishName"
+        @keydown.enter.prevent="isNew ? create() : flushName()"
+      >
 
-    <p class="px-1 pt-3 pb-1 text-cap text-toned">
-      Тип
-    </p>
-    <button
-      type="button"
-      class="flex min-h-10 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9"
-      :class="stockProperty ? 'cursor-default opacity-75' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
-      :disabled="stockProperty"
-      :aria-label="`Тип свойства: ${kindMeta?.label ?? kind}. Изменить`"
-      @click="pickingType = true"
-    >
-      <UIcon
-        :name="kindMeta?.icon ?? TYPE_ICONS[kind]"
-        class="size-4 shrink-0 text-toned"
-      />
-      <span class="min-w-0 flex-1 truncate text-sm text-highlighted">{{ kindMeta?.label ?? kind }}</span>
-      <UIcon
-        v-if="!stockProperty"
-        name="i-lucide-chevron-right"
-        class="size-4 shrink-0 text-dimmed"
-      />
-    </button>
-    <p
-      v-if="stockProperty"
-      class="px-1 pt-1.5 text-xs text-toned"
-    >
-      {{ stockExplanation }}
-    </p>
-    <p
-      v-else-if="isSystem"
-      class="px-1 pt-1.5 text-xs text-toned"
-    >
-      Системное свойство заполняется автоматически и доступно в карточке, списке, таблице и сортировке.
-    </p>
+      <p class="px-1 pt-3 pb-1 text-cap text-toned">
+        Тип
+      </p>
+      <button
+        type="button"
+        class="flex min-h-10 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9"
+        :class="stockProperty ? 'cursor-default opacity-75' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
+        :disabled="stockProperty"
+        :aria-label="`Тип свойства: ${kindMeta?.label ?? kind}. Изменить`"
+        @click="pickingType = true"
+      >
+        <UIcon
+          :name="kindMeta?.icon ?? TYPE_ICONS[kind]"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="min-w-0 flex-1 truncate text-sm text-highlighted">{{ kindMeta?.label ?? kind }}</span>
+        <UIcon
+          v-if="!stockProperty"
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+      <p
+        v-if="stockProperty"
+        class="px-1 pt-1.5 text-xs text-toned"
+      >
+        {{ stockExplanation }}
+      </p>
+      <p
+        v-else-if="isSystem"
+        class="px-1 pt-1.5 text-xs text-toned"
+      >
+        Системное свойство заполняется автоматически и доступно в карточке, списке, таблице и сортировке.
+      </p>
+    </template>
 
     <template v-if="kind === 'number'">
       <label
@@ -522,7 +526,7 @@ defineExpose({ tidy })
     </div>
 
     <button
-      v-if="!isNew && !stockProperty"
+      v-if="saved && !stockProperty"
       type="button"
       class="mt-2.5 flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-9.5"
       @click="removeProp"

@@ -321,6 +321,71 @@ export default [
     }
   })),
 
+  ...[MOBILE, DESKTOP].map(device => ({
+    id: `cbn-inbox-due-${device === MOBILE ? 'phone' : 'desktop'}`,
+    device,
+    run: async (p) => {
+      const phone = device === MOBILE
+      const press = locator => phone ? locator.tap() : locator.click()
+      await p.clock.install({ time: new Date('2026-12-15T12:00:00+03:00') })
+      await open(p, '/', false)
+      const { inbox, today, id, other } = await store(p, (data, grouped) => {
+        const pageId = data.inbox.id
+        if (grouped) data.updateView(pageId, data.inbox.views[0].id, { groupBy: 'due' })
+        return {
+          inbox: pageId, today: data.livePages.find(q => q.kind === 'today').id,
+          id: data.addRecord({ pageId, text: 'Позвонить в сервис' }).id,
+          other: data.addRecord({ pageId, text: 'Забрать заказ' }).id
+        }
+      }, phone)
+      await flush(p)
+      await open(p, `/p/${inbox}`, false)
+      const selector = `[data-tree-row="${id}"]`
+      const row = p.locator(selector)
+      const empty = row.getByRole('button', { name: /^Добавить срок/ })
+      const filled = row.getByRole('button', { name: /^Срок:/ })
+      const picker = p.locator('[data-date-picker]')
+      const pick = name => press(picker.getByRole('button', { name, exact: true }))
+      const read = () => store(p, (data, id) => data.records[id], id)
+      if (phone) await p.getByRole('region', { name: 'Без срока' }).locator(selector).waitFor()
+      else await row.hover()
+      await press(empty)
+      await pick('Сегодня')
+      await pick('19:00')
+      await pick('Каждый день')
+      await pick('Готово')
+      await picker.waitFor({ state: 'hidden' })
+      const { pageId, due } = await read()
+      expect(pageId === inbox && due?.date === '2026-12-15' && due.time === '19:00' && due.repeat?.unit === 'day', 'wrong Inbox date, time or recurrence')
+      if (phone) await p.getByRole('region', { name: 'Сегодня' }).locator(selector).waitFor()
+      expect(!await empty.count() && await filled.count() === 1, 'duplicate or missing due button')
+      await flush(p)
+      await open(p, `/p/${today}`, false)
+      await press(p.locator('[data-rows]').getByText('Позвонить в сервис', { exact: true }))
+      await p.waitForURL(`**/r/${id}`)
+      await open(p, `/p/${inbox}`, false)
+      await press(filled)
+      await pick('Без срока')
+      await empty.waitFor()
+      expect(!(await read()).due && !await filled.count(), 'clearing the date left a value or a second button')
+      await press(row.locator('[data-row-text]'))
+      await p.waitForURL(`**/r/${id}`)
+      await open(p, `/p/${inbox}`, false)
+      const show = shown => store(p, (data, shown) => data.updateView(data.inbox.id, data.inbox.views[0].id, { shown }), shown)
+      await empty.waitFor()
+      await show([])
+      await empty.waitFor({ state: 'detached' })
+      await show(['due'])
+      await empty.waitFor()
+      await press(p.locator(`[data-tree-row="${other}"]`).getByRole('checkbox'))
+      expect(await store(p, (data, id) => data.records[id].done, other), 'Inbox completion stopped working')
+      await press(row.locator('[data-move]'))
+      await press(p.locator('[data-places]').getByRole('button', { name: 'Задачи', exact: true }))
+      await row.waitFor({ state: 'hidden' })
+      expect((await read()).pageId !== inbox, 'move left the record in Inbox')
+    }
+  })),
+
   // 1. Unified DatePicker + native tick-to-reschedule with 8s undo
   { id: 'cbn-datepicker-repeat', device: MOBILE, run: async (p) => {
     await open(p, '/', false)

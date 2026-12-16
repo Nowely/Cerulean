@@ -497,6 +497,10 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Respect explicit clock times.** «Поезд завтра в 07:30» means half past seven in the morning when schedule recognition is active. Only an ambiguous bare hour such as «в 7» keeps the evening convention. Existing saved times stay as they were.
 
+- **2026-12-16 · Configure «Срок» on record cards.** The built-in deadline uses the same page-wide card visibility modes as other properties. «Входящие» defaults to «Всегда» so an undated record offers «Выбрать дату» immediately. Other pages keep «Если заполнено» by default. Change the mode in property settings or from the property label on a card. «Скрывать» folds the field into «Ещё N свойств» and keeps the date. Display preferences do not change the stored deadline or which records appear in «Сегодня».
+
+- **2026-12-16 · Schedule from the Inbox list.** If the view shows «Срок», an open Inbox row without a date offers a calendar next to the move action. The existing date picker sets, changes and clears the deadline. The title still opens the card. Choosing today keeps the record in «Входящие» and shows that same record in «Сегодня». The list switch controls this view independently of the card setting. Read-only previews, selection mode and completed rows have no empty calendar action.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

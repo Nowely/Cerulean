@@ -191,6 +191,8 @@ export interface Page {
   hasSubitems?: boolean
   /** Card visibility mode for the Подпункты property row when subitems are enabled (default 'nonEmpty') */
   subitemsDisplay?: PropDisplay
+  /** Card visibility of Срок, independent of the current view's fields. */
+  dueDisplay?: PropDisplay
   /** «Что сюда класть»: the words that tell Авто what goes here (v23: never called «описание» on screen) */
   description: string
   /** «Заметка к странице» (v23): the page's body, drawn between the title block and the view tabs; null or absent: none */

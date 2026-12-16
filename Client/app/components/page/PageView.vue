@@ -370,6 +370,7 @@ const settingsTitle = computed(() => {
   if (cur.kind === 'stock-setup') return 'Включить запасы'
   if (cur.kind === 'prop-create') return propPickingType.value ? 'Тип свойства' : 'Новое свойство'
   if (cur.kind === 'prop-edit') {
+    if (cur.id === 'due') return 'Срок'
     if (propConfirming.value) return ''
     if (propPickingType.value) return 'Тип свойства'
     return props.page.props.find(p => p.id === cur.id)?.name || 'Свойство'

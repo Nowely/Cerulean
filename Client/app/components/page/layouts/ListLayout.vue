@@ -59,7 +59,8 @@ const notify = useNotify()
 const { undoNotice } = useRecordActions()
 const now = useNow()
 const { isDesktop } = useScreen()
-const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions(props)
+// A date can change a row's group or filter just as a stock edit can. Keep its place until the editor closes.
+const { stockSessions, stockOpen: inlineOpen, stockRecords, liveRecords } = useStockSessions(props)
 const groups = computed(() => {
   const result = applyView(props.page, stockRecords(props.records), props.view, now.value, data.leaving)
   return stockSessions.value.size ? result.map(g => ({ ...g, records: liveRecords(g.records) })) : result
@@ -435,7 +436,8 @@ function clearDone(ids?: Id[]) {
               @shift="by => shift(row.rec, by)"
               @nest="parent => nest(row.rec, parent)"
               @outdent="outdent(row.rec)"
-              @stock-open="stockOpen"
+              @stock-open="inlineOpen"
+              @due-open="inlineOpen"
             />
             <!-- The long press for screen readers (keyboards have Alt+↑/↓ on the row) -->
             <template v-if="!readonly && !selecting && !matches && !row.depth">

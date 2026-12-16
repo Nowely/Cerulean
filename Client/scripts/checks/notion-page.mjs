@@ -1017,6 +1017,67 @@ export default [
     expect((await goalRow.innerText()).includes('На паузе'), 'inline created select option not applied to row')
   } },
 
+  { id: 'np-due-card', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const { inbox, empty, filled, other } = await store(p, async (data) => {
+      const inbox = data.inbox.id
+      const empty = data.addRecord({ pageId: inbox, text: 'Позвонить в сервис' }).id
+      const filled = data.addRecord({ pageId: inbox, text: 'Билеты', due: { date: '2026-12-19' } }).id
+      const other = data.addRecord({ pageId: data.createPage({ title: 'Планы' }).id, text: 'Книги' }).id
+      await data.flush()
+      return { inbox, empty, filled, other }
+    })
+    const card = p.locator('[data-record-values]')
+    const label = card.getByRole('button', { name: 'Свойство «Срок»' })
+    const choose = card.getByRole('button', { name: 'Выбрать дату' })
+    const hidden = card.locator('[data-toggle-hidden-props]')
+    const menu = p.getByRole('dialog', { name: 'Срок', exact: true })
+    async function setFromCard(mode) {
+      await label.tap()
+      await menu.waitFor()
+      expect(!await menu.getByRole('button', { name: /Изменить свойство|Удалить/ }).count(), 'built-in date offered schema edits')
+      await menu.getByRole('button', { name: mode, exact: true }).tap()
+      await menu.waitFor({ state: 'hidden' })
+      await store(p, data => data.flush())
+    }
+
+    await open(p, `/r/${empty}`, false)
+    expect(await choose.innerText() === 'Выбрать дату', 'empty date should invite a choice at rest')
+    await choose.tap()
+    await p.locator('[data-date-picker]').waitFor()
+    await p.keyboard.press('Escape')
+    await setFromCard('Если заполнено')
+    await hidden.waitFor()
+    expect(!await label.count(), 'empty date stayed visible')
+    await open(p, `/r/${filled}`, false)
+    await card.getByRole('button', { name: /^Срок:/ }).waitFor()
+    await setFromCard('Скрывать')
+    await p.reload()
+    await hidden.waitFor()
+    expect(!await label.count(), 'filled date reappeared on reload')
+    await hidden.tap()
+    await setFromCard('Всегда')
+
+    await open(p, `/p/${inbox}`, false)
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('button', { name: /^Поля и свойства/ }).tap()
+    await p.getByRole('switch', { name: 'Срок' }).tap()
+    await p.getByRole('button', { name: 'Изменить свойство «Срок»' }).tap()
+    await menu.getByRole('radio', { name: 'Всегда', checked: true }).waitFor()
+    expect(!await menu.locator('input, [aria-label^="Тип свойства"]').count() && !await menu.getByText('Удалить свойство').count(), 'Срок must keep its name and type')
+    for (const name of ['Если заполнено', 'Скрывать', 'Всегда']) {
+      await menu.getByRole('radio', { name }).tap()
+      await menu.getByRole('radio', { name, checked: true }).waitFor()
+    }
+    await store(p, data => data.flush())
+    await open(p, `/r/${empty}`, false)
+    await choose.waitFor()
+    expect(await store(p, data => !data.inbox.views[0].shown.includes('due')), 'card edit changed the list switch')
+    await open(p, `/r/${other}`, false)
+    await hidden.waitFor()
+    expect(!await label.count(), 'Inbox settings leaked to another page')
+  } },
+
   // 11. Clickable record property label menu (card visibility) & inline collapsible «Ещё N свойств»
   { id: 'np-11-record-label-visibility', device: DESKTOP, run: async (p) => {
     await open(p, '/', true)

@@ -1,7 +1,7 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, toRaw } from 'vue'
-import type { BodyDoc, Due, Entry, Id, Page, PageColor, PropDef, PropOption, PropType, Rec, RecTemplate, Section, Settings, StockConfig, ViewDef } from '~/domain/types'
+import type { BodyDoc, Due, Entry, Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, Rec, RecTemplate, Section, Settings, StockConfig, ViewDef } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
 import { bodyOf, isEmptyDoc, mentionIds, mentionReason, remapMentions, unmention, type BodyOwner } from '~/domain/body'
@@ -1360,6 +1360,11 @@ export const useDataStore = defineStore('data', () => {
       const quantityPropId = quantityProp({ ...page, props, quantityPropId: propId })?.id
       updatePage(pageId, { props, quantityPropId })
     } else updatePage(pageId, { props })
+  }
+
+  function setPropDisplay(pageId: Id, key: Id, display: PropDisplay) {
+    if (key === 'due') updatePage(pageId, { dueDisplay: display })
+    else updateProp(pageId, key, { display })
   }
 
   /** Reorders «Свойства», Срок and Заметка included; `to` is the place in the list as it shows (without «Норма») */
@@ -3300,7 +3305,7 @@ export const useDataStore = defineStore('data', () => {
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
-    propUsage, addProp, updateProp, moveProp, addPropOption, removeOption, retypeProp, removeProp,
+    propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, removeOption, retypeProp, removeProp,
     addRecord, addGeneratedRows, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, preparePurge,
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
     createSection, updateSection, moveSection, removeSection,

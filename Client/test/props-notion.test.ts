@@ -10,6 +10,7 @@ import {
   isSystemPropType,
   pageHasSubitems,
   propDisplayOf,
+  propList,
   quantityProp,
   safeHref,
   shortUrl,
@@ -81,12 +82,51 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
   })
 
   it('defaults display mode to always for system/checkbox and nonEmpty for others', () => {
-    expect(propDisplayOf({ id: 'a', name: 'Создано', type: 'created' })).toBe('always')
-    expect(propDisplayOf({ id: 'b', name: 'Изменено', type: 'updated' })).toBe('always')
-    expect(propDisplayOf({ id: 'c', name: 'Важно', type: 'checkbox' })).toBe('always')
-    expect(propDisplayOf({ id: 'd', name: 'Ссылка', type: 'url' })).toBe('nonEmpty')
-    expect(propDisplayOf({ id: 'e', name: 'Ссылка', type: 'url', display: 'always' })).toBe('always')
-    expect(propDisplayOf({ id: 'f', name: 'Создано', type: 'created', display: 'never' })).toBe('never')
+    expect(propDisplayOf({ type: 'created' })).toBe('always')
+    expect(propDisplayOf({ type: 'updated' })).toBe('always')
+    expect(propDisplayOf({ type: 'checkbox' })).toBe('always')
+    expect(propDisplayOf({ type: 'url' })).toBe('nonEmpty')
+    expect(propDisplayOf({ type: 'url', display: 'always' })).toBe('always')
+    expect(propDisplayOf({ type: 'created', display: 'never' })).toBe('never')
+  })
+
+  it('resolves Срок independently of custom dates, their order and the list view', () => {
+    const page = makePage({
+      kind: 'inbox', propOrder: ['due', 'other', 'note'],
+      props: [{ id: 'other', name: 'Срок', type: 'date' }],
+      views: [listView('Список', { shown: [] })]
+    })
+    expect(propList(page).map(p => p.display)).toEqual(['always', 'nonEmpty', undefined])
+    expect(propList({ ...page, kind: 'page' })[0]!.display).toBe('nonEmpty')
+    expect(propList({ ...page, kind: 'page', dueDisplay: 'always' })[0]!.display).toBe('always')
+    expect(propList({ ...page, dueDisplay: 'nonEmpty' })[0]!.display).toBe('nonEmpty')
+  })
+
+  it('saves Срок visibility on the Inbox alone across reload, JSON copy and FORMAT 1 sync', async () => {
+    const dbName = 'due-card'
+    const data = useDataStore(createPinia())
+    await data.init({ dbName })
+    const { id } = data.inbox
+    const rec = data.addRecord({ pageId: id, text: 'Билеты', due: { date: '2026-12-19' } })
+    await data.flush()
+    const before = parseSnapshot(toJSON(data.snapshot()))
+    expect(propList(data.inbox).find(p => p.key === 'due')?.display).toBe('always')
+    data.setPropDisplay(id, 'due', 'never')
+    await data.flush()
+
+    const reopened = useDataStore(createPinia())
+    await reopened.init({ dbName })
+    expect(reopened.records[rec.id]).toEqual(before.records.find(r => r.id === rec.id))
+    const copy = parseSnapshot(toJSON(reopened.snapshot())).pages.find(p => p.id === id)!
+    const file = fileOf({ ...emptySide(), pages: [reopened.inbox] })
+    expect(file.format).toBe(1)
+    const [remote] = mergeSides(emptySide(), parseFile(JSON.stringify(file)).side).take.pages
+    for (const page of [reopened.inbox, copy, remote!]) {
+      expect(page.updatedAt).toBeDefined()
+      expect(propList(page).find(p => p.key === 'due')?.display).toBe('never')
+      expect(page.views).toEqual(before.pages.find(p => p.id === id)!.views)
+      expect(page.props).toEqual([])
+    }
   })
 
   it('generates unique property names on a page', () => {
