@@ -1,23 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { findGlyphs, suggestedGlyphs } from '~/domain/look'
+import { createPinia, setActivePinia } from 'pinia'
+import { useDataStore } from '~/stores/data'
+import { useCreatePage } from '~/composables/useCreatePage'
+import { findGlyphs } from '~/domain/look'
 import { askIcon } from '~/domain/iconModel'
 import type { Connection } from '~/domain/model'
+
+vi.mock('#imports', () => ({ useRouter: () => ({}) }))
 
 const connection: Connection = { provider: 'custom', apiKey: 'test-only', baseUrl: 'https://example.test/v1', modelId: 'fake', model: 'fast' }
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('new page icons', () => {
-  it.each([
-    ['Дача', 'tree'], ['Сад', 'tree'], ['Подарки', 'gift'], ['Поездка', 'plane'], ['Книги', 'book'],
-    ['Ремонт', 'roller'], ['Уборка', 'home'], ['Продукты', 'basket'], ['Задачи', 'check'], ['Идеи', 'bulb'],
-    ['Здоровье', 'heart'], ['Спорт', 'heart'], ['Машина', 'car'], ['Кот', 'paw'], ['Другое', 'doc']
-  ])('%s → %s', (title, glyph) => {
-    expect(suggestedGlyphs(title)[0]).toBe(glyph)
+  it.each(['Дача', 'Подарки', 'Поездка', 'Ремонт', 'Книги', '花园'])('keeps the plain list icon for %s without a model', (title) => {
+    setActivePinia(createPinia())
+    const { list } = useCreatePage()
+    const page = list(title)
+    expect(page.glyph).toBe('list')
+    useDataStore().updatePage(page.id, { glyph: 'star' })
+    expect(list(title).glyph).toBe('star')
   })
 
-  it('offers three different named icons and finds the new glyphs', () => {
-    expect(suggestedGlyphs('Дача')).toEqual(['tree', 'sun', 'plant'])
+  it('finds icons by their names in manual search', () => {
     expect(findGlyphs('дерев')[0]?.glyph).toBe('tree')
     expect(findGlyphs('валик')[0]?.glyph).toBe('roller')
   })

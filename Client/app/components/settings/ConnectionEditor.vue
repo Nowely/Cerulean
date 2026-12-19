@@ -111,7 +111,7 @@ async function save() {
 function remove() {
   data.setSettings({ apiKey: '', keyState: 'unknown' })
   open.value = false
-  notify('Ключ удалён: работают только простые правила', undefined, 4000)
+  notify('Ключ удалён', undefined, 4000)
 }
 
 const signingIn = ref(false)

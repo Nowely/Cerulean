@@ -19,7 +19,7 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let session: { pageId: string, recId: string, stock: StockConfig } | undefined
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const page = computed(() => data.pages[props.page.id] ?? props.page)
-const text = computed(() => stepperText(current.value, page.value, props.stock, open.value))
+const text = computed(() => stepperText(current.value, page.value, props.stock))
 const amountName = computed(() => page.value.props.find(p => p.id === props.stock.amountProp)?.name)
 const low = computed(() => stockLow(current.value, props.stock))
 

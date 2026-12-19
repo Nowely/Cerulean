@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 1-Tap Batch Inbox Triage: explicitly triggered from «Входящие» toolbar («Разобрать»).
-// Only the first batch can use AI. Showing more rows always uses local rules/history.
+// Only the first batch can use AI. Later batches use saved suggestions and history.
 // Every row is reviewable & overridable; applying moves all checked items in ONE atomic undoable step.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef } from 'vue'
 import { useOnline } from '@vueuse/core'
@@ -39,11 +39,11 @@ const moreCount = computed(() => Math.min(BATCH, records.length - rows.value.len
 const manualIds = new Set<Id>()
 const controller = new AbortController()
 const loading = ref(false)
-const source = ref<'ai' | 'rules'>('rules')
+const source = ref<'ai' | 'history'>('history')
 const sourceLabel = computed(() => {
   if (loading.value) return 'Подбираем страницы…'
-  if (source.value === 'rules') return 'По правилам и истории'
-  return rows.value.length > BATCH ? 'ИИ и правила' : 'Подобрано ИИ'
+  if (source.value === 'history') return 'По истории'
+  return rows.value.length > BATCH ? 'ИИ и история' : 'Подобрано ИИ'
 })
 
 const targetPages = computed(() => data.livePages.filter(p => p.kind === 'page' && !onlyCollects(p)))
@@ -59,7 +59,7 @@ function showMore() {
   const valid = new Set(targetPages.value.map(p => p.id))
   for (const rec of batch) {
     const guessed = rec.guesses?.find(id => valid.has(id))
-      ?? classify(rec.text, targetPages.value, data.learned, data.recent).pageId
+      ?? classify(rec.text, targetPages.value, data.learned).pageId
     const pageId = guessed && valid.has(guessed) ? guessed : 'skip'
     rows.value.push({ rec, pageId, checked: pageId !== 'skip' })
   }
@@ -91,7 +91,7 @@ async function refine(first: TriageRow[]) {
     }
     source.value = 'ai'
   } catch {
-    // Keep local rules preview silently on network/abort/error
+    // Keep the initial suggestions on network/abort/error
   } finally {
     loading.value = false
   }

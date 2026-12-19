@@ -194,8 +194,11 @@ export default [
   { id: 'cbn-page-capture-quantity', device: MOBILE, run: async (p) => {
     await open(p, '/', false)
     const shop = await store(p, data => data.livePages.find(page => page.template === 'shop'))
+    const addProduct = text => store(p, (data, { pageId, key, text }) =>
+      data.addRecord({ pageId, text, values: { [key]: '2 л' } }).id, { pageId: shop.id, key: shop.quantityPropId, text })
+    await addProduct('Молоко')
+    await flush(p)
     await open(p, `/p/${shop.id}`, false)
-    await send(p, 'Молоко 2 л')
     await p.locator('[data-page-customize]').tap()
     await p.getByRole('button', { name: /^Поля и свойства/ }).tap()
     await p.getByRole('button', { name: 'Изменить свойство «Количество»' }).tap()
@@ -204,7 +207,7 @@ export default [
     await name.press('Enter')
     await flush(p)
     await open(p, `/p/${shop.id}`, false)
-    await send(p, 'Кефир 2 л')
+    await addProduct('Кефир')
     const products = await enteredRows(p, shop.id)
     expect(products.length === 2, 'expected two products after reopening')
     for (const product of ['Молоко', 'Кефир']) {
@@ -229,8 +232,7 @@ export default [
       return page.id
     }))
     await flush(p)
-    await open(p, `/p/${litres}`, false)
-    await send(p, 'Молоко 2 л')
+    await store(p, (data, pageId) => data.addRecord({ pageId, text: 'Молоко', values: { qty: 2 } }).id, litres)
     await store(p, (data, id) => data.updateProp(id, 'qty', { name: 'Объём' }), litres)
     await flush(p)
     await open(p, `/p/${litres}`, false)
@@ -267,14 +269,18 @@ export default [
       const field = p.getByRole('textbox', { name: desktop ? 'Новая запись' : 'Запись', exact: true })
       if (desktop) await p.locator('[data-add-row]').filter({ hasText: 'Новая запись' }).first().click()
       await field.click()
-      await field.fill('Репетиция 30 мин')
-      await p.keyboard.press('Enter')
+      const titles = ['Репетиция 30 мин', '排练 30 分钟']
+      for (const title of titles) {
+        await field.fill(title)
+        expect(!await p.locator('[data-captured-chip]').count(), `unexpected capture for ${title}`)
+        await p.keyboard.press('Enter')
+      }
       await flush(p)
       await open(p, `/p/${id}`, false)
       await p.getByRole('tab', { name: 'Таблица' }).click()
       const total = await p.locator('[data-view-summary]').innerText()
       const saved = await enteredRows(p, id)
-      expect(saved.length === 1 && saved[0].text === 'Репетиция' && saved[0].values[time] === 30 && total.includes('40 мин'),
+      expect(saved.length === titles.length && titles.every(t => saved.some(r => r.text === t && r.values[time] === undefined)) && total.includes('10 мин'),
         `unexpected Quick Start capture: ${JSON.stringify(saved)}, total: ${total}`)
 
       // Dismissing a chip must not submit the row on blur, or suppress the next row's chip.
@@ -298,25 +304,54 @@ export default [
       await input.click()
       await input.fill('Парк 2,50 км 15 мин https://map.test/park')
       const chips = p.locator('[data-captured-chip]')
-      const distance = chips.filter({ hasText: 'Путь' })
-      await distance.waitFor()
-      expect(await chips.count() === 2 && await chips.filter({ hasText: 'Ссылка' }).isVisible(), 'expected only distance and URL chips')
-      if (desktop) await distance.click()
-      else await distance.tap()
-      expect(await chips.count() === 1 && !(await enteredRows(p, trips)).length, 'dismissing distance submitted the row or dropped another chip')
+      const link = chips.filter({ hasText: 'Ссылка' })
+      await link.waitFor()
+      expect(await chips.count() === 1, 'expected only a URL chip')
+      if (desktop) await link.click()
+      else await link.tap()
+      expect(!await chips.count() && !(await enteredRows(p, trips)).length, 'dismissing the link submitted the row or kept the chip')
       await p.keyboard.press('Enter')
-      await input.fill('Лес 3 км')
-      await distance.waitFor()
+      await input.fill('Лес 3 км https://map.test/forest')
+      await link.waitFor()
       await p.keyboard.press('Enter')
       await flush(p)
       await open(p, `/p/${trips}`, false)
       const records = await enteredRows(p, trips)
-      const park = records.find(r => r.text === 'Парк 2,50 км 15 мин')
-      expect(records.length === 2 && park?.values.url === 'https://map.test/park' && Object.keys(park.values).length === 1
-        && records.some(r => r.text === 'Лес' && r.values.distance === 3), `incorrect table rows: ${JSON.stringify(records)}`)
+      const park = records.find(r => r.text === 'Парк 2,50 км 15 мин https://map.test/park')
+      expect(records.length === 2 && park && !Object.keys(park.values).length
+        && records.some(r => r.text === 'Лес 3 км' && r.values.url === 'https://map.test/forest' && Object.keys(r.values).length === 1),
+      `incorrect table rows: ${JSON.stringify(records)}`)
       if (desktop) {
         await send(p, 'Встреча 4 км')
         expect(await store(p, data => data.recordsOf(data.inbox.id).some(r => r.text === 'Встреча 4 км')), 'quick capture followed the right pane')
+
+        // A saved department applies on the page, unless a specific column was chosen.
+        const shop = await store(p, (data) => {
+          const page = data.livePages.find(q => q.template === 'shop')
+          const dept = page.props.find(q => q.type === 'select')
+          const [saved, column] = dept.options
+          data.setSettings({ provider: 'custom', baseUrl: location.origin + '/composer-test', apiKey: 'fixture', modelId: 'fixture', keyState: 'ok', aiDepartment: true })
+          data.updatePage(page.id, { departmentMemory: { [dept.id]: { zulu: saved.id } } })
+          return { id: page.id, prop: dept.id, saved: saved.id, column: column.id }
+        })
+        await flush(p)
+        await open(p, `/p/${shop.id}`, false)
+        await p.locator('[data-add-row]').filter({ hasText: 'Новая запись' }).first().click()
+        await field.fill('Zulu')
+        await p.keyboard.press('Enter')
+        expect((await enteredRows(p, shop.id))[0]?.values[shop.prop] === shop.saved, 'page add ignored a saved department')
+        await store(p, (data, shop) => {
+          const page = data.pages[shop.id]
+          data.updatePage(page.id, { views: [{ ...page.views[0], layout: 'board', groupBy: shop.prop }] })
+        }, shop)
+        await flush(p)
+        await open(p, `/p/${shop.id}`, false)
+        const column = p.locator(`[data-board-col="${shop.column}"]`)
+        await column.locator('[data-add-row]').click()
+        await column.getByRole('textbox', { name: 'Новая запись' }).fill('Zulu')
+        await p.keyboard.press('Enter')
+        const products = await enteredRows(p, shop.id)
+        expect(products.length === 2 && products.some(r => r.values[shop.prop] === shop.column), 'department history overrode an explicit column')
       }
     }
   })),
@@ -473,7 +508,7 @@ export default [
       await flush(p)
       await open(p, `/p/${id}`, false)
       const rows = await enteredRows(p, id)
-      expect(rows.length === 1 && rows[0].text === 'Молоко' && rows[0].values[qty] === '2 л' && rows[0].values[dept] === dairy,
+      expect(rows.length === 1 && rows[0].text === 'Молоко 2 л' && rows[0].values[qty] === undefined && rows[0].values[dept] === dairy,
         `expected milk in the chosen department after reload: ${JSON.stringify(rows)}`)
     }
   })),
@@ -955,7 +990,7 @@ export default [
     })
     await flush(p)
 
-    // A) FlowField offline capture chips + × restores price verbatim while extracting URL
+    // A) Only the URL is extracted. The amount stays in the title.
     await open(p, `/p/${shopId}`, false)
     const box = p.getByRole('textbox', { name: 'Запись', exact: true })
     await box.click()
@@ -964,11 +999,7 @@ export default [
     await p.keyboard.type('Рюкзак 4500 ₽ https://bag.test/pro')
     await p.waitForTimeout(150)
     const chips = p.locator('[data-captured-chip]')
-    expect(await chips.count() === 2, `expected 2 capture chips, got ${await chips.count()}`)
-    // Dismiss Цена chip -> keeps 4500 ₽ in title text, extracts Ссылка
-    await chips.filter({ hasText: 'Цена' }).click()
-    await p.waitForTimeout(120)
-    expect(await chips.count() === 1, 'dismissing Цена chip did not remove it')
+    expect(await chips.count() === 1 && await chips.filter({ hasText: 'Ссылка' }).isVisible(), 'expected one URL chip')
     await p.keyboard.press('Enter')
     await p.waitForTimeout(250)
     const saved = await store(p, (data, id) => data.recordsOf(id).find(r => r.text.includes('Рюкзак')), shopId)

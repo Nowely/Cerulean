@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // «Свойство»: 1-tap type catalog when creating (quick-creating system & checkbox fields immediately),
-// clean type switcher, record-card visibility («Всегда / Если заполнено / Скрывать»), unit presets, and inline options.
+// clean type switcher, record-card visibility («Всегда / Если заполнено / Скрывать»), unit, and inline options.
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { canCreate, DISPLAY_MODES, dueDisplayOf, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
+import { canCreate, DISPLAY_MODES, dueDisplayOf, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, quantityProp, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import ColorSwatches from '../common/ColorSwatches.vue'
@@ -21,8 +21,6 @@ const pickingType = defineModel<boolean>('pickingType', { default: false })
 const data = useDataStore()
 const notify = useNotify()
 const { undoNotice, applyPropertyChange } = useRecordActions()
-
-const UNIT_PRESETS = ['шт', 'кг', 'г', 'л', 'уп', 'мин', '₽'] as const
 
 const isNew = computed(() => !props.propId)
 const isDue = computed(() => props.propId === 'due')
@@ -57,7 +55,7 @@ const ready = computed(() => canCreate(draft))
 
 // Keep raw input (including trailing spaces) until blur. Only a pending edit may write it back.
 const name = ref<string>()
-const unit = ref(saved.value?.unit ?? '')
+const unit = ref<string>()
 const optionNames = reactive<Record<Id, string>>({})
 
 const usedSystemTypes = computed<PropType[]>(() =>
@@ -378,31 +376,20 @@ defineExpose({ tidy })
       </p>
     </template>
 
-    <template v-if="kind === 'number'">
+    <template v-if="kind === 'number' || (saved && quantityProp(page)?.id === saved.id)">
       <label
         for="prop-unit"
         class="block px-1 pt-3 pb-1 text-cap text-toned"
       >Единица измерения</label>
       <UInput
         id="prop-unit"
-        :model-value="unit"
-        placeholder="Например, шт, л, мин"
+        :model-value="unit ?? saved?.unit ?? draft.unit"
+        placeholder="Без единицы"
         autocomplete="off"
         class="w-full"
         @update:model-value="v => onUnit(String(v))"
+        @blur="unit = undefined"
       />
-      <div class="flex flex-wrap gap-1.5 pt-2">
-        <button
-          v-for="u in UNIT_PRESETS"
-          :key="u"
-          type="button"
-          class="inline-flex h-7 cursor-pointer items-center rounded-item px-2.5 text-13 transition-colors"
-          :class="unit.trim() === u ? 'bg-accent-soft font-medium text-accent-ink' : 'bg-btn text-toned hover:bg-btn-pressed hover:text-highlighted'"
-          @click="onUnit(unit.trim() === u ? '' : u)"
-        >
-          {{ u }}
-        </button>
-      </div>
     </template>
 
     <template v-if="kind === 'select'">

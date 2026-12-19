@@ -23,7 +23,7 @@ const emit = defineEmits<{ drop: [propId: Id] }>()
       @click="emit('drop', chip.propId)"
     >
       <UIcon
-        :name="chip.type === 'url' ? 'i-lucide-link-2' : 'i-lucide-hash'"
+        name="i-lucide-link-2"
         class="size-3.5 shrink-0"
       />
       <span class="truncate">{{ chip.propName }}: {{ chip.label }}</span>

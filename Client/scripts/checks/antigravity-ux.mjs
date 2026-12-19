@@ -209,7 +209,7 @@ export default [
     await open(p, '/', false)
     await openToday(p)
     await store(p, data => data.setSettings({ provider: 'custom', baseUrl: location.origin + '/composer-test', apiKey: 'fixture', modelId: 'fixture', keyState: 'ok' }))
-    let reply = { text: 'Поезд', date: '2026-12-17', time: '19:30' }
+    let reply = { text: 'Поезд', date: '2026-12-17', time: '19:30', dateParts: ['завтра в 07:30'] }
     await p.route('**/composer-test/chat/completions', (route) => {
       const content = JSON.stringify({ kind: 'record', items: [{ ...reply, note: 'Ответ модели' }] })
       return route.fulfill({ json: { choices: [{ message: { content } }] } })
@@ -219,6 +219,7 @@ export default [
     const picker = p.locator('[data-date-picker]')
     for (const dismiss of [false, true]) {
       await titleBox(p).fill(train)
+      expect(!await mark.count() && await text(deadline(p)) === 'сегодня', 'local parsing ran before the model replied')
       await noteBox(p).waitFor() // The model has returned its cleaned title and a conflicting evening time.
       expect(await text(mark) === 'завтра в 07:30' && !await deadline(p).count() && !await tray(p).count(), 'expected a single inline date')
       await mark.tap()
@@ -229,9 +230,25 @@ export default [
       if (dismiss) expect(!await mark.count() && await text(titleBox(p)) === train && await text(deadline(p)) === 'сегодня', 'dismissal lost the words or the view day')
       await p.getByRole('button', { name: 'Записать', exact: true }).tap()
     }
+    // Clearing a date chosen before typing restores Today, even if a reading is still pending.
+    const trips = ['Автобус', 'Трамвай']
+    for (const trip of trips) {
+      reply = { ...reply, text: trip }
+      await p.locator('[data-composer-add]').tap()
+      await p.getByRole('menuitem', { name: 'Завтра' }).tap()
+      await titleBox(p).fill(`${trip} завтра в 07:30`)
+      if (trip === trips[0]) await noteBox(p).waitFor()
+      await p.locator('[data-date-chip-clear]').tap()
+      await noteBox(p).waitFor()
+      expect(!await mark.count() && await text(deadline(p)) === 'сегодня', 'clearing a manual date restored a model suggestion')
+      await p.getByRole('button', { name: 'Записать', exact: true }).tap()
+    }
     await store(p, data => data.flush())
     await open(p, '/', false)
     const saved = await recs(p, 'Задачи')
+    for (const trip of trips) {
+      expect(saved.some(r => r.text === `${trip} завтра в 07:30` && r.due?.date === '2026-12-16' && !r.due.time), 'cleared date did not keep Today and the title on reload')
+    }
     expect(saved.some(r => r.text === 'Поезд' && r.due?.date === '2026-12-17' && r.due.time === '7:30'), 'the morning deadline did not survive reload')
     expect(saved.some(r => r.text === train && r.due?.date === '2026-12-16' && !r.due.time), 'dismissal did not survive reload')
 
@@ -248,10 +265,20 @@ export default [
       expect((await recs(p, 'Входящие')).some(r => r.text === line && r.due?.date === '2026-12-17' && !r.due.time), 'the manual day, words or destination changed on send')
     }
 
+    // With no matching words the date stays accessible next to the destination.
+    reply = { text: 'Проба', date: '2026-12-17', dateParts: ['tomorrow'] }
+    await titleBox(p).fill('Проба')
+    await deadline(p).waitFor()
+    expect(!await mark.count() && await text(deadline(p)) === 'завтра', 'invented words were highlighted')
+    await titleBox(p).fill('Новая строка')
+    expect(!await deadline(p).count() && !await noteBox(p).count(), 'a previous deadline or note leaked into the next title')
+
     // A mention is one indivisible node, so a date inside its name needs the button.
+    reply = { text: 'Посетить', date: '2026-12-17', dateParts: ['завтра'] }
     await store(p, data => data.createPage({ title: 'Выставка завтра' }).id)
     await titleBox(p).fill('Посетить @Выставка')
     await p.getByRole('button', { name: 'Упомянуть «Выставка завтра»' }).tap()
+    await deadline(p).waitFor()
     expect(await text(deadline(p)) === 'завтра' && !await mark.count(), 'deadline inside a mention is inaccessible')
     await deadline(p).getByRole('button', { name: /^Срок:/ }).tap()
     await picker.getByRole('button', { name: 'Оставить текстом' }).tap()
@@ -387,14 +414,14 @@ export default [
     await open(p, '/', false)
     const pageId = await store(p, (data) => {
       const page = data.createPage({ title: 'Подарки', props: [
-        { id: 'price', name: 'Цена', type: 'number', unit: '₽' },
+        { id: 'url', name: 'Ссылка', type: 'url' },
         { id: 'brand', name: 'Марка', type: 'text' }
       ] })
       data.setSettings({ provider: 'custom', baseUrl: location.origin + '/composer-test', apiKey: 'fixture', modelId: 'fixture', keyState: 'ok' })
       return page.id
     })
     await p.route('**/composer-test/chat/completions', (route) => {
-      const content = JSON.stringify({ kind: 'record', items: [{ text: 'Рюкзак', pageId, note: 'Ответ модели', values: { price: '4500', brand: 'Тест' } }] })
+      const content = JSON.stringify({ kind: 'record', items: [{ text: 'Рюкзак', pageId, note: 'Ответ модели', values: { url: 'https://bag.test/Pro', brand: 'Тест' } }] })
       return route.fulfill({ json: { choices: [{ message: { content } }] } })
     })
     const readings = []
@@ -402,7 +429,7 @@ export default [
       await titleBox(p).click()
       await mainChip(p).click()
       await places(p).getByRole('button', { name: 'Подарки', exact: true }).click()
-      await titleBox(p).fill('Рюкзак 4500 ₽')
+      await titleBox(p).fill('Рюкзак https://bag.test/Pro')
       if (ready) await noteBox(p).waitFor()
       await p.locator('[data-captured-chip]').click()
       await p.keyboard.press('Enter')
@@ -411,9 +438,9 @@ export default [
         return data.recordsOf(id).filter(r => r.values.brand === 'Тест').length === count
       }, { id: pageId, count: readings.length + 1 })
       const saved = await store(p, (data, id) => data.recordsOf(id).at(-1), pageId)
-      readings.push(saved.text === 'Рюкзак 4500 ₽' && saved.values.price === undefined)
+      readings.push(saved.text === 'Рюкзак https://bag.test/Pro' && saved.values.url === undefined)
     }
-    expect(readings.every(Boolean), `dismissed price retention (ready, late): ${readings}`)
+    expect(readings.every(Boolean), `dismissed URL retention (ready, late): ${readings}`)
     const learned = await store(p, data => JSON.stringify(data.learned))
     for (const auto of [false, true]) {
       if (auto) {

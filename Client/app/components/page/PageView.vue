@@ -26,9 +26,10 @@ import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
 import { removePageView, undoPageView } from '~/domain/stock'
 import { readLine } from '~/domain/auto'
+import { departmentProp } from '~/domain/departmentMemory'
 import type { CapturePreview } from '~/composables/useInlineCapture'
 import { pageNamed } from '~/domain/rules'
-import { pageColor, suggestedGlyphs } from '~/domain/look'
+import { pageColor } from '~/domain/look'
 import { askIcon } from '~/domain/iconModel'
 import { clip, count, nb, RECORD_FORMS } from '~/domain/text'
 import { useLater } from '~/composables/useLater'
@@ -165,10 +166,8 @@ watch([titleDraft, () => props.page.id, () => data.settings.aiIcon, () => data.s
   }
   if (data.settings.aiIcon === false) return
   const title = titleDraft.value
-  const glyph = title.trim() ? suggestedGlyphs(title)[0] : null
-  autoApplied.value = glyph
-  if (page.glyph !== glyph) data.updatePage(page.id, { glyph })
   if (!title.trim() || !journal.hasModel() || !online.value) return
+  const glyph = page.glyph
   const id = page.id
   const generation = iconGeneration
   const connection = { ...data.settings }
@@ -828,36 +827,32 @@ function bulkRemove() {
 const addTarget = computed(() => today.value
   ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)) ?? data.inbox
   : props.page)
-const addWithModel = computed(() => journal.hasModel() && online.value)
 
-function readHere(to: Page, text: string, skippedProps?: ReadonlySet<Id>, due?: Due, now = Date.now()) {
-  const modelOn = addWithModel.value
+type AddSeed = { values?: Rec['values'], due?: Due }
+
+function readHere(to: Page, text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed, now = Date.now()) {
+  const department = departmentProp(to)
   return readLine(text, '', {
-    pages: modelOn ? [to, ...journal.targets().filter(p => p.id !== to.id)] : [to, data.inbox],
+    pages: [to, data.inbox],
     inboxId: data.inbox.id,
-    learned: data.learned,
-    recent: data.recent,
     now,
     place: { pageId: to.id, by: 'page' },
     today: today.value,
     skippedProps,
-    day: due?.date ?? null,
-    sort: modelOn,
-    route: false,
-    split: modelOn && data.settings.aiSplit !== false,
-    department: modelOn && data.settings.aiDepartment !== false
+    day: seed?.due?.date ?? null,
+    department: journal.hasModel() && online.value && data.settings.aiDepartment !== false
+      && !(department && seed?.values?.[department.id])
   })
 }
-const preview = computed<CapturePreview | undefined>(() => {
-  if (addWithModel.value) return
+const preview = computed<CapturePreview>(() => {
   const to = addTarget.value
   return (text, skippedProps) => readHere(to, text, skippedProps).capture?.chips ?? []
 })
 
-function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: { values?: Rec['values'], due?: Due }) {
+function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed) {
   const to = addTarget.value
   const now = Date.now()
-  const { drafts } = readHere(to, text, skippedProps, seed?.due, now)
+  const { drafts } = readHere(to, text, skippedProps, seed, now)
   let order = data.recordsOf(to.id).reduce((m, r) => Math.max(m, r.order), -1) + 1
   for (const d of drafts) {
     const mergedValues = seed?.values ? { ...seed.values, ...d.values } : d.values

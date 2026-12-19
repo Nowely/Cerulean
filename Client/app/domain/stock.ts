@@ -12,7 +12,7 @@ export function stockLow(rec: Rec, stock: Pick<StockConfig, 'amountProp' | 'norm
 }
 
 export function stockUnit(rec: Rec, page: Page, amountProp: Id): string {
-  return rec.stockUnits?.[amountProp]?.trim() || page.props.find(p => p.id === amountProp)?.unit?.trim() || 'шт'
+  return rec.stockUnits?.[amountProp]?.trim() || page.props.find(p => p.id === amountProp)?.unit?.trim() || ''
 }
 
 export function matchesStock(rec: Rec, stock: NonNullable<ViewDef['stock']>): boolean {
@@ -223,8 +223,8 @@ export function enableStock(page: Page, ids: { amount: Id, norm: Id, buy: Id, st
       ]
   return {
     ...page,
-    props: [...page.props, { id: ids.amount, name: amountName, type: 'number', unit: 'шт', normProp: ids.norm },
-      { id: ids.norm, name: normName, type: 'number', unit: 'шт' }],
+    props: [...page.props, { id: ids.amount, name: amountName, type: 'number', normProp: ids.norm },
+      { id: ids.norm, name: normName, type: 'number' }],
     views,
     stocks: [...(page.stocks ?? []), config]
   }

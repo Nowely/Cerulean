@@ -1,9 +1,9 @@
 # Cerulean client
 
 Notion-like notes, lists and pages that run entirely in the browser: data lives in IndexedDB,
-the app works offline as a PWA, and «Авто» sorts entries with local rules and, with the user's
-own key, a model call: OpenAI, Anthropic, OpenRouter (key or «Войти через OpenRouter») or any
-OpenAI-compatible API. The prompt lives in `app/domain/prompt.ts`, the calls in `app/domain/model.ts`.
+the app works offline as a PWA, and quick entry keeps one record until a model responds.
+«Авто» uses the user's own connection to OpenAI, Anthropic, OpenRouter (key or «Войти через
+OpenRouter») or any OpenAI-compatible API. The prompt lives in `app/domain/prompt.ts`, the calls in `app/domain/model.ts`.
 
 ## Stack
 
@@ -49,7 +49,7 @@ The milestone visual overview (and historical pre-PR #21 mockup archive) lives i
 
 ## Layout
 
-- `app/domain`: logic without Vue (text parsing, Авто rules, dates, summaries, search, export, S3 bucket/sharing, templates, quick-start, migrations, seed data)
+- `app/domain`: logic without Vue (record capture, model responses, dates, summaries, search, export, S3 bucket/sharing, templates, quick-start, migrations, seed data)
 - `app/stores`: `data` (pages, records, sections, settings), `cloud` (S3 sync), `journal` (Авто routing & undo), `ui`
 - `app/components`: `shell`, `home`, `composer`, `body`, `page` (+ list, board, table, calendar layouts), `record`, `overlay`, `settings`, `common`
 - `app/pages`: `/`, `/p/:id`, `/r/:id`, `/t/:id`, `/settings`, `/settings/descriptions`, `/settings/trash` (plus legacy redirects `/journal` and `/chat` → `/`)

@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import type { Id, Page, Rec, TemplateKey } from '~/domain/types'
 import { useDataStore } from './data'
 import { askModel, isConnected, ModelError } from '~/domain/model'
-import { rank, templateFor } from '~/domain/rules'
+import { rank } from '~/domain/rules'
 import { readModel, type LineContext, type LineDraft } from '~/domain/auto'
 import { newEntry, newPage } from '~/domain/factory'
 import { applyTemplate, TEMPLATES } from '~/domain/templates'
@@ -177,14 +177,10 @@ export const useJournalStore = defineStore('journal', () => {
     }
   }
 
-  /**
-   * Recomputed from the pages as they are now. A line no page matches but a starter fits gets no guesses,
-   * so the starter («Задачи») and «Новая страница» lead; earlier guesses and recent pages fill in otherwise.
-   */
+  /** Prefer learned destinations, then saved suggestions and optionally recent pages. */
   function guessesFor(rec: Rec, recent = true): Id[] {
     const ok = (id: Id) => id !== rec.pageId && !!validPage(id)
     const ranked = rank(rec.text, data.livePages, data.learned).map(r => r.pageId)
-    if (!ranked.length && templateFor(rec.text, data.livePages)) return []
     const out = [...ranked, ...(rec.guesses ?? [])].filter((id, i, a) => a.indexOf(id) === i && ok(id))
     return (out.length || !recent ? out : data.recent.filter(ok)).slice(0, 3)
   }

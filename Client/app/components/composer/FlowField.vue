@@ -24,8 +24,7 @@ import { usePlaces } from '~/composables/usePlaces'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { useRecordFrom } from '~/composables/useRightPage'
 import { askModel, ModelError, type ModelResult } from '~/domain/model'
-import { readLine, readModel, type LineContext, type LineDraft } from '~/domain/auto'
-import { cleanRecordText, readDue } from '~/domain/parse'
+import { modelDateSpans, modelDue, readLine, readModel, type LineContext, type LineDraft } from '~/domain/auto'
 import { dayAim, dayKey, dueChoices, formatDue, formatRepeat } from '~/domain/dates'
 import { into } from '~/domain/text'
 import { pageColor } from '~/domain/look'
@@ -85,9 +84,7 @@ const noteOpen = ref(false)
 const noteBy = ref<'model' | null>(null)
 /** A due date chosen explicitly from the «+» menu */
 const manualDue = ref<Due | null>(null)
-/** Keep the dismissed phrase as ordinary text until its words change. */
-const noDate = ref<string | null>(null)
-/** The model's own date dropped the same way, for the words it was read from */
+/** A dismissed model deadline belongs to the title it was read from. */
 const noModelDue = ref<string | null>(null)
 const desktopHome = computed(() => isDesktop.value && props.mode === 'home')
 /** Phone Home remembers the destination. On desktop both a manual choice and Авто last one send. */
@@ -136,14 +133,13 @@ useBackLayer(() => !isDesktop.value && addMenu.value, () => {
 useBackLayer(() => !isDesktop.value && open.value, close, 0, () => !!props.switchingPage)
 
 watch(title, (t) => {
-  if (t.trim()) return
-  if (skippedProps.value.size) skippedProps.value = new Set()
+  if (!t.trim() && skippedProps.value.size) skippedProps.value = new Set()
   if (noteBy.value === 'model') {
     note.value = ''
     noteOpen.value = false
   }
   noteBy.value = null
-})
+}, { flush: 'sync' })
 
 // ---------- where it goes ----------
 
@@ -189,25 +185,19 @@ const modelOn = computed(() => journal.hasModel() && online.value)
 const ctx = computed<LineContext>(() => ({
   pages: journal.targets(),
   inboxId: data.inbox.id,
-  learned: data.learned,
-  recent: data.recent,
   now: now.value,
   place: place.value,
   rows: rows.value,
-  noDate: noDate.value,
-  noModelDue: noModelDue.value,
+  noModelDue: manualDue.value ? title.value : noModelDue.value,
   today: props.mode === 'today',
   skippedProps: skippedProps.value,
   day: manualDue.value ? null : day.value,
-  sort: modelOn.value,
   route: modelOn.value && data.settings.aiRoute !== false && !(desktopHome.value && place.value),
   split: modelOn.value && data.settings.aiSplit !== false,
   department: modelOn.value && data.settings.aiDepartment !== false
 }))
 
-/** The rules' reading, at once on every key; the word being typed is not a detail word yet */
-const live = computed(() => readLine(title.value, note.value, { ...ctx.value, live: true }))
-const date = computed(() => live.value.date)
+const local = computed(() => readLine(title.value, note.value, ctx.value))
 
 // ---------- the model reads after a pause in typing ----------
 
@@ -216,26 +206,19 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let reader: AbortController | null = null
 /** What the person typed since the last reading: that reading is old, its list dims and its chips wait */
 const fresh = computed(() => !!reading.value && reading.value.stamp === title.value)
-/** A day supplied by the view is not a date extracted by the model. */
-const modelDate = computed(() => {
-  if (!fresh.value || !ctx.value.split || date.value || noModelDue.value === title.value) return false
-  const items = reading.value?.result.items
-  if (items?.length !== 1 || !(items[0]?.date || items[0]?.repeat)) return false
-  return !noDate.value || !readDue(title.value, now.value).due
-})
-/** A manual date can be picked before typing. Keep the hidden phrase as text both when routing and filing. */
-const singleCtx = computed(() => {
-  if (manualDue.value && date.value) return { ...ctx.value, noDate: date.value.words }
-  if (manualDue.value && modelDate.value) return { ...ctx.value, noModelDue: title.value }
-  return ctx.value
-})
-const rules = computed(() => manualDue.value && date.value && live.value.drafts.length === 1
-  ? readLine(title.value, note.value, { ...singleCtx.value, live: true })
-  : live.value)
 const modelDrafts = computed(() => {
-  if (!reading.value) return null
+  if (!reading.value || !modelOn.value) return []
   const { result, stamp } = reading.value
-  return readModel(result, stamp, note.value, result.items.length === 1 ? singleCtx.value : ctx.value)
+  return readModel(result, stamp, noteBy.value === 'model' ? '' : note.value, ctx.value)
+})
+/** Only a fresh, single model result can annotate the title. A view day has no words. */
+const schedule = computed(() => {
+  if (!fresh.value || ctx.value.noModelDue === title.value || modelDrafts.value.length !== 1) return null
+  const items = reading.value!.result.items
+  if (items.length !== 1) return null
+  const item = items[0]!
+  const due = modelDue(title.value, item, ctx.value.now)
+  return due ? { due, spans: modelDateSpans(title.value, item) } : null
 })
 
 watch(title, (t) => {
@@ -273,7 +256,7 @@ async function read(t: string) {
 /** One record: the model fills the note line when it is empty or was its own; it never replaces what was typed */
 function fillFromReading() {
   const d = modelDrafts.value
-  if (!d || d.length !== 1) return
+  if (d.length !== 1) return
   if (!note.value.trim() || noteBy.value === 'model') {
     note.value = d[0]!.note
     noteBy.value = d[0]!.note ? 'model' : null
@@ -287,20 +270,12 @@ onBeforeUnmount(() => {
 
 // ---------- what the field shows ----------
 
-/** Several records: the list inside the card, from the model's reading or the rules */
-const list = computed<{ drafts: LineDraft[], stale: boolean } | null>(() => {
-  const m = modelDrafts.value
-  if (m && m.length > 1) return { drafts: m, stale: !fresh.value }
-  if (m && fresh.value) return null
-  const r = rules.value.drafts
-  return r.length > 1 ? { drafts: r, stale: false } : null
-})
-/** One record: the model's when its reading is for these words, else the rules' */
-const single = computed<LineDraft | null>(() => {
-  const m = modelDrafts.value
-  if (m && fresh.value && m.length === 1) return m[0]!
-  return rules.value.drafts[0] ?? null
-})
+const list = computed(() => modelDrafts.value.length > 1
+  ? { drafts: modelDrafts.value, stale: !fresh.value }
+  : null)
+const single = computed(() => fresh.value && modelDrafts.value.length === 1
+  ? modelDrafts.value[0]
+  : local.value.drafts[0])
 const chipPage = computed(() => place.value?.pageId ?? single.value?.pageId ?? data.inbox.id)
 const chipPageObj = computed(() => data.pages[chipPage.value])
 watch(chipPage, () => {
@@ -314,13 +289,13 @@ const targetTemplates = computed(() => chipPageObj.value?.templates ?? [])
 const template = computed(() => targetTemplates.value.find(t => t.id === byTemplate.value) ?? null)
 const chipName = computed(() => chipSparkles.value ? 'Авто' : chipPageObj.value?.title || 'Без названия')
 
-const due = computed(() => manualDue.value ?? (date.value || modelDate.value ? single.value?.due ?? date.value?.due : null))
+const due = computed(() => manualDue.value ?? schedule.value?.due ?? null)
 const dueText = computed(() => {
   if (!due.value) return props.mode === 'today' ? 'сегодня' : ''
   const base = formatDue(due.value, now.value)
   return due.value.repeat ? `${base} · ${formatRepeat(due.value.repeat)}` : base
 })
-const marks = computed(() => manualDue.value || list.value ? [] : date.value?.spans ?? [])
+const marks = computed(() => schedule.value?.spans ?? [])
 const clearLabel = computed(() => {
   if (!due.value) return ''
   if (marks.value.length) return 'Оставить текстом'
@@ -328,11 +303,11 @@ const clearLabel = computed(() => {
 })
 const quickDues = computed(() => dueChoices(now.value))
 
-/** Offline, the same reading supplies both the chips and the final record. */
+/** An automatic destination can have a different URL field from the initial page. */
 const captured = computed(() => {
-  if (!modelOn.value && rules.value.capture) return rules.value.capture
-  if (!modelOn.value || list.value || !hasWords.value) return { values: {}, chips: [], rest: title.value }
-  return extractCapture(title.value, chipPageObj.value, { skip: skippedProps.value, includeQuantity: false })
+  if (list.value || !hasWords.value) return []
+  if (chipPage.value === local.value.drafts[0]?.pageId) return local.value.capture?.chips ?? []
+  return extractCapture(title.value, chipPageObj.value, { skip: skippedProps.value }).chips
 })
 
 /** Detected shopping department for the adaptive interior footer */
@@ -355,8 +330,8 @@ const inputActive = computed(() => open.value || pop.value !== null || addMenu.v
 /** Stacked multi-row form layout while active, showing a split list, or holding an unsent note */
 const expanded = computed(() => inputActive.value || !!list.value || !!(noteOpen.value || note.value.trim()))
 /** Adaptive interior metadata footer: appears only during active input when useful context is present */
-const showAiHint = computed(() => modelOn.value && chipAuto.value && hasWords.value && !due.value && !detectedDept.value && !captured.value.chips.length && !template.value)
-const showTray = computed(() => inputActive.value && !list.value && !!(detectedDept.value || captured.value.chips.length || template.value || screenDay.value || showAiHint.value))
+const showAiHint = computed(() => modelOn.value && chipAuto.value && hasWords.value && !due.value && !detectedDept.value && !captured.value.length && !template.value)
+const showTray = computed(() => inputActive.value && !list.value && !!(detectedDept.value || captured.value.length || template.value || screenDay.value || showAiHint.value))
 
 const anyRecord = computed(() => data.liveRecords.some(r => !r.seed))
 const hasWords = computed(() => !!title.value.trim())
@@ -496,13 +471,9 @@ function pickNew(name: string) {
   pick(listPage(name).id)
 }
 const popCurrent = computed(() => autoRow.value?.on ? null : typeof pop.value === 'number' ? list.value?.drafts[pop.value]?.pageId ?? chipPage.value : chipPage.value)
-/** Keep the words when dismissing a date or replacing it with a manual choice. */
-function dismissReading() {
-  if (date.value) noDate.value = date.value.words
-  else if (modelDate.value) noModelDue.value = title.value
-}
+/** Clearing a manual or suggested date keeps these words, including across a pending reply. */
 function dropDate() {
-  dismissReading()
+  noModelDue.value = title.value
   manualDue.value = null
   focusTitle()
 }
@@ -543,7 +514,6 @@ function onDuePicked(next: Due | null) {
     dropDate()
     return
   }
-  dismissReading()
   manualDue.value = next
 }
 function dropCaptured(propId: Id) {
@@ -625,7 +595,6 @@ function snapshot(): UpdateDraft {
     noteOpen: noteOpen.value,
     noteBy: noteBy.value,
     manualDue: manualDue.value,
-    noDate: noDate.value,
     noModelDue: noModelDue.value,
     picked: picked.value,
     auto: auto.value,
@@ -642,7 +611,6 @@ function restore(draft: UpdateDraft) {
   noteOpen.value = draft.noteOpen || !!draft.note
   noteBy.value = draft.noteBy ?? null
   manualDue.value = draft.manualDue ?? null
-  noDate.value = draft.noDate ?? null
   noModelDue.value = draft.noModelDue ?? null
   picked.value = draft.picked && isChoosable(data.pages[draft.picked]) ? draft.picked : null
   auto.value = !!draft.auto
@@ -711,12 +679,6 @@ onBeforeUnmount(() => {
   if (sendNotice && ui.notice?.id === sendNotice.id) ui.notice = null
 })
 
-/** The words of a record whose own note was typed: the title as typed, cleaned by the rules */
-function typedTitle(t: string) {
-  if (rules.value.drafts.length === 1) return rules.value.drafts[0]!.text
-  return cleanRecordText(date.value && !manualDue.value ? readDue(t, Date.now()).rest || t : t)
-}
-
 /** Send what is typed; `stay` keeps the field focused and empty for the next record */
 function send(stay = true) {
   const t = title.value.trim()
@@ -725,26 +687,17 @@ function send(stay = true) {
   pop.value = null
   addMenu.value = false
   duePickerOpen.value = false
-  const m = modelDrafts.value
-  const ready = !!m?.length && fresh.value
-  const cap = captured.value
-  let drafts: LineDraft[]
-  if (!modelOn.value) {
-    drafts = rules.value.drafts.map(d => ({ ...d, due: manualDue.value ?? d.due }))
-  } else if (ready && m!.length === 1) {
-    const d0 = m![0]!
-    const shown = noteBy.value === 'model' || !d0.note
-    const mergedValues = cap.chips.length ? { ...cap.values, ...d0.values } : d0.values
-    drafts = [{ ...d0, text: shown ? d0.text : typedTitle(t), note: note.value.trim(), due: manualDue.value ?? d0.due, pageId: chipPage.value, values: mergedValues, by: place.value?.by ?? 'auto' }]
-  } else {
-    const sourceTitle = !ready && cap.chips.length && rules.value.drafts.length <= 1 ? cap.rest : title.value
-    drafts = ready ? m! : readLine(sourceTitle, note.value, rules.value.drafts.length === 1 ? singleCtx.value : ctx.value).drafts
-    if (drafts.length === 1) {
-      const d0 = drafts[0]!
-      const targetCap = cap.chips.length ? extractCapture(title.value, data.pages[d0.pageId], { skip: skippedProps.value, includeQuantity: false }) : null
-      const mergedValues = targetCap?.chips.length ? { ...targetCap.values, ...d0.values } : d0.values
-      drafts = [{ ...d0, due: manualDue.value ?? d0.due, values: mergedValues }]
-    }
+  const ready = fresh.value && modelDrafts.value.length > 0
+  let drafts = ready ? modelDrafts.value : local.value.drafts
+  if (drafts.length === 1) {
+    const draft = drafts[0]!
+    const keepTitle = ready && noteBy.value !== 'model' && draft.note
+    drafts = [{
+      ...draft,
+      text: keepTitle ? local.value.drafts[0]?.text ?? t : draft.text,
+      note: note.value.trim(),
+      due: manualDue.value ?? draft.due
+    }]
   }
   const boardStage = desktopHome.value ? null : useBoardStage().value
   const column = boardStage?.propId && boardStage.optionId
@@ -762,8 +715,8 @@ function send(stay = true) {
   const typed = snapshot()
   const filed = file(t, drafts, typed, tpl?.id, column)
   const hasBoardStage = (column || boardStage?.dueDate) && drafts.some(d => d.pageId === boardStage?.pageId)
-  if (modelOn.value && !ready && !tpl && !manualDue.value && !cap.chips.length && !hasBoardStage && !(readDue(t, Date.now()).due && !date.value)) {
-    const keepTitle = (d: LineDraft): LineDraft => typedNote ? { ...d, text: typedTitle(t), note: typedNote } : d
+  if (modelOn.value && !ready && !tpl && !manualDue.value && !captured.value.length && !hasBoardStage && noModelDue.value !== title.value) {
+    const keepTitle = (d: LineDraft): LineDraft => typedNote ? { ...d, text: drafts[0]!.text, note: typedNote } : d
     void journal.lateRead(filed, t, typedNote, lineCtx, { here, keepTitle }, (again) => {
       const read = again.ids.map(id => data.records[id]).filter(r => !!r).map(r => ({ pageId: r!.pageId, due: r!.due } as LineDraft))
       landed(again, read, typed, true)
@@ -781,15 +734,11 @@ function sendOutbox(raw: string) {
   const outboxCtx: LineContext = {
     pages: journal.targets(),
     inboxId: data.inbox.id,
-    learned: data.learned,
-    recent: data.recent,
     now: now.value,
     place: null,
     rows: {},
-    noDate: null,
     today: false,
     day: null,
-    sort: modelOn.value,
     route: modelOn.value && data.settings.aiRoute !== false,
     split: modelOn.value && data.settings.aiSplit !== false,
     department: modelOn.value && data.settings.aiDepartment !== false
@@ -818,7 +767,6 @@ function reset() {
   noteOpen.value = false
   noteBy.value = null
   manualDue.value = null
-  noDate.value = null
   noModelDue.value = null
   rows.value = {}
   if (props.mode !== 'home' || desktopHome.value) picked.value = null
@@ -1281,7 +1229,7 @@ function titleKey(e: KeyboardEvent) {
           v-if="showTray"
           :screen-day="screenDay"
           :detected-dept="detectedDept"
-          :captured="captured.chips"
+          :captured="captured"
           :template="template"
           :show-ai-hint="showAiHint"
           :has-words="hasWords"

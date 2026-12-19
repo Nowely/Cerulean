@@ -2,7 +2,6 @@
 import { computed, nextTick, reactive, ref, useId, useTemplateRef, watch } from 'vue'
 import type { Page, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { COMMON_UNITS } from '~/domain/quantity'
 import { stockView } from '~/domain/stock'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import { stepStockInput, stockDraft, stockEditorPatch, type StockDraft } from './stock-editor'
@@ -20,7 +19,7 @@ const emit = defineEmits<{ closed: [] }>()
 const data = useDataStore()
 const draft = reactive<StockDraft>({ amount: '', norm: '', unit: '' })
 const initial = ref<StockDraft>({ amount: '', norm: '', unit: '' })
-const session = ref<{ pageId: string, recId: string, stock: StockConfig, title: string, unit: string } | null>(null)
+const session = ref<{ pageId: string, recId: string, stock: StockConfig, title: string } | null>(null)
 const error = ref('')
 const amountInput = useTemplateRef<HTMLInputElement>('amountInput')
 
@@ -28,7 +27,8 @@ const amountId = useId()
 const normId = useId()
 const unitId = useId()
 
-const amountName = computed(() => props.page.props.find(p => p.id === props.stock.amountProp)?.name || 'Осталось')
+const amountProp = computed(() => props.page.props.find(p => p.id === props.stock.amountProp))
+const amountName = computed(() => amountProp.value?.name || 'Осталось')
 const normName = computed(() => props.page.props.find(p => p.id === props.stock.normProp)?.name || 'Норма')
 const hasTracked = computed(() => initial.value.amount !== '' || initial.value.norm !== '')
 const buyViewName = computed(() => {
@@ -47,10 +47,7 @@ watch(open, async (value) => {
     norm: initial.value.norm,
     unit: initial.value.unit || props.prefillUnit || ''
   })
-  session.value = {
-    pageId: props.page.id, recId: rec.id, stock, title: rec.text,
-    unit: props.page.props.find(p => p.id === stock.amountProp)?.unit?.trim() || 'шт'
-  }
+  session.value = { pageId: props.page.id, recId: rec.id, stock, title: rec.text }
   error.value = ''
   await nextTick()
   amountInput.value?.focus()
@@ -61,12 +58,6 @@ function bump(field: 'amount' | 'norm', delta: -1 | 1) {
   if (next === null) return
   draft[field] = String(next).replace('.', ',')
   error.value = ''
-}
-
-function pickUnit(u: string) {
-  const defaultUnit = session.value?.unit ?? 'шт'
-  if (draft.unit.trim() === u) draft.unit = ''
-  else draft.unit = u === defaultUnit ? '' : u
 }
 
 /** Fully removes stock fields and metadata so the record can move cleanly without stock-conflict. */
@@ -211,21 +202,9 @@ function save() {
           :id="unitId"
           v-model="draft.unit"
           type="text"
-          :placeholder="session?.unit"
+          :placeholder="amountProp?.unit"
           class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
         >
-        <div class="flex flex-wrap gap-1.5 pt-0.5">
-          <button
-            v-for="u in COMMON_UNITS"
-            :key="u"
-            type="button"
-            class="inline-flex h-7.5 cursor-pointer items-center rounded-item px-2.5 text-13 transition-colors"
-            :class="(draft.unit.trim() || session?.unit) === u ? 'bg-accent-soft font-medium text-accent-ink' : 'bg-btn text-toned hover:bg-btn-pressed hover:text-highlighted'"
-            @click="pickUnit(u)"
-          >
-            {{ u }}
-          </button>
-        </div>
       </div>
 
       <p

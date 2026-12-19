@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { dayAim, formatDue, formatDueLong, formatAdded } from '~/domain/dates'
-import { cleanRecordText, dropPrefix, parseDue, parseQty, splitItems, splitParts } from '~/domain/parse'
+import { cleanRecordText } from '~/domain/parse'
 import { plural, lowerFirst, genitive } from '~/domain/text'
 import { demo } from '~/domain/seed'
 import { newPage, newRecord } from '~/domain/factory'
 import { pageSubline, recordSummary } from '~/domain/summary'
-import { classify, guessOption, pageNamed } from '~/domain/rules'
+import { classify, learnWord, pageNamed } from '~/domain/rules'
 import { recent } from '~/domain/search'
 import { applyView, boardProp, computeViewSummary, filterRecords, noValueLabel } from '~/domain/views'
 import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber, readNumberInput, stepNumberValue } from '~/domain/props'
@@ -49,36 +49,11 @@ describe('dates', () => {
   })
 })
 
-describe('parse', () => {
-  it('finds dates and times', () => {
-    expect(parseDue('позвонить стоматологу сегодня в 10', NOW)).toEqual({ due: { date: '2026-10-19', time: '10:00' }, rest: 'позвонить стоматологу' })
-    expect(parseDue('пробежка в 7', NOW).due).toEqual({ date: '2026-10-19', time: '19:00' })
-    expect(parseDue('встреча в 7 утра', NOW).due).toEqual({ date: '2026-10-20', time: '7:00' })
-    expect(parseDue('встреча в 7 вечера', NOW).due).toEqual({ date: '2026-10-19', time: '19:00' })
-    expect(parseDue('встреча в 7:30 вечера', NOW).due).toEqual({ date: '2026-10-19', time: '19:30' })
-    expect(parseDue('Поезд завтра 7:30 вечера', NOW)).toEqual({ due: { date: '2026-10-20', time: '19:30' }, rest: 'Поезд' })
-    expect(parseDue('поезд 7:30', NOW)).toEqual({ due: { date: '2026-10-20', time: '7:30' }, rest: 'поезд' })
-    expect(parseDue('вернуть книгу в субботу', NOW)).toEqual({ due: { date: '2026-10-24' }, rest: 'вернуть книгу' })
-    expect(parseDue('записаться на забег до 1 ноября', NOW)).toEqual({ due: { date: '2026-11-01' }, rest: 'записаться на забег' })
-    expect(parseDue('оплатить через неделю', NOW).due).toEqual({ date: '2026-10-26' })
-    expect(parseDue('хлеб', NOW)).toEqual({ due: null, rest: 'хлеб' })
-  })
-  it('reads quantities and lists', () => {
-    expect(parseQty('молоко 2 л')).toEqual({ qty: '2 л', rest: 'молоко' })
-    expect(parseQty('сыр 300 грамм')).toEqual({ qty: '300 г', rest: 'сыр' })
-    expect(splitItems('молоко, яйца и сыр')).toEqual(['Молоко', 'Яйца', 'Сыр'])
-    expect(splitItems('купить молоко и хлеб')).toEqual(['Молоко', 'Хлеб'])
-    expect(splitItems('надо взять сыр')).toEqual(['Сыр'])
-  })
-  it('splits a send on commas, semicolons and new lines, but not «2,5 л» (v22, U3)', () => {
-    expect(splitParts('сыр, позвонить бабушке')).toEqual(['сыр', 'позвонить бабушке'])
-    expect(splitParts('молоко 2,5 л; хлеб\nсыр')).toEqual(['молоко 2,5 л', 'хлеб', 'сыр'])
-    expect(splitItems('молоко 2,5 л, яйца')).toEqual(['Молоко 2,5 л', 'Яйца'])
-  })
-  it('keeps the text as typed, drops only a routing prefix (v22, U11)', () => {
+describe('record text', () => {
+  it('keeps the text and routing prefix as typed', () => {
     expect(cleanRecordText('где паспорт?')).toBe('Где паспорт?')
     expect(cleanRecordText('позвонить в ЖЭК!,')).toBe('Позвонить в ЖЭК!')
-    expect(dropPrefix('идея: сервис для обмена книгами')).toBe('сервис для обмена книгами')
+    expect(cleanRecordText('идея: сервис для обмена книгами')).toBe('Идея: сервис для обмена книгами')
   })
   it('agrees numbers and keeps abbreviations', () => {
     expect(plural(1, ['дело', 'дела', 'дел'])).toBe('дело')
@@ -207,40 +182,27 @@ describe('words and lists', () => {
   })
 })
 
-describe('simple rules', () => {
+describe('Inbox suggestions', () => {
   const d = liveDemo()
   const id = (title: string) => d.pages.find(p => p.title === title)!.id
-  it('files clear lines', () => {
-    expect(classify('кефир', d.pages).pageId).toBe(id('Покупки'))
-    expect(classify('молоко, яйца, сыр', d.pages).pageId).toBe(id('Покупки'))
-    expect(classify('позвонить стоматологу сегодня в 10', d.pages).pageId).toBe(id('Задачи'))
-    expect(classify('вызвать сантехника', d.pages).pageId).toBe(id('Дела по дому'))
-    expect(classify('прочитать «Мастер и Маргарита»', d.pages).pageId).toBe(id('Книги'))
-    // A typed prefix names the page over a topic word of another one
-    expect(classify('идея: сад на балконе', d.pages).pageId).toBe(id('Идеи'))
-    expect(classify('цель: купить велосипед', d.pages).pageId).toBe(id('Цели'))
+  it.each([
+    'кефир', 'молоко, яйца, сыр', 'позвонить стоматологу сегодня в 10', 'вызвать сантехника',
+    'прочитать «Мастер и Маргарита»', 'идея: сад на балконе', 'цель: купить велосипед',
+    'подарок маме на др', 'позвонить маме', 'оплатить интернет', '购物：牛奶'
+  ])('does not infer a destination for %s without history', (text) => {
+    expect(classify(text, d.pages).pageId).toBeNull()
   })
-  it('leaves unclear lines unfiled', () => {
-    const r = classify('подарок маме на др', d.pages, {})
-    expect(r.pageId).toBeNull()
+  it('uses past moves without breaking ties by repeated words or suggesting missing pages', () => {
+    const ideas = id('Идеи')
+    const learned = { подар: ideas, маме: id('Задачи'), цветы: ideas }
+    expect(classify('Подарок маме, маме', d.pages, learned).pageId).toBeNull()
+    expect(classify('Подарок маме: цветы', d.pages, learned).pageId).toBe(ideas)
+    expect(classify('Подарок', d.pages.filter(p => p.id !== ideas), learned).pageId).toBeNull()
   })
-  it('files calls and payments to Задачи (U5)', () => {
-    expect(classify('позвонить маме', d.pages).pageId).toBe(id('Задачи'))
-    expect(classify('оплатить интернет', d.pages).pageId).toBe(id('Задачи'))
-  })
-  it('returns null when no matching page exists (U5)', () => {
-    const shop = d.pages.find(p => p.title === 'Покупки')!
-    const r = classify('позвонить маме', [shop], {})
-    expect(r.pageId).toBeNull()
-  })
-  it('learns from a move', () => {
-    const r = classify('подарок маме на др', d.pages, { подар: id('Идеи'), маме: id('Идеи') })
-    expect(r.pageId).toBe(id('Идеи'))
-  })
-  it('guesses shopping department option', () => {
-    const p = d.pages.find(x => x.title === 'Покупки')!
-    const dept = p.props.find(x => x.name === 'Отдел')!
-    expect(dept.options!.find(o => o.id === guessOption('батон', dept))!.name).toBe('Хлеб и выпечка')
+  it.each(['Купить', 'Подарок', '购物清单', '牛奶', 'أغراض', 'Épices'])('uses the same learned key for %s in any script', (word) => {
+    const pageId = id('Идеи')
+    const learned = learnWord({}, word, pageId)
+    expect(classify(word.normalize('NFD').toLowerCase(), d.pages, learned).pageId).toBe(pageId)
   })
   it('finds a page by its name in any case', () => {
     const gifts = { ...d.pages.find(p => p.title === 'Идеи')!, id: 'gifts', title: 'Подарки' }
@@ -340,11 +302,11 @@ describe('properties (v22 item 30)', () => {
     expect(toText.prop.unit).toBeUndefined()
     const when: PropDef = { id: 'w', name: 'Когда', type: 'text' }
     const toDate = convertValues(when, 'date', [['a', 'завтра'], ['b', '2026-11-02'], ['c', 'купить завтра'], ['d', 'когда-нибудь']], NOW, id)
-    expect([...toDate.values]).toEqual([['a', '2026-10-20'], ['b', '2026-11-02'], ['c', null], ['d', null]])
-    expect(toDate.dropped).toEqual(['c', 'd'])
+    expect([...toDate.values]).toEqual([['a', null], ['b', '2026-11-02'], ['c', null], ['d', null]])
+    expect(toDate.dropped).toEqual(['a', 'c', 'd'])
     expect(convertValues(toDate.prop, 'text', [['b', '2026-11-02']], NOW, id).values.get('b')).toBe(formatValue(toDate.prop, '2026-11-02', NOW))
     expect(readNumber('1 000')).toBeNull()
-    expect(readDate('2026-11-02', NOW)).toBe('2026-11-02')
+    expect(readDate('2026-11-02')).toBe('2026-11-02')
   })
 
   it('writes a value the way the record page shows it', () => {

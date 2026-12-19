@@ -501,6 +501,12 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-16 · Schedule from the Inbox list.** If the view shows «Срок», an open Inbox row without a date offers a calendar next to the move action. The existing date picker sets, changes and clears the deadline. The title still opens the card. Choosing today keeps the record in «Входящие» and shows that same record in «Сегодня». The list switch controls this view independently of the card setting. Read-only previews, selection mode and completed rows have no empty calendar action.
 
+- **2026-12-20 · Leave interpretation of free text to the connected model.** Josh retired language-specific rules for deadlines, recurrence, quantities, prices, routing, list splitting, departments and page icons. This supersedes the earlier local capture and scheduling rules. Until a model responds, keep one title at the selected destination or in Inbox, including shopping verbs, numbers and units. «Репетиция 30 мин» leaves «Время» empty. A manual choice, a view default or a single unambiguous HTTP(S) link can still set a field. Inbox suggestions can use personal history. Explicit date conversions accept ISO dates.
+
+- **2026-12-20 · Highlight only words identified by the model.** The model returns exact fragments of the original title alongside the structured deadline. Highlight matching fragments on a current single-record response. A deadline without a reliable match stays beside the destination. An explicit clock such as 07:30 in a confirmed fragment keeps its morning time. Dismissing the deadline keeps the words and restores the day supplied by the view, if any.
+
+- **2026-12-20 · Configure counter units in properties.** The unit is optional free text. Empty counters start at 1 without an implied suffix. A step changes the amount by one regardless of the unit. Changing a property unit updates the display of bare amounts. Explicit units already entered on a record remain intact.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

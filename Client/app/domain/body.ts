@@ -395,7 +395,7 @@ export interface MentionTarget {
   openedAt?: number
 }
 
-const WORD = /[^0-9a-zа-яё]+/
+const WORD = /[^\p{L}\p{M}\p{N}]+/u
 
 /**
  * Up to `limit` things to mention. Without a query: records and pages whose names share a word with the record (or page)

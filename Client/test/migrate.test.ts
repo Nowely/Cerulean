@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { Storage } from '~/db/idb'
-import { parseSnapshot, toJSON } from '~/domain/export'
+import { parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { DEFAULT_SETTINGS, newPage, newRecord } from '~/domain/factory'
 import { doneViewOf, isPlainDoneView, MIGRATIONS, migrateDataset, migratePage, migrateRecord, MIGRATION_VERSION, showsInlineDone, visiblePageViews, type MigrationStep } from '~/domain/migrate'
-import { TYPE_CATALOG } from '~/domain/props'
+import { formatRecordProp, quantityProp, TYPE_CATALOG } from '~/domain/props'
 import { formatQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import { enableStock } from '~/domain/stock'
 import { applyTemplate, listView } from '~/domain/templates'
@@ -426,8 +426,27 @@ describe('quantity helpers', () => {
     expect(formatQuantity(1.5, 'кг')).toBe('1,5 кг')
     expect(stepQuantity('2 л', 1)).toBe('3 л')
     expect(stepQuantity('2 л', -1)).toBe('1 л')
-    expect(stepQuantity('300 г', 1)).toBe('400 г')
-    expect(stepQuantity('300 г', -1)).toBe('200 г')
-    expect(stepQuantity('', 1, 'шт')).toBe('1 шт')
+    expect(stepQuantity('300 г', 1)).toBe('301 г')
+    expect(stepQuantity('300 г', -1)).toBe('299 г')
+    expect(stepQuantity('0 мл', 1)).toBe('1 мл')
+    expect(stepQuantity('0,5 分钟', -1)).toBe('0 分钟')
+    expect(stepQuantity('', 1)).toBe('1')
+  })
+
+  it('displays the current property unit only on bare quantities, including in Markdown', () => {
+    const page = newPage({ quantityPropId: 'qty', props: [{ id: 'qty', type: 'text', name: 'Объём', unit: '分钟' }] })
+    const prop = quantityProp(page)!
+    const rec = newRecord({ pageId: page.id, text: 'Чай', values: { qty: stepQuantity('', 1) } })
+    expect(formatRecordProp(prop, rec, now)).toBe('1 分钟')
+    rec.values.qty = stepQuantity(String(rec.values.qty), 1)
+    expect(rec.values.qty).toBe('2')
+    prop.unit = '杯'
+    expect(formatRecordProp(prop, rec, now)).toBe('2 杯')
+    expect(toMarkdown([page], [rec], [])).toContain('Объём: 2 杯')
+    for (const text of ['2 л', '3 杯', 'сколько нужно']) {
+      rec.values.qty = text
+      expect(formatRecordProp(prop, rec, now)).toBe(text)
+      expect(toMarkdown([page], [rec], [])).toContain(`Объём: ${text}\n`)
+    }
   })
 })

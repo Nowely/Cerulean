@@ -9,16 +9,19 @@ const page = () => enableStock(newPage({ id: 'page' }, 1), { amount: 'amount', n
 const record = (values: Rec['values'], extra: Partial<Rec> = {}) => newRecord({ id: 'r', pageId: 'page', text: 'Кола', values, ...extra }, 1)
 
 describe('stock stepper', () => {
-  it('formats closed and open values with the record unit and decimal comma', () => {
+  it('shows only configured or explicit units with the decimal comma', () => {
     const p = page()
     const rec = record({ amount: 0.5, norm: 2 })
-    expect(stepperText(rec, p, stock, false)).toBe('0,5/2')
-    expect(stepperText(rec, p, stock, true)).toBe('0,5/2 шт')
+    expect(stepperText(rec, p, stock)).toBe('0,5/2')
+    expect(stepperText(record({ amount: 2 }), p, stock)).toBe('2/—')
+    expect(stepperText(record({ amount: null, norm: 2 }), p, stock)).toBe('')
+    const amount = p.props.find(prop => prop.id === stock.amountProp)!
+    amount.unit = 'шт'
+    expect(stepperText(rec, p, stock)).toBe('0,5/2 шт')
+    amount.unit = '分钟'
+    expect(stepperText(rec, p, stock)).toBe('0,5/2 分钟')
     const custom = { ...rec, stockUnits: { amount: 'уп' } }
-    expect(stepperText(custom, p, stock, false)).toBe('0,5/2 уп')
-    expect(stepperText(custom, p, stock, true)).toBe('0,5/2 уп')
-    expect(stepperText(record({ amount: 2 }), p, stock, false)).toBe('2/—')
-    expect(stepperText(record({ amount: null, norm: 2 }), p, stock, false)).toBe('')
+    expect(stepperText(custom, p, stock)).toBe('0,5/2 уп')
   })
 
   it('uses the current record, preserves unrelated fields and units, and reports only entering low', () => {

@@ -7,6 +7,7 @@ import {
   formatRecordProp,
   formatValue,
   hasValue,
+  isListPage,
   isSystemPropType,
   pageHasSubitems,
   propDisplayOf,
@@ -21,7 +22,7 @@ import {
   uniquePropName
 } from '~/domain/props'
 import { sortRecords } from '~/domain/views'
-import { isListPage, readLine, readModel } from '~/domain/auto'
+import { readLine, readModel } from '~/domain/auto'
 import { readResult } from '~/domain/prompt'
 import { departmentProp } from '~/domain/departmentMemory'
 import { emptySide, fileOf, mergeSides, parseFile } from '~/domain/bucket'
@@ -234,11 +235,10 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
     let n = 0
     const nextId = () => `id-${++n}`
     const textProp: PropDef = { id: 't', name: 'Флаг', type: 'text' }
-    const toCheckbox = convertValues(textProp, 'checkbox', [['a', 'да'], ['b', '1'], ['c', 'нет']], NOW, nextId)
-    expect([...toCheckbox.values]).toEqual([['a', true], ['b', true], ['c', null]])
-    // '1' is truthy in TRUTHY_TEXT
-    const toCb2 = convertValues(textProp, 'checkbox', [['a', 'yes'], ['b', '✓'], ['c', 'nope']], NOW, nextId)
-    expect([...toCb2.values]).toEqual([['a', true], ['b', true], ['c', null]])
+    const toCheckbox = convertValues(textProp, 'checkbox', [['a', 'true'], ['b', '1'], ['c', '✓']], NOW, nextId)
+    expect([...toCheckbox.values]).toEqual([['a', true], ['b', true], ['c', true]])
+    const words = convertValues(textProp, 'checkbox', [['a', 'yes'], ['b', 'да'], ['c', 'нет']], NOW, nextId)
+    expect([...words.values]).toEqual([['a', null], ['b', null], ['c', null]])
 
     const cbProp: PropDef = { id: 'cb', name: 'Флаг', type: 'checkbox' }
     const cbToNum = convertValues(cbProp, 'number', [['a', true]], NOW, nextId)
@@ -282,7 +282,7 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
 describe('Quantity role', () => {
   const qty: PropDef = { id: 'qty', name: 'Количество', type: 'text' }
   const context = (page: Page) => ({
-    pages: [page], inboxId: 'inbox', learned: {}, recent: [], now: NOW,
+    pages: [page], inboxId: 'inbox', now: NOW,
     place: { pageId: page.id, by: 'page' as const }
   })
 
@@ -316,9 +316,7 @@ describe('Quantity role', () => {
     await data.init({ dbName })
     const { id } = data.createPage({ title: 'Продукты', props: [qty] })
     expect(data.pages[id]!.quantityPropId).toBeUndefined()
-    const milk = readLine('Молоко 2 л', '', context(data.pages[id]!)).drafts[0]!
-    expect(milk.values).toEqual({ qty: '2 л' })
-    const rec = data.addRecord({ pageId: id, text: milk.text, values: milk.values })
+    const rec = data.addRecord({ pageId: id, text: 'Молоко', values: { qty: '2 л' } })
     data.updateProp(id, qty.id, { name: 'Объём' })
     const other = data.addProp(id, { name: qty.name, type: 'text' })!
     data.moveProp(id, other.id, 0)
@@ -333,9 +331,8 @@ describe('Quantity role', () => {
     for (const page of [reopened.pages[id]!, copy, remote!]) {
       expect(page.quantityPropId).toBe(qty.id)
       const input = readLine('Кефир 2 л', '', context(page))
-      expect(input.capture?.chips).toMatchObject([{ propId: qty.id, propName: 'Объём' }])
-      expect(input.drafts[0]?.text).toBe('Кефир')
-      expect(input.drafts[0]!.values).toEqual({ qty: '2 л' })
+      expect(input.drafts[0]?.text).toBe('Кефир 2 л')
+      expect(input.drafts[0]?.values).toEqual({})
       const item = { text: 'Кефир', pageId: id, qty: '2 л' }
       expect(readModel(readResult({ items: [item] }), 'Кефир 2 л', '', context(page))[0]!.values).toEqual({ qty: '2 л' })
     }
@@ -389,7 +386,7 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     { type: 'number', input: '2,5', stored: 2.5, label: '2,5' },
     { type: 'select', input: 'Кофе', stored: 'coffee', label: 'Кофе' },
     { type: 'date', input: '2026-10-25', stored: '2026-10-25', label: '25 октября' },
-    { type: 'checkbox', input: 'Да', stored: true, label: 'Да' },
+    { type: 'checkbox', input: 'true', stored: true, label: 'Да' },
     { type: 'url', input: 'https://www.example.org/Ab/', stored: 'https://www.example.org/Ab/', label: 'example.org/Ab' },
     { type: 'created', input: 'old', stored: undefined, label: undefined },
     { type: 'updated', input: 'old', stored: undefined, label: undefined }

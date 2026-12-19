@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
-import { readLine } from '~/domain/auto'
+import { readModel } from '~/domain/auto'
+import { readResult } from '~/domain/prompt'
 
 describe('new shopping input', () => {
   beforeEach(() => setActivePinia(createPinia()))
@@ -14,7 +15,8 @@ describe('new shopping input', () => {
     const rec = data.addRecord({ pageId: page.id, text: 'Молоко', done, values: { left: 5, norm: 5 }, stockUnits: { left: 'л' }, note: 'Заметка' })
     const child = data.addRecord({ pageId: page.id, parentId: rec.id, text: 'Подпункт' })
     const before = JSON.stringify(rec)
-    const drafts = readLine('Молоко 2 л', '', { pages: [page], inboxId: page.id, learned: {}, recent: [], now: Date.now(), place: { pageId: page.id, by: 'page' } }).drafts
+    const result = readResult({ items: [{ text: 'Молоко', qty: '2 л', pageId: page.id }] })
+    const drafts = readModel(result, 'Молоко 2 л', '', { pages: [page], inboxId: page.id, now: Date.now() })
     const filed = journal.write('Молоко 2 л', drafts, { here: () => true })
     expect(filed.ids[0]).not.toBe(rec.id)
     expect(data.records[filed.ids[0]!]!.values.qty).toBe('2 л')

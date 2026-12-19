@@ -1,6 +1,7 @@
 // Export and import: the only way data moves between devices. The model key never goes into a file.
 import type { ConnectionField, Entry, Id, KeepingField, Page, PropDef, PropOption, Rec, Section, Settings } from './types'
 import type { Learned } from './rules'
+import { departmentStem } from './departmentMemory'
 import { formatAdded, formatDue } from './dates'
 import { count, normalize, PAGE_FORMS, RECORD_FORMS } from './text'
 import { uid } from './ids'
@@ -10,7 +11,7 @@ import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
 import { DEFAULT_SETTINGS } from './factory'
 import { homeOrder, type HomePosition } from './homeOrder'
-import { isStockProperty, isSystemPropType, quantityProp, safeHref } from './props'
+import { formatRecordProp, isStockProperty, isSystemPropType, quantityProp, safeHref } from './props'
 
 export interface Snapshot {
   app: 'cerulean'
@@ -50,7 +51,9 @@ export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], n
         const v = r.values[p.id]
         if (v === null || v === undefined || v === '' || v === false) return ''
         if (p.type === 'checkbox') return `${p.name}: Да`
-        const unit = page.stocks?.some(s => s.amountProp === p.id) ? stockUnit(r, page, p.id) : p.unit
+        if (p.type === 'text' && p.unit) return `${p.name}: ${formatRecordProp(p, r, now)}`
+        const stock = page.stocks?.find(s => s.amountProp === p.id || s.normProp === p.id)
+        const unit = stock ? stockUnit(r, page, stock.amountProp) : p.unit
         const text = p.type === 'select' ? p.options?.find(o => o.id === v)?.name : `${v}${unit ? ` ${unit}` : ''}`
         return text ? `${p.name}: ${text}` : ''
       })
@@ -286,7 +289,7 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
         const next = { ...memory[mapped.id] }
         for (const [stem, option] of Object.entries(words)) {
           const mappedOption = mapped.options.get(option)
-          if (!/^[a-zа-я0-9]{3,5}$/.test(stem) || !source.options?.some(o => o.id === option) || !mappedOption || Object.hasOwn(next, stem)) continue
+          if (departmentStem(stem) !== stem || !source.options?.some(o => o.id === option) || !mappedOption || Object.hasOwn(next, stem)) continue
           next[stem] = mappedOption
           memoryChanged = true
         }

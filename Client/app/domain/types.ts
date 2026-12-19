@@ -202,7 +202,7 @@ export interface Page {
   props: PropDef[]
   /** The quantity counter follows this property through renames. Older pages use its original name. */
   quantityPropId?: Id
-  /** Hand-corrected shopping departments, by property ID and first-word stem. */
+  /** Hand-corrected shopping departments, by property ID and item key. */
   departmentMemory?: Record<Id, Record<string, Id>>
   /** The order of «Свойства»: property ids with 'due' and 'note' among them. Without it the page's own come first */
   propOrder?: (Id | BuiltinProp)[]

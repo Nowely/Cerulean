@@ -4,7 +4,8 @@ import { useRecordActions } from '~/composables/useRecordActions'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import type { BodyDoc, BodyNode, PropDef } from '~/domain/types'
-import { readLine } from '~/domain/auto'
+import { readLine, readModel } from '~/domain/auto'
+import { readResult } from '~/domain/prompt'
 import { applyView, computeViewSummary } from '~/domain/views'
 import { bodyOf, docText } from '~/domain/body'
 import { newPage } from '~/domain/factory'
@@ -271,7 +272,7 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     const column = { pageId: shop.id, propId: dept.id, optionId: dairy.id }
     const title = 'Молоко 2 л'
     const { drafts } = readLine(title, '', {
-      pages: journal.targets(), inboxId: data.inbox.id, learned: {}, recent: [], now: Date.now(),
+      pages: journal.targets(), inboxId: data.inbox.id, now: Date.now(),
       place: { pageId: shop.id, by: 'page' }
     })
     const here = () => true
@@ -288,41 +289,41 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
 
   it.each([
     ['Молоко 2 л', 'Молоко', 'Количество', 2],
-    ['Репетиция 30 мин', 'Репетиция', 'Время', 30]
-  ] as const)('persists and sums the number in «%s» after a reload', async (title, text, name, amount) => {
+    ['Репетиция 30 мин', 'Репетиция', 'Время', 30],
+    ['排练 30 分钟', '排练', 'Время', 30]
+  ] as const)('keeps «%s» literal and persists an explicit number after a reload', async (title, text, name, amount) => {
     const { data, journal, dbName } = await fresh()
     const page = name === 'Время'
       ? data.livePages.find(p => p.title === 'Быстрый старт')!
       : data.createPage({ title: 'Заказ', props: [{ id: 'qty', name, type: 'number', unit: 'л' }] })
     const propId = page.props.find(p => p.name === name)!.id
     const { drafts } = readLine(title, '', {
-      pages: journal.targets(), inboxId: data.inbox.id, learned: {}, recent: [], now: Date.now(),
+      pages: journal.targets(), inboxId: data.inbox.id, now: Date.now(),
       place: { pageId: page.id, by: 'page' }
     })
-    const filed = journal.write(title, drafts, { here: () => true })
+    const plain = journal.write(title, drafts, { here: () => true })
+    const explicit = { ...drafts[0]!, text, values: { [propId]: amount } }
+    const filed = journal.write(title, [explicit], { here: () => true })
     await data.flush()
     const again = await reload(dbName)
+    const literal = again.records[plain.ids[0]!]!
+    expect(literal.text).toBe(title)
+    expect(literal.values).toEqual({})
     const rec = again.records[filed.ids[0]!]!
     expect(rec).toMatchObject({ text, values: { [propId]: amount } })
-    expect(computeViewSummary(again.pages[page.id]!, [rec], { propId, op: 'sum' })).toMatchObject({ value: amount, filled: 1 })
+    expect(computeViewSummary(again.pages[page.id]!, [literal, rec], { propId, op: 'sum' })).toMatchObject({ value: amount, filled: 1 })
   })
 
-  function file(data: ReturnType<typeof useDataStore>, journal: ReturnType<typeof useJournalStore>, text: string, sort = true) {
-    const drafts = readLine(text, '', {
-      pages: journal.targets(),
-      inboxId: data.inbox.id,
-      learned: data.learned,
-      recent: data.recent,
-      now: Date.now(),
-      sort
-    }).drafts
+  function file(data: ReturnType<typeof useDataStore>, journal: ReturnType<typeof useJournalStore>, text: string, items?: { text: string, pageId: string, qty?: string }[]) {
+    const ctx = { pages: journal.targets(), inboxId: data.inbox.id, now: Date.now() }
+    const drafts = items ? readModel(readResult({ items }), text, '', ctx) : readLine(text, '', ctx).drafts
     return journal.write(text, drafts, { here: () => false })
   }
 
-  it('files a clear line by rules with extracted quantity and records an entry', async () => {
+  it('files a model-supplied quantity and records an entry', async () => {
     const { data, journal } = await fresh({ demo: true })
-    const filed = file(data, journal, 'кефир 1 л')
     const products = data.livePages.find(p => p.title === 'Покупки')!
+    const filed = file(data, journal, 'кефир 1 л', [{ text: 'Кефир', pageId: products.id, qty: '1 л' }])
     expect(filed.pages).toEqual([products.id])
     const rec = data.records[filed.ids[0]!]!
     expect(rec).toMatchObject({ text: 'Кефир', via: 'chat' })
@@ -338,16 +339,20 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     const { page } = (await useRecordActions().prepareInboxMove(rec.id)({ newPage: 'Подарки' }))!
     expect(page.title).toBe('Подарки')
     expect(data.records[rec.id]).toMatchObject({ pageId: page.id, tags: [] })
-    // Subsequent similar words match the learned page
+    // History suggests a move without changing the next draft's destination.
     const next = file(data, journal, 'подарок папе')
-    expect(next.pages).toEqual([page.id])
+    expect(next.pages).toEqual([data.inbox.id])
+    expect(journal.guessesFor(data.records[next.ids[0]!]!, false)).toEqual([page.id])
     await data.flush()
     expect((await reload(dbName)).learned).toMatchObject({ подар: page.id })
   })
 
-  it('splits a multi-page list when sorting is on and journal.undo removes every part', async () => {
+  it('files a multi-page model answer and journal.undo removes every part', async () => {
     const { data, journal } = await fresh({ demo: true })
-    const filed = file(data, journal, 'сыр, позвонить бабушке')
+    const filed = file(data, journal, 'сыр, позвонить бабушке', [
+      { text: 'Сыр', pageId: data.livePages.find(p => p.title === 'Покупки')!.id },
+      { text: 'Позвонить бабушке', pageId: data.livePages.find(p => p.title === 'Задачи')!.id }
+    ])
     const recs = filed.ids.map(id => data.records[id]!)
     expect(recs.map(r => [r.text, data.pages[r.pageId]!.title])).toEqual([['Сыр', 'Покупки'], ['Позвонить бабушке', 'Задачи']])
     journal.undo(filed.entryId)
@@ -355,16 +360,17 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     expect(data.entries.find(e => e.id === filed.entryId)?.kind).toBe('undone')
   })
 
-  it('keeps an unknown neighbour on the same page and keeps day-one filing from creating pages', async () => {
+  it('keeps day-one filing in the Inbox without creating pages', async () => {
     const { data, journal } = await fresh()
     const bread = file(data, journal, 'хлеб')
-    expect(data.pages[bread.pages[0]!]).toMatchObject({ title: 'Покупки', template: 'shop' })
+    expect(bread.pages).toEqual([data.inbox.id])
     const call = file(data, journal, 'позвонить маме')
-    expect(data.pages[call.pages[0]!]!.title).toBe('Задачи')
+    expect(call.pages).toEqual([data.inbox.id])
     file(data, journal, 'прочитать Канемана')
     expect(data.livePages.filter(p => p.kind === 'page').map(p => p.title)).toEqual(['Быстрый старт', 'Покупки', 'Задачи', 'Идеи'])
     journal.undo(bread.entryId)
-    expect(data.recordsOf(bread.pages[0]!)).toEqual([])
+    expect(data.records[bread.ids[0]!]).toBeUndefined()
+    expect(data.records[call.ids[0]!]).toBeDefined()
   })
 
   it('takes a choice in Входящие back with its legacy entry', async () => {
@@ -380,12 +386,14 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     expect(entry.kind).toBe('ask')
   })
 
-  it('recomputes Входящие guesses when new pages appear', async () => {
+  it('suggests a page from explicit history only', async () => {
     const { data, journal } = await fresh()
     const rec = data.addRecord({ pageId: data.inbox.id, text: 'Прочитать Канемана' })
     expect(journal.guessesFor(rec)).toEqual([])
     const books = data.createPage({ title: 'Книги' })
-    expect(journal.guessesFor(rec)).toEqual([books.id])
+    expect(journal.guessesFor(rec, false)).toEqual([])
+    data.teach('Прочитать', books.id)
+    expect(journal.guessesFor(rec, false)).toEqual([books.id])
   })
 })
 

@@ -734,23 +734,36 @@ export default [
     await p.waitForTimeout(150)
     expect((await milkRow.locator('[data-row-qty]').innerText()).trim() === '3 л', `expected 3 л, got ${await milkRow.locator('[data-row-qty]').innerText()}`)
 
-    // Tap quiet «+1» on uncounted «Хлеб» → starts at «1 шт» with inline stepper open
+    // A bare value follows the property unit even after stepping. Explicit units stay intact.
     const breadRow = rowOf(p, 'Хлеб')
     await breadRow.locator('[data-row-count-start]').click()
-    await p.waitForTimeout(150)
-    expect((await breadRow.locator('[data-row-qty]').innerText()).trim() === '1 шт', `expected 1 шт on Хлеб, got ${await breadRow.locator('[data-row-qty]').innerText()}`)
+    expect(await breadRow.locator('[data-row-qty]').innerText() === '1', 'starter invented a unit')
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('button', { name: /^Поля и свойства/ }).tap()
+    await p.getByRole('button', { name: 'Изменить свойство «Количество»' }).tap()
+    await p.getByLabel('Единица измерения').fill('分钟')
+    await store(p, data => data.flush())
+    await p.reload()
+    await breadRow.getByRole('button', { name: 'Количество 1 分钟: Хлеб' }).tap()
+    await breadRow.getByRole('button', { name: 'Больше: Хлеб' }).tap()
+    expect(await breadRow.locator('[data-row-qty]').innerText() === '2 分钟', 'missing configured unit')
+    expect(await milkRow.locator('[data-row-qty]').innerText() === '3 л', 'property replaced a manual unit')
+    expect(await store(p, (data) => {
+      const rec = data.liveRecords.find(r => r.text === 'Хлеб')
+      return rec.values[data.pages[rec.pageId].quantityPropId] === '2'
+    }), 'stepping wrote a property unit into the record')
 
     // Tap tracked stock «Яблоки» (0/3) → expand → tap center value → opens StockEditor right from list
     const applesRow = rowOf(p, 'Яблоки')
-    await applesRow.getByRole('button', { name: /Осталось.*Яблоки/ }).click()
+    await applesRow.getByRole('button', { name: 'Осталось 0/3 шт: Яблоки' }).click()
     const center = applesRow.getByRole('button', { name: /Настроить остаток и норму: Яблоки/ })
     expect(await center.getByText('Осталось', { exact: true }).isVisible(), 'stock property label missing')
     await applesRow.getByRole('button', { name: /Увеличить остаток: Яблоки/ }).click()
-    expect((await center.innerText()).includes('1/3'), 'stock step changed the norm or missed the amount')
+    expect((await center.innerText()).includes('1/3 шт'), 'stock step changed the norm or lost its unit')
     await center.click()
     const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
     await editor.waitFor()
-    expect(await editor.getByRole('button', { name: 'кг', exact: true }).isVisible(), 'quick unit chips missing in StockEditor')
+    expect(await editor.getByLabel('Единица', { exact: true }).getAttribute('placeholder') === 'шт', 'stock editor lost its property unit')
     await editor.getByRole('button', { name: 'Отмена' }).click()
   } },
 
@@ -890,7 +903,7 @@ export default [
     await editor.getByRole('button', { name: 'Увеличить остаток' }).click()
     expect(await amount.inputValue() === '1,1234', 'stock editor rounded the amount')
     await editor.getByLabel('Норма', { exact: true }).fill('')
-    await editor.getByRole('button', { name: 'кг', exact: true }).click()
+    await editor.getByLabel('Единица', { exact: true }).fill('кг')
     await editor.getByRole('button', { name: 'Готово' }).click()
     await editor.waitFor({ state: 'hidden' })
     expect(!await row.getByRole('checkbox').count(), 'inventory table still has an ordinary tick')

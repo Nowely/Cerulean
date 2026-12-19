@@ -1,11 +1,9 @@
-// The main flow (first open → first record → its note): how the field reads a line, by the rules and with a model,
-// and what Главная's cards say. Each case is a «Check:» of handoff/main-flow-delta.md
+// The field before and after a model reply, and Главная's cards.
 import { describe, expect, it } from 'vitest'
 import type { Page, Rec } from '~/domain/types'
 import { firstRun } from '~/domain/seed'
-import { readLine, readModel, type LineContext } from '~/domain/auto'
-import { readDue, splitParts } from '~/domain/parse'
-import { learnWord } from '~/domain/rules'
+import { modelDateSpans, modelDue, readLine, readModel, type LineContext } from '~/domain/auto'
+import type { ModelItem } from '~/domain/model'
 import { cardLine } from '~/domain/summary'
 import { newRecord } from '~/domain/factory'
 import { onlyCollects } from '~/domain/collect'
@@ -21,175 +19,56 @@ function day() {
   const ctx = (extra: Partial<LineContext> = {}): LineContext => ({
     pages: pages.filter(p => !onlyCollects(p)),
     inboxId: inbox.id,
-    learned: {},
-    recent: [],
     now: NOW,
     ...extra
   })
   return { pages, by, inbox, ctx }
 }
 
-/** [title, page, by, due] of each record the field would add */
-const read = (title: string, ctx: LineContext, note = '') => readLine(title, note, ctx).drafts.map(d => [d.text, ctx.pages.find(p => p.id === d.pageId)!.title, d.by, d.due])
-
-describe('the field without a model (Josh 28 Oct, 4 and 9)', () => {
-  it('extracts quantities without treating other numbers as dates', () => {
-    const { by, ctx } = day()
+describe('the field offline and while waiting for a model', () => {
+  it.each([
+    'Молоко 1.5 л 2.5', 'Сок 1.5 банки', 'Купить сыр, кофе и чай', 'Идея: позвонить маме',
+    'Поезд завтра в 07:30', 'Позвонить через 2 часа', 'Зарядка каждый день в 8', 'Встреча 20 декабря',
+    'Репетиция 30 мин', '排练 30 分钟', '明天07:30买牛奶，买面包', 'Milk 2 L; cheese\ntea', ',,,'
+  ])('keeps "%s" as one record without guessing properties, page or date', (title) => {
+    const { inbox, by, ctx } = day()
     const shop = by('Покупки')
-    const qty = shop.props.find(p => p.name === 'Количество')!
-    for (const live of [true, false]) {
-      const place = ctx({ place: { pageId: shop.id, by: 'page' }, live })
-      for (const amount of ['1.5 л', '1,5 л', '1.5 литра']) {
-        const line = readLine(`Молоко ${amount}`, '', place)
-        expect(line.date).toBeNull()
-        expect(line.drafts).toMatchObject([{ text: 'Молоко', values: { [qty.id]: '1,5 л' }, due: null }])
-      }
-      const dated = readLine('Молоко 1.5 л 2.5', '', place)
-      expect(dated.date).toBeNull()
-      expect(dated.drafts).toMatchObject([{ text: 'Молоко 2.5', values: { [qty.id]: '1,5 л' }, due: null }])
-      expect(readLine('Встреча 1.5', '', place).drafts[0]).toMatchObject({ text: 'Встреча 1.5', due: null })
-      for (const word of ['Бутово', 'банкет', 'баня', 'бутерброды']) {
-        const line = readLine(`Встреча 1.5 ${word}`, '', place)
-        expect(line.date).toBeNull()
-        expect(line.drafts).toMatchObject([{ text: `Встреча 1.5 ${word}`, values: {}, due: null }])
-      }
-      for (const [word, unit] of [['бан.', 'бан'], ['банки', 'бан'], ['бут.', 'бут'], ['бутылки', 'бут'], ['пачки', 'пач'], ['упак.', 'уп'], ['упаковки', 'уп']]) {
-        const line = readLine(`Сок 1.5 ${word}`, '', place)
-        expect(line.date).toBeNull()
-        expect(line.drafts).toMatchObject([{ text: 'Сок', values: { [qty.id]: `1,5 ${unit}` }, due: null }])
-      }
-    }
-  })
-
-  it.each(['Поезд завтра в 07:30', 'Позвонить через 2 часа', 'Зарядка каждый день в 8', 'Встреча 20 декабря'])('keeps schedule words in "%s" during preview and send', (title) => {
-    const { ctx } = day()
-    for (const live of [true, false]) {
-      const line = readLine(title, '', ctx({ live, sort: false }))
-      expect(line.date).toBeNull()
-      expect(line.drafts).toMatchObject([{ text: title, due: null }])
+    for (const enabled of [false, true]) {
+      const flags = { route: enabled, split: enabled, department: enabled }
+      expect(readLine(title, '', ctx(flags)).drafts).toEqual([{
+        text: title, pageId: inbox.id, by: 'auto', due: null, values: {}, note: ''
+      }])
+      const target = ctx({ ...flags, place: { pageId: shop.id, by: 'user' } })
+      expect(readLine(title, 'Заметка', target).drafts).toEqual([{
+        text: title, pageId: shop.id, by: 'user', due: null, values: {}, note: 'Заметка'
+      }])
     }
   })
 
   it('keeps the selected day or Today without rewriting a conflicting title', () => {
-    const { ctx } = day()
+    const { by, ctx } = day()
     const title = 'Поезд завтра в 07:30'
-    expect(readLine(title, '', ctx({ today: true })).drafts[0]).toMatchObject({ text: title, due: { date: '2026-10-19' } })
-    expect(readLine(title, '', ctx({ day: '2026-10-24' })).drafts[0]).toMatchObject({ text: title, due: { date: '2026-10-24' } })
-  })
-
-  it('files the line to the chosen place or Входящие without inferring a date', () => {
-    const { by, ctx } = day()
-    expect(read('Купить молоко', ctx())).toEqual([['Купить молоко', 'Входящие', 'auto', null]])
-    expect(read('Позвонить маме завтра в 10', ctx())).toEqual([['Позвонить маме завтра в 10', 'Входящие', 'auto', null]])
-    // Learned words are not used
-    const learned = learnWord({}, 'Подарок Оле', by('Идеи').id)
-    expect(read('Подарок Пете', ctx({ learned }))).toEqual([['Подарок Пете', 'Входящие', 'auto', null]])
-  })
-
-  it('never splits a line: one line is one record, and Покупки drops «купить» without guessing a department', () => {
-    const { by, ctx } = day()
-    const shop = by('Покупки')
-    expect(read('Купить сыр, кофе, чай', ctx({ place: { pageId: shop.id, by: 'user' } }))).toEqual([['Сыр, кофе, чай', 'Покупки', 'user', null]])
-    expect(read('Хлеб, батон', ctx({ place: { pageId: shop.id, by: 'page' } })).map(d => d[0])).toEqual(['Хлеб, батон'])
-    expect(read('Купить молоко и позвонить маме', ctx({ live: true }))).toHaveLength(1)
-    const dept = shop.props.find(p => p.type === 'select')!
-    const [milk] = readLine('Купить молоко', '', ctx({ place: { pageId: shop.id, by: 'user' } })).drafts
-    expect(milk!.values[dept.id]).toBeUndefined()
-  })
-})
-
-describe('the field\'s rules with a model, before it answers (main flow, items 4–8)', () => {
-  it('still distinguishes dates from quantities in model-assisted previews', () => {
-    const { by, ctx } = day()
-    const shop = by('Покупки')
-    const place = ctx({ sort: true, place: { pageId: shop.id, by: 'page' } })
-    const line = readLine('Молоко 1.5 л 2.5', '', place)
-    expect(line.date?.words).toBe('2.5')
-    expect(line.drafts).toMatchObject([{ text: 'Молоко', due: { date: '2027-05-02' } }])
-    for (const word of ['Бутово', 'банкет', 'баня', 'бутерброды']) {
-      expect(readLine(`Встреча 1.5 ${word}`, '', place).drafts[0]).toMatchObject({
-        text: `Встреча ${word}`, due: { date: '2027-05-01' }
-      })
-    }
-  })
-
-  it('shows the place Авто chose, and Входящие when it is unsure (item 5)', () => {
-    const { ctx } = day()
-    expect(read('Купить молоко', ctx({ sort: true }))).toEqual([['Молоко', 'Покупки', 'auto', null]])
-    expect(read('Подарок Оле', ctx({ sort: true }))).toEqual([['Подарок Оле', 'Входящие', 'auto', null]])
-  })
-
-  it('learns a place picked by hand from the first word longer than two letters, «купить» skipped (item 5)', () => {
-    const { by, ctx } = day()
-    const ideas = by('Идеи')
-    const learned = learnWord({}, 'Подарок Оле', ideas.id)
-    expect(Object.values(learned)).toEqual([ideas.id])
-    expect(read('Подарок Пете', ctx({ learned, sort: true }))).toEqual([['Подарок Пете', 'Идеи', 'auto', null]])
-    expect(Object.keys(learnWord({}, 'Купить сыр', ideas.id))).toHaveLength(1)
-    expect(learnWord({}, 'Купить', ideas.id)).toEqual({})
-  })
-
-  it('files to the place picked by hand, the place the page gives, and gives the note to the record (items 4, 12)', () => {
-    const { by, ctx } = day()
-    const ideas = by('Идеи')
-    expect(read('Подарок Оле', ctx({ place: { pageId: ideas.id, by: 'user' } }))).toEqual([['Подарок Оле', 'Идеи', 'user', null]])
-    const shop = by('Покупки')
-    const [milk] = readLine('Купить молоко', '2,5%, большую пачку', ctx({ place: { pageId: shop.id, by: 'page' } })).drafts
-    expect(milk).toMatchObject({ text: 'Молоко', note: '2,5%, большую пачку', by: 'page', pageId: shop.id })
-  })
-
-  it('tints a date where it was typed, files it to Задачи, and keeps the words once the chip is tapped (item 7)', () => {
-    const { ctx } = day()
-    const title = 'Позвонить маме завтра в 10'
-    const date = readLine(title, '', ctx({ sort: true })).date!
-    expect(date.words).toBe('завтра в 10')
-    expect(date.spans.map(([a, b]) => title.slice(a, b + 1))).toEqual(['завтра в 10'])
-    expect(date.due).toEqual({ date: TOMORROW, time: '10:00' })
-    expect(read(title, ctx({ sort: true }))).toEqual([['Позвонить маме', 'Задачи', 'auto', { date: TOMORROW, time: '10:00' }]])
-    expect(readLine(title, '', ctx({ noDate: 'завтра в 10', sort: true })).date).toBeNull()
-    expect(read(title, ctx({ noDate: 'завтра в 10', sort: true }))).toEqual([['Позвонить маме завтра в 10', 'Задачи', 'auto', null]])
-  })
-
-  it('reads «сегодня в 19» and «сегодня» as dates (item 17)', () => {
-    expect(readDue('Забрать посылку сегодня в 19', NOW).due).toEqual({ date: '2026-10-19', time: '19:00' })
-    expect(readDue('Оплатить интернет сегодня', NOW).due).toEqual({ date: '2026-10-19' })
-  })
-
-  it('splits a line into records, keeping a detail with its thing (item 8)', () => {
-    const { ctx } = day()
-    expect(read('Купить молоко, хлеб, яйца', ctx({ sort: true })).map(d => [d[0], d[1]])).toEqual([['Молоко', 'Покупки'], ['Хлеб', 'Покупки'], ['Яйца', 'Покупки']])
-    expect(read('Купить молоко 2,5%, большую пачку', ctx({ sort: true }))).toHaveLength(1)
-    expect(splitParts('Купить молоко 2,5%, большую пачку')).toHaveLength(1)
-    expect(read('Сыр, позвонить бабушке', ctx({ sort: true })).map(d => [d[0], d[1]])).toEqual([['Сыр', 'Покупки'], ['Позвонить бабушке', 'Задачи']])
-  })
-
-  it('does not read the word being typed as a detail word, and reads every word on send (acceptance 1)', () => {
-    const { ctx } = day()
-    const rows = (t: string) => read(t, ctx({ live: true, sort: true })).map(d => d[0])
-    expect(['Купить молоко и п', 'Купить молоко и по', 'Купить молоко и поз'].map(rows)).toEqual([['Молоко', 'П'], ['Молоко', 'По'], ['Молоко', 'Поз']])
-    // A space finishes the word; the send counts every word
-    expect(rows('Купить молоко и по ')).toHaveLength(1)
-    expect(read('Купить молоко и по', ctx({ sort: true }))).toHaveLength(1)
-  })
-
-  it('moves only the row whose chip was tapped, and keeps that pick for the same title (item 8)', () => {
-    const { by, ctx } = day()
-    const ideas = by('Идеи')
-    expect(read('Сыр, позвонить бабушке', ctx({ rows: { 'Позвонить бабушке': ideas.id }, sort: true })).map(d => [d[0], d[1], d[2]]))
-      .toEqual([['Сыр', 'Покупки', 'auto'], ['Позвонить бабушке', 'Идеи', 'user']])
-  })
-
-  it('gives a record written on Сегодня today\'s date (item 12)', () => {
-    const { by, ctx } = day()
     const todo = by('Задачи')
-    expect(read('Оплатить интернет', ctx({ place: { pageId: todo.id, by: 'page' }, today: true })))
-      .toEqual([['Оплатить интернет', 'Задачи', 'page', { date: '2026-10-19' }]])
+    const today = ctx({ today: true, place: { pageId: todo.id, by: 'page' } })
+    expect(readLine(title, '', today).drafts[0]).toMatchObject({ text: title, pageId: todo.id, by: 'page', due: { date: '2026-10-19' } })
+    expect(readLine(title, '', ctx({ day: '2026-10-24' })).drafts[0]).toMatchObject({ text: title, due: { date: '2026-10-24' } })
   })
 })
 
 describe('the field with a model (main flow, items 23–25)', () => {
-  const item = (text: string, pageId: string | null, more: Partial<{ note: string, date: string, time: string }> = {}) =>
-    ({ text, note: more.note ?? '', pageId, date: more.date ?? null, time: more.time ?? null, qty: null, option: null })
+  const item = (text: string, pageId: string | null, more: Partial<ModelItem> = {}): ModelItem =>
+    ({ text, note: '', pageId, date: null, time: null, qty: null, option: null, ...more })
+
+  it('moves only the selected model row, preserving the typed note on the first', () => {
+    const { by, ctx } = day()
+    const shop = by('Покупки')
+    const ideas = by('Идеи')
+    const items = [item('Сыр', shop.id), item('Позвонить бабушке', by('Задачи').id)]
+    const options = ctx({ rows: { 'Позвонить бабушке': ideas.id } })
+    const drafts = readModel({ kind: 'record', items }, 'Сыр, позвонить бабушке', 'Заметка', options)
+    expect(drafts.map(d => [d.text, d.pageId, d.by, d.note]))
+      .toEqual([['Сыр', shop.id, 'auto', 'Заметка'], ['Позвонить бабушке', ideas.id, 'user', '']])
+  })
 
   it('fills the note of one record and puts several each on its page (item 23)', () => {
     const { by, ctx } = day()
@@ -207,12 +86,12 @@ describe('the field with a model (main flow, items 23–25)', () => {
     ])
   })
 
-  it('guesses the department when the model gives none, as the rules would (acceptance 1, G)', () => {
+  it('leaves a department empty when the model supplies none', () => {
     const { by, ctx } = day()
     const shop = by('Покупки')
     const dept = shop.props.find(p => p.type === 'select')!
     const [milk] = readModel({ kind: 'record', items: [item('Молоко', shop.id)] }, 'Купить молоко', '', ctx())
-    expect(dept.options!.find(o => o.id === milk!.values[dept.id])?.name).toBe('Молочное')
+    expect(milk!.values[dept.id]).toBeUndefined()
   })
 
   it('sends what it is unsure of to Входящие, and one record to the place picked by hand (items 23, 25)', () => {
@@ -224,23 +103,36 @@ describe('the field with a model (main flow, items 23–25)', () => {
     expect(readModel({ kind: 'question', items: [] }, 'где ключи', '', ctx())).toEqual([])
   })
 
-  it('keeps the explicit morning clock from preview through a single model reply', () => {
+  it.each([true, false])('keeps a confirmed morning clock with split=%s', (split) => {
     const { ctx } = day()
     const title = 'Поезд завтра в 07:30'
-    const options = ctx({ sort: true, today: true })
-    const due = { date: TOMORROW, time: '7:30' }
-    const preview = readLine(title, '', { ...options, live: true })
-    expect(preview.date).toEqual({ words: 'завтра в 07:30', spans: [[6, title.length]], due })
-    expect(preview.drafts).toMatchObject([{ text: 'Поезд', due }])
-    const answer = item('Поезд', null, { date: TOMORROW, time: '19:30' })
-    expect(readModel({ kind: 'record', items: [answer] }, title, '', options)).toMatchObject([{ text: 'Поезд', due }])
+    const answer = item('Поезд', null, { date: TOMORROW, time: '19:30', dateParts: ['завтра в 07:30'] })
+    expect(modelDateSpans(title, answer)).toEqual([[6, title.length]])
+    const drafts = readModel({ kind: 'record', items: [answer] }, title, '', ctx({ split, today: true }))
+    expect(drafts).toMatchObject([{ text: split ? 'Поезд' : title, due: { date: TOMORROW, time: '7:30' } }])
+  })
+
+  it('requires a complete ordered match before highlighting or correcting time', () => {
+    const title = '明天火车07:30'
+    const answer = item('火车', null, { date: TOMORROW, time: '19:30', dateParts: ['明天', '07:30'] })
+    expect(modelDateSpans(title, answer)).toEqual([[0, 2], [4, 9]])
+    expect(modelDue(title, answer, NOW)).toEqual({ date: TOMORROW, time: '7:30' })
+    for (const dateParts of [[], ['07:30', '明天'], ['后天', '07:30']]) {
+      expect(modelDateSpans(title, { ...answer, dateParts })).toEqual([])
+      expect(modelDue(title, { ...answer, dateParts }, NOW)).toEqual({ date: TOMORROW, time: '19:30' })
+    }
+    expect(modelDue(title, { ...answer, dateParts: ['明天'] }, NOW)?.time).toBe('19:30')
+    expect(modelDue(title, { ...answer, date: null }, NOW)).toBeNull()
+    expect(modelDateSpans(title, { ...answer, date: null })).toEqual([])
+    const repeat = { every: 1, unit: 'day' as const }
+    expect(modelDue('每天', item('跑步', null, { repeat }), NOW)).toEqual({ date: '2026-10-19', repeat })
   })
 
   it('keeps dismissed date words even when the model removes them (item 7)', () => {
     const { by, ctx } = day()
     const todo = by('Задачи')
     const title = 'Позвонить маме завтра в 10'
-    const d = readModel({ kind: 'record', items: [item('Позвонить маме', todo.id, { date: TOMORROW, time: '10:00' })] }, title, '', ctx({ noDate: 'завтра в 10' }))
+    const d = readModel({ kind: 'record', items: [item('Позвонить маме', todo.id, { date: TOMORROW, time: '10:00' })] }, title, '', ctx({ noModelDue: title }))
     expect(d[0]!.due).toBeNull()
     expect(d[0]!.text).toBe(title)
   })
@@ -248,25 +140,27 @@ describe('the field with a model (main flow, items 23–25)', () => {
   it('keeps the chosen page, accepted properties and view day alongside dismissed words', () => {
     const { by, ctx } = day()
     const page = by('Задачи')
-    page.props.push({ id: 'price', name: 'Цена', type: 'number', unit: '₽' })
-    const title = 'Поезд завтра в 07:30 550 ₽'
-    const answer = item('Поезд', null, { date: TOMORROW, time: '7:30', note: 'Вагон 2' })
+    page.props.push({ id: 'price', name: 'Цена', type: 'number', unit: '₽' }, { id: 'link', name: 'Билет', type: 'url' })
+    const text = 'Поезд завтра в 07:30 550 ₽'
+    const link = 'https://tickets.test/Train'
+    const title = `${text} ${link}`
+    const answer = item('Поезд', null, { date: TOMORROW, time: '7:30', note: 'Вагон 2', values: { price: '550' }, dateParts: ['завтра в 07:30'] })
     for (const split of [true, false]) {
-      const options = ctx({ sort: true, today: true, place: { pageId: page.id, by: 'user' }, split, noDate: 'завтра в 07:30' })
+      const options = ctx({ today: true, place: { pageId: page.id, by: 'user' }, split, noModelDue: title })
       const drafts = readModel({ kind: 'record', items: [answer] }, title, '', options)
       expect(drafts).toMatchObject([{
-        pageId: page.id, by: 'user', text: 'Поезд завтра в 07:30', due: { date: '2026-10-19' },
-        note: split ? 'Вагон 2' : '', values: { price: 550 }
+        pageId: page.id, by: 'user', text, due: { date: '2026-10-19' },
+        note: split ? 'Вагон 2' : '', values: { price: 550, link }
       }])
     }
   })
 
-  it('keeps the typed date of one item without spreading it to a split or losing model-only dates', () => {
+  it('accepts only model-supplied dates even when the title names a day', () => {
     const { ctx } = day()
     const one = item('Позвонить', null)
     const dated = item('Позвонить', null, { date: TOMORROW })
     const title = 'Позвонить завтра'
-    expect(readModel({ kind: 'record', items: [one] }, title, '', ctx())[0]?.due).toEqual({ date: TOMORROW })
+    expect(readModel({ kind: 'record', items: [one] }, title, '', ctx())[0]?.due).toBeNull()
     expect(readModel({ kind: 'record', items: [{ ...dated, time: '10:00' }] }, title, '', ctx())[0]?.due).toEqual({ date: TOMORROW, time: '10:00' })
     expect(readModel({ kind: 'record', items: [dated] }, 'Позвонить', '', ctx())[0]?.due).toEqual({ date: TOMORROW })
     expect(readModel({ kind: 'record', items: [one] }, 'Позвонить', '', ctx())[0]?.due).toBeNull()
@@ -275,7 +169,7 @@ describe('the field with a model (main flow, items 23–25)', () => {
 
   it('clears a model-only date for this title alone and falls back to the view day', () => {
     const { ctx } = day()
-    const options = ctx({ sort: true, day: '2026-10-24', noModelDue: 'Позвонить' })
+    const options = ctx({ day: '2026-10-24', noModelDue: 'Позвонить' })
     const answer = item('Позвонить', null, { date: TOMORROW, time: '10:00' })
     const due = (title: string) => readModel({ kind: 'record', items: [answer] }, title, '', options)[0]?.due
     expect(due('Позвонить')).toEqual({ date: options.day })

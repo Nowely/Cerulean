@@ -52,8 +52,20 @@ describe('stock domain', () => {
     expect(stepStock(rec(0.5, 3), config, -1)?.values.left).toBe(0)
     expect(stepStock(rec(100, 200), config, 1)?.values.left).toBe(101)
     expect(stockUnit(old, page(), 'left')).toBe('уп')
-    expect(stockUnit(editStock(old, config, { unit: '' })!, page(), 'left')).toBe('шт')
+    expect(stockUnit(editStock(old, config, { unit: '' })!, page(), 'left')).toBe('')
     expect(stepStock(rec(Number.MAX_VALUE, 1), config, 1)).toBeNull()
+  })
+
+  it('uses the same unit for stock and norm in Markdown, including record overrides', () => {
+    const p = page()
+    const row = rec(2, 5)
+    expect(p.props.every(prop => !prop.unit)).toBe(true)
+    expect(toMarkdown([p], [row], [])).toContain('Осталось: 2, Норма: 5\n')
+    p.props.find(prop => prop.id === ids.amount)!.unit = '分钟'
+    expect(toMarkdown([p], [row], [])).toContain('Осталось: 2 分钟, Норма: 5 分钟')
+    const override = editStock(row, config, { unit: 'уп' })!
+    expect(toMarkdown([p], [override], [])).toContain('Осталось: 2 уп, Норма: 5 уп')
+    expect(stockUnit(editStock(override, config, { unit: '' })!, p, ids.amount)).toBe('分钟')
   })
 
   it('preserves fractional stock across steps without crossing an equal norm', () => {

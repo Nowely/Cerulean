@@ -2,14 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import type { BodyDoc, Page, Rec, ViewDef } from '~/domain/types'
 import { addMonths, formatRepeat, monthGrid, nextRepeatDate } from '~/domain/dates'
-import { readDue } from '~/domain/parse'
 import { formatValue, stepNumberValue } from '~/domain/props'
 import { computeViewSummary, filterRecords, matchesQuery, sortRecords } from '~/domain/views'
 import { search } from '~/domain/search'
 import { extractCapture } from '~/domain/capture'
 import { canDistill, distillOffline } from '~/domain/distill'
 import { promptInput, readDistillResult, readResult, readTriageResult } from '~/domain/prompt'
-import { readLine, readModel } from '~/domain/auto'
+import { modelDateSpans, readLine, readModel } from '~/domain/auto'
 import { parseFile } from '~/domain/bucket'
 import { isPlainDoneView } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
@@ -82,25 +81,17 @@ describe('DatePicker helpers and native tick-to-reschedule (Due.repeat)', () => 
     expect(formatRepeat({ every: 3, unit: 'day' })).toBe('каждые 3 дня')
   })
 
-  it('parses Russian recurrence phrases into Due.repeat with highlight spans', () => {
-    const r1 = readDue('Зарядка каждый день в 8', NOW)
-    expect(r1.due).toEqual({ date: '2026-10-19', time: '8:00', repeat: { every: 1, unit: 'day' } })
-    expect(r1.rest).toBe('Зарядка')
-    expect(r1.spans.length).toBeGreaterThan(0)
-
-    const r2 = readDue('Стендап по будням в 10', NOW)
-    expect(r2.due?.repeat).toEqual({ every: 1, unit: 'day', weekdays: true })
-    expect(r2.due?.time).toBe('10:00')
-
-    const r3 = readDue('Полить цветы по средам', NOW)
-    expect(r3.due?.date).toBe('2026-10-21') // Wednesday after Mon Oct 19
-    expect(r3.due?.repeat).toEqual({ every: 1, unit: 'week' })
-
-    const r4 = readDue('Оплатить интернет каждый месяц', NOW)
-    expect(r4.due?.repeat).toEqual({ every: 1, unit: 'month' })
-
-    const r5 = readDue('Витамины каждые 3 дня', NOW)
-    expect(r5.due?.repeat).toEqual({ every: 3, unit: 'day' })
+  it('only highlights a recurring schedule identified by the model', () => {
+    const page = makePage()
+    const ctx = { pages: [page], inboxId: page.id, now: NOW }
+    const title = 'Зарядка каждый день в 8'
+    expect(readLine(title, '', ctx).drafts[0]).toMatchObject({ text: title, due: null })
+    const result = readResult({ items: [{
+      text: 'Зарядка', pageId: page.id, date: '2026-10-19', time: '8:00',
+      repeat: { every: 1, unit: 'day' }, dateParts: ['каждый день в 8']
+    }] })
+    expect(readModel(result, title, '', ctx)[0]?.due).toEqual({ date: '2026-10-19', time: '8:00', repeat: { every: 1, unit: 'day' } })
+    expect(modelDateSpans(title, result.items[0]!)).toEqual([[8, title.length]])
   })
 
   it('advances recurring due date on toggleDone while keeping record open and supports rapid untick undo', () => {
@@ -206,29 +197,25 @@ describe('Universal Filters, Property Sorting, Metric Summary, and Indexed Searc
 describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI Prompting', () => {
   const qty = { id: 'qty', name: 'Количество', type: 'text' } as const
   const target = (page: Page) => ({
-    pages: [page], inboxId: 'inbox', learned: {}, recent: [], now: NOW,
+    pages: [page], inboxId: 'inbox', now: NOW,
     place: { pageId: page.id, by: 'page' as const }
   })
 
-  it('previews and files independent amounts and URLs once, keeping dismissed tokens, the day and the note', () => {
+  it('captures only a URL and preserves all other words, the day and the note', () => {
     const page = makePage()
     page.props.push(qty)
     const url = 'https://Store.example/Milk?Pack=2л'
-    const title = `купить молоко завтра в 07:30 1.5 литра 90 руб. ${url}`
-    for (const live of [true, false]) {
-      const ctx = { ...target(page), live, day: '2026-10-25' }
-      const line = readLine(title, 'К завтраку', ctx)
-      expect(line.capture?.chips.map(c => c.raw)).toEqual(expect.arrayContaining(['1.5 литра', '90 руб.', url]))
-      expect(line.date).toBeNull()
-      expect(line.drafts).toMatchObject([{
-        text: 'Молоко завтра в 07:30', due: { date: ctx.day }, note: 'К завтраку',
-        values: { qty: '1,5 л', price: 90, link: url }
-      }])
-      const skipped = readLine(title, '', { ...ctx, skippedProps: new Set(['qty', 'link']) })
-      expect(skipped.drafts[0]?.text).toBe(`Молоко завтра в 07:30 1.5 литра ${url}`)
-      expect(skipped.drafts[0]?.values).toEqual({ price: 90 })
-    }
-    expect(extractCapture(title, page, { includeQuantity: false }).values).toEqual({ price: 90, link: url })
+    const text = 'Купить молоко завтра в 07:30 1.5 литра 90 руб.'
+    const title = `${text} ${url}`
+    const ctx = { ...target(page), day: '2026-10-25' }
+    const line = readLine(title, 'К завтраку', ctx)
+    expect(line.capture?.chips.map(c => c.raw)).toEqual([url])
+    expect(line.drafts).toHaveLength(1)
+    expect(line.drafts[0]).toMatchObject({ text, due: { date: ctx.day }, note: 'К завтраку' })
+    expect(line.drafts[0]?.values).toEqual({ link: url })
+    const skipped = readLine(title, '', { ...ctx, skippedProps: new Set(['link']) })
+    expect(skipped.drafts[0]?.text).toBe(title)
+    expect(skipped.drafts[0]?.values).toEqual({})
   })
 
   it('keeps unmatched quantities in the title and never writes raw quantity text to another type', () => {
@@ -243,10 +230,9 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
       expect(readModel(readResult({ items: [item] }), title, '', ctx)[0]?.values).toEqual({})
     }
     const litres = makePage({ props: [{ ...qty, type: 'number', unit: 'л' }] })
-    for (const title of ['Молоко 2 кг', 'Молоко 2', 'Молоко 2 л 3 л']) {
+    for (const title of ['Молоко 2 кг', 'Молоко 2', 'Молоко 2 л 3 л', 'Молоко 1,5 л', '牛奶 2 升']) {
       expect(extractCapture(title, litres)).toEqual({ rest: title, chips: [], values: {} })
     }
-    expect(extractCapture('Молоко 1,5 Л', litres).values).toEqual({ qty: 1.5 })
   })
 
   it('leaves competing targets, repeated values and active stock fields alone, even after dismissal', () => {
@@ -279,8 +265,8 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
     const page = makePage({ props: [qty, { id: 'balance', name: 'Баланс', type: 'number', unit: 'л' }] })
     const title = 'Сверка -2 л сегодня'
     const line = readLine(title, '', target(page))
-    expect(line.drafts[0]?.text).toBe('Сверка сегодня')
-    expect(line.drafts[0]?.values).toEqual({ balance: -2 })
+    expect(line.drafts[0]?.text).toBe(title)
+    expect(line.drafts[0]?.values).toEqual({})
     expect(extractCapture(title, page, { skip: new Set(['balance']) })).toEqual({ rest: title, chips: [], values: {} })
     expect(extractCapture('Модель А2л', page).values).toEqual({})
   })
@@ -293,7 +279,7 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
     const [skipped] = readLine(url, '', { ...target(page), skippedProps: new Set(['link']) }).drafts
     expect(skipped?.text).toBe(url)
     expect(skipped?.values).toEqual({})
-    expect(readLine('2 л', '', target(page)).drafts[0]).toMatchObject({ text: '2 л', values: { qty: '2 л' } })
+    expect(readLine('2 л', '', target(page)).drafts[0]?.values).toEqual({})
   })
 
   it('keeps balanced parentheses in a URL while excluding trailing sentence punctuation', () => {
@@ -304,54 +290,34 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
     expect(extractCapture('Кино https://example.test/Film.', page).values).toEqual({ link: 'https://example.test/Film' })
   })
 
-  it('extracts URL and unit-matched numbers cleanly and respects skip set without guessing departments', () => {
+  it('keeps a dismissed URL without discarding other properties or split records', () => {
     const page = makePage()
-    const cap = extractCapture('Купить кроссовки 1450 ₽ https://store.example/shoes', page)
-    expect(cap.values).toEqual({ link: 'https://store.example/shoes', price: 1450 })
-    expect(cap.chips).toHaveLength(2)
-    expect(cap.rest).toBe('Купить кроссовки')
-
-    // Dismissing price keeps 1450 ₽ verbatim in text
-    const skipped = extractCapture('Купить кроссовки 1450 ₽ https://store.example/shoes', page, { skip: new Set(['price']) })
-    expect(skipped.values).toEqual({ link: 'https://store.example/shoes' })
-    expect(skipped.rest).toContain('1450 ₽')
-
-    // Never extracts bare numbers without matching unit
-    const bare = extractCapture('Купить 3 стула', page)
-    expect(bare.chips).toHaveLength(0)
-  })
-
-  it('keeps a dismissed amount verbatim without discarding other properties or split records', () => {
-    const ctx = {
-      pages: [makePage()], inboxId: 'inbox', learned: {}, recent: [], now: NOW,
-      place: { pageId: 'p1', by: 'user' as const }, skippedProps: new Set(['price'])
-    }
-    const item = { text: 'Чай', pageId: 'p1', note: 'Листовой', date: '2026-10-25', values: { price: '550', link: 'https://tea.test' } }
-    const other = { text: 'Кофе', pageId: 'p1', values: { price: '800' } }
+    const ctx = { ...target(page), split: true, skippedProps: new Set(['link']) }
+    const item = { text: 'Чай', pageId: page.id, note: 'Листовой', date: '2026-10-25', values: { price: '550', link: 'https://tea.test' } }
+    const other = { text: 'Кофе', pageId: page.id, values: { price: '800' } }
     for (const items of [[item], [item, other]]) {
       const drafts = readModel(readResult({ items }), 'Чай 550 руб. https://tea.test', '', ctx)
       expect(drafts).toHaveLength(items.length)
-      expect(drafts[0]).toMatchObject({ text: 'Чай 550 руб.', note: 'Листовой', due: { date: '2026-10-25' } })
-      expect(drafts[0]!.values).toEqual({ link: 'https://tea.test' })
+      expect(drafts[0]).toMatchObject({ text: 'Чай https://tea.test', note: 'Листовой', due: { date: '2026-10-25' } })
+      expect(drafts[0]!.values).toEqual({ price: 550 })
       if (items.length > 1) expect(drafts[1]).toMatchObject({ text: 'Кофе', values: { price: 800 } })
     }
   })
 
-  it.each([
-    ['price', '550 руб.', '800 руб.', '550', '800', 800],
-    ['link', 'https://tea.test/A', 'https://coffee.test/B', 'https://tea.test/A', 'https://coffee.test/B', 'https://coffee.test/B']
-  ] as const)('restores a dismissed %s when a second item was typed after dismissal', (id, first, second, tea, coffee, saved) => {
+  it('restores a dismissed URL when a second item was typed after dismissal', () => {
     const page = makePage()
+    const first = 'https://tea.test/A'
+    const second = 'https://coffee.test/B'
     const title = `Чай ${first}, Кофе ${second}`
-    const skippedProps = new Set(extractCapture(`Чай ${first}`, page, { includeQuantity: false }).chips.map(c => c.propId))
-    expect(skippedProps).toEqual(new Set([id]))
+    const skippedProps = new Set(extractCapture(`Чай ${first}`, page).chips.map(c => c.propId))
+    expect(skippedProps).toEqual(new Set(['link']))
     expect(extractCapture(title, page)).toEqual({ rest: title, chips: [], values: {} })
     const result = readResult({ items: [
-      { text: 'Чай', pageId: page.id, values: { [id]: tea } },
-      { text: 'Кофе', pageId: page.id, values: { [id]: coffee } }
+      { text: 'Чай', pageId: page.id, values: { link: first } },
+      { text: 'Кофе', pageId: page.id, values: { link: second } }
     ] })
     const drafts = readModel(result, title, '', { ...target(page), split: true, skippedProps })
-    expect(drafts.map(d => [d.text, d.values])).toEqual([[`Чай ${first}`, {}], ['Кофе', { [id]: saved }]])
+    expect(drafts.map(d => [d.text, d.values])).toEqual([[`Чай ${first}`, {}], ['Кофе', { link: second }]])
   })
 
   it('distills markdown/bullet/numbered notes offline while skipping headings, [x] items, and duplicates', () => {
@@ -413,8 +379,6 @@ describe('Deterministic Offline Capture, Note Distillation, and Schema-Aware AI 
     const drafts = readModel(res, 'Оплата подписки 599 ₽', '', {
       pages: [p1],
       inboxId: 'inbox',
-      learned: {},
-      recent: [],
       now: NOW,
       place: { pageId: 'p1', by: 'user' }
     })

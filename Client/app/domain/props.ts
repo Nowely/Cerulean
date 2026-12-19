@@ -3,8 +3,8 @@
 // the store applies the result.
 import type { BuiltinProp, Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, Rec } from './types'
 import { PAGE_COLORS } from './types'
+import { formatTextQuantity } from './quantity'
 import { formatAdded, formatDueLong } from './dates'
-import { parseDue } from './parse'
 
 export type Value = Rec['values'][string]
 
@@ -235,7 +235,8 @@ export function formatValue(prop: PropDef, value: Value | undefined, now: number
 export function formatRecordProp(prop: PropDef, rec: Rec, now: number): string {
   if (prop.type === 'created') return formatAdded(rec.addedAt, now)
   if (prop.type === 'updated') return formatAdded(rec.updatedAt ?? rec.addedAt, now)
-  return formatValue(prop, rec.values[prop.id], now)
+  const text = formatValue(prop, rec.values[prop.id], now)
+  return prop.type === 'text' ? formatTextQuantity(text, prop.unit) : text
 }
 
 /** Prefer the visible chip in search results, but also match the complete address. */
@@ -271,15 +272,15 @@ export function stepNumberValue(value: Value | undefined, direction: -1 | 1): nu
   return Math.round(next * 1000) / 1000
 }
 
-/** A date in the app's own words («завтра», «25 октября», «сб») or as YYYY-MM-DD; the whole text must be the date */
-export function readDate(text: string, now: number): string | null {
+/** Only explicit ISO dates convert without a model. */
+export function readDate(text: string): string | null {
   const t = text.trim()
-  if (ISO.test(t)) return t
-  const { due, rest } = parseDue(t, now)
-  return due && !rest.replace(/[\s,.]/g, '') ? due.date : null
+  return ISO.test(t) ? t : null
 }
 
-const TRUTHY_TEXT = new Set(['да', 'true', '1', 'yes', '✓', '✔', '+'])
+export function readCheckbox(text: string): boolean {
+  return /^(true|1|✓|✔|\+)$/i.test(text.trim())
+}
 
 /**
  * A type change converts what it can. Текст ↔ Выбор keeps every value (each distinct text becomes an option, found
@@ -300,8 +301,8 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
     if (isSystemPropType(type)) next = null
     else if (type === 'text' || type === 'url') next = text || null
     else if (type === 'number') next = typeof value === 'boolean' ? (value ? 1 : null) : readNumber(text)
-    else if (type === 'date') next = readDate(text, now)
-    else if (type === 'checkbox') next = value === true || TRUTHY_TEXT.has(text.toLowerCase()) ? true : null
+    else if (type === 'date') next = readDate(text)
+    else if (type === 'checkbox') next = value === true || readCheckbox(text) ? true : null
     else if (type === 'select' && text) {
       let o = options.find(x => keepUrl ? x.name === text : x.name.toLowerCase() === text.toLowerCase())
       if (!o) {

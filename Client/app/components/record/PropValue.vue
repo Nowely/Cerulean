@@ -39,9 +39,10 @@ const stock = computed(() => page.value?.stocks?.find(s => s.amountProp === prop
 const system = computed(() => isSystemPropType(props.prop?.type))
 const value = computed(() => props.prop ? props.rec.values[props.prop.id] ?? null : null)
 const checked = computed(() => value.value === true)
+const unit = computed(() => stock.value && page.value ? stockUnit(props.rec, page.value, stock.value.amountProp) : props.prop?.unit)
 const text = computed(() => {
   if (!props.prop) return ''
-  const prop = stock.value && page.value ? { ...props.prop, unit: stockUnit(props.rec, page.value, props.prop.id) } : props.prop
+  const prop = stock.value ? { ...props.prop, unit: unit.value } : props.prop
   return formatRecordProp(prop, props.rec, now.value)
 })
 const href = computed(() => props.prop?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
@@ -51,7 +52,7 @@ const norm = computed(() => props.prop?.normProp ? props.rec.values[props.prop.n
 const hasNorm = computed(() => props.prop?.type === 'number' && hasValue(value.value) && typeof norm.value === 'number' && typeof value.value === 'number')
 const low = computed(() => hasNorm.value && Number(norm.value) > 0 && Number(value.value) < Number(norm.value))
 const display = computed(() => hasNorm.value
-  ? `${String(value.value).replace('.', ',')} из ${String(norm.value).replace('.', ',')}${stock.value && page.value ? ` ${stockUnit(props.rec, page.value, stock.value.amountProp)}` : props.prop?.unit ? ` ${props.prop.unit}` : ''}`
+  ? `${String(value.value).replace('.', ',')} из ${String(norm.value).replace('.', ',')}${unit.value ? ` ${unit.value}` : ''}`
   : text.value)
 const canStepNumber = computed(() => props.table && !props.readonly && props.prop?.type === 'number' && typeof value.value === 'number' && Number.isFinite(value.value))
 
