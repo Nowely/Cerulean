@@ -229,7 +229,7 @@ describe('startup data migration and view visibility', () => {
     expect(doneViewOf(shop)?.name).toBe('Куплено')
     expect(showsInlineDone(shop, shop.views[0]!)).toBe(true)
 
-    const stockedShop = enableStock(shop, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    const stockedShop = enableStock(shop, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' }, shop.views[0])
     expect(visiblePageViews(stockedShop, stockedShop.views).map(v => v.name)).toEqual(['Купить', 'Запасы'])
     expect(showsInlineDone(stockedShop, stockedShop.views.find(v => v.id === 'stock')!)).toBe(false)
 
@@ -255,7 +255,8 @@ describe('startup data migration and view visibility', () => {
 
   it('respects user hidden toggles, never converts arbitrary non-shop normProp pages, and repairs array record values', () => {
     const base = newPage({ title: 'Покупки' }, now)
-    const shop = enableStock({ ...base, ...applyTemplate(base, 'shop') }, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    const plain = { ...base, ...applyTemplate(base, 'shop') }
+    const shop = enableStock(plain, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' }, plain.views[0])
     // User explicitly hides «Осталось» from shown in the buy view — migratePage must NOT force it back
     const userHidden: Page = {
       ...shop,

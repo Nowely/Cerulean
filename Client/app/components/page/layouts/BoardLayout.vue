@@ -533,7 +533,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               >
                 <span
                   class="text-record"
-                  :class="r.done ? 'text-dimmed line-through' : 'text-highlighted'"
+                  :class="r.done && !isInventoryRecord(page, view, r) ? 'text-dimmed line-through' : 'text-highlighted'"
                 >{{ nb(r.text) }}</span>
                 <span
                   v-if="subsOf(r)"

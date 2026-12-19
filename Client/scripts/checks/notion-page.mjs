@@ -4,6 +4,13 @@ import { BASE, DESKTOP, MOBILE, expect, open, shows, store } from './lib.mjs'
 
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
+async function chooseCounter(p, name) {
+  await p.getByRole('button', { name: 'Счётчики', exact: true }).click()
+  const picker = p.getByRole('dialog', { name: 'Счётчики', exact: true })
+  await picker.getByRole('button', { name, exact: true }).click()
+  await picker.waitFor({ state: 'hidden' })
+}
+
 async function openShelfOption(p) {
   await open(p, '/', false)
   const id = await store(p, async (data) => {
@@ -724,6 +731,17 @@ export default [
     await p.locator('[data-home] [data-name]', { hasText: /^Покупки$/ }).first().click()
     const milkRow = rowOf(p, 'Молоко')
     await milkRow.waitFor()
+    // An existing two-view page can opt in without losing its custom inventory view.
+    const section = p.locator('section[aria-label="Запасы"]')
+    expect(!await section.count(), 'changed a legacy view before opt-in')
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('switch', { name: 'Раздел «Запасы»' }).tap()
+    await p.keyboard.press('Escape')
+    await p.getByRole('dialog').waitFor({ state: 'hidden' })
+    await section.getByText('Макароны', { exact: true }).waitFor()
+    expect(await p.getByRole('tab', { name: 'Запасы' }).isVisible()
+      && await section.getByText('Яблоки', { exact: true }).count() === 1
+      && !await section.getByText('Молоко', { exact: true }).count(), 'wrong section membership or missing legacy tab')
     const milkHeight = (await milkRow.boundingBox()).height
     expect(!(await milkRow.getByText('Количество', { exact: true }).count()), 'property name visible at rest')
     // Tap existing «2 л» chip → inline stepper → tap + → «3 л»
@@ -736,8 +754,27 @@ export default [
 
     // A bare value follows the property unit even after stepping. Explicit units stay intact.
     const breadRow = rowOf(p, 'Хлеб')
-    await breadRow.locator('[data-row-count-start]').click()
+    expect(!await breadRow.locator('[data-row-count-start]').count(), 'empty list counter visible at rest')
+    await chooseCounter(p, 'Количество')
+    const applesRow = rowOf(p, 'Яблоки')
+    const stock = applesRow.getByRole('button', { name: 'Осталось 0/3 шт: Яблоки' })
+    const increase = applesRow.getByRole('button', { name: 'Больше: Яблоки' })
+    await p.setViewportSize({ width: 320, height: 844 })
+    await applesRow.scrollIntoViewIfNeeded()
+    expect(await applesRow.locator('[data-row-qty]').innerText() === '—' && await store(p, (data) => {
+      const rec = data.liveRecords.find(r => r.text === 'Яблоки')
+      return !(data.pages[rec.pageId].quantityPropId in rec.values)
+    }), 'opening the quantity counter on stock wrote an empty value')
+    for (const control of [applesRow.getByRole('button', { name: 'Меньше: Яблоки' }), increase, stock]) {
+      const box = await control.boundingBox()
+      expect(box && box.x >= 0 && box.x + box.width <= 320, 'quantity and stock controls do not fit at 320px')
+    }
+    await increase.tap()
+    expect(await applesRow.locator('[data-row-qty]').innerText() === '1' && await stock.isVisible(), 'quantity step changed the stock')
+    await p.setViewportSize(MOBILE.viewport)
+    await breadRow.getByRole('button', { name: 'Больше: Хлеб' }).tap()
     expect(await breadRow.locator('[data-row-qty]').innerText() === '1', 'starter invented a unit')
+    await p.locator('[data-page-bar]').getByRole('button', { name: 'Готово' }).tap()
     await p.locator('[data-page-customize]').tap()
     await p.getByRole('button', { name: /^Поля и свойства/ }).tap()
     await p.getByRole('button', { name: 'Изменить свойство «Количество»' }).tap()
@@ -754,8 +791,7 @@ export default [
     }), 'stepping wrote a property unit into the record')
 
     // Tap tracked stock «Яблоки» (0/3) → expand → tap center value → opens StockEditor right from list
-    const applesRow = rowOf(p, 'Яблоки')
-    await applesRow.getByRole('button', { name: 'Осталось 0/3 шт: Яблоки' }).click()
+    await stock.click()
     const center = applesRow.getByRole('button', { name: /Настроить остаток и норму: Яблоки/ })
     expect(await center.getByText('Осталось', { exact: true }).isVisible(), 'stock property label missing')
     await applesRow.getByRole('button', { name: /Увеличить остаток: Яблоки/ }).click()
@@ -765,6 +801,164 @@ export default [
     await editor.waitFor()
     expect(await editor.getByLabel('Единица', { exact: true }).getAttribute('placeholder') === 'шт', 'stock editor lost its property unit')
     await editor.getByRole('button', { name: 'Отмена' }).click()
+  } },
+
+  { id: 'np-stock-section', device: { ...MOBILE, viewport: { width: 320, height: 844 } }, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Палитра' })
+      await data.flush()
+      return page.id
+    })
+    await open(p, `/p/${id}`, false)
+    const settings = p.locator('[data-page-customize]')
+    const dialog = p.getByRole('dialog')
+    const section = p.locator('section[aria-label="Запасы"]')
+    const toggle = dialog.getByRole('switch', { name: 'Раздел «Запасы»' })
+    await settings.tap()
+    await dialog.getByRole('button', { name: /^Параметры страницы/ }).tap()
+    await dialog.getByRole('button', { name: 'Включить запасы' }).tap()
+    await dialog.getByRole('button', { name: 'Включить', exact: true }).tap()
+    await dialog.getByRole('button', { name: 'Добавить вид «Запасы»' }).waitFor()
+    await dialog.getByRole('button', { name: 'Назад', exact: true }).tap()
+    expect(await toggle.isChecked(), 'new stock setup did not enable the section')
+    await toggle.tap()
+    await p.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    expect(!await section.count() && !await p.getByRole('tab', { name: 'Запасы' }).count(), 'section stayed visible or setup created an extra tab')
+    await settings.tap()
+    await toggle.tap()
+    await p.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+
+    const add = section.getByRole('button', { name: 'Добавить запас', exact: true })
+    const form = p.locator('[data-section-form]')
+    const name = form.getByLabel('Название')
+    const submit = form.getByRole('button', { name: 'Добавить', exact: true })
+    await add.tap()
+    await name.fill('Проба')
+    await form.getByRole('button', { name: 'Отмена' }).tap()
+    await form.waitFor({ state: 'hidden' })
+    expect(await store(p, (data, id) => !data.recordsOf(id).length, id), 'cancel created a record')
+    await add.tap()
+    expect(!await name.inputValue() && await form.getByLabel('Осталось').inputValue() === '0'
+      && await form.getByLabel('Норма').inputValue() === '1' && !await form.getByLabel('Единица').inputValue(), 'wrong new stock defaults')
+    await name.fill('Акрил')
+    await form.getByLabel('Осталось').fill('8')
+    await form.getByLabel('Норма').fill('6')
+    await form.getByLabel('Единица').fill('ml')
+    await submit.tap()
+    await section.getByText('8/6 ml', { exact: true }).waitFor()
+    await section.locator('h3 button[aria-expanded="true"]').tap()
+    const rows = section.locator('[data-row-text]')
+    await rows.waitFor({ state: 'hidden' })
+    await add.tap()
+    await name.fill('Гуашь')
+    await submit.tap()
+    await section.getByText('0/1', { exact: true }).waitFor()
+    expect((await rows.allInnerTexts()).join() === 'Гуашь,Акрил', 'new low stock did not move above full stock')
+    expect(!await rowOf(p, 'Акрил').getByRole('checkbox').count(), 'full stock has a completion action')
+
+    await p.getByRole('button', { name: 'Действия со страницей' }).tap()
+    await p.getByText('Выбрать записи', { exact: true }).tap()
+    await p.locator('[data-bulk-bar]').waitFor()
+    await rows.filter({ hasText: 'Акрил' }).tap()
+    await p.locator('[data-bulk-bar]').getByText('Выбрано: 1').waitFor()
+    expect(!await p.locator('[data-bulk-done]').count(), 'bulk completion offered for full stock')
+    await p.locator('[data-bulk-toggle-all]').tap()
+    await p.locator('[data-bulk-done]').tap()
+    await store(p, data => data.flush())
+    await p.reload()
+    await section.getByText('1/1', { exact: true }).waitFor()
+    await section.getByText('8/6 ml', { exact: true }).waitFor()
+    expect((await rows.allInnerTexts()).join() === 'Акрил,Гуашь', 'refill did not restore manual order within full stock')
+    expect(!await section.getByRole('checkbox').count() && !await p.locator('[data-done-section]').count(), 'inventory treated as completed tasks')
+    expect(await rows.evaluateAll(els => els.every(el => !getComputedStyle(el.firstElementChild).textDecorationLine.includes('line-through'))),
+      'full stock is struck through')
+    expect(await store(p, (data, id) => {
+      const records = data.recordsOf(id)
+      const { amountProp, normProp } = data.pages[id].stocks[0]
+      const full = records.find(r => r.text === 'Акрил')
+      return records.length === 2 && records.find(r => r.text === 'Гуашь').done && !full.done
+        && full.values[amountProp] === 8 && full.values[normProp] === 6 && full.stockUnits[amountProp] === 'ml'
+    }, id), 'bulk refill changed full inventory')
+  } },
+
+  { id: 'np-group-counters', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id, views } = data.createPage({ title: 'Киносъёмка', props: [
+        { id: 'shift', name: 'Смена', type: 'select', options: [{ id: 'day', name: 'День' }, { id: 'night', name: 'Ночь' }] },
+        { id: 'frames', name: 'Кадры', type: 'number', display: 'always' },
+        { id: 'takes', name: 'Дубли', type: 'number', display: 'always' },
+        { id: 'left', name: 'Осталось', type: 'number', normProp: 'norm' },
+        { id: 'norm', name: 'Норма', type: 'number' }
+      ] })
+      const pair = { amountProp: 'left', normProp: 'norm' }
+      data.updatePage(id, { stocks: [{ ...pair, buyViewId: views[0].id }] })
+      data.updateView(id, views[0].id, { groupBy: 'shift', shown: ['frames', 'takes', 'shift', 'left'], stock: { ...pair, mode: 'buy', section: true } })
+      data.addRecord({ pageId: id, text: 'Мост', values: { shift: 'day', frames: 4 } })
+      data.addRecord({ pageId: id, text: 'Плёнка', values: { shift: 'day', left: 0, norm: 3 } })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${id}`, false)
+    const button = name => p.getByRole('button', { name, exact: true })
+    const form = p.locator('[data-section-form]')
+    async function add(text, group) {
+      await form.getByLabel('Название').fill(text)
+      await form.getByRole('button', { name: 'Добавить', exact: true }).click()
+      await form.waitFor({ state: 'detached' })
+      await p.locator(`section[aria-label="${group}"] [data-row-text]`, { hasText: text }).waitFor()
+    }
+    await button('Добавить в «День»').click()
+    await add('Берег', 'День')
+    await button('Добавить в группу').click()
+    await button('Ночь').click()
+    await add('Луна', 'Ночь')
+    const inventory = p.locator('section[aria-label="Запасы"]')
+    await inventory.getByRole('button', { name: 'Смена: День — Плёнка' }).waitFor()
+    expect(await inventory.getByRole('checkbox').isVisible(), 'low stock has no refill action in the list')
+    expect(!await p.locator('main [data-row-count-start]').count(), 'empty numeric fields clutter the list')
+    await chooseCounter(p, 'Дубли')
+    const step = button('Увеличить «Дубли»: Луна')
+    await step.waitFor()
+    expect(await p.getByRole('button', { name: /^Увеличить «Дубли»:/ }).count() === 4 && !await button('Увеличить «Кадры»: Луна').count(),
+      'picker did not expand just the selected property on all rows')
+    const rec = await store(p, (data, id) => {
+      const records = data.recordsOf(id)
+      return records.length === 4 && records.every(r => !('takes' in r.values))
+        && records.find(r => r.text === 'Берег').values.shift === 'day' && records.find(r => r.text === 'Луна' && r.values.shift === 'night')?.id
+    }, id)
+    expect(rec, 'group add lost the selected option or opening counters wrote values')
+    await step.click()
+    await p.locator('[data-page-bar]').getByRole('button', { name: 'Готово' }).click()
+    await p.locator('[data-page-customize]').click()
+    await p.getByRole('button', { name: /^Поля и свойства/ }).click()
+    await button('Изменить свойство «Дубли»').click()
+    const format = p.getByRole('radiogroup', { name: 'Формат' })
+    expect(await format.getByRole('radio', { name: 'Счётчик' }).isChecked(), 'number did not default to a counter')
+    await format.getByRole('radio', { name: 'Значение' }).click()
+    await store(p, data => data.flush())
+    await p.reload()
+    await button('Дубли: 1 — Луна').click()
+    await p.getByRole('dialog', { name: 'Дубли', exact: true }).waitFor()
+    expect(await store(p, (data, rec) => {
+      const row = data.records[rec]
+      return row.values.takes === 1 && row.values.frames === undefined && data.pages[row.pageId].views[0].shown.join() === 'frames,takes,shift,left'
+    }, rec), 'step or format changed other fields or view visibility')
+    await open(p, `/r/${rec}`, false)
+    await button('Дубли: 1').waitFor()
+    expect(!await button('Увеличить «Дубли»').count() && await button('Увеличить «Кадры»').isVisible(), 'record ignored the field formats')
+
+    await button('Найти').first().click()
+    await p.getByRole('combobox', { name: 'Найти' }).fill('Киносъёмка')
+    const preview = p.getByRole('dialog').filter({ has: p.locator('#find-list') })
+    await preview.locator('[data-row-text]', { hasText: 'Луна' }).waitFor()
+    const stock = preview.locator('section[aria-label="Запасы"]')
+    await stock.getByText('0/3', { exact: true }).waitFor()
+    expect(await stock.getByText('День', { exact: true }).isVisible() && !await stock.getByRole('checkbox').count(), 'stock preview lost the group or offers completion')
+    expect(!await preview.getByRole('button', { name: /^(Счётчики|Добавить в |Кадры:)/ }).count(), 'read-only preview offers list edits')
   } },
 
   { id: 'np-numeric-input', device: MOBILE, run: async (p) => {

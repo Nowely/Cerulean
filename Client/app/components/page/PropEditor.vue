@@ -7,10 +7,11 @@ import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { canCreate, DISPLAY_MODES, dueDisplayOf, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, quantityProp, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
+import { canCount, canCreate, DISPLAY_MODES, dueDisplayOf, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import ColorSwatches from '../common/ColorSwatches.vue'
+import SegmentedControl from '../common/SegmentedControl.vue'
 import PropTypePicker from './PropTypePicker.vue'
 
 const props = defineProps<{ page: Page, propId: Id | null, type?: PropType }>()
@@ -37,7 +38,7 @@ const stockExplanation = 'Свойство используется для за�
 
 // When creating without a preset type, lead with the Notion-style 1-tap type catalog
 if (isNew.value && !props.type) pickingType.value = true
-const draft = reactive<{ name: string, type: PropType, options: PropOption[], unit: string, display?: PropDisplay }>({
+const draft = reactive<{ name: string, type: PropType, options: PropOption[], unit: string, counter?: boolean, display?: PropDisplay }>({
   name: props.type ? uniquePropName(props.page, TYPE_CATALOG.find(t => t.type === props.type)?.defaultName ?? 'Свойство') : '',
   type: props.type ?? 'text',
   options: [],
@@ -50,6 +51,15 @@ const kind = computed<PropType>(() => saved.value?.type ?? draft.type)
 const kindMeta = computed(() => TYPE_CATALOG.find(t => t.type === kind.value))
 const isSystem = computed(() => isSystemPropType(kind.value))
 const displayMode = computed(() => isDue.value ? dueDisplayOf(props.page) : propDisplayOf(saved.value ?? draft))
+const hasFormat = computed(() => saved.value ? canCount(props.page, saved.value) : kind.value === 'number')
+const format = computed({
+  get: () => (saved.value ?? draft).counter === false ? 'value' : 'counter',
+  set(mode: string) {
+    const counter = mode === 'counter'
+    if (saved.value) data.updateProp(props.page.id, saved.value.id, { counter })
+    else draft.counter = counter
+  }
+})
 const options = computed(() => kind.value === 'select' ? (saved.value ? saved.value.options ?? [] : draft.options) : [])
 const ready = computed(() => canCreate(draft))
 
@@ -255,6 +265,7 @@ function create() {
     name: draft.name.trim(),
     type: draft.type,
     ...(draft.display ? { display: draft.display } : {}),
+    ...(draft.type === 'number' && draft.counter !== undefined ? { counter: draft.counter } : {}),
     ...(draft.type === 'number' && draft.unit.trim() ? { unit: draft.unit.trim() } : {}),
     ...(draft.type === 'select' ? { options: draft.options.filter(o => o.name.trim()).map(o => ({ ...o, name: o.name.trim() })) } : {})
   })
@@ -376,7 +387,18 @@ defineExpose({ tidy })
       </p>
     </template>
 
-    <template v-if="kind === 'number' || (saved && quantityProp(page)?.id === saved.id)">
+    <template v-if="hasFormat">
+      <p class="px-1 pt-3 pb-1 text-cap text-toned">
+        Формат
+      </p>
+      <SegmentedControl
+        v-model="format"
+        label="Формат"
+        :options="[{ value: 'value', label: 'Значение' }, { value: 'counter', label: 'Счётчик' }]"
+      />
+    </template>
+
+    <template v-if="kind === 'number' || hasFormat">
       <label
         for="prop-unit"
         class="block px-1 pt-3 pb-1 text-cap text-toned"

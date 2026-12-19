@@ -12,7 +12,7 @@ import { collects, filterWords, SOURCES, togglePicked } from '~/domain/collect'
 import { isChoosable } from '~/domain/picker'
 import { fold } from '~/domain/text'
 import { uid } from '~/domain/ids'
-import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
+import { disableStock, restoreStockView, stockSectionOwner, stockView as findStockView, type StockMode } from '~/domain/stock'
 import CheckBox from '../common/CheckBox.vue'
 import PageTile from '../common/PageTile.vue'
 import { layoutPatch, LAYOUTS, undoSourcePatch } from './viewTabsModel'
@@ -87,6 +87,13 @@ const groupBy = computed(() => {
   return layout === 'board' && groupBy !== 'due' ? boardProp(props.page, groupBy)?.id ?? null : groupBy
 })
 const groupLabel = computed(() => groups.value.find(g => g.value === groupBy.value)?.label ?? (props.view.layout === 'board' ? 'Не выбрано' : 'Без групп'))
+const supportsStockSection = computed(() => !!stockSectionOwner(props.page, props.view))
+const hasStockSection = computed(() => supportsStockSection.value && props.view.stock?.section === true)
+
+function toggleStockSection(section: boolean) {
+  const stock = props.view.stock
+  if (supportsStockSection.value && stock) patch({ stock: { ...stock, section } })
+}
 
 // ---------- Filter & sort summary ----------
 
@@ -179,8 +186,8 @@ const shownRows = computed(() => propList(props.page).map((p, index) => ({
   type: TYPE_NAMES[p.type],
   icon: p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type],
   builtin: p.builtin,
-  // Keep the grouping property in the editor and drag order, but its value already labels the group.
-  canToggle: !supportsGrouping.value || p.type !== 'select' || p.key !== groupBy.value
+  // Only inventory rows lack a group caption for the selected option.
+  canToggle: !supportsGrouping.value || p.type !== 'select' || p.key !== groupBy.value || hasStockSection.value
 })).filter(r => !isBoard.value || !r.builtin))
 
 const hasProperties = computed(() => !collecting.value && (props.page.kind === 'page' || shownRows.value.length > 0))
@@ -248,7 +255,11 @@ function togglePageSubitems(on: boolean) {
 
 const missingStockViews = computed(() => (props.page.stocks ?? []).flatMap(s => (['buy', 'stock'] as const)
   .filter(mode => !findStockView(props.page, s, mode))
-  .map(mode => ({ config: s, mode, label: `Вернуть вид «${mode === 'buy' ? 'Купить' : 'Запасы'}»${(props.page.stocks?.length ?? 0) > 1 ? ` · ${props.page.props.find(p => p.id === s.amountProp)?.name ?? s.amountProp}` : ''}` }))))
+  .map((mode) => {
+    const action = mode === 'buy' ? 'Вернуть вид «Купить»' : 'Добавить вид «Запасы»'
+    const field = (props.page.stocks?.length ?? 0) > 1 ? props.page.props.find(p => p.id === s.amountProp)?.name : undefined
+    return { config: s, mode, label: field ? `${action} · ${field}` : action }
+  })))
 
 const pageOptionsSummary = computed(() => {
   const parts: string[] = []
@@ -339,6 +350,22 @@ function turnOffStocks() {
           class="size-4 shrink-0 text-dimmed"
         />
       </button>
+
+      <div
+        v-if="supportsStockSection"
+        class="flex min-h-11 items-center gap-2.5 px-2.5 lg:min-h-9.5"
+      >
+        <UIcon
+          name="i-lucide-package"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="flex-1 text-highlighted">Раздел «Запасы»</span>
+        <USwitch
+          :model-value="hasStockSection"
+          aria-label="Раздел «Запасы»"
+          @update:model-value="toggleStockSection"
+        />
+      </div>
 
       <button
         v-if="hasProperties"
@@ -845,7 +872,7 @@ function turnOffStocks() {
       />
       <span class="flex min-w-0 flex-1 flex-col">
         <span class="text-highlighted">Включить запасы</span>
-        <span class="text-xs text-toned">Счётчик остатка, норма и возврат в покупки</span>
+        <span class="text-xs text-toned">Раздел с остатками и нормами</span>
       </span>
       <UIcon
         name="i-lucide-chevron-right"
@@ -860,7 +887,7 @@ function turnOffStocks() {
         />
         <span class="flex min-w-0 flex-1 flex-col">
           <span class="text-highlighted">Запасы включены</span>
-          <span class="text-xs text-toned">Счётчик остатка и возврат в покупки</span>
+          <span class="text-xs text-toned">Учёт остатков и норм на странице</span>
         </span>
         <button
           type="button"
@@ -878,7 +905,7 @@ function turnOffStocks() {
         @click="restore(item.config.amountProp, item.config.normProp, item.mode)"
       >
         <UIcon
-          name="i-lucide-rotate-ccw"
+          :name="item.mode === 'stock' ? 'i-lucide-plus' : 'i-lucide-rotate-ccw'"
           class="size-4 shrink-0 text-toned"
         />
         <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>

@@ -1,4 +1,15 @@
 import type { Id, Rec } from '~/domain/types'
+import type { Group } from '~/domain/views'
+
+/** Reordering never assigns the synthetic stock key to a select property or crosses the replenishment boundary. */
+export function canPlaceListRoot(stock: Group | undefined, rec: Rec, to: string, index: number, passive: (rec: Rec) => boolean) {
+  if (!stock) return true
+  const inStock = stock.records.some(r => r.id === rec.id)
+  if (to !== stock.key) return !inStock
+  // The slot after removing the dragged row corresponds to the last row it passes in the original order.
+  const across = stock.records[index]
+  return inStock && !!across && passive(rec) === passive(across)
+}
 
 /** One group's display order, shared by rendering, selection and drag targets.
  * The nesting candidate is the previous sibling, never its last visible child. */

@@ -4,7 +4,7 @@ import { addDays, dayKey, formatDue } from './dates'
 import { fold, ofProp } from './text'
 import { searchText, type NameOf } from './body'
 import { propSearchValues } from './props'
-import { matchesStock } from './stock'
+import { matchesStock, needsRefill, stockSection, tracksStock } from './stock'
 
 export interface Group {
   key: string
@@ -12,6 +12,10 @@ export interface Group {
   /** Due groups: «Просрочено» is written in warn */
   tone?: 'warn'
   records: Rec[]
+  /** Derived inventory section; its key is never a writable property value. */
+  stock?: boolean
+  /** Count before folding or the long-list limit. */
+  replenishCount?: number
   /** First manual position among roots behind «Показать ещё». */
   minHiddenOrder?: number
 }
@@ -271,6 +275,39 @@ export function applyView(page: Page, records: Rec[], view: ViewDef, now: number
   return groupRecords(sorted, view.groupBy, page, now)
 }
 
+/** Keep ordinary groups intact. Only the list shows inventory beyond the purchase queue. */
+export function listGroups(page: Page, records: Rec[], view: ViewDef, now: number, leaving?: Leaving): Group[] {
+  const section = stockSection(page, view)
+  if (!section) return applyView(page, records, view, now, leaving)
+
+  const ordinary: Rec[] = []
+  const inventory: Rec[] = []
+  const live = new Map<Id, Rec>()
+  for (const rec of records) {
+    const listed = asListed(rec, leaving)
+    if (!rec.parentId && rec.pageId === page.id && tracksStock(listed, section)) {
+      inventory.push(listed)
+      if (listed !== rec) live.set(rec.id, rec)
+    } else ordinary.push(rec)
+  }
+  const groups = applyView(page, ordinary, { ...view, stock: undefined }, now, leaving)
+  // Refilling sets done. Ignore only the structural open rule; all user predicates still apply.
+  const filter = view.filter.filter(r => !(r.field === 'done' && r.op === 'is' && r.value === false))
+  const filtered = filterRecords(inventory, { ...view, filter, stock: undefined }, undefined, now, page)
+  const sorted = sortRecords(filtered, view.sort, { page, propId: view.sortProp, dir: view.sortDir })
+  const needed: Rec[] = []
+  const stocked: Rec[] = []
+  for (const rec of sorted) {
+    const band = needsRefill(rec, section) ? needed : stocked
+    band.push(live.get(rec.id) ?? rec)
+  }
+
+  // Imported option IDs can be arbitrary strings. Keep the fold key independent of visible rows.
+  let key = `stock:${section.amountProp}`
+  while (page.props.some(p => p.options?.some(o => o.id === key))) key += ':'
+  return [...groups, { key, label: 'Запасы', stock: true, replenishCount: needed.length, records: [...needed, ...stocked] }]
+}
+
 /** «Очистить купленное»: the ticked records a view shows (v22, N9) */
 export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leaving): Rec[] {
   return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
@@ -287,7 +324,7 @@ export function limitGroups(groups: Group[], limit: number, since = Infinity, la
       if (i++ < limit || rec.addedAt >= since || (lastPlaced && rec.id === lastPlaced)) records.push(rec)
       else minHiddenOrder = Math.min(minHiddenOrder, rec.order)
     }
-    if (records.length) shown.push({ ...group, records, minHiddenOrder })
+    if (records.length || group.stock) shown.push({ ...group, records, minHiddenOrder })
   }
   return shown
 }

@@ -6,7 +6,7 @@ import type { Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { formatDue, isOverdue } from '~/domain/dates'
-import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
+import { formatRecordProp, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
 import CheckBox from '../common/CheckBox.vue'
@@ -22,6 +22,7 @@ const props = defineProps<{
   due?: boolean
   day?: boolean
   readonly?: boolean
+  forceCounter?: boolean
 }>()
 
 const data = useDataStore()
@@ -50,7 +51,9 @@ const text = computed(() => {
   }
   return formatRecordProp(props.prop, current.value, now.value)
 })
-const canStartEmptyNumber = computed(() => !props.readonly && !current.value.done && !current.value.parentId && props.prop?.type === 'number' && !text.value)
+const counter = computed(() => props.prop?.type === 'number' && isCounter(props.page, props.prop))
+const canStartEmptyNumber = computed(() => counter.value && !props.readonly && !current.value.done && !current.value.parentId)
+const persistent = computed(() => props.forceCounter && canStartEmptyNumber.value)
 const showChip = computed(() => !!text.value || canStartEmptyNumber.value || (isCheckbox.value && (!props.readonly || checked.value)))
 
 const choosing = ref(false)
@@ -92,15 +95,15 @@ function touch() {
 }
 
 function startNumber() {
-  if (props.readonly || props.prop?.type !== 'number') return
-  if (!hasValue(value.value)) setValue(1)
+  if (props.readonly || !counter.value) return
+  if (value.value == null || value.value === '') setValue(1)
   else if (!Number.isFinite(value.value)) return void openNumberEdit()
   stepOpen.value = true
   touch()
 }
 
 function stepNumber(direction: -1 | 1) {
-  if (props.prop?.type !== 'number') return
+  if (props.readonly || !counter.value) return
   touch()
   const next = stepNumberValue(value.value, direction)
   if (next === null) return void openNumberEdit()
@@ -134,7 +137,7 @@ function saveDraft() {
   closeStep()
 }
 
-watch(() => [props.page.id, props.rec.id], closeStep)
+watch([() => props.page.id, () => props.rec.id, persistent, counter, () => props.readonly], closeStep)
 onBeforeUnmount(closeStep)
 </script>
 
@@ -261,7 +264,7 @@ onBeforeUnmount(closeStep)
         v-if="readonly"
         class="tabular-nums"
       >{{ text }}</span>
-      <template v-else-if="stepOpen && text">
+      <template v-else-if="persistent || (stepOpen && text)">
         <button
           type="button"
           class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
@@ -278,10 +281,11 @@ onBeforeUnmount(closeStep)
           @click="openNumberEdit"
         >
           <span
+            v-if="!persistent"
             class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
             :title="prop.name"
           >{{ prop.name }}</span>
-          <span>{{ text }}</span>
+          <span>{{ text || '—' }}</span>
         </button>
         <button
           type="button"
@@ -298,7 +302,7 @@ onBeforeUnmount(closeStep)
         class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item bg-card px-2 text-13 text-toned tabular-nums transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
-        @click="startNumber"
+        @click="counter ? startNumber() : openNumberEdit()"
       >
         {{ text }}
       </button>

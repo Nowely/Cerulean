@@ -484,7 +484,7 @@ function width(col: ListedProp): number {
               <button
                 type="button"
                 class="h-[39px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted lg:h-[43px]"
-                :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done }]"
+                :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done && !isInventoryRecord(page, view, r) }]"
                 @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
               >
                 {{ r.text }}

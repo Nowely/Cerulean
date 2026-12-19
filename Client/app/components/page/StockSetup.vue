@@ -2,7 +2,7 @@
 import { nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import type { Id, Page } from '~/domain/types'
 import { uid } from '~/domain/ids'
-import { adoptableBuyView, enableStock, uniqueStockName } from '~/domain/stock'
+import { enableStock } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
 
 const props = defineProps<{ pageId: Id, viewId: Id }>()
@@ -10,17 +10,17 @@ const emit = defineEmits<{ close: [] }>()
 const data = useDataStore()
 const root = useTemplateRef<HTMLElement>('root')
 
-function names(page: Page) {
-  const amount = uniqueStockName('Осталось', page.props.map(p => p.name))
-  const norm = uniqueStockName('Норма', [...page.props.map(p => p.name), amount])
-  const adopted = adoptableBuyView(page, page.views.find(v => v.id === props.viewId))
-  const buy = adopted ? adopted.name : uniqueStockName('Купить', page.views.map(v => v.name))
-  const stock = uniqueStockName('Запасы', [...page.views.map(v => v.name), ...(adopted ? [] : [buy])])
-  return { amount, norm, buy, stock, adopted: !!adopted }
+const ids = { amount: uid(), norm: uid(), buy: uid() }
+function proposal(page: Page) {
+  const next = enableStock(page, ids, page.views.find(v => v.id === props.viewId))
+  const buy = next.views.find(v => v.stock?.amountProp === ids.amount)!
+  const amount = next.props.find(p => p.id === ids.amount)!.name
+  const norm = next.props.find(p => p.id === ids.norm)!.name
+  return { next, names: { amount, norm, buy: buy.name, viewId: buy.id } }
 }
 
 const initial = data.pages[props.pageId]
-const proposed = ref(initial ? names(initial) : null)
+const proposed = ref(initial ? proposal(initial).names : null)
 const changed = ref(false)
 
 onMounted(async () => {
@@ -34,14 +34,12 @@ function confirm() {
     emit('close')
     return
   }
-  const current = names(page)
+  const { next, names: current } = proposal(page)
   if (JSON.stringify(current) !== JSON.stringify(proposed.value)) {
     proposed.value = current
     changed.value = true
     return
   }
-  const ids = { amount: uid(), norm: uid(), buy: uid(), stock: uid() }
-  const next = enableStock(page, ids, page.views.find(v => v.id === props.viewId))
   data.updatePage(page.id, { props: next.props, views: next.views, stocks: next.stocks })
   emit('close')
 }
@@ -56,15 +54,16 @@ function confirm() {
     @keydown.esc.stop="emit('close')"
   >
     <p class="text-sm leading-relaxed text-default">
-      <template v-if="proposed.adopted">
-        На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), вид «{{ proposed.buy }}» начнёт показывать заканчивающееся и добавится вид «{{ proposed.stock }}».
+      <template v-if="proposed.viewId === ids.buy">
+        Появится новый вид «{{ proposed.buy }}» с разделом «Запасы». Текущий вид сохранится.
       </template>
       <template v-else>
-        На строках появится счётчик остатка («{{ proposed.amount }}» и «{{ proposed.norm }}»), а также виды «{{ proposed.buy }}» и «{{ proposed.stock }}».
+        В виде «{{ proposed.buy }}» появится раздел «Запасы».
       </template>
+      Вверху раздела будут записи с остатком ниже нормы.
     </p>
     <p class="text-13 leading-relaxed text-toned">
-      Когда остаток станет меньше нормы, запись сама появится в списке покупок. Запасы можно выключить в любой момент — числа сохранятся в свойствах.
+      Добавятся свойства «{{ proposed.amount }}» и «{{ proposed.norm }}». Если выключить запасы, числа сохранятся.
     </p>
     <p
       v-if="changed"

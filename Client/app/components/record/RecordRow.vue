@@ -21,9 +21,10 @@ import { useToggleDone } from '~/composables/useToggleDone'
 import { usePlaces } from '~/composables/usePlaces'
 import { isOverdue } from '~/domain/dates'
 import { nb } from '~/domain/text'
-import { hasValue, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
+import { hasValue, isCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
+import { asListed } from '~/domain/views'
 import RecordMark from '../common/RecordMark.vue'
 import { recordMarkKind } from '../common/recordMark'
 import CheckBox from '../common/CheckBox.vue'
@@ -62,6 +63,8 @@ const props = withDefaults(defineProps<{
   treeActions?: boolean
   nestUnder?: Rec
   purchase?: boolean
+  inStockSection?: boolean
+  counterId?: Id | null
   dropTarget?: boolean
 }>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
 
@@ -133,8 +136,11 @@ const moving = computed(() => inbox.value && !props.rec.done && !props.readonly 
 const inboxDue = computed(() => moving.value && props.view?.layout === 'list' && props.view.shown.includes('due'))
 const qtyProp = computed(() => {
   const prop = quantityProp(props.page)
-  return prop && props.view?.shown.includes(prop.id) ? prop : undefined
+  return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
 })
+const canStart = computed(() => !props.readonly && !props.selecting && !props.rec.done && !props.rec.parentId)
+const editingQty = computed(() => canStart.value && !!qtyProp.value && props.counterId === qtyProp.value.id)
+const starters = computed(() => canStart.value && props.view?.layout !== 'list')
 const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
 
@@ -150,8 +156,8 @@ const right = computed(() => {
       continue
     }
     if (key === 'note') continue
-    // Stock takes the counter slot. Keep a filled quantity among the wrapping fields.
-    if (key === qtyProp.value?.id && (!hasStock.value || !hasValue(props.rec.values[key]))) continue
+    // At rest a filled quantity can share the wrapping fields with stock.
+    if (key === qtyProp.value?.id && (!hasStock.value || editingQty.value || !hasValue(props.rec.values[key]))) continue
     const prop = props.page.props.find(p => p.id === key)
     if (!prop) continue
     if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
@@ -165,12 +171,12 @@ const right = computed(() => {
       continue
     }
     if (!hasValue(value)) {
-      // Top-level open rows offer a quiet +1 starter for shown regular number counters
-      if (prop.type === 'number' && !props.readonly && !props.rec.done && !props.rec.parentId) out.push({ key, prop })
+      if (prop.type === 'number' && isCounter(props.page, prop)
+        && (starters.value || (canStart.value && props.counterId === key))) out.push({ key, prop })
       continue
     }
     if (prop.type === 'select') {
-      if (key === props.view?.groupBy) continue
+      if (key === props.view?.groupBy && !props.inStockSection) continue
       if (optionOf(prop, value)) out.push({ key, prop })
     } else {
       out.push({ key, prop })
@@ -191,14 +197,21 @@ const stock = computed(() => {
 const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => {
   const prop = props.page.props.find(p => p.id === s.amountProp)
   return (props.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
-    && typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp])
+    && ((typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp]))
+      || (canStart.value && props.counterId === s.amountProp))
 }))
 const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
-const inventory = computed(() => isInventoryRecord(props.page, props.view, props.rec))
-const showMark = computed(() => !inventory.value && (!stock.value || (props.purchase && props.view?.stock?.mode === 'buy')))
+const inventory = computed(() => isInventoryRecord(props.page, props.view, asListed(props.rec, data.leaving)))
+const showMark = computed(() => {
+  if (inventory.value) return false
+  // A preview can tick ordinary rows, but without a purchase context it would not refill stock.
+  if (props.inStockSection && !props.rec.parentId) return props.purchase && !props.readonly
+  return !stock.value || (props.purchase && props.view?.stock?.mode === 'buy')
+})
 const showQtyChip = computed(() => !hasStock.value && (
   (!!qtyProp.value && hasValue(props.rec.values[qtyProp.value.id]))
-  || (!props.readonly && !props.rec.done && !props.rec.parentId && (!!qtyProp.value || !!primaryStockShown.value))
+  || editingQty.value
+  || (starters.value && (!!qtyProp.value || !!primaryStockShown.value))
 ))
 
 /**
@@ -296,7 +309,7 @@ function onKey(e: KeyboardEvent) {
 
 const toggleRec = useToggleDone()
 function toggle() {
-  if (inventory.value) return
+  if (!showMark.value) return
   toggleRec(props.rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: props.purchase })
 }
 const allPlaces = usePlaces()
@@ -466,7 +479,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           >
             <span
               class="line-clamp-3 break-words text-record"
-              :class="rec.done ? 'text-dimmed line-through' : 'text-highlighted'"
+              :class="rec.done && !inventory ? 'text-dimmed line-through' : 'text-highlighted'"
             >{{ nb(rec.text) }}</span>
             <span
               v-if="noteLine"
@@ -485,6 +498,16 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               />{{ [stock.low ? 'мало' : '', stock.norm !== null ? `норма ${stock.norm}` : ''].filter(Boolean).join(' · ') }}
             </span>
           </button>
+
+          <!-- Keep the stock slot and let the selected quantity wrap below the title on narrow rows. -->
+          <QuantityChip
+            v-if="hasStock && editingQty"
+            class="max-w-full self-start wrap-anywhere"
+            :page="page"
+            :rec="rec"
+            :prop="qtyProp"
+            force-counter
+          />
 
           <!-- On a phone, 26px controls plus 18px between lines keep the 44px hit areas apart. -->
           <span
@@ -522,6 +545,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :due="r.due"
               :day="day"
               :readonly="readonly || selecting"
+              :force-counter="counterId === r.key"
             />
             <DueButton
               v-if="inboxDue"
@@ -539,6 +563,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :rec="rec"
           :prop="qtyProp"
           :stock="primaryStock"
+          :force-counter="editingQty"
           :readonly="readonly || selecting"
         />
 
@@ -549,6 +574,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :page="page"
           :rec="rec"
           :stock="config"
+          :force-counter="counterId === config.amountProp"
           :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
           @open-change="(id, open) => emit('stock-open', id, open)"
         />

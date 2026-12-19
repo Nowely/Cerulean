@@ -1,11 +1,23 @@
 import { readNumberInput } from '../../domain/props'
-import { editStock, stepStockNumber } from '../../domain/stock'
+import { editStock, stepStockNumber, validStockNumber } from '../../domain/stock'
 import type { Rec, StockConfig } from '../../domain/types'
 
 export interface StockDraft {
   amount: string
   norm: string
   unit: string
+}
+
+export const newStockDraft = (): StockDraft => ({ amount: '0', norm: '1', unit: '' })
+
+/** A new stock item needs an amount to appear in the section. A blank norm means no replenishment. */
+export function newStockSeed(stock: StockConfig, draft: StockDraft): Pick<Rec, 'values' | 'stockUnits'> | null {
+  const amount = readNumberInput(draft.amount)
+  const norm = readNumberInput(draft.norm)
+  if (amount == null || !validStockNumber(amount) || norm === undefined || (norm !== null && !validStockNumber(norm))) return null
+  const values = { [stock.amountProp]: amount, [stock.normProp]: norm }
+  const unit = draft.unit.trim()
+  return unit ? { values, stockUnits: { [stock.amountProp]: unit } } : { values }
 }
 
 export function stockDraft(rec: Rec, stock: StockConfig): StockDraft {

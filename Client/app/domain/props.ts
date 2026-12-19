@@ -3,7 +3,7 @@
 // the store applies the result.
 import type { BuiltinProp, Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, Rec } from './types'
 import { PAGE_COLORS } from './types'
-import { formatTextQuantity } from './quantity'
+import { formatTextQuantity, stepDecimal, stepQuantity } from './quantity'
 import { formatAdded, formatDueLong } from './dates'
 
 export type Value = Rec['values'][string]
@@ -115,6 +115,16 @@ export function quantityProp(page: Pick<Page, 'props' | 'quantityPropId' | 'stoc
     && (p.type === 'text' || p.type === 'number')
     && !p.normProp && !isNorm(page, p) && !isStockProperty(page, p.id))
   return matches.length === 1 ? matches[0] : undefined
+}
+
+/** Only the designated text quantity can be stepped. Stock fields use their own controls. */
+export function canCount(page: Page, prop: PropDef): boolean {
+  if (prop.type === 'text') return quantityProp(page)?.id === prop.id
+  return prop.type === 'number' && !prop.normProp && !isNorm(page, prop) && !isStockProperty(page, prop.id)
+}
+
+export function isCounter(page: Page, prop: PropDef): boolean {
+  return prop.counter !== false && canCount(page, prop)
 }
 
 /** Shopping behaviour also applies to ordinary pages with a quantity counter. */
@@ -266,10 +276,16 @@ export function readNumberInput(text: string): number | null | undefined {
 /** Only an empty counter starts from zero. A malformed stored value needs an explicit edit. */
 export function stepNumberValue(value: Value | undefined, direction: -1 | 1): number | null {
   if (value == null || value === '') return direction
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null
-  const next = value + direction
-  if (next === value) return null
-  return Math.round(next * 1000) / 1000
+  if (typeof value !== 'number') return null
+  const next = stepDecimal(value, direction)
+  return next === null ? null : Number(next)
+}
+
+/** Preserve the counter's storage type. An ordinary value or a malformed counter needs an explicit edit. */
+export function stepCounterValue(page: Page, prop: PropDef, value: Value | undefined, direction: -1 | 1): string | number | null {
+  if (!isCounter(page, prop)) return null
+  if (prop.type === 'number') return stepNumberValue(value, direction)
+  return typeof value === 'boolean' ? null : stepQuantity(value, direction)
 }
 
 /** Only explicit ISO dates convert without a model. */

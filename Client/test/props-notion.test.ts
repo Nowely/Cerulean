@@ -3,10 +3,12 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { Page, PropDef, Rec } from '~/domain/types'
 import { formatAdded } from '~/domain/dates'
 import {
+  canCount,
   convertValues,
   formatRecordProp,
   formatValue,
   hasValue,
+  isCounter,
   isListPage,
   isSystemPropType,
   pageHasSubitems,
@@ -15,6 +17,7 @@ import {
   quantityProp,
   safeHref,
   shortUrl,
+  stepCounterValue,
   subitemsDisplayOf,
   TYPE_CATALOG,
   TYPE_ICONS,
@@ -276,6 +279,80 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
     expect(md).toContain('Готово: Да')
     expect(md).toContain('Ссылка: https://notion.so')
     expect(md).toContain('Создано: сегодня')
+  })
+})
+
+describe('Counter format', () => {
+  it('keeps independent number formats, card visibility and stored values through edits and sync', async () => {
+    const data = useDataStore(createPinia())
+    const page = data.createPage({ title: 'Training' })
+    const laps = data.addProp(page.id, { type: 'number', name: 'Laps', display: 'never' })!
+    const time = data.addProp(page.id, { type: 'number', name: 'Time', unit: '分', counter: false })!
+    const rec = data.addRecord({ pageId: page.id, text: 'Run', values: { [time.id]: -1.25 } })
+    const view = page.views[0]!
+    data.updateView(page.id, view.id, { shown: [laps.id, time.id] })
+    expect(page.props.map(p => isCounter(page, p))).toEqual([true, false])
+    data.updateProp(page.id, laps.id, { counter: false })
+    data.updateProp(page.id, time.id, { counter: true })
+    data.updateProp(page.id, time.id, { name: 'Duration' })
+    const file = fileOf({ ...emptySide(), pages: [page], records: [rec] })
+    const { pages, records } = parseFile(JSON.stringify(file)).side
+    const saved = pages[0]!
+    expect(saved.props.map(p => isCounter(saved, p))).toEqual([false, true])
+    expect(saved.views[0]!.shown).toEqual([laps.id, time.id])
+    expect(saved.props.map(propDisplayOf)).toEqual(['never', 'nonEmpty'])
+    expect(records[0]!.values).toEqual({ [time.id]: -1.25 })
+    expect(formatRecordProp(saved.props[1]!, records[0]!, NOW)).toBe('-1,25 分')
+    const change = await data.retypeProp(page.id, time.id, 'text')
+    expect(isCounter(page, page.props[1]!)).toBe(false)
+    expect(await change!.undo()).toBe(true)
+    expect(isCounter(page, page.props[1]!)).toBe(true)
+  })
+
+  it('keeps the quantity binding independent of format and excludes other text, amounts and norms', () => {
+    const qty: PropDef = { id: 'q', type: 'text', name: 'Volume' }
+    const other: PropDef = { id: 'other', type: 'text', name: 'Количество', counter: true }
+    const amount: PropDef = { id: 'a', type: 'number', name: 'A', normProp: 'b', counter: true }
+    const norm: PropDef = { id: 'b', type: 'number', name: 'B', counter: true }
+    const page = makePage({ quantityPropId: qty.id, props: [qty, other, amount, norm] })
+    expect(page.props.map(p => isCounter(page, p))).toEqual([true, false, false, false])
+    expect(stepCounterValue(page, other, '2 L', 1)).toBeNull()
+    qty.counter = false
+    expect(quantityProp(page)?.id).toBe(qty.id)
+    expect(canCount(page, qty)).toBe(true)
+    expect(isCounter(page, qty)).toBe(false)
+    expect(stepCounterValue(page, qty, '2 L', 1)).toBeNull()
+    page.stocks = [{ amountProp: amount.id, normProp: norm.id }]
+    delete amount.normProp
+    expect(canCount(page, amount)).toBe(false)
+    expect(canCount(page, norm)).toBe(false)
+  })
+
+  it('steps empty and filled counters without appending display units or replacing malformed values', () => {
+    const text: PropDef = { id: 'q', type: 'text', name: 'Volume', unit: 'L' }
+    const number: PropDef = { ...text, id: 'n', type: 'number' }
+    const page = makePage({ quantityPropId: text.id, props: [text, number] })
+    expect(stepCounterValue(page, number, undefined, -1)).toBe(-1)
+    expect(stepCounterValue(page, number, -2.125, 1)).toBe(-1.125)
+    expect(stepCounterValue(page, number, 1.1234, 1)).toBe(2.1234)
+    expect(stepCounterValue(page, number, 2.3, -1)).toBe(1.3)
+    expect(stepCounterValue(page, number, -0.8, 1)).toBe(0.2)
+    expect(stepCounterValue(page, number, -1.1234, 1)).toBe(-0.1234)
+    expect(stepCounterValue(page, number, 0.8, -1)).toBe(-0.2)
+    expect(stepCounterValue(page, number, 1e-7, 1)).toBe(1.0000001)
+    expect(stepCounterValue(page, number, Infinity, -1)).toBeNull()
+    expect(stepCounterValue(page, number, '2 L', 1)).toBeNull()
+    expect(stepCounterValue(page, text, undefined, 1)).toBe('1')
+    expect(stepCounterValue(page, text, '1,5', 1)).toBe('2,5')
+    expect(stepCounterValue(page, text, '1,5 ml', 1)).toBe('2,5 ml')
+    expect(stepCounterValue(page, text, '1,1234 ml', 1)).toBe('2,1234 ml')
+    expect(stepCounterValue(page, text, '1,0000000000000002 ml', 1)).toBe('2,0000000000000002 ml')
+    expect(stepCounterValue(page, text, '2,3 ml', -1)).toBe('1,3 ml')
+    expect(stepCounterValue(page, text, '1,0000001 ml', -1)).toBe('0,0000001 ml')
+    expect(stepCounterValue(page, text, '0,1234 ml', -1)).toBe('0 ml')
+    expect(stepCounterValue(page, text, 'some', 1)).toBeNull()
+    expect(stepCounterValue(page, text, false, 1)).toBeNull()
+    expect(stepCounterValue(page, text, 1e308, 1)).toBeNull()
   })
 })
 

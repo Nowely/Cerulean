@@ -59,6 +59,8 @@ export interface PropDef {
   normProp?: Id
   /** Unit shown after a number («шт», «л») */
   unit?: string
+  /** Show step controls for a number or the text quantity. Omitted keeps the existing counter. */
+  counter?: boolean
   /** How this property shows on a record card; defaults to 'always' for system/checkbox and 'nonEmpty' for others */
   display?: PropDisplay
 }
@@ -120,7 +122,7 @@ export interface ViewDef {
   /** Columns explicitly hidden by the user in «Таблица» layout */
   hiddenCols?: Id[]
   /** Stock semantics are independent of the view's name and ordinary user filters. */
-  stock?: { mode: 'buy' | 'stock', amountProp: Id, normProp: Id }
+  stock?: { mode: 'buy' | 'stock', amountProp: Id, normProp: Id, section?: boolean }
 }
 
 export interface StockConfig {

@@ -511,6 +511,12 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-20 · Choose pages before moving records.** Check rows even when no destination is suggested. Assign a page per row, fill the remaining gaps or set a common destination for the selected rows. Only the final confirmation moves records. «Снять выбор» works at any list length and preserves the destinations. After a clear, further batches show suggestions unchecked. This supersedes the earlier long-list selection rule. Only the first 25 entries can use AI and only when page routing is enabled. Keep manual decisions when suggestions arrive.
 
+- **2026-12-20 · Configure counters on properties.** The property editor offers «Значение» and «Счётчик» for ordinary numbers and the existing text quantity field. Keep card visibility and the fields shown in each view independent. Existing eligible properties keep their counters. An open list shows filled values at rest. «Счётчики» reveals the controls for one visible property across rows. Pick a field when several qualify. Entering the mode leaves empty values unset.
+
+- **2026-12-20 · Keep one stock section in the list.** Enabling stock now starts with an inline section. The view setting «Раздел „Запасы“» controls its visibility independently of ordinary groups. Existing stock views stay available and a separate stock view can be added later. Show ordinary rows first without an extra heading on a flat list. Put stock needing replenishment first in «Запасы», followed by the remaining inventory. Keep the chosen sort within each part. A replenished record stays in stock without a strike or another purchase action. The normal completed archive stays below. Viewing or folding the section never changes quantities or moves records.
+
+- **2026-12-20 · Add directly to a section.** Use the plus beside a choice group to create an entry with that exact property value, including on a renamed page. Empty choices stay available through «Добавить в группу». The stock section has its own plus even when empty. Start a draft with an editable amount of 0 and norm of 1, use the configured unit if present and create a single record on confirmation. Cancel leaves no record. The ordinary input keeps its original destination.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

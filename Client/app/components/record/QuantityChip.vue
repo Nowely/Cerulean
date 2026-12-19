@@ -3,7 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Page, PropDef, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { readNumberInput, stepNumberValue } from '~/domain/props'
+import { readNumberInput, stepCounterValue, stepNumberValue } from '~/domain/props'
 import { formatQuantity, formatTextQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import StockEditor from './StockEditor.vue'
@@ -15,6 +15,7 @@ const props = defineProps<{
   prop?: PropDef
   stock?: StockConfig
   readonly?: boolean
+  forceCounter?: boolean
 }>()
 
 const data = useDataStore()
@@ -29,6 +30,7 @@ const text = computed(() => {
   return unit ? `${rawText.value} ${unit}` : rawText.value
 })
 const canStartEmpty = computed(() => !props.readonly && !current.value.done && !current.value.parentId && (!!props.prop || !!props.stock))
+const persistent = computed(() => props.forceCounter && !!props.prop && canStartEmpty.value)
 
 const open = ref(false)
 const editOpen = ref(false)
@@ -68,15 +70,11 @@ function write(next: string | number | null) {
 }
 
 function step(direction: -1 | 1) {
-  if (!props.prop) return
+  if (props.readonly || !props.prop) return
   touch()
-  if (props.prop.type === 'number') {
-    const next = stepNumberValue(rawValue.value, direction)
-    if (next === null) return void openEditor()
-    write(next)
-    return
-  }
-  write(stepQuantity(rawText.value, direction))
+  const next = stepCounterValue(props.page, props.prop, rawValue.value, direction)
+  if (next === null) return void openEditor()
+  write(next)
 }
 
 function startCount() {
@@ -122,7 +120,7 @@ function stepDraft(direction: -1 | 1) {
     const next = stepNumberValue(numberDraft.value, direction)
     if (next !== null) draft.value = formatQuantity(next, props.prop.unit)
   } else {
-    draft.value = stepQuantity(draft.value, direction)
+    draft.value = stepQuantity(draft.value, direction) ?? draft.value
   }
 }
 
@@ -140,7 +138,7 @@ const prefill = computed(() => {
   }
 })
 
-watch(() => [props.page.id, props.rec.id], closeStepper)
+watch([() => props.page.id, () => props.rec.id, persistent, () => props.readonly], closeStepper)
 onBeforeUnmount(closeStepper)
 </script>
 
@@ -162,7 +160,7 @@ onBeforeUnmount(closeStepper)
       >{{ text }}</span>
     </template>
 
-    <template v-else-if="open && text">
+    <template v-else-if="persistent || (open && text)">
       <button
         type="button"
         class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
@@ -178,10 +176,11 @@ onBeforeUnmount(closeStepper)
         @click="openEditor"
       >
         <span
+          v-if="!persistent"
           class="max-w-20 truncate text-11 text-accent-ink"
           :title="prop?.name"
         >{{ prop?.name }}</span>
-        <span data-row-qty>{{ text }}</span>
+        <span data-row-qty>{{ text || '—' }}</span>
       </button>
       <button
         type="button"

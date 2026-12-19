@@ -21,10 +21,11 @@ import { collected, collects, onlyCollects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
 import { dayKey, formatDue, weekday } from '~/domain/dates'
 import { bodyOf, docText } from '~/domain/body'
-import { filterRecords, groupByDue, matchesQuery } from '~/domain/views'
+import { filterRecords, groupByDue, listGroups, matchesQuery } from '~/domain/views'
+import { isCounter } from '~/domain/props'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
-import { removePageView, undoPageView } from '~/domain/stock'
+import { isInventoryRecord, removePageView, undoPageView } from '~/domain/stock'
 import { readLine } from '~/domain/auto'
 import { departmentProp } from '~/domain/departmentMemory'
 import type { CapturePreview } from '~/composables/useInlineCapture'
@@ -44,6 +45,7 @@ import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import ListLayout from './layouts/ListLayout.vue'
 import { matchTree } from './layouts/listTree'
 import ViewTabs from './ViewTabs.vue'
+import CounterTool from './CounterTool.vue'
 import NewViewTiles from './NewViewTiles.vue'
 import { insertView, isUnconfiguredPage, listGroupLabel } from './viewTabsModel'
 import RecordLine from '../record/RecordLine.vue'
@@ -688,6 +690,16 @@ function todayMenu(r: Rec): MenuItem[][] {
 // ---------- Page multi-select & atomic bulk actions ----------
 
 const selecting = ref(false)
+const activeCounterId = ref<Id | null>(null)
+const counters = computed(() => {
+  const page = props.page
+  if (!full.value || today.value || collecting.value || layout.value !== 'list' || !openView.value || searching.value || selecting.value) return []
+  return page.props.filter(p => view.value.shown.includes(p.id) && (isCounter(page, p)
+    || (p.type === 'number' && page.stocks?.some(s => s.amountProp === p.id && s.normProp === p.normProp))))
+})
+watch([() => props.page.id, () => view.value.id, counters], ([page, view, fields], [prevPage, prevView]) => {
+  if (page !== prevPage || view !== prevView || !fields.some(p => p.id === activeCounterId.value)) activeCounterId.value = null
+})
 const selectedIds = shallowRef<Set<Id>>(new Set())
 const lastSelectedId = ref<Id | null>(null)
 const layoutVisibleIds = ref<Id[]>([])
@@ -757,9 +769,7 @@ const buyStockConfig = computed(() => !collecting.value && view.value.stock?.mod
   : undefined)
 
 function isCompletable(r: Rec): boolean {
-  if (view.value.stock?.mode === 'stock') {
-    return typeof r.values[view.value.stock.amountProp] !== 'number'
-  }
+  if (isInventoryRecord(props.page, view.value, r)) return false
   if (r.parentId) return true
   return collecting.value ? Boolean(data.pages[r.pageId]?.hasDone) : props.page.hasDone
 }
@@ -825,7 +835,7 @@ const addTarget = computed(() => today.value
   ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)) ?? data.inbox
   : props.page)
 
-type AddSeed = { values?: Rec['values'], due?: Due }
+type AddSeed = { values?: Rec['values'], due?: Due, stockUnits?: Rec['stockUnits'] }
 
 function readHere(to: Page, text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed, now = Date.now()) {
   const department = departmentProp(to)
@@ -852,8 +862,14 @@ function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed) {
   const { drafts } = readHere(to, text, skippedProps, seed, now)
   let order = data.recordsOf(to.id).reduce((m, r) => Math.max(m, r.order), -1) + 1
   for (const d of drafts) {
-    const mergedValues = seed?.values ? { ...seed.values, ...d.values } : d.values
-    data.addRecord({ pageId: to.id, text: d.text, due: d.due ?? seed?.due ?? null, values: mergedValues, order: order++, addedAt: now }, 'inline')
+    const values = seed?.values ? { ...d.values, ...seed.values } : d.values
+    const added = data.addRecord({
+      pageId: to.id, text: d.text, due: d.due ?? seed?.due ?? null, values, order: order++, addedAt: now,
+      ...(seed?.stockUnits && { stockUnits: seed.stockUnits })
+    }, 'inline')
+    if (seed?.values && layout.value === 'list' && !listGroups(to, [added], view.value, now).some(g => g.records.length)) {
+      notify('Запись добавлена, но скрыта фильтром')
+    }
   }
 }
 
@@ -1086,11 +1102,17 @@ defineExpose({
         >
       </div>
       <TriageButton
-        v-if="canTriage && !triageInTitle && !searching"
+        v-if="canTriage && !triageInTitle && !searching && !activeCounterId"
         class="mr-1"
       />
+      <CounterTool
+        v-if="counters.length"
+        v-model="activeCounterId"
+        :fields="counters"
+        :compact="multiView || !!activeGroupLabel || !!activeSortLabel || canTriage"
+      />
       <button
-        v-if="searching || !undecided"
+        v-if="!activeCounterId && (searching || !undecided)"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :class="toolSize"
@@ -1103,7 +1125,7 @@ defineExpose({
         />
       </button>
       <button
-        v-if="!today && full"
+        v-if="!today && full && !activeCounterId"
         ref="settingsButton"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
@@ -1118,7 +1140,7 @@ defineExpose({
         />
       </button>
       <button
-        v-if="!today && full"
+        v-if="!today && full && !activeCounterId"
         ref="customizeButton"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
@@ -1400,6 +1422,9 @@ defineExpose({
           :done-records="inlineDoneRecords"
           :done-view="doneView"
           :done-label="inlineDoneLabel"
+          :counter-id="activeCounterId"
+          :can-add="full && !collecting && openView && !hasQuery"
+          :preview="preview"
           :matches="treeMatches"
           :since="openedAt"
           :readonly="!full"
@@ -1408,6 +1433,8 @@ defineExpose({
           :selected-ids="selectedIds"
           :class="glance ? 'pt-3' : bar ? '' : 'lg:pt-1'"
           @open="openRecord"
+          @add="addHere"
+          @editing="v => addRowOpen = v"
           @start-select="startSelect"
           @toggle-select="toggleSelect"
           @visible-ids="ids => layoutVisibleIds = ids"

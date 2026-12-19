@@ -4,7 +4,7 @@ import type { Page, Rec } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
-import { formatRecordProp, formatValue, hasValue, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
+import { formatRecordProp, formatValue, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import { stockLow, stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -204,7 +204,7 @@ function save() {
       </button>
     </div>
     <div
-      v-else-if="prop?.type === 'number' && !readonly"
+      v-else-if="prop?.type === 'number' && !readonly && isCounter(page, prop)"
       class="flex h-10 w-full min-w-0 items-center gap-1 lg:h-11"
     >
       <button

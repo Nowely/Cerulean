@@ -1,10 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import { newRecord } from '../app/domain/factory'
 import type { Rec, StockConfig } from '../app/domain/types'
-import { stepStockInput, stockDraft, stockEditorPatch } from '../app/components/record/stock-editor'
+import { newStockDraft, newStockSeed, stepStockInput, stockDraft, stockEditorPatch } from '../app/components/record/stock-editor'
 
 const stock: StockConfig = { amountProp: 'amount', normProp: 'norm', buyViewId: 'buy', stockViewId: 'stock' }
 const record = (values: Rec['values'] = {}): Rec => newRecord({ id: 'r', pageId: 'p', text: 'Молоко', values }, 1)
+
+describe('new stock item', () => {
+  it('starts low, leaves the unit to the property and accepts an explicit unit without a norm', () => {
+    const draft = newStockDraft()
+    expect(newStockSeed(stock, draft)).toEqual({ values: { amount: 0, norm: 1 } })
+    const custom = { amountProp: 'a', normProp: 'n' }
+    expect(newStockSeed(custom, { amount: '1,5', norm: '', unit: ' 桶 ' }))
+      .toEqual({ values: { a: 1.5, n: null }, stockUnits: { a: '桶' } })
+    expect(newStockSeed(custom, { amount: '8', norm: '6', unit: ' ' })).toEqual({ values: { a: 8, n: 6 } })
+  })
+
+  it('requires an amount and rejects the whole draft if either number is invalid', () => {
+    const draft = newStockDraft()
+    expect(newStockSeed(stock, { ...draft, amount: ' ' })).toBeNull()
+    for (const invalid of ['-1', 'Infinity', '1e309', '1,2,3']) {
+      expect(newStockSeed(stock, { ...draft, amount: invalid })).toBeNull()
+      expect(newStockSeed(stock, { ...draft, norm: invalid })).toBeNull()
+    }
+  })
+})
 
 describe('stock editor draft and patch', () => {
   it('distinguishes empty from zero and accepts comma, fractions and large finite numbers', () => {

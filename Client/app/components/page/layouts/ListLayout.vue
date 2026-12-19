@@ -6,7 +6,9 @@
 // «⋯». A view of ticked records ends with «Очистить купленное». A long page shows its first 100 rows and «Показать
 // ещё»: 600 rows at once took seconds to open and to write to on a phone
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import type { Id, Page, Rec, ViewDef } from '~/domain/types'
+import { createReusableTemplate } from '@vueuse/core'
+import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
+import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
@@ -19,11 +21,13 @@ import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { hasOpenSwipe } from '~/composables/useSwipe'
 import { useViewFolded } from '~/composables/useViewFolded'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
-import { applyView, computeViewSummary, groupRecords, limitGroups, type Group } from '~/domain/views'
+import { asListed, computeViewSummary, groupRecords, limitGroups, listGroups, type Group } from '~/domain/views'
+import { needsRefill, stockSection } from '~/domain/stock'
 import { optionOf, pageHasSubitems } from '~/domain/props'
 import { isListPage } from '~/domain/auto'
 import { count, RECORD_FORMS } from '~/domain/text'
-import { listTree, matchedRows, type TreeMatches } from './listTree'
+import { canPlaceListRoot, listTree, matchedRows, type TreeMatches } from './listTree'
+import SectionAdd from '../SectionAdd.vue'
 import RecordRow from '../../record/RecordRow.vue'
 import RecordHoldMenu from '../../record/RecordHoldMenu.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -32,6 +36,9 @@ const props = defineProps<{
   page: Page
   view: ViewDef
   records: Rec[]
+  counterId?: Id | null
+  preview?: CapturePreview
+  canAdd?: boolean
   /** Completed records folded quietly at the bottom of an open checkbox list view */
   doneRecords?: Rec[]
   /** Canonical done view used to render completed rows without legacy stock chrome */
@@ -48,8 +55,11 @@ const props = defineProps<{
   selecting?: boolean
   selectedIds?: Set<Id>
 }>()
+type AddSeed = { values?: Rec['values'], due?: Due, stockUnits?: Rec['stockUnits'] }
 const emit = defineEmits<{
   'open': [rec: Rec]
+  'add': [text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed]
+  'editing': [open: boolean]
   'start-select': [id: Id]
   'toggle-select': [id: Id, shiftKey: boolean]
   'visible-ids': [ids: Id[]]
@@ -61,13 +71,15 @@ const now = useNow()
 const { isDesktop } = useScreen()
 // A date can change a row's group or filter just as a stock edit can. Keep its place until the editor closes.
 const { stockSessions, stockOpen: inlineOpen, stockRecords, liveRecords } = useStockSessions(props)
+const section = computed(() => stockSection(props.page, props.view))
 const groups = computed(() => {
-  const result = applyView(props.page, stockRecords(props.records), props.view, now.value, data.leaving)
+  const result = listGroups(props.page, stockRecords(props.records), props.view, now.value, data.leaving)
   return stockSessions.value.size ? result.map(g => ({ ...g, records: liveRecords(g.records) })) : result
 })
 const summary = computed(() => {
   if (!props.view.summary) return
-  const roots = groups.value.flatMap(g => g.records)
+  // The extra inventory rows don't change the buy view's totals.
+  const roots = groups.value.flatMap(g => g.stock ? g.records.slice(0, g.replenishCount) : g.records)
   const records = props.matches ? matchedRows(roots, props.matches).map(row => row.rec) : roots
   return computeViewSummary(props.page, records, props.view.summary)
 })
@@ -113,18 +125,30 @@ const doneCaption = computed(() => !isListPage(props.page) && total.value > 0 &&
 /** The «Выбор» property the view groups by: dropping into its group sets the value */
 const groupProp = computed(() => props.page.props.find(p => p.id === props.view.groupBy && p.type === 'select'))
 /** A group of an option has its pill as the caption (v23); «Без отдела» stays a plain caption */
-const pillOf = (g: Group) => optionOf(groupProp.value, g.key === 'none' ? null : g.key)
+const pillOf = (g: Group) => optionOf(groupProp.value, g.stock || g.key === 'none' ? null : g.key)
+const groupSizes = computed(() => new Map(groups.value.map(g => [g.key, g.records.length])))
+const canAddHere = computed(() => props.canAdd && !props.readonly && !props.selecting && !props.matches && props.view.stock?.mode !== 'stock')
+const emptyOptions = computed(() => groupProp.value?.options?.filter(o => !groupSizes.value.has(o.id)) ?? [])
+
+function add(group: Group | undefined, text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed) {
+  const key = group?.key ?? (groupProp.value && seed?.values?.[groupProp.value.id])
+  if (typeof key === 'string' && folded.value.has(key)) toggleFold(key)
+  emit('add', text, skippedProps, seed)
+}
 
 const hasSubitems = computed(() => pageHasSubitems(props.page, data.liveRecords))
 const visibleGroups = computed(() => {
   const foldedRecords = new Set(data.settings.folded)
-  return shown.value.map(g => ({
+  return shown.value.filter(g => !props.matches || g.records.length).map(g => ({
     ...g,
     rows: props.matches
       ? matchedRows(g.records, props.matches)
       : folded.value.has(g.key) ? [] : listTree(g.records, data.subitemsOf, foldedRecords)
   }))
 })
+const ordinaryGroups = computed(() => visibleGroups.value.filter(g => !g.stock))
+const stockGroup = computed(() => visibleGroups.value.find(g => g.stock))
+const [DefineGroup, ListGroup] = createReusableTemplate<{ g: typeof visibleGroups.value[number] }>({ inheritAttrs: false })
 
 function nest(rec: Rec, parent: Rec) {
   if (stockSessions.value.size) return
@@ -151,11 +175,15 @@ function undoPlacement(undo: () => 'restored' | 'partial' | 'conflict') {
   if (result === 'conflict') notify('Не удалось отменить: записи или порядок изменились.')
   else if (result === 'partial') notify('Отменено частично: более поздние изменения сохранены.')
 }
+function passive(rec: Rec) {
+  return !!section.value && !needsRefill(asListed(rec, data.leaving), section.value)
+}
 function place(id: Id, to: string, index: number) {
   if (stockSessions.value.size) return
   const rec = data.records[id]
-  const done = rec && data.placeRecord(props.page.id, props.view.id, shown.value, id, to, index)
-  if (!rec || !done) return
+  if (!rec || !canPlaceListRoot(stockGroup.value, rec, to, index, passive)) return
+  const done = data.placeRecord(props.page.id, props.view.id, shown.value, id, to, index)
+  if (!done) return
   lastPlaced.value = id
   if (done.into) notify(`${rec.text} → ${done.into.label}`, { label: 'Отменить', run: () => undoPlacement(done.undo) }, UNDO_MS)
   else if (done.manual) notify('Порядок: вручную', { label: 'Отменить', run: () => undoPlacement(done.undo) }, UNDO_MS)
@@ -190,7 +218,7 @@ const drag = useDragSort({
   onDrop: place,
   onPress: id => rows.get(id)?.openMenu(),
   // Groups by date, and a list without groups, take no rows from another group: the row goes back
-  accepts: (_id, from, to) => from === to || !!groupProp.value,
+  accepts: (_id, from, to) => from === to || (!!groupProp.value && from !== stockGroup.value?.key && to !== stockGroup.value?.key),
   disabled: () => !!props.readonly || !!props.selecting || !!props.matches || stockSessions.value.size > 0
 })
 /** The row's own keys already move it (Alt+↑/↓ on its text), so the list leaves them alone */
@@ -210,7 +238,9 @@ function treeDestination(drop: TreeDrop) {
   const group = rowGroup(drop.target)
   const from = rowGroup(drop.id)
   if (!rec || !target || !group || !from || rec.id === target.id || rec.pageId !== props.page.id || target.pageId !== props.page.id) return null
-  const badDue = props.view.groupBy === 'due' && groupRecords([rec], 'due', props.page, now.value)[0]?.key !== group.key
+  // The inventory key is neither a select option nor a due bucket. Only reorder its roots.
+  if ((from.stock || group.stock) && (from !== group || rec.parentId || target.parentId || drop.zone === 'inside')) return null
+  const badDue = !group.stock && props.view.groupBy === 'due' && groupRecords([rec], 'due', props.page, now.value)[0]?.key !== group.key
   if (drop.zone === 'inside') {
     if (!hasSubitems.value) return null
     if (!data.canPlaceSubtree(rec.id, target.id)) return null
@@ -233,8 +263,9 @@ function treeDestination(drop: TreeDrop) {
     if (from.key !== group.key && !groupProp.value && props.view.groupBy !== 'due') return null
     const siblings = group.records.filter(r => r.id !== rec.id)
     const at = siblings.findIndex(r => r.id === anchor.id)
-    if (at < 0) return null
-    return { parentId, index: at + (drop.zone === 'after' ? 1 : 0), depth, group, topLevel, badDue }
+    const index = at + (drop.zone === 'after' ? 1 : 0)
+    if (at < 0 || !canPlaceListRoot(stockGroup.value, rec, group.key, index, passive)) return null
+    return { parentId, index, depth, group, topLevel, badDue }
   }
   if ((from.key !== group.key && !groupProp.value && props.view.groupBy !== 'due') || !data.canPlaceSubtree(rec.id, parentId)) return null
   const siblings = (parentId ? data.subitemsOf(parentId) : group.records).filter(r => r.id !== rec.id)
@@ -326,7 +357,7 @@ const visibleIds = computed<Id[]>(() => {
 })
 watch(visibleIds, ids => emit('visible-ids', ids), { immediate: true })
 
-const clears = computed(() => !props.matches && !props.readonly && !props.selecting && props.page.hasDone
+const clears = computed(() => !section.value && !props.matches && !props.readonly && !props.selecting && props.page.hasDone
   && props.view.filter.some(r => r.field === 'done' && r.value === true) && groups.value.some(g => g.records.some(r => r.done)))
 /** Instant, to Корзина, with «Отменить» (medium weight: several records at once, nothing lost) */
 function clearDone(ids?: Id[]) {
@@ -336,22 +367,14 @@ function clearDone(ids?: Id[]) {
 </script>
 
 <template>
-  <div ref="root">
-    <h3
-      v-if="doneCaption"
-      class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 text-toned lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
-    >
-      Сделано
-    </h3>
+  <DefineGroup v-slot="{ g }">
     <section
-      v-for="g in visibleGroups"
-      :key="g.key"
       :aria-label="g.label || undefined"
       v-bind="drag.group(g.key)"
     >
       <h3
         v-if="g.label"
-        class="sticky top-(--sticky-top,0px) z-1 bg-[var(--row-bg,var(--bg))] transition-[top] duration-200 ease-out"
+        class="sticky top-(--sticky-top,0px) z-1 flex items-center bg-[var(--row-bg,var(--bg))] transition-[top] duration-200 ease-out"
       >
         <span
           v-if="matches"
@@ -361,11 +384,16 @@ function clearDone(ids?: Id[]) {
         <button
           v-else
           type="button"
-          class="hit-44 relative flex min-h-8 w-full cursor-pointer items-center gap-1 px-4 pt-2 pb-0.5 text-left text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
+          class="hit-44 relative flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1 px-4 pt-2 pb-0.5 text-left text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
           :class="g.tone === 'warn' ? 'text-warn' : drag.joining.value === g.key && !pillOf(g) ? 'text-accent-ink' : 'text-toned hover:text-highlighted'"
           :aria-expanded="!folded.has(g.key)"
           @click="toggleFold(g.key)"
         >
+          <UIcon
+            name="i-lucide-chevron-down"
+            class="size-3 shrink-0 text-dimmed transition-transform duration-150"
+            :class="folded.has(g.key) ? '-rotate-90' : ''"
+          />
           <!-- As a drop target the pill keeps its colours and takes the accent ring -->
           <OptionPill
             v-if="pillOf(g)"
@@ -374,19 +402,25 @@ function clearDone(ids?: Id[]) {
             :ring="drag.joining.value === g.key"
             class="mr-0.5"
           />
-          <template v-else>
-            {{ g.label }}
-          </template>
           <span
-            v-if="folded.has(g.key)"
-            class="font-normal text-dimmed tabular-nums"
-          >· {{ g.records.length }}</span>
-          <UIcon
-            name="i-lucide-chevron-down"
-            class="size-3 shrink-0 text-dimmed transition-transform duration-150"
-            :class="folded.has(g.key) ? '-rotate-90' : ''"
-          />
+            v-else
+            class="truncate"
+          >{{ g.label }}</span>
+          <span class="font-normal text-dimmed tabular-nums">{{ groupSizes.get(g.key) }}</span>
+          <span
+            v-if="g.stock && folded.has(g.key) && g.replenishCount"
+            class="shrink-0 font-normal tabular-nums"
+          >· Пополнить {{ g.replenishCount }}</span>
         </button>
+        <SectionAdd
+          v-if="canAddHere && (g.stock || pillOf(g))"
+          :page="page"
+          :view="view"
+          :group="g"
+          :preview="preview"
+          @add="(text, skipped, seed) => add(g, text, skipped, seed)"
+          @editing="emit('editing', $event)"
+        />
       </h3>
       <Transition
         name="mf3-fold"
@@ -416,6 +450,8 @@ function clearDone(ids?: Id[]) {
               :rec="row.rec"
               :page="page"
               :view="view"
+              :in-stock-section="g.stock"
+              :counter-id="!readonly && !selecting && !row.depth ? counterId : undefined"
               :readonly="readonly"
               :selectable="!readonly"
               :selecting="selecting"
@@ -427,7 +463,7 @@ function clearDone(ids?: Id[]) {
               :drop-target="treeHighlight === row.rec.id"
               :grip="isDesktop && !readonly && !selecting && !matches && !row.depth ? drag.handle : undefined"
               :tree-fold="!matches && row.depth < 2"
-              :nest-under="!matches && hasSubitems ? row.previous : undefined"
+              :nest-under="!matches && hasSubitems && (!g.stock || row.depth) ? row.previous : undefined"
               :tree-actions="!matches"
               :purchase="row.depth === 0 && !readonly && (!view.from || view.from === 'self')"
               @open="emit('open', row.rec)"
@@ -462,6 +498,37 @@ function clearDone(ids?: Id[]) {
         </ul>
       </Transition>
     </section>
+  </DefineGroup>
+  <div ref="root">
+    <h3
+      v-if="doneCaption"
+      class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 text-toned lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
+    >
+      Сделано
+    </h3>
+    <ListGroup
+      v-for="g in ordinaryGroups"
+      :key="g.key"
+      :g="g"
+    />
+    <slot
+      v-if="!total && !inlineDone.length"
+      name="empty"
+    />
+    <SectionAdd
+      v-if="canAddHere && emptyOptions.length"
+      :page="page"
+      :view="view"
+      :options="emptyOptions"
+      :preview="preview"
+      @add="(text, skipped, seed) => add(undefined, text, skipped, seed)"
+      @editing="emit('editing', $event)"
+    />
+    <slot name="after-active" />
+    <ListGroup
+      v-if="stockGroup"
+      :g="stockGroup"
+    />
     <button
       v-if="hidden > 0"
       type="button"
@@ -478,12 +545,6 @@ function clearDone(ids?: Id[]) {
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}
     </button>
-    <slot
-      v-if="!total && !inlineDone.length"
-      name="empty"
-    />
-    <slot name="after-active" />
-
     <!-- Collapsible completed section («Сделано» / «Куплено») at the bottom of open checkbox lists -->
     <section
       v-if="inlineDone.length"
@@ -579,6 +640,7 @@ function clearDone(ids?: Id[]) {
       :rec="heldRecord"
       :page="page"
       :view="view"
+      :in-stock-section="stockGroup?.rows.some(row => row.rec.id === heldRecord?.id)"
       readonly
     />
   </RecordHoldMenu>

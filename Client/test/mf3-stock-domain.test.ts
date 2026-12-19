@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { newPage, newRecord, DEFAULT_SETTINGS } from '../app/domain/factory'
 import { applyTemplate, listView } from '../app/domain/templates'
-import { disableStock, editStock, enableStock, matchesStock, purchaseStock, stepStock, stockLow, stockUnit, uniqueStockName, validStockNumber } from '../app/domain/stock'
-import { filterRecords } from '../app/domain/views'
+import { disableStock, editStock, enableStock, isInventoryRecord, matchesStock, purchaseStock, restoreStockView, stepStock, stockLow, stockSection, stockUnit, uniqueStockName, validStockNumber } from '../app/domain/stock'
+import { applyView, asListed, filterRecords, leavingWithStock, limitGroups, listGroups } from '../app/domain/views'
 import { mergeSnapshot, parseSnapshot, StockImportConflict, toJSON, toMarkdown, type Merge, type Snapshot } from '../app/domain/export'
 import { emptySide, fileOf, mergeSides, parseFile } from '../app/domain/bucket'
 import type { Page, Rec, StockConfig } from '../app/domain/types'
@@ -31,6 +31,150 @@ function conflict(run: () => unknown, reason: StockImportConflict['reason']) {
     expect((error as Error).message).toContain('Данные не изменены')
   }
 }
+
+describe('stock section', () => {
+  const sectionIds = { amount: 'left', norm: 'norm', buy: 'buy' }
+  const setup = () => enableStock(newPage({ id: 'page', title: 'Pantry' }, 1), sectionIds)
+
+  it('uses the selected local list by ID with no extra tab, preserving its name, grouping, and sort', () => {
+    const base = newPage({ id: 'page' }, 1)
+    const selected = { ...base.views[0]!, id: 'own', name: '食材', sort: 'name' as const, groupBy: 'due' }
+    base.views.push(selected)
+    const p = enableStock(base, sectionIds, selected)
+    const view = p.views.at(-1)!
+    expect(view).toMatchObject({ ...selected, shown: ['due', 'left'], stock: { section: true } })
+    expect(p.views.slice(0, -1)).toEqual(base.views.slice(0, -1))
+    expect(p.stocks).toEqual([{ amountProp: 'left', normProp: 'norm', buyViewId: 'own' }])
+    const section = stockSection(p, view)!
+    const added = restoreStockView(p, section, 'stock', 'extra')!
+    expect(added.views.at(-1)?.stock?.mode).toBe('stock')
+    expect(added.views.slice(0, -1)).toEqual(p.views)
+    expect(disableStock(p).views).toEqual(base.views)
+  })
+
+  it('keeps a filtered view untouched, even when it happens to be named Купить', () => {
+    const base = newPage({ id: 'page' }, 1)
+    const custom = { ...base.views[0]!, id: 'filtered', name: 'Купить', selectFilters: { department: ['bakery'] } }
+    base.views.push(custom)
+    const p = enableStock(base, sectionIds, custom)
+    expect(p.views.slice(0, -1)).toEqual(base.views)
+    expect(stockSection(p, p.views.at(-1)!)?.buyViewId).toBe('buy')
+  })
+
+  it('keeps ordinary records visible on a list with completion disabled', () => {
+    const base = newPage({ id: 'page', hasDone: false }, 1)
+    const p = enableStock(base, sectionIds)
+    const plain = rec(null, null, { id: 'old', done: true })
+    const full = rec(1, 1)
+    expect(p.views).toHaveLength(1)
+    expect(listGroups(p, [full, plain], p.views[0]!, 1).map(g => g.records)).toEqual([[plain], [full]])
+  })
+
+  it.each(['done', 'all'])('keeps completed ordinary rows under the %s filter alongside inventory', (choice) => {
+    const p = setup()
+    const view = p.views[0]!
+    view.filter = choice === 'done' ? [{ field: 'done', op: 'is', value: true }] : []
+    view.dues = ['none']
+    const open = rec(null, null, { id: 'open' })
+    const done = rec(null, null, { id: 'done', done: true })
+    const dated = { ...done, id: 'dated', due: { date: '2026-01-02' } }
+    const full = rec(2, 2, { id: 'full', done: true })
+    const rows = [open, done, dated, full]
+    const ordinary = choice === 'done' ? [done] : [open, done]
+    expect(listGroups(p, rows, view, 1).map(g => g.records)).toEqual([ordinary, [full]])
+    view.stock!.section = false
+    expect(listGroups(p, rows, view, 1)).toEqual(applyView(p, rows, view, 1))
+  })
+
+  it('derives a single sorted section after ordinary groups, independent of option IDs and the purchase queue', () => {
+    const p = setup()
+    const view = p.views[0]!
+    view.sort = 'name'
+    view.groupBy = 'category'
+    p.props.push({ id: 'category', name: 'Choice', type: 'select', options: [{ id: 'stock:left', name: 'Запасы' }] })
+    const rows = [
+      rec(8, 6, { id: 'extra', text: 'D', stockBuy: { left: true } }),
+      rec(0, 3, { id: 'low', text: 'B' }),
+      rec(null, null, { id: 'plain', values: { category: 'stock:left' } }),
+      rec(3, 3, { id: 'done', text: 'C', done: true }),
+      rec(1, 1, { id: 'request', text: 'A', stockBuy: { left: true } }),
+      rec(3, null, { id: 'no-norm', text: 'E' }),
+      rec(null, null, { id: 'archive', done: true })
+    ]
+    const groups = listGroups(p, rows, view, 1)
+    expect(groups.map(g => g.records.map(r => r.id))).toEqual([['plain'], ['request', 'low', 'done', 'extra', 'no-norm']])
+    expect(groups[1]).toMatchObject({ stock: true, replenishCount: 2, label: 'Запасы' })
+    expect(groups[1]?.key).not.toBe(groups[0]?.key)
+    expect(listGroups(p, rows, { ...view, groupBy: null }, 1).at(-1)?.key).toBe(groups[1]?.key)
+    expect(groups[1]?.records.map(r => isInventoryRecord(p, view, r))).toEqual([false, false, true, true, true])
+    expect(isInventoryRecord(p, view, rec(8, 6))).toBe(true)
+    expect(limitGroups(groups, 1).at(-1)).toMatchObject({ stock: true, records: [], replenishCount: 2 })
+    expect(listGroups(p, [], view, 1)).toEqual([{ ...groups[1], records: [], replenishCount: 0 }])
+    expect(filterRecords(rows, view).map(r => r.id)).toEqual(['extra', 'low', 'plain', 'request'])
+  })
+
+  it('respects additional rules, choice chips and dates, and never promotes nested rows to inventory', () => {
+    const p = setup()
+    const view = p.views[0]!
+    view.dues = ['none']
+    view.selectFilters = { category: ['a'] }
+    view.filter.push({ field: 'left', op: 'gt', value: 1 })
+    const row = rec(2, 2, { values: { category: 'a', left: 2, norm: 2 }, done: true })
+    const rows = [row, { ...row, id: 'dated', due: { date: '2026-01-02' } }, { ...row, id: 'child', parentId: 'r' },
+      { ...row, id: 'small', values: { category: 'a', left: 1 } }, { ...row, id: 'other', values: { category: 'b', left: 4 } }]
+    expect(listGroups(p, rows, view, 1).at(-1)?.records).toEqual([row])
+    view.filter = [{ field: 'done', op: 'is', value: true }]
+    expect(listGroups(p, [row, { ...row, id: 'open', done: false }], view, 1).at(-1)?.records).toEqual([row])
+  })
+
+  it('keeps the original band and amount order for the second tap, then moves the refilled live row down', () => {
+    const p = setup()
+    const view = p.views[0]!
+    view.sortProp = 'left'
+    const low = rec(0, 3)
+    const purchased = purchaseStock(low, p.stocks![0]!, 42)!
+    const leaving = leavingWithStock({ r: false }, 'r', low, 'left')
+    const other = rec(1, 2, { id: 'other' })
+    const rows = [purchased, other]
+    expect(listGroups(p, rows, view, 42, leaving).at(-1)?.records).toEqual(rows)
+    expect(isInventoryRecord(p, view, asListed(purchased, leaving))).toBe(false)
+    expect(listGroups(p, rows, view, 43).at(-1)?.records).toEqual([other, purchased])
+    expect(isInventoryRecord(p, view, purchased)).toBe(true)
+    expect(listGroups(p, [stepStock(purchased, p.stocks![0]!, -1)!], view, 44).at(-1)?.replenishCount).toBe(1)
+  })
+
+  it('requires explicit opt-in and a live, unambiguous binding to a local list', () => {
+    const p = setup()
+    const view = p.views[0]!
+    const row = rec(3, 3)
+    expect(stockSection({ ...p, views: [] }, view)).toBeUndefined()
+    expect(stockSection({ ...p, deletedAt: 2 }, view)).toBeUndefined()
+    expect(stockSection({ ...p, stocks: [config] }, view)).toBeUndefined()
+    expect(stockSection({ ...p, stocks: [...p.stocks!, config] }, view)).toBeUndefined()
+    expect(stockSection({ ...p, props: [] }, view)).toBeUndefined()
+    expect(stockSection(p, { ...view, from: 'all' })).toBeUndefined()
+    expect(stockSection(p, { ...view, layout: 'table' })).toBeUndefined()
+    for (const section of [false, undefined]) {
+      view.stock!.section = section
+      expect(listGroups(p, [row], view, 1)).toEqual(applyView(p, [row], view, 1))
+      expect(isInventoryRecord(p, view, row)).toBe(false)
+    }
+  })
+
+  it('preserves the section in snapshots, the bucket and imports with remapped view IDs', () => {
+    const p = setup()
+    const copy = parseSnapshot(toJSON(snapshot(p)))
+    const parsed = parseFile(JSON.stringify(fileOf({ ...emptySide(), pages: [p] }, 5))).side
+    const target = newPage({ id: 'target', title: p.title, views: [listView('Local', { id: p.views[0]!.id })] }, 1)
+    const merged = mergeSnapshot({ pages: [target], records: [], sections: [], learned: {} }, copy).changed[0]!
+    expect(merged.stocks![0]!.buyViewId).not.toBe(p.views[0]!.id)
+    for (const page of [copy.pages[0]!, parsed.pages[0]!, merged]) {
+      const config = page.stocks![0]!
+      expect(config.stockViewId).toBeUndefined()
+      expect(stockSection(page, page.views.find(v => v.id === config.buyViewId)!)).toEqual(config)
+    }
+  })
+})
 
 describe('stock domain', () => {
   it('uses intuitive amount < norm threshold and does not confuse an empty value with zero', () => {
@@ -126,7 +270,7 @@ describe('stock domain', () => {
     const p = { ...base, ...applyTemplate(base, 'shop') }
     expect(p.stocks).toEqual([])
     const buyBefore = p.views[0]!
-    const enabled = enableStock(p, ids)
+    const enabled = enableStock(p, ids, buyBefore)
     expect(enabled.stocks).toHaveLength(1)
     const s = enabled.stocks![0]!
     expect(s.buyViewId).toBe(buyBefore.id)

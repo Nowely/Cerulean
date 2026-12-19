@@ -53,6 +53,20 @@ describe('stock purchase', () => {
     expect(data.leaving).toEqual({})
   })
 
+  it.each(['single', 'bulk'])('preserves surplus stock during an explicit %s purchase and its undo', async (mode) => {
+    vi.useFakeTimers()
+    const { data, page, rec, context } = setup({ amount: 8, norm: 6 }, { stockBuy: { amount: true } })
+    const buy = page.views.find(v => v.id === context.viewId)!
+    expect(filterRecords([rec], buy)).toEqual([rec])
+    const bulk = mode === 'bulk' ? data.bulkToggleDone([rec], true, page.stocks![0]) : undefined
+    if (!bulk) data.toggleDone(rec.id, context)
+    expect(rec).toMatchObject({ done: true, values: { amount: 8, norm: 6 } })
+    expect(rec.stockBuy?.amount).toBeUndefined()
+    if (bulk) expect(await bulk.undo()).toBe(true)
+    else expect(data.toggleDone(rec.id, context)).toBeUndefined()
+    expect(rec).toMatchObject({ done: false, values: { amount: 8, norm: 6 }, stockBuy: { amount: true } })
+  })
+
   it('preserves a later amount edit if the full-stock purchase did not change the amount', () => {
     vi.useFakeTimers()
     const { data, rec, context } = setup({ amount: 5, norm: 5 }, { stockBuy: { amount: true } })
