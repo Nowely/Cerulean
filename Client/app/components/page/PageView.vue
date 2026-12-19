@@ -63,7 +63,6 @@ const loadViewSettings = () => import('./ViewSettings.vue')
 const loadViewFilter = () => import('./ViewFilter.vue')
 const loadPropEditor = () => import('./PropEditor.vue')
 const loadStockSetup = () => import('./StockSetup.vue')
-const loadInboxTriage = () => import('./InboxTriageSheet.vue')
 
 const LayoutLoading = () => h('div', { 'class': 'px-4 py-6 text-meta text-toned lg:px-0', 'aria-busy': 'true' }, 'Загрузка вида…')
 
@@ -74,10 +73,9 @@ const ViewSettings = defineAsyncComponent(loadViewSettings)
 const ViewFilter = defineAsyncComponent(loadViewFilter)
 const PropEditor = defineAsyncComponent(loadPropEditor)
 const StockSetup = defineAsyncComponent(loadStockSetup)
-const InboxTriageSheet = defineAsyncComponent(loadInboxTriage)
 
 const props = withDefaults(defineProps<{ page: Page, container?: 'full' | 'glance' }>(), { container: 'full' })
-const emit = defineEmits<{ editing: [boolean] }>()
+const emit = defineEmits<{ editing: [boolean], triage: [Rec[]] }>()
 
 const data = useDataStore()
 const journal = useJournalStore()
@@ -99,7 +97,6 @@ const backlinksOpen = ref(false)
 watch(() => props.page.id, () => {
   backlinksOpen.value = false
 })
-const triageOpen = ref(false)
 const openInboxRecords = computed(() => props.page.kind === 'inbox' ? records.value.filter(r => !r.done && !r.parentId) : [])
 const today = computed(() => props.page.kind === 'today')
 /** Any record of its own, done or not: the page's views (its tabs) show from the first one (main flow, item 2) */
@@ -521,7 +518,7 @@ const searching = ref(false)
  */
 const bar = computed(() => !glance.value && (!today.value || searching.value))
 const [DefineTriage, TriageButton] = createReusableTemplate()
-const canTriage = computed(() => full.value && openInboxRecords.value.length >= 2)
+const canTriage = computed(() => full.value && !selecting.value && openInboxRecords.value.length >= 2)
 const triageInTitle = computed(() => canTriage.value && multiView.value && !isDesktop.value)
 const toolSize = computed(() => multiView.value && !searching.value ? 'size-11 lg:size-8' : 'hit-44 size-8')
 const query = ref('')
@@ -889,10 +886,10 @@ defineExpose({
       type="button"
       class="hit-44 relative inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-chip bg-accent-soft px-2.5 text-13 font-medium text-accent-ink transition-colors hover:bg-accent/15 active:bg-accent/20"
       data-inbox-triage-btn
-      @click="triageOpen = true"
+      @click="emit('triage', openInboxRecords)"
     >
       <UIcon
-        :name="journal.hasModel() && online ? 'i-lucide-sparkles' : 'i-lucide-folder-input'"
+        :name="journal.hasModel() && online && data.settings.aiRoute !== false ? 'i-lucide-sparkles' : 'i-lucide-folder-input'"
         class="size-3.5 shrink-0"
       />
       <span>Разобрать</span>
@@ -1197,11 +1194,6 @@ defineExpose({
       >
         <NewViewTiles @select="addView" />
       </AdaptiveOverlay>
-      <InboxTriageSheet
-        v-if="full && page.kind === 'inbox' && triageOpen"
-        v-model:open="triageOpen"
-        :records="openInboxRecords"
-      />
     </div>
 
     <div

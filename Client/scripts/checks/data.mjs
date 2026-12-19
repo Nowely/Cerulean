@@ -163,22 +163,36 @@ async function largeInbox(p, total, suggested) {
       guesses: suggested.includes(i + 1) ? [travel] : []
     }).id)
     data.addRecord({ pageId, text: 'Готово', done: true })
-    data.addRecord({ pageId, text: 'Подпункт', parentId: rows[0] })
+    const child = data.addRecord({ pageId, text: 'Подпункт', parentId: rows[0] }).id
+    data.updateRecord(rows[3], {
+      text: 'Сверить даты бронирования гостиницы со всеми участниками поездки',
+      note: 'Позвонить в гостиницу', due: { date: '2099-01-01', time: '10:30' }
+    })
     await data.flush()
-    return { pageId, travel, books, rows }
+    return { pageId, travel, books, rows, child }
   }, { total, suggested })
   await open(p, `/p/${ids.pageId}`, false)
   const show = p.locator('[data-inbox-triage-btn]')
   await show.click()
-  const sheet = p.locator('[data-inbox-triage]')
-  const apply = sheet.locator('[data-triage-apply]')
+  const triage = p.locator('[data-inbox-triage]')
+  const apply = p.locator('[data-triage-apply]')
   await apply.waitFor()
-  const more = n => sheet.getByRole('button', { name: `Показать ещё ${n}`, exact: true })
-  expect(await sheet.getByRole('checkbox').count() === 25 && !await sheet.getByText('№ 26', { exact: true }).count(),
+  const more = n => triage.getByRole('button', { name: `Показать ещё ${n}`, exact: true })
+  expect(await triage.getByRole('checkbox').count() === 25 && !await triage.getByText('№ 26', { exact: true }).count(),
     'triage must start with just the first 25 open roots')
-  const counts = (await sheet.innerText()).match(/\d+ из \d+/g)
+  const counts = (await triage.innerText()).match(/\d+ из \d+/g)
   expect(counts?.length === 1 && counts[0] === `25 из ${total}`, 'expected a single visible/total counter')
-  return { ids, show, sheet, apply, more }
+  const check = n => triage.getByRole('checkbox', { name: `Выбрать «№ ${n}»` })
+  const destination = n => triage.getByLabel(`Страница для «№ ${n}»`)
+  const clear = triage.getByRole('button', { name: 'Снять выбор' })
+  return { ids, show, triage, apply, more, check, destination, clear }
+}
+
+async function pickInboxPage(p, trigger, name) {
+  await trigger.click()
+  const dialog = p.getByRole('dialog')
+  await dialog.getByRole('button', { name, exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
 }
 
 async function moveDeletedRow(p, quick) {
@@ -329,11 +343,30 @@ export default [
   { id: 'inbox-move-triage', device: MOBILE, run: async (p) => {
     const { ids, peer } = await inboxMoves(p)
     const show = p.locator('[data-inbox-triage-btn]')
+    const triage = p.locator('[data-inbox-triage]')
     const apply = p.locator('[data-triage-apply]')
     const notice = p.locator('[data-notice]')
-    await show.click()
+    await store(p, (data) => {
+      const { id, views } = data.inbox
+      data.updatePage(id, { views: [...views, { ...views[0], id: 'v2', name: 'Планы' }] })
+    })
+    const tab = p.getByRole('tab', { name: 'Планы' })
+    await tab.tap()
+    const draft = p.getByRole('textbox', { name: 'Запись', exact: true })
+    await draft.fill('Черновик')
+    await show.tap()
     await apply.waitFor()
-    expect(!await p.getByRole('button', { name: 'Снять выбор' }).count(), 'short triage has a batch control')
+    expect(await triage.isVisible() && !await p.getByRole('dialog').count() && !await draft.isVisible()
+      && !await p.locator('[data-page-bar]').isVisible(), 'expected inline triage without the ordinary toolbar or composer')
+    await triage.getByRole('button', { name: 'Снять выбор' }).tap()
+    expect(await apply.isDisabled() && !await triage.getByRole('checkbox', { checked: true }).count(), 'cannot clear a short list')
+    await triage.getByRole('button', { name: 'Выбрать все' }).tap()
+    expect(await triage.getByRole('checkbox', { checked: true }).count() === 3 && await apply.isEnabled(), 'lost saved suggestions')
+    await p.goBack()
+    await show.waitFor()
+    expect(await tab.getAttribute('aria-selected') === 'true' && await draft.innerText() === 'Черновик', 'Back lost the view or draft')
+    await show.tap()
+    await apply.waitFor()
     await store(peer, async (data, id) => {
       data.updateRecord(id, { text: 'Уточнить даты' })
       await data.flush()
@@ -345,7 +378,7 @@ export default [
       && data.records[ids.third].text === title, { ids, title })
     expect(await inboxIntact(p, 'Уточнить даты'), 'a stale batch moved some records or lost the edit')
     await show.click()
-    await p.locator('[data-inbox-triage]').getByText('Уточнить даты', { exact: true }).click()
+    await triage.getByRole('checkbox', { name: 'Выбрать «Уточнить даты»' }).tap()
     await store(peer, async (data, id) => {
       data.updateRecord(id, { text: 'Отложить' })
       await data.flush()
@@ -361,12 +394,11 @@ export default [
   } },
   { id: 'inbox-triage-more-26', device: MOBILE, run: async (p) => {
     await p.setViewportSize({ width: 320, height: 568 })
-    const { ids, show, sheet, apply, more } = await largeInbox(p, 26, Array.from({ length: 26 }, (_, i) => i + 1))
-    const clear = sheet.getByRole('button', { name: 'Снять выбор' })
-    expect(await sheet.getByRole('checkbox', { checked: true }).count() === 25, 'expected all first-batch suggestions selected')
+    const { ids, show, triage, apply, more, clear, check } = await largeInbox(p, 26, Array.from({ length: 26 }, (_, i) => i + 1))
+    expect(await triage.getByRole('checkbox', { checked: true }).count() === 25, 'expected all first-batch suggestions selected')
     expect(await clear.count() === 1, 'cannot clear the first 25 suggestions together')
     await clear.tap()
-    expect(await apply.isDisabled() && !await clear.count() && !await sheet.getByRole('checkbox', { checked: true }).count(),
+    expect(await apply.isDisabled() && !await clear.count() && !await triage.getByRole('checkbox', { checked: true }).count(),
       'clearing did not empty the selection')
     expect(await shows(more(1)), 'cannot reach the 26th record without moving the first 25')
     await store(p, async (data, id) => {
@@ -374,14 +406,16 @@ export default [
       await data.flush()
     }, ids.rows[25])
     await more(1).click()
-    await sheet.getByText('№ 26', { exact: true }).waitFor()
-    expect(await sheet.getByRole('checkbox').count() === 26, 'included a done record or child')
+    await check(26).waitFor()
+    expect(await triage.getByRole('checkbox').count() === 26, 'included a done record or child')
+    expect(await apply.isDisabled() && !await check(26).isChecked(), 'a later suggestion restored the cleared selection')
+    await check(26).tap()
     await apply.click()
     expect(await shows(p.locator('[data-notice]').filter({ hasText: /изменил/i })), 'appending lost the original snapshot')
     await show.click()
     await clear.tap()
     await more(1).click()
-    await sheet.getByText('№ 26', { exact: true }).waitFor()
+    await check(26).tap()
     await apply.click()
     expect(await shows(p.locator('[data-notice]').filter({ hasText: 'Разобрано: 1 запись' })), 'cannot apply just row 26')
     expect(await store(p, (data, ids) => ids.rows.every((id, i) =>
@@ -392,42 +426,123 @@ export default [
       'undo did not restore the Inbox after moving row 26')
   } },
   { id: 'inbox-triage-more-51', device: MOBILE, run: async (p) => {
-    const { ids, show, sheet, apply, more } = await largeInbox(p, 51, [1, 2, 26, 51])
+    await p.setViewportSize({ width: 320, height: 568 })
+    const { ids, show, triage, apply, more, clear, check, destination } = await largeInbox(p, 51, [1, 2, 26, 51])
     expect(await shows(more(25)), 'cannot reveal another 25 records')
-    await sheet.getByLabel('Страница для «№ 1»').click()
-    await p.getByRole('option', { name: 'Чтение' }).click()
-    await sheet.getByText('№ 2', { exact: true }).click()
+    const title = triage.getByText(/^Сверить даты/)
+    expect(await title.evaluate((el) => {
+      const scroller = el.closest('.scroll-fade')
+      const box = el.closest('button').getBoundingClientRect()
+      const text = document.createRange()
+      text.selectNodeContents(el)
+      const lines = [...text.getClientRects()]
+      return scroller.scrollWidth <= scroller.clientWidth && lines.length > 1
+        && lines.every(r => r.left >= box.left - 1 && r.right <= box.right + 1 && r.bottom <= box.bottom + 1)
+    }), 'a long title is clipped or pushes controls off screen at 320px')
+    expect(await triage.getByText(/10:30/).isVisible() && await triage.getByText(/Позвонить в гостиницу/).isVisible(),
+      'missing the deadline or note preview')
+    await pickInboxPage(p, destination(1), 'Чтение')
+    await check(2).tap()
     await more(25).click()
     await more(1).waitFor()
-    expect(await sheet.locator('[data-vaul-no-drag]').first().evaluate((list) => {
+    expect(await check(26).evaluate((el) => {
+      const list = el.closest('.scroll-fade')
       const bounds = list.getBoundingClientRect()
-      const row = list.children[25].getBoundingClientRect()
-      return row.top >= bounds.top - 1 && row.bottom <= bounds.bottom + 1
+      const row = el.closest('li').getBoundingClientRect()
+      const toolbar = list.querySelector('[role="status"]').parentElement.getBoundingClientRect()
+      return row.top >= toolbar.bottom - 1 && row.bottom <= bounds.bottom + 1
     }), 'first added row is not fully visible')
-    expect(await sheet.getByText('50 из 51', { exact: true }).count() === 1, 'progress did not advance')
+    expect(await triage.getByText('50 из 51', { exact: true }).count() === 1, 'progress did not advance')
     await apply.click()
     const notice = p.locator('[data-notice]')
     expect(await shows(notice.filter({ hasText: 'Разобрано: 2 записи' })), 'wrong selection across batches')
-    expect(await store(p, (data, ids) => ids.rows.every((id, i) =>
+    expect(await store(p, (data, ids) => data.records[ids.child].pageId === ids.books && ids.rows.every((id, i) =>
       data.records[id].pageId === (i === 0 ? ids.books : i === 25 ? ids.travel : ids.pageId)), ids),
-    'lost a manual choice or moved a hidden or unchecked record')
+    'lost a manual choice or subitem, or moved a hidden or unchecked record')
     await notice.getByRole('button', { name: 'Отменить' }).click()
     await store(p, data => data.flush())
-    expect(await store(p, (data, ids) => ids.rows.every(id => data.records[id].pageId === ids.pageId), ids),
+    expect(await store(p, (data, ids) => [...ids.rows, ids.child].every(id => data.records[id].pageId === ids.pageId), ids),
       'one undo did not restore both batches')
     await show.click()
     await more(25).click()
     await more(1).click()
-    await sheet.getByText('№ 51', { exact: true }).waitFor()
-    expect(!await sheet.getByText(/Показать ещё/).count(), 'offered another batch after the last open record')
-    const last = sheet.getByLabel('Страница для «№ 51»')
-    await last.click()
-    await p.getByRole('option', { name: 'Чтение' }).click()
-    await sheet.getByRole('button', { name: 'Снять выбор' }).click()
-    expect(await apply.isDisabled() && !await sheet.getByRole('checkbox', { checked: true }).count(),
+    await triage.getByText('№ 51', { exact: true }).waitFor()
+    expect(!await triage.getByText(/Показать ещё/).count(), 'offered another batch after the last open record')
+    await pickInboxPage(p, destination(51), 'Чтение')
+    await clear.tap()
+    expect(await apply.isDisabled() && !await triage.getByRole('checkbox', { checked: true }).count(),
       'partial selection remained across batches')
-    await sheet.getByText('№ 51', { exact: true }).click()
-    expect(await apply.isEnabled() && (await last.innerText()).includes('Чтение'), 'clearing lost the manual destination')
+    await check(51).tap()
+    expect(await apply.isEnabled() && (await destination(51).innerText()).includes('Чтение'), 'clearing lost the manual destination')
+    await p.locator('[data-triage-cancel]').tap()
+    await show.tap()
+    await clear.tap()
+    await more(25).tap()
+    expect(!await check(26).isChecked() && (await destination(26).innerText()).includes('Поездка'),
+      'loading more after clear should keep the suggestion unchecked')
+  } },
+  { id: 'inbox-triage-desktop', device: DESKTOP, run: async (p) => {
+    const { ids, show, triage, apply, more, clear, check, destination } = await largeInbox(p, 26, [1])
+    const common = p.locator('[data-triage-common]')
+    const assigned = async (n, name) => await check(n).isChecked() && (await destination(n).innerText()).includes(name)
+    expect(await p.getByRole('textbox', { name: 'Запись', exact: true }).isVisible()
+      && !await p.getByRole('dialog').count(), 'desktop triage hid quick capture')
+    await clear.click()
+    await check(2).click()
+    await check(3).click()
+    await pickInboxPage(p, common, 'Чтение')
+    expect(await assigned(2, 'Чтение') && await assigned(3, 'Чтение') && !await check(1).isChecked(), 'wrong common destination scope')
+    await pickInboxPage(p, destination(3), 'Поездка')
+    expect(await assigned(2, 'Чтение') && await assigned(3, 'Поездка'), 'single override changed the group')
+    await pickInboxPage(p, destination(2), 'Оставить во Входящих')
+    expect(!await check(2).isChecked(), 'leaving in Inbox must uncheck the row')
+    await p.keyboard.press('Escape')
+    await show.waitFor()
+
+    // Intercept the local fixture endpoint and hold replies until the user has made a choice.
+    const endpoint = '**/triage-test/chat/completions'
+    const requests = []
+    await p.route(endpoint, (route) => {
+      requests.push(route)
+    })
+    await store(p, data => data.setSettings({
+      provider: 'custom', baseUrl: location.origin + '/triage-test', apiKey: 'fixture', modelId: 'fixture', keyState: 'ok', aiRoute: false
+    }))
+    await show.click()
+    await check(2).click()
+    expect(!await apply.isVisible(), 'offered a partial move before filling missing destinations')
+    await pickInboxPage(p, p.locator('[data-triage-missing]'), 'Чтение')
+    expect(await assigned(1, 'Поездка') && await assigned(2, 'Чтение') && await apply.isEnabled(), 'filling a gap replaced another destination')
+    expect(!requests.length, 'asked the model with routing disabled')
+    await p.locator('[data-triage-cancel]').click()
+
+    await store(p, data => data.setSettings({ aiRoute: true }))
+    const content = JSON.stringify({ assignments: [
+      { id: ids.rows[0], pageId: null }, { id: ids.rows[1], pageId: ids.travel }, { id: ids.rows[2], pageId: ids.travel }
+    ] })
+    const reply = { json: { choices: [{ message: { content } }] } }
+    await Promise.all([p.waitForRequest(endpoint), show.click()])
+    await clear.click()
+    await requests[0].fulfill(reply)
+    await more(1).click()
+    expect(await apply.isDisabled() && !await triage.getByRole('checkbox', { checked: true }).count(), 'late suggestions undid clear')
+    await p.locator('[data-triage-cancel]').click()
+
+    await Promise.all([p.waitForRequest(endpoint), show.click()])
+    await pickInboxPage(p, destination(2), 'Чтение')
+    expect(await apply.isEnabled(), 'a pending suggestion blocked a complete manual choice')
+    const { items } = JSON.parse(requests[1].request().postDataJSON().messages.at(-1).content)
+    expect(items.length === 25 && items.every((row, i) => row.id === ids.rows[i]), 'model saw records outside the first batch')
+    await requests[1].fulfill(reply)
+    await triage.getByText('Подсказки ИИ').waitFor()
+    await more(1).click()
+    expect(requests.length === 2 && await assigned(2, 'Чтение') && await assigned(3, 'Поездка'),
+      'another model call or a lost manual choice')
+    await apply.click()
+    await p.locator('[data-notice]').getByText('Разобрано: 2 записи').waitFor()
+    await open(p, `/p/${ids.pageId}`, false)
+    expect(await store(p, (data, ids) => ids.rows.every((id, i) =>
+      data.records[id].pageId === (i === 2 ? ids.travel : i === 1 ? ids.books : ids.pageId)), ids), 'wrong saved destinations')
   } },
   { id: 'bulk-undo-repeat', device: MOBILE, run: async (p) => {
     const ids = await selectBulkRecords(p)

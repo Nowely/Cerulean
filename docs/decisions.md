@@ -507,6 +507,10 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-20 · Configure counter units in properties.** The unit is optional free text. Empty counters start at 1 without an implied suffix. A step changes the amount by one regardless of the unit. Changing a property unit updates the display of bare amounts. Explicit units already entered on a record remain intact.
 
+- **2026-12-20 · Review destinations in the Inbox.** «Разобрать» opens a temporary mode on the full Inbox page. It includes all open top-level entries in saved order, even when the previous view was filtered. Keep the existing view and the unsent draft when leaving. Ordinary selection and quick moves stay available outside this mode. Keep the snapshot taken on entry, the check for edits to selected branches and one undo for the entire transfer.
+
+- **2026-12-20 · Choose pages before moving records.** Check rows even when no destination is suggested. Assign a page per row, fill the remaining gaps or set a common destination for the selected rows. Only the final confirmation moves records. «Снять выбор» works at any list length and preserves the destinations. After a clear, further batches show suggestions unchecked. This supersedes the earlier long-list selection rule. Only the first 25 entries can use AI and only when page routing is enabled. Keep manual decisions when suggestions arrive.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.
