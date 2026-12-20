@@ -25,7 +25,18 @@ export interface Due {
   repeat?: RepeatRule
 }
 
-export type PropType = 'text' | 'number' | 'select' | 'date' | 'checkbox' | 'url' | 'created' | 'updated'
+/** The keys are also the property types accepted when opening saved data. */
+export const TYPE_NAMES = {
+  text: 'текст',
+  number: 'число',
+  select: 'выбор',
+  date: 'дата',
+  checkbox: 'флажок',
+  url: 'ссылка',
+  created: 'создано',
+  updated: 'изменено'
+}
+export type PropType = keyof typeof TYPE_NAMES
 
 /** Visibility of a property on a record card (Notion-style) */
 export type PropDisplay = 'always' | 'nonEmpty' | 'never'
@@ -48,6 +59,8 @@ export interface PropDef {
   normProp?: Id
   /** Unit shown after a number («шт», «л») */
   unit?: string
+  /** Show step controls for a number or the text quantity. Omitted keeps the existing counter. */
+  counter?: boolean
   /** How this property shows on a record card; defaults to 'always' for system/checkbox and 'nonEmpty' for others */
   display?: PropDisplay
 }
@@ -106,10 +119,12 @@ export interface ViewDef {
   selectFilters?: Record<Id, Id[]>
   /** «Заметка» switched off in «Справа в строке» (v24): rows draw no note glyph; absent is on */
   noteOff?: boolean
+  /** Offer explicit reuse of completed records in this list's inputs and archive. */
+  repeatDone?: boolean
   /** Columns explicitly hidden by the user in «Таблица» layout */
   hiddenCols?: Id[]
   /** Stock semantics are independent of the view's name and ordinary user filters. */
-  stock?: { mode: 'buy' | 'stock', amountProp: Id, normProp: Id }
+  stock?: { mode: 'buy' | 'stock', amountProp: Id, normProp: Id, section?: boolean }
 }
 
 export interface StockConfig {
@@ -180,6 +195,8 @@ export interface Page {
   hasSubitems?: boolean
   /** Card visibility mode for the Подпункты property row when subitems are enabled (default 'nonEmpty') */
   subitemsDisplay?: PropDisplay
+  /** Card visibility of Срок, independent of the current view's fields. */
+  dueDisplay?: PropDisplay
   /** «Что сюда класть»: the words that tell Авто what goes here (v23: never called «описание» on screen) */
   description: string
   /** «Заметка к странице» (v23): the page's body, drawn between the title block and the view tabs; null or absent: none */
@@ -187,7 +204,9 @@ export interface Page {
   /** Records and pages the body mentions, read out of it on every change (they show in «Связано» of each) */
   mentions?: Id[]
   props: PropDef[]
-  /** Hand-corrected shopping departments, by property ID and first-word stem. */
+  /** The quantity counter follows this property through renames. Older pages use its original name. */
+  quantityPropId?: Id
+  /** Hand-corrected shopping departments, by property ID and item key. */
   departmentMemory?: Record<Id, Record<string, Id>>
   /** The order of «Свойства»: property ids with 'due' and 'note' among them. Without it the page's own come first */
   propOrder?: (Id | BuiltinProp)[]

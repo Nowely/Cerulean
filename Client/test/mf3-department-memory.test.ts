@@ -27,21 +27,33 @@ function setup() {
     data.updateRecord(id, { values: { ...r.values, [prop.id]: option } })
     return data.teachDepartment(id, prop.id, before, option)
   }
-  const ctx = (extra: Partial<LineContext> = {}): LineContext => ({ pages, inboxId: data.inbox.id, learned: {}, recent: [], now, place: { pageId: shop.id, by: 'page' }, ...extra })
+  const ctx = (extra: Partial<LineContext> = {}): LineContext => ({ pages, inboxId: data.inbox.id, now, place: { pageId: shop.id, by: 'page' }, ...extra })
   return { data, pages, shop: data.pages[shop.id]!, prop, other, grocery, rec, change, ctx }
 }
 
 beforeEach(() => setActivePinia(createPinia()))
 
 describe('mf3 department memory', () => {
-  it('normalizes the first word without skipping short words or using later ones', () => {
-    expect(departmentStem('  Купить КОФЕ в зёрнах')).toBe('кофе')
-    expect(departmentStem('Ёлки')).toBe('елки')
-    expect(departmentStem('чай зелёный')).toBe('чай')
-    expect(departmentStem('в кофе')).toBeUndefined()
+  it.each([['Купить кофе', 'Купить хлеб'], ['Buy beans', 'Buy milk'], ['买 咖啡', '买 茶'], ['准备购买牛奶', '准备购买牛肉']])('learns %s without applying its department to %s', (title, another) => {
+    const { data, shop, prop, other, change } = setup()
+    const item = data.addRecord({ pageId: shop.id, text: title })
+    change(item.id, other)
+    expect(applyDepartment(shop, title.toUpperCase(), {})[prop.id]).toBe(other)
+    expect(applyDepartment(shop, another, {})).toEqual({})
   })
 
-  it('overrides rules and model, including unsplit, while the switch is on', () => {
+  it('keeps old five-character keys without overriding a later exact choice', () => {
+    const { data, shop, prop, other, grocery, change } = setup()
+    data.updatePage(shop.id, { departmentMemory: { [prop.id]: { молок: other } } })
+    expect(applyDepartment(shop, 'Молоко 2 л', {})[prop.id]).toBe(other)
+    const item = data.addRecord({ pageId: shop.id, text: 'Молоко 2 л' })
+    change(item.id, grocery)
+    expect(applyDepartment(shop, 'молоко 2 л', {})[prop.id]).toBe(grocery)
+    expect(applyDepartment(shop, 'Молоко', {})[prop.id]).toBe(other)
+    expect(departmentStem('  ')).toBeUndefined()
+  })
+
+  it('honours saved first-word choices over the model, including unsplit, while the switch is on', () => {
     const { shop, prop, other, grocery, change, rec, ctx } = setup()
     change(rec.id, other)
     expect(readLine('кофе в зёрнах', '', ctx({ department: true })).drafts[0]!.values[prop.id]).toBe(other)
@@ -105,7 +117,7 @@ describe('mf3 department memory', () => {
     if ('undo' in first && first.undo) first.undo()
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBeUndefined()
     const second = move()!
-    const another = data.addRecord({ pageId: shop.id, text: 'Кофе свежий', values: { [prop.id]: other } })
+    const another = data.addRecord({ pageId: shop.id, text: 'КОФЕ', values: { [prop.id]: other } })
     change(another.id, grocery)
     if ('ok' in second) expect(second.ok).toBe(true)
     if ('undo' in second && second.undo) second.undo()
@@ -124,7 +136,7 @@ describe('mf3 department memory', () => {
     expect(journal.hasModel()).toBe(true)
     change(rec.id, other)
     const title = 'Кофе в зёрнах'
-    const { drafts } = readLine(title, '', ctx({ sort: false, department: false }))
+    const { drafts } = readLine(title, '', ctx({ department: false }))
     const here = () => true
     const column = { pageId: shop.id, propId: prop.id, optionId: grocery }
     const selected = journal.write(title, drafts, { here, column })
@@ -177,13 +189,15 @@ describe('mf3 department memory', () => {
     const sourceProp = page.props.find(p => p.id === prop.id)!
     sourceProp.id = 'foreign-prop'
     sourceProp.options = sourceProp.options!.map((o, i) => ({ ...o, id: `foreign-${i}` }))
-    page.departmentMemory = { 'foreign-prop': { кофе: sourceProp.options[0]!.id, чай: sourceProp.options.find(o => o.name === 'Прочее')!.id } }
+    const imported = sourceProp.options.find(o => o.name === 'Прочее')!.id
+    page.departmentMemory = { 'foreign-prop': { 'кофе': sourceProp.options[0]!.id, 'чай': imported, '买 咖啡': imported, '!': imported } }
     source.records = []
     const merged = mergeSnapshot(local, source)
     const updated = merged.changed.find(p => p.id === shop.id)!
-    expect(updated.departmentMemory?.[prop.id]).toEqual({ кофе: other, чай: other })
+    expect(updated.departmentMemory?.[prop.id]).toEqual({ 'кофе': other, 'чай': other, '买 咖啡': other })
     const added = await data.addSnapshot(source)
     expect(shop.departmentMemory?.[prop.id]?.чай).toBe(other)
+    expect(applyDepartment(shop, '买 咖啡', {})[prop.id]).toBe(other)
     await data.takeBack(added)
     expect(shop.departmentMemory?.[prop.id]).toEqual({ кофе: other })
     const old = parseSnapshot(JSON.stringify({ ...source, pages: source.pages.map(({ departmentMemory: _memory, ...p }) => p) }))

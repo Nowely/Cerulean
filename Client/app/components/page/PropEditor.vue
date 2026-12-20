@@ -1,16 +1,17 @@
 <script setup lang="ts">
 // «Свойство»: 1-tap type catalog when creating (quick-creating system & checkbox fields immediately),
-// clean type switcher, record-card visibility («Всегда / Если заполнено / Скрывать»), unit presets, and inline options.
+// clean type switcher, record-card visibility («Всегда / Если заполнено / Скрывать»), unit, and inline options.
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { canCreate, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
+import { canCount, canCreate, DISPLAY_MODES, dueDisplayOf, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import ColorSwatches from '../common/ColorSwatches.vue'
+import SegmentedControl from '../common/SegmentedControl.vue'
 import PropTypePicker from './PropTypePicker.vue'
 
 const props = defineProps<{ page: Page, propId: Id | null, type?: PropType }>()
@@ -22,14 +23,8 @@ const data = useDataStore()
 const notify = useNotify()
 const { undoNotice, applyPropertyChange } = useRecordActions()
 
-const UNIT_PRESETS = ['шт', 'кг', 'г', 'л', 'уп', 'мин', '₽'] as const
-const DISPLAY_MODES: { value: PropDisplay, label: string }[] = [
-  { value: 'always', label: 'Всегда' },
-  { value: 'nonEmpty', label: 'Если заполнено' },
-  { value: 'never', label: 'Скрывать' }
-]
-
 const isNew = computed(() => !props.propId)
+const isDue = computed(() => props.propId === 'due')
 const saved = computed(() => props.propId ? props.page.props.find(p => p.id === props.propId) : undefined)
 // A local deletion and a peer deletion both leave the existing property's editor.
 watch(saved, (prop) => {
@@ -43,7 +38,7 @@ const stockExplanation = 'Свойство используется для за�
 
 // When creating without a preset type, lead with the Notion-style 1-tap type catalog
 if (isNew.value && !props.type) pickingType.value = true
-const draft = reactive<{ name: string, type: PropType, options: PropOption[], unit: string, display?: PropDisplay }>({
+const draft = reactive<{ name: string, type: PropType, options: PropOption[], unit: string, counter?: boolean, display?: PropDisplay }>({
   name: props.type ? uniquePropName(props.page, TYPE_CATALOG.find(t => t.type === props.type)?.defaultName ?? 'Свойство') : '',
   type: props.type ?? 'text',
   options: [],
@@ -55,13 +50,22 @@ const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
 const kind = computed<PropType>(() => saved.value?.type ?? draft.type)
 const kindMeta = computed(() => TYPE_CATALOG.find(t => t.type === kind.value))
 const isSystem = computed(() => isSystemPropType(kind.value))
-const displayMode = computed<PropDisplay>(() => saved.value ? propDisplayOf(saved.value) : (draft.display ?? (isSystem.value || kind.value === 'checkbox' ? 'always' : 'nonEmpty')))
+const displayMode = computed(() => isDue.value ? dueDisplayOf(props.page) : propDisplayOf(saved.value ?? draft))
+const hasFormat = computed(() => saved.value ? canCount(props.page, saved.value) : kind.value === 'number')
+const format = computed({
+  get: () => (saved.value ?? draft).counter === false ? 'value' : 'counter',
+  set(mode: string) {
+    const counter = mode === 'counter'
+    if (saved.value) data.updateProp(props.page.id, saved.value.id, { counter })
+    else draft.counter = counter
+  }
+})
 const options = computed(() => kind.value === 'select' ? (saved.value ? saved.value.options ?? [] : draft.options) : [])
 const ready = computed(() => canCreate(draft))
 
 // Keep raw input (including trailing spaces) until blur. Only a pending edit may write it back.
 const name = ref<string>()
-const unit = ref(saved.value?.unit ?? '')
+const unit = ref<string>()
 const optionNames = reactive<Record<Id, string>>({})
 
 const usedSystemTypes = computed<PropType[]>(() =>
@@ -127,7 +131,7 @@ function onUnit(v: string) {
 
 function setDisplay(mode: PropDisplay) {
   if (isNew.value) draft.display = mode
-  else data.updateProp(props.page.id, props.propId!, { display: mode })
+  else data.setPropDisplay(props.page.id, props.propId!, mode)
 }
 
 function setOptions(next: PropOption[]) {
@@ -261,6 +265,7 @@ function create() {
     name: draft.name.trim(),
     type: draft.type,
     ...(draft.display ? { display: draft.display } : {}),
+    ...(draft.type === 'number' && draft.counter !== undefined ? { counter: draft.counter } : {}),
     ...(draft.type === 'number' && draft.unit.trim() ? { unit: draft.unit.trim() } : {}),
     ...(draft.type === 'select' ? { options: draft.options.filter(o => o.name.trim()).map(o => ({ ...o, name: o.name.trim() })) } : {})
   })
@@ -322,83 +327,91 @@ defineExpose({ tidy })
     v-else
     class="flex flex-col px-2.5 pb-1.5"
   >
-    <label
-      for="prop-name"
-      class="block px-1 pt-1 pb-1 text-cap text-toned"
-    >Название</label>
-    <input
-      id="prop-name"
-      ref="nameInput"
-      :value="name ?? saved?.name ?? draft.name"
-      type="text"
-      placeholder="Например, Магазин"
-      autocomplete="off"
-      class="h-10 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9 lg:text-sm"
-      @input="e => onName((e.target as HTMLInputElement).value)"
-      @blur="finishName"
-      @keydown.enter.prevent="isNew ? create() : flushName()"
-    >
-
-    <p class="px-1 pt-3 pb-1 text-cap text-toned">
-      Тип
-    </p>
-    <button
-      type="button"
-      class="flex min-h-10 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9"
-      :class="stockProperty ? 'cursor-default opacity-75' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
-      :disabled="stockProperty"
-      :aria-label="`Тип свойства: ${kindMeta?.label ?? kind}. Изменить`"
-      @click="pickingType = true"
-    >
-      <UIcon
-        :name="kindMeta?.icon ?? TYPE_ICONS[kind]"
-        class="size-4 shrink-0 text-toned"
-      />
-      <span class="min-w-0 flex-1 truncate text-sm text-highlighted">{{ kindMeta?.label ?? kind }}</span>
-      <UIcon
-        v-if="!stockProperty"
-        name="i-lucide-chevron-right"
-        class="size-4 shrink-0 text-dimmed"
-      />
-    </button>
     <p
-      v-if="stockProperty"
-      class="px-1 pt-1.5 text-xs text-toned"
+      v-if="isDue"
+      class="px-1 pt-1 text-sm text-toned"
     >
-      {{ stockExplanation }}
+      По сроку запись попадает в «Сегодня» и календарь. Настройка действует для всех записей страницы.
     </p>
-    <p
-      v-else-if="isSystem"
-      class="px-1 pt-1.5 text-xs text-toned"
-    >
-      Системное свойство заполняется автоматически и доступно в карточке, списке, таблице и сортировке.
-    </p>
+    <template v-else>
+      <label
+        for="prop-name"
+        class="block px-1 pt-1 pb-1 text-cap text-toned"
+      >Название</label>
+      <input
+        id="prop-name"
+        ref="nameInput"
+        :value="name ?? saved?.name ?? draft.name"
+        type="text"
+        placeholder="Например, Магазин"
+        autocomplete="off"
+        class="h-10 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9 lg:text-sm"
+        @input="e => onName((e.target as HTMLInputElement).value)"
+        @blur="finishName"
+        @keydown.enter.prevent="isNew ? create() : flushName()"
+      >
 
-    <template v-if="kind === 'number'">
+      <p class="px-1 pt-3 pb-1 text-cap text-toned">
+        Тип
+      </p>
+      <button
+        type="button"
+        class="flex min-h-10 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9"
+        :class="stockProperty ? 'cursor-default opacity-75' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
+        :disabled="stockProperty"
+        :aria-label="`Тип свойства: ${kindMeta?.label ?? kind}. Изменить`"
+        @click="pickingType = true"
+      >
+        <UIcon
+          :name="kindMeta?.icon ?? TYPE_ICONS[kind]"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="min-w-0 flex-1 truncate text-sm text-highlighted">{{ kindMeta?.label ?? kind }}</span>
+        <UIcon
+          v-if="!stockProperty"
+          name="i-lucide-chevron-right"
+          class="size-4 shrink-0 text-dimmed"
+        />
+      </button>
+      <p
+        v-if="stockProperty"
+        class="px-1 pt-1.5 text-xs text-toned"
+      >
+        {{ stockExplanation }}
+      </p>
+      <p
+        v-else-if="isSystem"
+        class="px-1 pt-1.5 text-xs text-toned"
+      >
+        Системное свойство заполняется автоматически и доступно в карточке, списке, таблице и сортировке.
+      </p>
+    </template>
+
+    <template v-if="hasFormat">
+      <p class="px-1 pt-3 pb-1 text-cap text-toned">
+        Формат
+      </p>
+      <SegmentedControl
+        v-model="format"
+        label="Формат"
+        :options="[{ value: 'value', label: 'Значение' }, { value: 'counter', label: 'Счётчик' }]"
+      />
+    </template>
+
+    <template v-if="kind === 'number' || hasFormat">
       <label
         for="prop-unit"
         class="block px-1 pt-3 pb-1 text-cap text-toned"
       >Единица измерения</label>
       <UInput
         id="prop-unit"
-        :model-value="unit"
-        placeholder="Например, шт, л, мин"
+        :model-value="unit ?? saved?.unit ?? draft.unit"
+        placeholder="Без единицы"
         autocomplete="off"
         class="w-full"
         @update:model-value="v => onUnit(String(v))"
+        @blur="unit = undefined"
       />
-      <div class="flex flex-wrap gap-1.5 pt-2">
-        <button
-          v-for="u in UNIT_PRESETS"
-          :key="u"
-          type="button"
-          class="inline-flex h-7 cursor-pointer items-center rounded-item px-2.5 text-13 transition-colors"
-          :class="unit.trim() === u ? 'bg-accent-soft font-medium text-accent-ink' : 'bg-btn text-toned hover:bg-btn-pressed hover:text-highlighted'"
-          @click="onUnit(unit.trim() === u ? '' : u)"
-        >
-          {{ u }}
-        </button>
-      </div>
     </template>
 
     <template v-if="kind === 'select'">
@@ -522,7 +535,7 @@ defineExpose({ tidy })
     </div>
 
     <button
-      v-if="!isNew && !stockProperty"
+      v-if="saved && !stockProperty"
       type="button"
       class="mt-2.5 flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-9.5"
       @click="removeProp"

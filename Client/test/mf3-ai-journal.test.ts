@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { readLine, type LineContext, type LineDraft } from '~/domain/auto'
 import type { ModelResult } from '~/domain/model'
 import { askModel } from '~/domain/model'
+import { readResult } from '~/domain/prompt'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 
@@ -34,7 +35,7 @@ function deferred() {
 }
 
 const line = (pageId: string, text: string, note = ''): LineDraft => ({ pageId, text, note, due: null, values: {}, by: 'auto' })
-const context = (data: ReturnType<typeof useDataStore>): LineContext => ({ pages: data.livePages, inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: Date.now(), route: true, split: true, department: true })
+const context = (data: ReturnType<typeof useDataStore>): LineContext => ({ pages: data.livePages, inboxId: data.inbox.id, now: Date.now(), route: true, split: true, department: true })
 
 beforeEach(() => vi.mocked(askModel).mockReset())
 
@@ -65,21 +66,32 @@ describe('mf3-ai-journal', () => {
     expect(data.liveRecords.filter(r => filed.ids.includes(r.id))).toHaveLength(1)
   })
 
-  it('keeps a typed date in the desktop Inbox when a late reply omits it', async () => {
+  it('applies a confirmed date to the desktop Inbox only after the late reply', async () => {
     const { data, journal, todo } = await fresh()
-    const title = 'Позвонить завтра'
-    const ctx = { ...context(data), sort: journal.hasModel(), route: false, place: { pageId: data.inbox.id, by: 'page' as const } }
-    const { drafts, date } = readLine(title, '', ctx)
+    const title = 'Позвонить завтра в 07:30'
+    const ctx = { ...context(data), route: false, place: { pageId: data.inbox.id, by: 'page' as const } }
+    const { drafts } = readLine(title, '', ctx)
     const filed = journal.write(title, drafts, { here: () => false })
     const id = filed.ids[0]!
-    expect(date?.due).toBeTruthy()
-    expect(data.records[id]?.due).toEqual(date!.due)
+    expect(data.records[id]).toMatchObject({ text: title, due: null })
     const resolve = deferred()
     const reading = journal.lateRead(filed, title, '', ctx, { here: () => false, keepTitle: d => d }, () => {})
-    resolve(response([{ text: 'Позвонить', pageId: todo.id }]))
+    resolve(readResult({ items: [{ text: 'Позвонить', pageId: todo.id, date: '2026-10-24', time: '19:30', dateParts: ['завтра в 07:30'] }] }))
     await reading
     expect(askModel).toHaveBeenCalledOnce()
-    expect(data.records[id]).toMatchObject({ pageId: data.inbox.id, text: 'Позвонить', due: date!.due })
+    expect(data.records[id]).toMatchObject({ pageId: data.inbox.id, text: 'Позвонить', due: { date: '2026-10-24', time: '7:30' } })
+  })
+
+  it('keeps dismissed words and the view day when a late reply cleans the title', async () => {
+    const { data, journal, todo } = await fresh()
+    const title = 'Завтра поезд в 07:30'
+    const ctx = { ...context(data), noModelDue: title, day: '2026-10-24' }
+    const filed = journal.write(title, readLine(title, '', ctx).drafts, { here: () => false })
+    const resolve = deferred()
+    const reading = journal.lateRead(filed, title, '', ctx, { here: () => false, keepTitle: d => d }, () => {})
+    resolve(readResult({ items: [{ text: 'Поезд', pageId: todo.id, date: '2026-10-25', time: '07:30', dateParts: ['Завтра', 'в 07:30'] }] }))
+    await reading
+    expect(data.records[filed.ids[0]!]).toMatchObject({ pageId: todo.id, text: title, due: { date: ctx.day } })
   })
 
   it('keeps a destination chosen by hand when the late response splits the line', async () => {

@@ -6,22 +6,31 @@
 // «⋯». A view of ticked records ends with «Очистить купленное». A long page shows its first 100 rows and «Показать
 // ещё»: 600 rows at once took seconds to open and to write to on a phone
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import type { Id, Page, Rec, ViewDef } from '~/domain/types'
+import { createReusableTemplate } from '@vueuse/core'
+import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
+import type { RepeatSource } from '~/domain/repeat'
+import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useScreen } from '~/composables/useScreen'
+import { useScreenScroll } from '~/composables/useBackLayer'
 import { useStockSessions } from '~/composables/useStockSessions'
 import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { hasOpenSwipe } from '~/composables/useSwipe'
 import { useViewFolded } from '~/composables/useViewFolded'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
-import { applyView, computeViewSummary, groupRecords, type Group } from '~/domain/views'
+import { asListed, computeViewSummary, groupRecords, limitGroups, listGroups, type Group } from '~/domain/views'
+import { needsRefill, stockSection } from '~/domain/stock'
 import { optionOf, pageHasSubitems } from '~/domain/props'
 import { isListPage } from '~/domain/auto'
 import { count, RECORD_FORMS } from '~/domain/text'
+import { canPlaceListRoot, listTree, matchedRows, type TreeMatches } from './listTree'
+import RecentDone from './RecentDone.vue'
+import ActionMenu from '../../overlay/ActionMenu.vue'
+import SectionAdd from '../SectionAdd.vue'
 import RecordRow from '../../record/RecordRow.vue'
 import RecordHoldMenu from '../../record/RecordHoldMenu.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -30,27 +39,31 @@ const props = defineProps<{
   page: Page
   view: ViewDef
   records: Rec[]
+  counterId?: Id | null
+  preview?: CapturePreview
+  canAdd?: boolean
   /** Completed records folded quietly at the bottom of an open checkbox list view */
   doneRecords?: Rec[]
+  repeatSource?: RepeatSource
   /** Canonical done view used to render completed rows without legacy stock chrome */
   doneView?: ViewDef
   /** Caption for the collapsible completed section («Сделано» or «Куплено») */
   doneLabel?: string
-  /** True while searching inside the page (auto-expands done section when only done items match) */
-  searching?: boolean
+  matches?: TreeMatches
   /** The page was opened then: rows written since always show */
   since?: number
   readonly?: boolean
-  /** «Очистить купленное» under a view of ticked records (not while searching the page) */
-  clearable?: boolean
   /** When the page was opened before this visit: records written from elsewhere after it take the fresh tint */
   seen?: number
   /** Page multi-select mode is active */
   selecting?: boolean
   selectedIds?: Set<Id>
 }>()
+type AddSeed = { values?: Rec['values'], due?: Due, stockUnits?: Rec['stockUnits'] }
 const emit = defineEmits<{
   'open': [rec: Rec]
+  'add': [text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed]
+  'editing': [open: boolean]
   'start-select': [id: Id]
   'toggle-select': [id: Id, shiftKey: boolean]
   'visible-ids': [ids: Id[]]
@@ -60,19 +73,27 @@ const notify = useNotify()
 const { undoNotice } = useRecordActions()
 const now = useNow()
 const { isDesktop } = useScreen()
-const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions(props)
+// A date can change a row's group or filter just as a stock edit can. Keep its place until the editor closes.
+const { stockSessions, stockOpen: inlineOpen, stockRecords, liveRecords } = useStockSessions(props)
+const section = computed(() => stockSection(props.page, props.view))
 const groups = computed(() => {
-  const result = applyView(props.page, stockRecords(props.records), props.view, now.value, data.leaving)
+  const result = listGroups(props.page, stockRecords(props.records), props.view, now.value, data.leaving)
   return stockSessions.value.size ? result.map(g => ({ ...g, records: liveRecords(g.records) })) : result
 })
-const summary = computed(() => computeViewSummary(props.page, groups.value.flatMap(g => g.records), props.view.summary))
+const summary = computed(() => {
+  if (!props.view.summary) return
+  // The extra inventory rows don't change the buy view's totals.
+  const roots = groups.value.flatMap(g => g.stock ? g.records.slice(0, g.replenishCount) : g.records)
+  const records = props.matches ? matchedRows(roots, props.matches).map(row => row.rec) : roots
+  return computeViewSummary(props.page, records, props.view.summary)
+})
 /** Moves and deletions keep their «Отменить» for 8 s */
 const UNDO_MS = 8000
 
 // ---------- folding (local-only so S3 LWW never clobbers remote page schema) ----------
 
 const viewFolded = useViewFolded()
-const folded = computed(() => viewFolded.get(props.page.id, props.view.id, props.view.folded))
+const folded = computed(() => props.matches ? new Set<string>() : viewFolded.get(props.page.id, props.view.id, props.view.folded))
 function toggleFold(key: string) {
   viewFolded.toggle(props.page.id, props.view.id, key, props.view.folded)
 }
@@ -87,19 +108,17 @@ function enableEntering(el: Element) {
 // ---------- long pages ----------
 
 const STEP = 100
-const limit = ref(STEP)
-const total = computed(() => groups.value.reduce((n, g) => n + g.records.length, 0))
-/**
- * The groups cut to the first `limit` rows, in order; a group with nothing left is not shown. A row written since
- * the page was opened always shows, in its group, even past the cut: a send must never land out of sight (B4)
- */
-const shown = computed(() => {
-  if (total.value <= limit.value) return groups.value
-  let i = 0
-  const since = props.since ?? Number.POSITIVE_INFINITY
-  return groups.value.map(g => ({ ...g, records: g.records.filter(r => i++ < limit.value || r.addedAt >= since) }))
-    .filter(g => g.records.length)
+const currentScroll = useScreenScroll()
+const entry = props.readonly ? undefined : currentScroll()
+const limit = ref(entry?.listLimit ?? STEP)
+watch(limit, (n) => {
+  if (entry) entry.listLimit = n
 })
+const total = computed(() => groups.value.reduce((n, g) => n + g.records.length, 0))
+const lastPlaced = ref<Id>()
+const shown = computed(() => total.value <= limit.value
+  ? groups.value
+  : limitGroups(groups.value, limit.value, props.since, lastPlaced.value))
 const hidden = computed(() => total.value - shown.value.reduce((n, g) => n + g.records.length, 0))
 /** An ungrouped view of ticked records names itself above its rows: «Сделано» (v23); Покупки keeps its own words */
 const doneCaption = computed(() => !isListPage(props.page) && total.value > 0 && groups.value.length === 1 && !groups.value[0]!.label
@@ -110,28 +129,30 @@ const doneCaption = computed(() => !isListPage(props.page) && total.value > 0 &&
 /** The «Выбор» property the view groups by: dropping into its group sets the value */
 const groupProp = computed(() => props.page.props.find(p => p.id === props.view.groupBy && p.type === 'select'))
 /** A group of an option has its pill as the caption (v23); «Без отдела» stays a plain caption */
-const pillOf = (g: Group) => optionOf(groupProp.value, g.key === 'none' ? null : g.key)
+const pillOf = (g: Group) => optionOf(groupProp.value, g.stock || g.key === 'none' ? null : g.key)
+const groupSizes = computed(() => new Map(groups.value.map(g => [g.key, g.records.length])))
+const canAddHere = computed(() => props.canAdd && !props.readonly && !props.selecting && !props.matches && props.view.stock?.mode !== 'stock')
+const emptyOptions = computed(() => groupProp.value?.options?.filter(o => !groupSizes.value.has(o.id)) ?? [])
 
-function visibleTree(records: Rec[]) {
-  const rows: { rec: Rec, depth: number }[] = []
-  const seen = new Set<Id>()
-  function visit(rec: Rec, depth: number) {
-    if (seen.has(rec.id)) return
-    seen.add(rec.id)
-    rows.push({ rec, depth })
-    if (depth >= 2 || data.settings.folded.includes(`record:${rec.id}`)) return
-    for (const child of data.subitemsOf(rec.id)) visit(child, depth + 1)
-  }
-  for (const rec of records) visit(rec, 0)
-  return rows
+function add(group: Group | undefined, text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed) {
+  const key = group?.key ?? (groupProp.value && seed?.values?.[groupProp.value.id])
+  if (typeof key === 'string' && folded.value.has(key)) toggleFold(key)
+  emit('add', text, skippedProps, seed)
 }
 
-function previousSibling(rec: Rec, roots: Rec[]) {
-  if (props.page.kind === 'inbox' || !pageHasSubitems(props.page, data.liveRecords)) return undefined
-  const siblings = rec.parentId ? data.subitemsOf(rec.parentId) : roots
-  const previous = siblings[siblings.findIndex(r => r.id === rec.id) - 1]
-  return previous && data.canPlaceSubtree(rec.id, previous.id) ? previous : undefined
-}
+const hasSubitems = computed(() => pageHasSubitems(props.page, data.liveRecords))
+const visibleGroups = computed(() => {
+  const foldedRecords = new Set(data.settings.folded)
+  return shown.value.filter(g => !props.matches || g.records.length).map(g => ({
+    ...g,
+    rows: props.matches
+      ? matchedRows(g.records, props.matches)
+      : folded.value.has(g.key) ? [] : listTree(g.records, data.subitemsOf, foldedRecords)
+  }))
+})
+const ordinaryGroups = computed(() => visibleGroups.value.filter(g => !g.stock))
+const stockGroup = computed(() => visibleGroups.value.find(g => g.stock))
+const [DefineGroup, ListGroup] = createReusableTemplate<{ g: typeof visibleGroups.value[number] }>({ inheritAttrs: false })
 
 function nest(rec: Rec, parent: Rec) {
   if (stockSessions.value.size) return
@@ -158,11 +179,16 @@ function undoPlacement(undo: () => 'restored' | 'partial' | 'conflict') {
   if (result === 'conflict') notify('Не удалось отменить: записи или порядок изменились.')
   else if (result === 'partial') notify('Отменено частично: более поздние изменения сохранены.')
 }
+function passive(rec: Rec) {
+  return !!section.value && !needsRefill(asListed(rec, data.leaving), section.value)
+}
 function place(id: Id, to: string, index: number) {
   if (stockSessions.value.size) return
   const rec = data.records[id]
-  const done = rec && data.placeRecord(props.page.id, props.view.id, shown.value, id, to, index)
-  if (!rec || !done) return
+  if (!rec || !canPlaceListRoot(stockGroup.value, rec, to, index, passive)) return
+  const done = data.placeRecord(props.page.id, props.view.id, shown.value, id, to, index)
+  if (!done) return
+  lastPlaced.value = id
   if (done.into) notify(`${rec.text} → ${done.into.label}`, { label: 'Отменить', run: () => undoPlacement(done.undo) }, UNDO_MS)
   else if (done.manual) notify('Порядок: вручную', { label: 'Отменить', run: () => undoPlacement(done.undo) }, UNDO_MS)
 }
@@ -173,7 +199,7 @@ function place(id: Id, to: string, index: number) {
  */
 const root = useTemplateRef<HTMLElement>('root')
 function shift(rec: Rec, by: -1 | 1) {
-  if (stockSessions.value.size) return
+  if (props.matches || stockSessions.value.size) return
   const gi = shown.value.findIndex(g => g.records.some(r => r.id === rec.id))
   const g = shown.value[gi]
   if (!g) return
@@ -196,8 +222,8 @@ const drag = useDragSort({
   onDrop: place,
   onPress: id => rows.get(id)?.openMenu(),
   // Groups by date, and a list without groups, take no rows from another group: the row goes back
-  accepts: (_id, from, to) => from === to || !!groupProp.value,
-  disabled: () => !!props.readonly || !!props.selecting || stockSessions.value.size > 0
+  accepts: (_id, from, to) => from === to || (!!groupProp.value && from !== stockGroup.value?.key && to !== stockGroup.value?.key),
+  disabled: () => !!props.readonly || !!props.selecting || !!props.matches || stockSessions.value.size > 0
 })
 /** The row's own keys already move it (Alt+↑/↓ on its text), so the list leaves them alone */
 function item(id: Id) {
@@ -206,24 +232,26 @@ function item(id: Id) {
 }
 
 function rowGroup(id: Id) {
-  return shown.value.find(g => visibleTree(g.records).some(row => row.rec.id === id))
+  return visibleGroups.value.find(g => g.rows.some(row => row.rec.id === id))
 }
 
 function treeDestination(drop: TreeDrop) {
-  if (stockSessions.value.size) return null
+  if (props.matches || stockSessions.value.size) return null
   const rec = data.records[drop.id]
   const target = data.records[drop.target]
   const group = rowGroup(drop.target)
   const from = rowGroup(drop.id)
   if (!rec || !target || !group || !from || rec.id === target.id || rec.pageId !== props.page.id || target.pageId !== props.page.id) return null
-  const badDue = props.view.groupBy === 'due' && groupRecords([rec], 'due', props.page, now.value)[0]?.key !== group.key
+  // The inventory key is neither a select option nor a due bucket. Only reorder its roots.
+  if ((from.stock || group.stock) && (from !== group || rec.parentId || target.parentId || drop.zone === 'inside')) return null
+  const badDue = !group.stock && props.view.groupBy === 'due' && groupRecords([rec], 'due', props.page, now.value)[0]?.key !== group.key
   if (drop.zone === 'inside') {
-    if (!pageHasSubitems(props.page, data.liveRecords)) return null
+    if (!hasSubitems.value) return null
     if (!data.canPlaceSubtree(rec.id, target.id)) return null
     if (from.key !== group.key && !groupProp.value && props.view.groupBy !== 'due') return null
     return { parentId: target.id, index: data.subitemsOf(target.id).filter(r => r.id !== rec.id).length, depth: 1, group, topLevel: false, badDue }
   }
-  const visible = visibleTree(group.records).find(row => row.rec.id === target.id)
+  const visible = group.rows.find(row => row.rec.id === target.id)
   if (!visible) return null
   const left = root.value?.getBoundingClientRect().left ?? 0
   const depth = Math.min(visible.depth, Math.max(0, Math.floor((drop.x - left - 48) / 32)))
@@ -239,8 +267,9 @@ function treeDestination(drop: TreeDrop) {
     if (from.key !== group.key && !groupProp.value && props.view.groupBy !== 'due') return null
     const siblings = group.records.filter(r => r.id !== rec.id)
     const at = siblings.findIndex(r => r.id === anchor.id)
-    if (at < 0) return null
-    return { parentId, index: at + (drop.zone === 'after' ? 1 : 0), depth, group, topLevel, badDue }
+    const index = at + (drop.zone === 'after' ? 1 : 0)
+    if (at < 0 || !canPlaceListRoot(stockGroup.value, rec, group.key, index, passive)) return null
+    return { parentId, index, depth, group, topLevel, badDue }
   }
   if ((from.key !== group.key && !groupProp.value && props.view.groupBy !== 'due') || !data.canPlaceSubtree(rec.id, parentId)) return null
   const siblings = (parentId ? data.subitemsOf(parentId) : group.records).filter(r => r.id !== rec.id)
@@ -268,6 +297,7 @@ function dropTree(drop: TreeDrop) {
     else if (result.reason === 'order-conflict') notify('Не удалось переместить: порядок записей нельзя сохранить.')
     return
   }
+  if (!dest.parentId) lastPlaced.value = rec.id
   if (dest.parentId !== oldParent) {
     const parent = dest.parentId && data.records[dest.parentId]
     if (parent && data.settings.folded.includes(`record:${parent.id}`)) data.toggleFolded(`record:${parent.id}`)
@@ -308,27 +338,62 @@ function openHeld() {
 // ---------- «Очистить купленное» & inline collapsible «Сделано» ----------
 
 const doneOpen = ref(false)
-watch(() => [props.page.id, props.view.id], () => {
+watch([() => props.page.id, () => props.view.id], () => {
   doneOpen.value = false
+  lastPlaced.value = undefined
 })
-const inlineDone = computed(() => props.doneRecords ?? [])
+const inlineDone = computed(() => {
+  const roots = props.doneRecords ?? []
+  return props.matches ? matchedRows(roots, props.matches) : roots.map(rec => ({ rec, depth: 0 }))
+})
 const inlineDoneLabel = computed(() => props.doneLabel ?? (isListPage(props.page) ? 'Куплено' : 'Сделано'))
-const showDoneRows = computed(() => doneOpen.value || (!!props.searching && total.value === 0 && inlineDone.value.length > 0))
+const showDoneRows = computed(() => !!props.matches || doneOpen.value)
+const doneCount = computed(() => props.repeatSource?.records.length ?? inlineDone.value.length)
+const showAllDone = ref(false)
+const picking = ref(false)
+// The desktop add line submits on blur. Keep its draft while using the archive below it.
+function keepDraft(event: MouseEvent) {
+  if (props.repeatSource && isDesktop.value && root.value?.querySelector('[data-add-line] input:focus')) event.preventDefault()
+}
+const recent = computed(() => {
+  const source = props.repeatSource
+  if (!source || !doneOpen.value || !source.records.length) return
+  return showAllDone.value ? source.records : source.records.slice(0, 10)
+})
+watch(recent, (rows) => {
+  if (rows) return
+  showAllDone.value = false
+  picking.value = false
+})
+const clearMenu = computed(() => {
+  // The menu calls back after closing. Never sweep up records completed in the meantime.
+  const records = props.repeatSource?.records ?? []
+  return [[{
+    label: `Очистить все · ${records.length}`,
+    icon: 'i-lucide-trash-2',
+    danger: true,
+    onSelect: () => {
+      const ids = new Set(records.map(r => r.id))
+      clearDone(props.repeatSource?.records.filter(r => ids.has(r.id)).map(r => r.id) ?? [])
+    }
+  }]]
+})
 
 const visibleIds = computed<Id[]>(() => {
   const out: Id[] = []
-  for (const g of shown.value) {
-    if (folded.value.has(g.key)) continue
-    for (const row of visibleTree(g.records)) out.push(row.rec.id)
+  for (const g of visibleGroups.value) {
+    for (const row of g.rows) out.push(row.rec.id)
   }
-  if (showDoneRows.value) {
-    for (const r of inlineDone.value) out.push(r.id)
+  if (recent.value) {
+    for (const rec of recent.value) out.push(rec.id)
+  } else if (!props.repeatSource && showDoneRows.value) {
+    for (const row of inlineDone.value) out.push(row.rec.id)
   }
   return out
 })
 watch(visibleIds, ids => emit('visible-ids', ids), { immediate: true })
 
-const clears = computed(() => props.clearable && !props.readonly && !props.selecting && props.page.hasDone
+const clears = computed(() => !section.value && !props.matches && !props.readonly && !props.selecting && props.page.hasDone
   && props.view.filter.some(r => r.field === 'done' && r.value === true) && groups.value.some(g => g.records.some(r => r.done)))
 /** Instant, to Корзина, with «Отменить» (medium weight: several records at once, nothing lost) */
 function clearDone(ids?: Id[]) {
@@ -338,30 +403,33 @@ function clearDone(ids?: Id[]) {
 </script>
 
 <template>
-  <div ref="root">
-    <h3
-      v-if="doneCaption"
-      class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 text-toned lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
-    >
-      Сделано
-    </h3>
+  <DefineGroup v-slot="{ g }">
     <section
-      v-for="g in shown"
-      :key="g.key"
       :aria-label="g.label || undefined"
       v-bind="drag.group(g.key)"
     >
       <h3
         v-if="g.label"
-        class="sticky top-(--sticky-top,0px) z-1 bg-[var(--row-bg,var(--bg))] transition-[top] duration-200 ease-out"
+        class="sticky top-(--sticky-top,0px) z-1 flex items-center bg-[var(--row-bg,var(--bg))] transition-[top] duration-200 ease-out"
       >
+        <span
+          v-if="matches"
+          class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
+          :class="g.tone === 'warn' ? 'text-warn' : 'text-toned'"
+        >{{ g.label }}</span>
         <button
+          v-else
           type="button"
-          class="hit-44 relative flex min-h-8 w-full cursor-pointer items-center gap-1 px-4 pt-2 pb-0.5 text-left text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
+          class="hit-44 relative flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1 px-4 pt-2 pb-0.5 text-left text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
           :class="g.tone === 'warn' ? 'text-warn' : drag.joining.value === g.key && !pillOf(g) ? 'text-accent-ink' : 'text-toned hover:text-highlighted'"
           :aria-expanded="!folded.has(g.key)"
           @click="toggleFold(g.key)"
         >
+          <UIcon
+            name="i-lucide-chevron-down"
+            class="size-3 shrink-0 text-dimmed transition-transform duration-150"
+            :class="folded.has(g.key) ? '-rotate-90' : ''"
+          />
           <!-- As a drop target the pill keeps its colours and takes the accent ring -->
           <OptionPill
             v-if="pillOf(g)"
@@ -370,19 +438,25 @@ function clearDone(ids?: Id[]) {
             :ring="drag.joining.value === g.key"
             class="mr-0.5"
           />
-          <template v-else>
-            {{ g.label }}
-          </template>
           <span
-            v-if="folded.has(g.key)"
-            class="font-normal text-dimmed tabular-nums"
-          >· {{ g.records.length }}</span>
-          <UIcon
-            name="i-lucide-chevron-down"
-            class="size-3 shrink-0 text-dimmed transition-transform duration-150"
-            :class="folded.has(g.key) ? '-rotate-90' : ''"
-          />
+            v-else
+            class="truncate"
+          >{{ g.label }}</span>
+          <span class="font-normal text-dimmed tabular-nums">{{ groupSizes.get(g.key) }}</span>
+          <span
+            v-if="g.stock && folded.has(g.key) && g.replenishCount"
+            class="shrink-0 font-normal tabular-nums"
+          >· Пополнить {{ g.replenishCount }}</span>
         </button>
+        <SectionAdd
+          v-if="canAddHere && (g.stock || pillOf(g))"
+          :page="page"
+          :view="view"
+          :group="g"
+          :preview="preview"
+          @add="(text, skipped, seed) => add(g, text, skipped, seed)"
+          @editing="emit('editing', $event)"
+        />
       </h3>
       <Transition
         name="mf3-fold"
@@ -391,13 +465,13 @@ function clearDone(ids?: Id[]) {
       >
         <ul v-if="!folded.has(g.key)">
           <li
-            v-for="row in visibleTree(g.records)"
+            v-for="row in g.rows"
             :key="row.rec.id"
             class="relative rounded-chip"
             :class="[LIFTED, { 'opacity-0': tree.held.value?.id === row.rec.id && tree.held.value.offset }]"
             :style="{ paddingLeft: `${row.depth * 32}px` }"
             :data-tree-row="row.rec.id"
-            v-bind="readonly || selecting || row.depth ? {} : item(row.rec.id)"
+            v-bind="readonly || selecting || matches || row.depth ? {} : item(row.rec.id)"
             @pointerdown="tree.down($event, row.rec.id)"
           >
             <span
@@ -412,6 +486,8 @@ function clearDone(ids?: Id[]) {
               :rec="row.rec"
               :page="page"
               :view="view"
+              :in-stock-section="g.stock"
+              :counter-id="!readonly && !selecting && !row.depth ? counterId : undefined"
               :readonly="readonly"
               :selectable="!readonly"
               :selecting="selecting"
@@ -421,10 +497,10 @@ function clearDone(ids?: Id[]) {
               :leaving="row.depth === 0 && row.rec.id in data.leaving"
               :lifted="drag.lifted.value === row.rec.id || tree.held.value?.id === row.rec.id"
               :drop-target="treeHighlight === row.rec.id"
-              :grip="readonly || selecting || row.depth ? undefined : drag.handle(row.rec.id)"
-              :tree-fold="row.depth < 2"
-              :nest-under="previousSibling(row.rec, g.records)"
-              :tree-actions="true"
+              :grip="isDesktop && !readonly && !selecting && !matches && !row.depth ? drag.handle : undefined"
+              :tree-fold="!matches && row.depth < 2"
+              :nest-under="!matches && hasSubitems && (!g.stock || row.depth) ? row.previous : undefined"
+              :tree-actions="!matches"
               :purchase="row.depth === 0 && !readonly && (!view.from || view.from === 'self')"
               @open="emit('open', row.rec)"
               @select="emit('start-select', row.rec.id)"
@@ -432,10 +508,11 @@ function clearDone(ids?: Id[]) {
               @shift="by => shift(row.rec, by)"
               @nest="parent => nest(row.rec, parent)"
               @outdent="outdent(row.rec)"
-              @stock-open="stockOpen"
+              @stock-open="inlineOpen"
+              @due-open="inlineOpen"
             />
             <!-- The long press for screen readers (keyboards have Alt+↑/↓ on the row) -->
-            <template v-if="!readonly && !selecting && !row.depth">
+            <template v-if="!readonly && !selecting && !matches && !row.depth">
               <button
                 type="button"
                 class="sr-only"
@@ -457,6 +534,37 @@ function clearDone(ids?: Id[]) {
         </ul>
       </Transition>
     </section>
+  </DefineGroup>
+  <div ref="root">
+    <h3
+      v-if="doneCaption"
+      class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 text-toned lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
+    >
+      Сделано
+    </h3>
+    <ListGroup
+      v-for="g in ordinaryGroups"
+      :key="g.key"
+      :g="g"
+    />
+    <slot
+      v-if="!total && !doneCount"
+      name="empty"
+    />
+    <SectionAdd
+      v-if="canAddHere && emptyOptions.length"
+      :page="page"
+      :view="view"
+      :options="emptyOptions"
+      :preview="preview"
+      @add="(text, skipped, seed) => add(undefined, text, skipped, seed)"
+      @editing="emit('editing', $event)"
+    />
+    <slot name="after-active" />
+    <ListGroup
+      v-if="stockGroup"
+      :g="stockGroup"
+    />
     <button
       v-if="hidden > 0"
       type="button"
@@ -473,23 +581,30 @@ function clearDone(ids?: Id[]) {
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}
     </button>
-    <slot
-      v-if="!total && !inlineDone.length"
-      name="empty"
-    />
-    <slot name="after-active" />
-
     <!-- Collapsible completed section («Сделано» / «Куплено») at the bottom of open checkbox lists -->
     <section
-      v-if="inlineDone.length"
+      v-if="doneCount"
       class="mt-2 border-t border-line/70 pt-1.5 lg:mt-3 lg:pt-2"
-      :aria-label="`${inlineDoneLabel}: ${inlineDone.length}`"
+      :aria-label="`${inlineDoneLabel}: ${doneCount}`"
       data-done-section
+      @mousedown="keepDraft"
     >
-      <div class="flex min-h-8 items-center gap-2 pr-3 pl-4 lg:min-h-9 lg:px-0">
+      <div
+        class="flex min-h-8 items-center gap-2 pr-3 pl-4 lg:min-h-9 lg:px-0"
+        :class="{ 'sticky top-(--sticky-top,0px) z-1 bg-canvas transition-[top] duration-200 ease-out': recent }"
+      >
+        <span
+          v-if="matches"
+          class="flex items-center gap-1.5 text-cap text-toned"
+        >
+          {{ inlineDoneLabel }}
+          <span class="font-normal text-dimmed tabular-nums">{{ doneCount }}</span>
+        </span>
         <button
+          v-else
           type="button"
-          class="hit-44 relative flex cursor-pointer items-center gap-1.5 text-cap text-toned transition-colors hover:text-highlighted"
+          class="hit-44 relative flex min-w-0 cursor-pointer items-center gap-1.5 text-cap text-toned transition-colors hover:text-highlighted"
+          :class="{ 'min-h-11': recent }"
           :aria-expanded="showDoneRows"
           data-done-toggle
           @click="doneOpen = !showDoneRows"
@@ -499,20 +614,47 @@ function clearDone(ids?: Id[]) {
             class="size-3.5 shrink-0 text-dimmed transition-transform duration-150"
             :class="showDoneRows ? '' : '-rotate-90'"
           />
-          <span>{{ inlineDoneLabel }}</span>
-          <span class="font-normal text-dimmed tabular-nums">{{ inlineDone.length }}</span>
+          <span class="truncate">{{ inlineDoneLabel }}</span>
+          <span class="shrink-0 font-normal text-dimmed tabular-nums">
+            {{ recent && recent.length < doneCount ? `${recent.length} из ${doneCount}` : doneCount }}
+          </span>
         </button>
         <span class="flex-1" />
+        <template v-if="recent">
+          <button
+            type="button"
+            class="h-11 shrink-0 cursor-pointer px-1 text-13 font-medium text-accent-ink hover:underline"
+            data-repeat-select
+            @click="picking = !picking"
+          >
+            {{ picking ? 'Отмена' : 'Выбрать' }}
+          </button>
+          <ActionMenu
+            v-if="!picking"
+            label="Действия с завершёнными записями"
+            :title="inlineDoneLabel"
+            :items="clearMenu"
+          />
+        </template>
         <button
-          v-if="showDoneRows && clearable && !readonly && !selecting"
+          v-else-if="showDoneRows && !matches && !readonly && !selecting"
           type="button"
           class="hit-44 relative cursor-pointer rounded-item px-2 py-1 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          @click="clearDone(inlineDone.map(r => r.id))"
+          @click="clearDone(inlineDone.map(row => row.rec.id))"
         >
           Очистить
         </button>
       </div>
+      <RecentDone
+        v-if="recent && repeatSource"
+        v-model:picking="picking"
+        :source="repeatSource"
+        :records="recent"
+        @open="emit('open', $event)"
+        @more="showAllDone = true"
+      />
       <Transition
+        v-else
         name="mf3-fold"
         @before-enter="enableEntering"
         @before-leave="disableLeaving"
@@ -522,8 +664,9 @@ function clearDone(ids?: Id[]) {
           class="pt-0.5"
         >
           <li
-            v-for="r in inlineDone"
+            v-for="{ rec: r, depth } in inlineDone"
             :key="r.id"
+            :style="{ paddingLeft: `${depth * 32}px` }"
           >
             <RecordRow
               :rec="r"
@@ -565,6 +708,7 @@ function clearDone(ids?: Id[]) {
       :rec="heldRecord"
       :page="page"
       :view="view"
+      :in-stock-section="stockGroup?.rows.some(row => row.rec.id === heldRecord?.id)"
       readonly
     />
   </RecordHoldMenu>

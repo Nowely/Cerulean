@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { askModel, checkConnection, isConnected, modelOf, type Connection } from '~/domain/model'
-import { promptInput, readResult } from '~/domain/prompt'
+import { promptInput, readResult, SCHEMA } from '~/domain/prompt'
 import { demo } from '~/domain/seed'
 import { challengeFor } from '~/domain/openrouter'
 
@@ -75,6 +75,16 @@ describe('model connection', () => {
     expect(input.pages.find(p => p.title === 'Покупки')?.list).toBe(true)
     expect(input.pages.find(p => p.title === 'Задачи')?.list).toBe(false)
     expect(input.pages.some(p => p.title === 'Входящие')).toBe(false)
+  })
+
+  it('requires literal schedule fragments and ignores malformed arrays as a whole', () => {
+    const schema = SCHEMA.properties.items.items
+    expect(schema.required).toContain('dateParts')
+    expect(schema.properties.dateParts).toEqual({ type: 'array', items: { type: 'string' } })
+    const parts = (dateParts: unknown) => readResult({ items: [{ text: '排练', dateParts }] }).items[0]!.dateParts
+    expect(parts(['明天', '07:30'])).toEqual(['明天', '07:30'])
+    expect(parts(['明天', 123])).toBeUndefined()
+    expect(parts('明天')).toBeUndefined()
   })
 
   it('reads a sloppy answer without failing', () => {

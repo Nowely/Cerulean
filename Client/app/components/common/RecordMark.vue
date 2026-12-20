@@ -4,6 +4,7 @@
 import { computed } from 'vue'
 import type { Page, Rec } from '~/domain/types'
 import { isListPage } from '~/domain/auto'
+import { recordMarkKind } from './recordMark'
 import PageTile from './PageTile.vue'
 
 const props = withDefaults(defineProps<{
@@ -19,11 +20,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ toggle: [] }>()
 
-const kind = computed(() => {
-  if (props.rec.glyph) return 'tile'
-  if (props.rec.parentId || props.page?.hasDone) return 'check'
-  return 'dot'
-})
+const kind = computed(() => recordMarkKind(props.rec, props.page))
 /** On a shopping list a ticked thing is bought, and a tap puts it back on the list (v22, N9) */
 const label = computed(() => `${props.rec.done && props.page && isListPage(props.page) ? 'Купить снова' : 'Отметить'} «${props.rec.text}»`)
 const circle = computed(() => ({ sm: 'size-4', md: 'size-4.5', lg: 'size-5.5' }[props.size]))

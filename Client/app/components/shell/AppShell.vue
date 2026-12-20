@@ -37,6 +37,16 @@ const colorMode = useColorMode()
 const ui = useUiStore()
 const data = useDataStore()
 const notify = useNotify()
+// A last line of defence only. Mobile browsers can close without dispatching this event.
+watch(() => data.unsaved, (unsaved, _, onCleanup) => {
+  if (!unsaved) return
+  const warn = (event: BeforeUnloadEvent) => {
+    event.preventDefault()
+    event.returnValue = true
+  }
+  window.addEventListener('beforeunload', warn)
+  onCleanup(() => window.removeEventListener('beforeunload', warn))
+}, { immediate: true })
 watch(() => data.restoredImport, (kept) => {
   if (kept) notify(retainedText(kept))
 })

@@ -1,11 +1,10 @@
 <script setup lang="ts">
-// Inline quantity counter & editor right on a list row («2 л», «10 шт», or quiet «+1» trigger).
-// Tap numeric value → inline «− 2 л +» stepper; tap center (or non-numeric text) → edit value/unit or switch into tracked stock.
+// Tap a quantity to step it, then tap the value to edit it or switch to tracked stock.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Page, PropDef, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { readNumber, stepNumberValue } from '~/domain/props'
-import { COMMON_UNITS, formatQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
+import { readNumberInput, stepCounterValue, stepNumberValue } from '~/domain/props'
+import { formatQuantity, formatTextQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import StockEditor from './StockEditor.vue'
 
@@ -16,21 +15,22 @@ const props = defineProps<{
   prop?: PropDef
   stock?: StockConfig
   readonly?: boolean
+  forceCounter?: boolean
 }>()
 
 const data = useDataStore()
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const rawValue = computed(() => props.prop ? current.value.values[props.prop.id] : null)
+const rawText = computed(() => typeof rawValue.value === 'number'
+  ? String(rawValue.value).replace('.', ',')
+  : String(rawValue.value ?? '').trim())
 const text = computed(() => {
-  if (!props.prop || rawValue.value == null || rawValue.value === '') return ''
-  if (typeof rawValue.value === 'number') {
-    const n = String(rawValue.value).replace('.', ',')
-    return props.prop.unit ? `${n} ${props.prop.unit}` : n
-  }
-  return String(rawValue.value).trim()
+  if (props.prop?.type === 'text') return formatTextQuantity(rawText.value, props.prop.unit)
+  const unit = typeof rawValue.value === 'number' && props.prop?.unit
+  return unit ? `${rawText.value} ${unit}` : rawText.value
 })
 const canStartEmpty = computed(() => !props.readonly && !current.value.done && !current.value.parentId && (!!props.prop || !!props.stock))
-const activeDraftUnit = computed(() => parseQuantity(draft.value)?.unit ?? '')
+const persistent = computed(() => props.forceCounter && !!props.prop && canStartEmpty.value)
 
 const open = ref(false)
 const editOpen = ref(false)
@@ -38,13 +38,13 @@ const stockOpen = ref(false)
 const draft = ref('')
 const numberDraft = computed(() => {
   const clean = draft.value.trim()
+  const number = readNumberInput(clean)
+  if (number !== undefined) return number
   const unit = props.prop?.unit?.trim()
-  const number = readNumber(clean) ?? (unit && clean.toLowerCase().endsWith(unit.toLowerCase())
-    ? readNumber(clean.slice(0, -unit.length))
-    : null)
-  return Number.isFinite(number) ? number : null
+  if (!unit || !clean.toLowerCase().endsWith(unit.toLowerCase())) return undefined
+  return readNumberInput(clean.slice(0, -unit.length)) ?? undefined
 })
-const invalidDraft = computed(() => props.prop?.type === 'number' && !!draft.value.trim() && numberDraft.value === null)
+const invalidDraft = computed(() => props.prop?.type === 'number' && numberDraft.value === undefined)
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -70,28 +70,22 @@ function write(next: string | number | null) {
 }
 
 function step(direction: -1 | 1) {
-  if (!props.prop) return
+  if (props.readonly || !props.prop) return
   touch()
-  if (props.prop.type === 'number') {
-    const next = stepNumberValue(rawValue.value, direction)
-    if (next === null) return void openEditor()
-    write(next)
-    return
-  }
-  write(stepQuantity(text.value, direction, props.prop.unit || 'шт'))
+  const next = stepCounterValue(props.page, props.prop, rawValue.value, direction)
+  if (next === null) return void openEditor()
+  write(next)
 }
 
 function startCount() {
   if (props.readonly) return
   if (props.prop) {
     // Both free-form shopping text and malformed legacy numbers need an explicit edit.
-    if (text.value && (props.prop.type === 'number' ? !Number.isFinite(rawValue.value) : !parseQuantity(text.value))) {
+    if (text.value && (props.prop.type === 'number' ? !Number.isFinite(rawValue.value) : !parseQuantity(rawText.value))) {
       void openEditor()
       return
     }
-    if (!text.value) {
-      write(props.prop.type === 'number' ? 1 : formatQuantity(1, props.prop.unit || 'шт'))
-    }
+    if (!text.value) write(props.prop.type === 'number' ? 1 : '1')
     open.value = true
     touch()
   } else if (props.stock) {
@@ -102,7 +96,7 @@ function startCount() {
 async function openEditor() {
   clearTimeout(timer)
   timer = undefined
-  draft.value = text.value
+  draft.value = props.prop?.type === 'number' ? text.value : rawText.value
   editOpen.value = true
   await nextTick()
   draftInput.value?.focus()
@@ -113,8 +107,9 @@ function saveEditor() {
     editOpen.value = false
     return
   }
-  if (invalidDraft.value) return
-  write(props.prop.type === 'number' ? numberDraft.value : draft.value.trim() || null)
+  const next = props.prop.type === 'number' ? numberDraft.value : draft.value.trim() || null
+  if (next === undefined) return
+  write(next)
   editOpen.value = false
   closeStepper()
 }
@@ -125,14 +120,8 @@ function stepDraft(direction: -1 | 1) {
     const next = stepNumberValue(numberDraft.value, direction)
     if (next !== null) draft.value = formatQuantity(next, props.prop.unit)
   } else {
-    draft.value = stepQuantity(draft.value, direction, props.prop.unit || 'шт')
+    draft.value = stepQuantity(draft.value, direction) ?? draft.value
   }
-}
-
-function applyUnit(unit: string) {
-  const parsed = parseQuantity(draft.value)
-  if (parsed) draft.value = formatQuantity(parsed.amount, parsed.unit === unit ? '' : unit)
-  else draft.value = formatQuantity(1, unit)
 }
 
 function openStockBridge() {
@@ -142,14 +131,14 @@ function openStockBridge() {
 }
 
 const prefill = computed(() => {
-  const parsed = parseQuantity(text.value)
+  const parsed = parseQuantity(rawText.value)
   return {
     amount: parsed ? String(parsed.amount).replace('.', ',') : '1',
     unit: parsed?.unit || ''
   }
 })
 
-watch(() => [props.page.id, props.rec.id], closeStepper)
+watch([() => props.page.id, () => props.rec.id, persistent, () => props.readonly], closeStepper)
 onBeforeUnmount(closeStepper)
 </script>
 
@@ -171,7 +160,7 @@ onBeforeUnmount(closeStepper)
       >{{ text }}</span>
     </template>
 
-    <template v-else-if="open && text">
+    <template v-else-if="persistent || (open && text)">
       <button
         type="button"
         class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
@@ -187,10 +176,11 @@ onBeforeUnmount(closeStepper)
         @click="openEditor"
       >
         <span
+          v-if="!persistent"
           class="max-w-20 truncate text-11 text-accent-ink"
           :title="prop?.name"
         >{{ prop?.name }}</span>
-        <span data-row-qty>{{ text }}</span>
+        <span data-row-qty>{{ text || '—' }}</span>
       </button>
       <button
         type="button"
@@ -254,7 +244,7 @@ onBeforeUnmount(closeStepper)
           ref="draftInput"
           v-model="draft"
           type="text"
-          :placeholder="prop.type === 'number' ? 'Например, 2' : 'Например, 2 л'"
+          :placeholder="formatQuantity(2, prop.unit)"
           :aria-invalid="invalidDraft"
           class="h-10 min-w-0 flex-1 rounded-item bg-default px-3 text-center text-input text-highlighted ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
         >
@@ -266,22 +256,6 @@ onBeforeUnmount(closeStepper)
           @click="stepDraft(1)"
         >
           +
-        </button>
-      </div>
-
-      <div
-        v-if="prop.type !== 'number'"
-        class="flex flex-wrap gap-1.5"
-      >
-        <button
-          v-for="u in COMMON_UNITS"
-          :key="u"
-          type="button"
-          class="inline-flex h-7.5 cursor-pointer items-center rounded-item px-2.5 text-13 transition-colors"
-          :class="activeDraftUnit === u ? 'bg-accent-soft font-medium text-accent-ink' : 'bg-btn text-toned hover:bg-btn-pressed hover:text-highlighted'"
-          @click="applyUnit(u)"
-        >
-          {{ u }}
         </button>
       </div>
 

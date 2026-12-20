@@ -361,7 +361,9 @@
 
 /* A date read in the field's title line: tinted under the words where they were typed (item 7) */
 @utility date-mark {
-  --mark: color-mix(in srgb, var(--accent) 22%, var(--elev));
+  --mark: color-mix(in srgb, var(--accent) 15%, var(--elev));
+  cursor: pointer;
+  color: var(--accent-ink);
   background: var(--mark);
   border-radius: 4px;
   box-shadow: 0 0 0 2px var(--mark);

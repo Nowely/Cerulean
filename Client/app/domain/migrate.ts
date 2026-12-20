@@ -2,16 +2,19 @@
 // Existing user data from older app versions is upgraded in place on launch without dropping
 // records, values, notes, custom views, user toggles, or cloud sync `updatedAt` timestamps.
 // Future schema transitions append a step to `MIGRATIONS` and bump `MIGRATION_VERSION`.
-import type { Id, Page, PropDef, PropType, Rec, RepeatRule, StockConfig, ViewDef } from './types'
+import type { Id, Page, PropDef, Rec, RepeatRule, StockConfig, ViewDef } from './types'
+import { TYPE_NAMES } from './types'
 import type { Dataset } from './seed'
-import { defaultViews, readPage } from './templates'
+import { defaultViews, LAYOUT_NAMES, readPage } from './templates'
 import { clearMissingStockViews } from './stock'
+import { isPlainDoneView } from './archive'
+
+export { isPlainDoneView } from './archive'
 
 /** Current local schema baseline (v4 = PR #23–#24: system props, Due.repeat, universal views, local view folds). */
 export const MIGRATION_VERSION = 4
 
-const CANONICAL_DONE_NAMES = new Set(['сделано', 'куплено', 'готово'])
-const VALID_PROP_TYPES = new Set<string>(['text', 'number', 'select', 'date', 'checkbox', 'url', 'created', 'updated'])
+const VALID_PROP_TYPES = new Set(Object.keys(TYPE_NAMES))
 const VALID_REPEAT_UNITS = new Set<RepeatRule['unit']>(['day', 'week', 'month', 'year'])
 const VIEW_FOLDED_KEY = 'cerulean:view-folded'
 
@@ -23,39 +26,14 @@ export interface MigrationStep {
 }
 
 /**
- * True ONLY when `view` is a canonical uncustomized done-archive list view («Сделано» / «Куплено»)
- * that folds cleanly at the bottom of open list views instead of occupying a permanent top tab.
- * User-named, grouped, sorted, filtered, stock, collecting, or non-list views always remain real tabs.
- */
-export function isPlainDoneView(page: Pick<Page, 'stocks'>, view: ViewDef): boolean {
-  if (view.layout !== 'list') return false
-  if (view.from && view.from !== 'self') return false
-  if (view.stock) return false
-  if (view.groupBy) return false
-  if (view.sort !== 'manual' || view.sortProp || view.summary) return false
-  if (view.named) return false
-  if (!CANONICAL_DONE_NAMES.has(view.name.trim().toLowerCase())) return false
-  if (view.dues?.length || view.asking) return false
-  if (Object.values(view.selectFilters ?? {}).some(list => list.length > 0)) return false
-  if (!Array.isArray(view.filter)) return false
-  const hasDoneTrue = view.filter.some(r => r.field === 'done' && r.op === 'is' && r.value === true)
-  if (!hasDoneTrue) return false
-  const stockAmountIds = new Set((page.stocks ?? []).map(s => s.amountProp))
-  // Allow only `done = true` and optional stock-empty rule (like `Куплено` excluding tracked stock)
-  return view.filter.every(r =>
-    (r.field === 'done' && r.op === 'is' && r.value === true)
-    || (r.op === 'empty' && stockAmountIds.has(r.field))
-  )
-}
-
-/**
  * Primary views shown in the page bar. Canonical done-archive views collapse into the bottom
  * expandable «Сделано» / «Куплено» section whenever at least one active open view exists.
  * Never hides `activeId` so changing a view's filter to «Сделано» never vanishes the active view.
  */
 export function visiblePageViews(page: Pick<Page, 'stocks'>, views: ViewDef[], activeId?: Id | null): ViewDef[] {
   const active = views.filter(v => v.id === activeId || !isPlainDoneView(page, v))
-  return active.length > 0 ? active : views
+  // Tabs, the page and draft restoration must agree on the historical calendar fallback for unknown layouts.
+  return (active.length ? active : views).map(v => Object.hasOwn(LAYOUT_NAMES, v.layout) ? v : { ...v, layout: 'calendar' })
 }
 
 /** The page's canonical done-archive view, if any, used to match its exact filter (e.g. `Куплено`). */
@@ -82,7 +60,7 @@ function normalizeProps(props: PropDef[]): { props: PropDef[], changed: boolean 
     let next = prop
     // Coerce retired/unknown types (such as pre-PR #24 `'relation'`) to `'text'` without dropping record values
     if (!VALID_PROP_TYPES.has(prop.type)) {
-      next = { ...prop, type: 'text' as PropType }
+      next = { ...prop, type: 'text' }
       changed = true
     }
     // System timestamp properties are singletons per page

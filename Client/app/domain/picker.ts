@@ -2,7 +2,7 @@
 // guesses, «Открыто недавно», then every section with the pages not shown yet, «Системные» last. Every page shows
 // once (v22, U8, B31): the page the records are on keeps its place in its section, never among the guesses or the
 // recent, so it is marked once. With a query: «Найдено».
-import type { Id, Page, Section } from './types'
+import type { Id, Page, Section, ViewDef } from './types'
 import { fold } from './text'
 import { onlyCollects } from './collect'
 
@@ -34,7 +34,14 @@ const RECENT = 3
  * Pages a record can go to: user pages and Входящие (Сегодня has no records of its own, nor has a page whose every
  * view collects, v24)
  */
-export const choosable = (pages: Page[]) => pages.filter(p => !p.deletedAt && (p.kind === 'inbox' || (p.kind === 'page' && !onlyCollects(p))))
+export const isChoosable = (p: Page | undefined) => !!p && !p.deletedAt && (p.kind === 'inbox' || (p.kind === 'page' && !onlyCollects(p)))
+export const choosable = (pages: Page[]) => pages.filter(isChoosable)
+
+/** Reading a page's existing records does not necessarily mean it can take a new one. */
+export function collectingDestination(view: ViewDef, pages: Record<Id, Page>): Id | null {
+  const id = view.from === 'pick' && view.pages?.length === 1 ? view.pages[0] : null
+  return id && isChoosable(pages[id]) ? id : null
+}
 
 export function pickerGroups(o: PickerInput): PickGroup[] {
   const pages = choosable(o.pages)

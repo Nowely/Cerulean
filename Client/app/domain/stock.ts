@@ -1,5 +1,6 @@
 import type { Id, Page, Rec, StockConfig, ViewDef } from './types'
 import { normalize } from './text'
+import { isStockRule } from './archive'
 
 export const validStockNumber = (value: number): boolean => Number.isFinite(value) && value >= 0
 
@@ -11,21 +12,35 @@ export function stockLow(rec: Rec, stock: Pick<StockConfig, 'amountProp' | 'norm
 }
 
 export function stockUnit(rec: Rec, page: Page, amountProp: Id): string {
-  return rec.stockUnits?.[amountProp]?.trim() || page.props.find(p => p.id === amountProp)?.unit?.trim() || 'шт'
+  return rec.stockUnits?.[amountProp]?.trim() || page.props.find(p => p.id === amountProp)?.unit?.trim() || ''
+}
+
+export function tracksStock(rec: Rec, stock: Pick<StockConfig, 'amountProp'>): boolean {
+  const amount = rec.values[stock.amountProp]
+  return amount !== null && amount !== undefined && amount !== ''
 }
 
 export function matchesStock(rec: Rec, stock: NonNullable<ViewDef['stock']>): boolean {
-  const amount = rec.values[stock.amountProp]
-  const tracked = amount !== null && amount !== undefined && amount !== ''
+  const tracked = tracksStock(rec, stock)
   if (stock.mode === 'stock') return tracked
   return !rec.done && (!tracked || stockLow(rec, stock) || rec.stockBuy?.[stock.amountProp] === true)
+}
+
+/** Even a saved purchase request must never lower a surplus to the norm. */
+export function needsRefill(rec: Rec, stock: StockConfig): boolean {
+  if (rec.done) return false
+  if (stockLow(rec, stock)) return true
+  const amount = rec.values[stock.amountProp]
+  const norm = rec.values[stock.normProp]
+  return rec.stockBuy?.[stock.amountProp] === true && typeof amount === 'number' && amount === norm && validStockNumber(amount)
 }
 
 /** Tracked inventory has no ordinary completion action, even with its amount column hidden. */
 export function isInventoryRecord(page: Page, view: ViewDef | undefined, rec: Rec): boolean {
   const stock = view?.stock
-  return stock?.mode === 'stock' && rec.pageId === page.id && matchesStock(rec, stock)
-    && !!page.stocks?.some(s => s.amountProp === stock.amountProp && s.normProp === stock.normProp)
+  if (!view || !stock || rec.pageId !== page.id || !tracksStock(rec, stock)) return false
+  if (stock.mode === 'stock') return !!page.stocks?.some(s => s.amountProp === stock.amountProp && s.normProp === stock.normProp)
+  return !rec.parentId && !needsRefill(rec, stock) && !!stockSection(page, view)
 }
 
 /** Changes only submitted fields; invalid new numbers reject the whole edit. */
@@ -64,13 +79,15 @@ export function stepStock(rec: Rec, stock: StockConfig, step: -1 | 1): Rec | nul
   return next === null ? null : editStock(rec, stock, { amount: next })
 }
 
-/** Returns null rather than writing a missing or invalid norm. */
+/** A purchase refills up to the norm without consuming surplus stock. */
 export function purchaseStock(rec: Rec, stock: StockConfig, now: number): Rec | null {
   const norm = rec.values[stock.normProp]
   if (typeof norm !== 'number' || !validStockNumber(norm)) return null
+  const amount = rec.values[stock.amountProp]
+  const filled = typeof amount === 'number' && validStockNumber(amount) && amount > norm ? amount : norm
   const stockBuy = { ...rec.stockBuy }
   delete stockBuy[stock.amountProp]
-  return { ...rec, done: true, doneAt: now, tickedAt: now, values: { ...rec.values, [stock.amountProp]: norm }, stockBuy }
+  return { ...rec, done: true, doneAt: now, tickedAt: now, values: { ...rec.values, [stock.amountProp]: filled }, stockBuy }
 }
 
 export function uniqueStockName(base: string, names: string[]): string {
@@ -108,22 +125,41 @@ export function clearMissingStockViews(page: Page): Page {
   return changed ? { ...page, stocks } : page
 }
 
-export function restoreStockView(page: Page, config: StockConfig, mode: StockMode, id: Id): Page | null {
+/** Only an unambiguous pair of linked number properties can be used to refill stock. */
+function stockPair(page: Page, config: Pick<StockConfig, 'amountProp' | 'normProp'>): StockConfig | undefined {
   const matches = (page.stocks ?? []).filter(s => s.amountProp === config.amountProp && s.normProp === config.normProp)
   const amount = page.props.filter(p => p.id === config.amountProp)
   const norm = page.props.filter(p => p.id === config.normProp)
   const overlap = (page.stocks ?? []).filter(s => s.amountProp === config.amountProp || s.normProp === config.amountProp
     || s.amountProp === config.normProp || s.normProp === config.normProp)
   if (matches.length !== 1 || overlap.length !== 1 || config.amountProp === config.normProp || amount.length !== 1 || norm.length !== 1
-    || amount[0]?.type !== 'number' || amount[0].normProp !== config.normProp || norm[0]?.type !== 'number'
-    || stockView(page, matches[0]!, mode) || page.views.some(v => v.id === id)) return null
+    || amount[0]?.type !== 'number' || amount[0].normProp !== config.normProp || norm[0]?.type !== 'number') return
+  return matches[0]
+}
+
+/** The section and its add action belong only to the same local list that handles purchases. */
+export function stockSectionOwner(page: Page, view: ViewDef): StockConfig | undefined {
+  if (page.deletedAt || page.kind !== 'page' || view.layout !== 'list' || (view.from && view.from !== 'self') || view.stock?.mode !== 'buy') return
+  const pair = stockPair(page, view.stock)
+  if (!pair || pair.buyViewId !== view.id) return
+  const live = stockView(page, pair, 'buy')
+  if (live?.layout === 'list' && (!live.from || live.from === 'self')) return pair
+}
+
+export function stockSection(page: Page, view: ViewDef): StockConfig | undefined {
+  return view.stock?.section === true ? stockSectionOwner(page, view) : undefined
+}
+
+export function restoreStockView(page: Page, config: StockConfig, mode: StockMode, id: Id): Page | null {
+  const pair = stockPair(page, config)
+  if (!pair || stockView(page, pair, mode) || page.views.some(v => v.id === id)) return null
   const view: ViewDef = {
     id, name: uniqueStockName(mode === 'buy' ? 'Купить' : 'Запасы', page.views.map(v => v.name)), layout: 'list',
     filter: mode === 'buy' ? [{ field: 'done', op: 'is', value: false }] : [{ field: config.amountProp, op: 'notEmpty' }],
     groupBy: null, sort: 'manual', shown: [config.amountProp],
     stock: { mode, amountProp: config.amountProp, normProp: config.normProp }
   }
-  return { ...page, views: [...page.views, view], stocks: page.stocks!.map(s => s === matches[0] ? { ...s, [viewKey(mode)]: id } : s) }
+  return { ...page, views: [...page.views, view], stocks: page.stocks!.map(s => s === pair ? { ...s, [viewKey(mode)]: id } : s) }
 }
 
 export interface RemovedView {
@@ -164,66 +200,51 @@ export function undoPageView(page: Page, removed: RemovedView): Page | null {
   return { ...page, views, ...(removed.refs.length ? { stocks } : {}) }
 }
 
-/** A clean, uncustomized plain «Купить» open list view can be upgraded in-place rather than creating «Купить 2». */
-export function adoptableBuyView(page: Page, baseView?: ViewDef): ViewDef | null {
-  const isCleanBuy = (v: ViewDef | undefined): v is ViewDef => !!v
-    && v.layout === 'list'
-    && !v.stock
-    && (!v.from || v.from === 'self')
-    && normalize(v.name) === 'купить'
-    && v.filter.length === 1
-    && v.filter[0]?.field === 'done'
-    && v.filter[0]?.op === 'is'
-    && v.filter[0]?.value === false
-    && !v.dues?.length
-    && !v.asking
-    && !v.selectFilters
-  if (isCleanBuy(baseView)) return baseView
-  return page.views.find(isCleanBuy) ?? null
+/** Only upgrade the chosen list with its default filters. Never infer intent from a name. */
+function adoptableBuyView(page: Page, baseView?: ViewDef): ViewDef | undefined {
+  const view = baseView && page.views.find(v => v.id === baseView.id)
+  if (!view || view.layout !== 'list' || view.stock || (view.from && view.from !== 'self') || view.dues?.length || view.asking
+    || Object.values(view.selectFilters ?? {}).some(options => options.length)) return
+  const [rule] = view.filter
+  const defaultFilter = page.hasDone
+    ? view.filter.length === 1 && rule?.field === 'done' && rule.op === 'is' && rule.value === false
+    : !view.filter.length
+  if (defaultFilter) return view
 }
 
-/** Explicit opt-in: upgrades an untouched plain «Купить» view in-place or creates unique new views without touching custom filters. */
-export function enableStock(page: Page, ids: { amount: Id, norm: Id, buy: Id, stock: Id }, baseView?: ViewDef): Page {
+/** New setups use one list with a section. An explicit stock view ID requests the older two-view setup. */
+export function enableStock(page: Page, ids: { amount: Id, norm: Id, buy: Id, stock?: Id }, baseView?: ViewDef): Page {
   const propIds = new Set(page.props.map(p => p.id))
   const viewIds = new Set(page.views.map(v => v.id))
-  if (ids.amount === ids.norm || propIds.has(ids.amount) || propIds.has(ids.norm) || ids.buy === ids.stock || viewIds.has(ids.buy) || viewIds.has(ids.stock)) {
+  if (ids.amount === ids.norm || propIds.has(ids.amount) || propIds.has(ids.norm) || ids.buy === ids.stock || viewIds.has(ids.buy) || (ids.stock && viewIds.has(ids.stock))) {
     throw new Error('Stock IDs must be unique within the page')
   }
   const amountName = uniqueStockName('Осталось', page.props.map(p => p.name))
   const normName = uniqueStockName('Норма', [...page.props.map(p => p.name), amountName])
-  const adopted = adoptableBuyView(page, baseView)
-  const buyViewId = adopted ? adopted.id : ids.buy
-  const buyName = adopted ? adopted.name : uniqueStockName('Купить', page.views.map(v => v.name))
-  const stockName = uniqueStockName('Запасы', [...page.views.map(v => v.name), ...(adopted ? [] : [buyName])])
-  const config: StockConfig = { amountProp: ids.amount, normProp: ids.norm, buyViewId, stockViewId: ids.stock }
-  const stock: ViewDef = {
-    id: ids.stock, name: stockName, layout: 'list', filter: [{ field: ids.amount, op: 'notEmpty' }],
-    groupBy: null, sort: 'manual', shown: [ids.amount], stock: { mode: 'stock', amountProp: ids.amount, normProp: ids.norm }
-  }
+  const adopted = adoptableBuyView(page, baseView ?? (ids.stock ? undefined : page.views[0]))
+  const pair = { amountProp: ids.amount, normProp: ids.norm }
+  const config: StockConfig = { ...pair, buyViewId: adopted?.id ?? ids.buy }
+  const stock: ViewDef['stock'] = { ...pair, mode: 'buy', ...(!ids.stock && { section: true }) }
+  const shown = [...(adopted?.shown ?? baseView?.shown ?? []), ids.amount]
   const views: ViewDef[] = adopted
-    ? [
-        ...page.views.map((v): ViewDef => v.id === adopted.id
-          ? {
-              ...v,
-              shown: v.shown.includes(ids.amount) ? v.shown : [...v.shown, ids.amount],
-              stock: { mode: 'buy', amountProp: ids.amount, normProp: ids.norm }
-            }
-          : v),
-        stock
-      ]
-    : [
-        ...page.views,
-        {
-          id: ids.buy, name: buyName, layout: 'list', filter: [{ field: 'done', op: 'is', value: false }],
-          groupBy: baseView?.groupBy ?? null, sort: 'manual', shown: [...(baseView?.shown ?? []), ids.amount],
-          stock: { mode: 'buy', amountProp: ids.amount, normProp: ids.norm }
-        },
-        stock
-      ]
+    ? page.views.map(v => v.id === adopted.id ? { ...v, shown, stock } : v)
+    : [...page.views, {
+        id: ids.buy, name: uniqueStockName(ids.stock ? 'Купить' : 'Список', page.views.map(v => v.name)), layout: 'list',
+        filter: page.hasDone ? [{ field: 'done', op: 'is', value: false }] : [],
+        groupBy: baseView?.groupBy ?? null, sort: 'manual', shown, stock
+      }]
+  if (ids.stock) {
+    config.stockViewId = ids.stock
+    views.push({
+      id: ids.stock, name: uniqueStockName('Запасы', views.map(v => v.name)), layout: 'list',
+      filter: [{ field: ids.amount, op: 'notEmpty' }], groupBy: null, sort: 'manual',
+      shown: [ids.amount], stock: { ...pair, mode: 'stock' }
+    })
+  }
   return {
     ...page,
-    props: [...page.props, { id: ids.amount, name: amountName, type: 'number', unit: 'шт', normProp: ids.norm },
-      { id: ids.norm, name: normName, type: 'number', unit: 'шт' }],
+    props: [...page.props, { id: ids.amount, name: amountName, type: 'number', normProp: ids.norm },
+      { id: ids.norm, name: normName, type: 'number' }],
     views,
     stocks: [...(page.stocks ?? []), config]
   }
@@ -255,7 +276,7 @@ export function disableStock(page: Page, target?: StockConfig): Page {
   // Drop dedicated «Запасы» views when another working view remains; strip `stock`, stock filters, and removed stock chips
   const cleaned = page.views.map((v) => {
     const matchesRemoved = v.stock && removed.some(s => s.amountProp === v.stock!.amountProp && s.normProp === v.stock!.normProp)
-    const nextFilter = v.filter.filter(r => !(removedAmountIds.has(r.field) && (r.op === 'empty' || r.op === 'notEmpty')))
+    const nextFilter = v.filter.filter(r => !(removedAmountIds.has(r.field) && isStockRule(page, v, r)))
     const nextShown = matchesRemoved ? v.shown.filter(k => !removedAmountIds.has(k)) : v.shown
     if (!matchesRemoved && nextFilter.length === v.filter.length) return v
     const { stock: _s, ...rest } = v

@@ -41,18 +41,15 @@ describe('shopping starter property order', () => {
     expect(filterRecords([low, full], stock).map(r => r.id)).toEqual([low.id, full.id])
   })
 
-  it('maps rules (with AI enabled) and a fake model answer to the correct property IDs, and skips department without AI', () => {
+  it('maps only model-supplied quantity and department to the correct property IDs', () => {
     const pages = firstRun(now).pages
     const page = pages.find(p => p.template === 'shop')!
     const inbox = pages.find(p => p.kind === 'inbox')!
     const qty = page.props.find(p => p.name === 'Количество')!
     const dept = page.props.find(p => p.name === 'Отдел')!
     const dairy = dept.options!.find(o => o.name === 'Молочное')!
-    const noAiCtx = { pages, inboxId: inbox.id, learned: {}, recent: [], now, sort: false, place: { pageId: page.id, by: 'page' as const } }
-    expect(readLine('молоко 2 л', '', noAiCtx).drafts[0]!.values).toEqual({ [qty.id]: '2 л' })
-    const ctx = { ...noAiCtx, sort: true }
-    const local = readLine('молоко 2 л', '', ctx).drafts[0]!
-    expect(local.values).toMatchObject({ [qty.id]: '2 л', [dept.id]: dairy.id })
+    const ctx = { pages, inboxId: inbox.id, now, place: { pageId: page.id, by: 'page' as const } }
+    expect(readLine('молоко 2 л', '', ctx).drafts[0]!.values).toEqual({})
     const result = { kind: 'record' as const, items: [{ text: 'Молоко', pageId: page.id, option: 'Молочное', qty: '2 л', note: '', date: null, time: null }] }
     expect(readModel(result, 'молоко 2 л', '', ctx)[0]!.values).toMatchObject({ [qty.id]: '2 л', [dept.id]: dairy.id })
   })

@@ -54,7 +54,7 @@ const syncEditor = useTemplateRef<InstanceType<typeof SyncEditor>>('syncEditor')
 const key = computed(() => data.settings.apiKey)
 const service = computed(() => PROVIDERS[data.settings.provider].name)
 const keyStatus = computed(() => {
-  if (!key.value) return { text: 'Без ключа работают только простые правила', tone: undefined, dot: undefined }
+  if (!key.value) return { text: 'ИИ не подключён', tone: undefined, dot: undefined }
   if (data.settings.keyState === 'bad') return { text: 'Не работает: проверьте ключ и модель', tone: 'warn' as const, dot: 'warn' as const }
   // v23 (M11, F16): «OpenAI · подключено»; the key and the model live in the connection's own screen
   if (data.settings.keyState === 'ok') return { text: `${service.value} · подключено`, tone: undefined, dot: 'ok' as const }
@@ -95,15 +95,15 @@ const model = computed({
   set: (v: ModelChoice) => data.setSettings({ model: v })
 })
 type AiFeature = 'aiRoute' | 'aiSplit' | 'aiDepartment' | 'aiIcon'
-const aiFeatures: { id: AiFeature, label: string, icon: string, needsKey: boolean, hint: string }[] = [
-  { id: 'aiRoute', label: 'Раскладывать по страницам', icon: 'i-lucide-git-branch', needsKey: true, hint: 'Куда положить запись, решает модель' },
-  { id: 'aiSplit', label: 'Делить строку на записи', icon: 'i-lucide-list', needsKey: true, hint: '«Хлеб и позвонить маме» станет двумя' },
-  { id: 'aiDepartment', label: 'Отдел для покупок', icon: 'i-lucide-shopping-basket', needsKey: true, hint: 'Отдел выбирает модель' },
-  { id: 'aiIcon', label: 'Значок для новых страниц', icon: 'i-lucide-sparkles', needsKey: false, hint: 'Значок по названию выбирает модель' }
+const aiFeatures: { id: AiFeature, label: string, icon: string, hint: string }[] = [
+  { id: 'aiRoute', label: 'Раскладывать по страницам', icon: 'i-lucide-git-branch', hint: 'Куда положить запись, решает модель' },
+  { id: 'aiSplit', label: 'Делить строку на записи', icon: 'i-lucide-list', hint: '«Хлеб и позвонить маме» станет двумя' },
+  { id: 'aiDepartment', label: 'Отдел для покупок', icon: 'i-lucide-shopping-basket', hint: 'Отдел выбирает модель' },
+  { id: 'aiIcon', label: 'Значок для новых страниц', icon: 'i-lucide-sparkles', hint: 'Значок по названию выбирает модель' }
 ]
 const aiOptionsOpen = ref(false)
 const enabledAiCount = computed(() =>
-  aiFeatures.filter(f => (!f.needsKey || !!key.value) && data.settings[f.id] !== false).length
+  aiFeatures.filter(f => data.settings[f.id] !== false).length
 )
 // A page that only collects files nothing by words, so it has no «Что сюда класть» (v24 fixes, 16)
 const userPages = computed(() => data.livePages.filter(p => p.kind === 'page' && !onlyCollects(p)))
@@ -550,19 +550,19 @@ function runCacheReset() {
               <UIcon
                 :name="feature.icon"
                 class="mt-0.5 size-4 shrink-0 lg:hidden"
-                :class="feature.needsKey && !key ? 'text-dimmed' : 'text-toned'"
+                :class="key ? 'text-toned' : 'text-dimmed'"
               />
               <span class="min-w-0 flex-1 lg:flex-[1_1_16rem]">
                 <span
                   class="block text-sm font-medium"
-                  :class="feature.needsKey && !key ? 'text-dimmed' : 'text-highlighted'"
+                  :class="key ? 'text-highlighted' : 'text-dimmed'"
                 >{{ feature.label }}</span>
-                <span class="mt-0.5 block text-xs leading-snug text-toned lg:text-13">{{ feature.needsKey && !key ? 'Нужен ключ модели' : !key && !feature.needsKey ? 'Пока по простым правилам' : feature.hint }}</span>
+                <span class="mt-0.5 block text-xs leading-snug text-toned lg:text-13">{{ key ? feature.hint : 'Нужен ключ модели' }}</span>
               </span>
               <USwitch
                 class="self-center"
-                :model-value="(!feature.needsKey || !!key) && data.settings[feature.id] !== false"
-                :disabled="feature.needsKey && !key"
+                :model-value="!!key && data.settings[feature.id] !== false"
+                :disabled="!key"
                 :aria-label="feature.label"
                 @update:model-value="v => data.setSettings({ [feature.id]: v })"
               />

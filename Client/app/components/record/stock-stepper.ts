@@ -1,13 +1,13 @@
 import { stepStock, stockLow, stockUnit } from '../../domain/stock'
 import type { Page, Rec, StockConfig } from '../../domain/types'
 
-export function stepperText(rec: Rec, page: Page, stock: StockConfig, open: boolean): string {
+export function stepperText(rec: Rec, page: Page, stock: StockConfig): string {
   const amount = rec.values[stock.amountProp]
   const norm = rec.values[stock.normProp]
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return ''
   const number = (value: number) => String(value).replace('.', ',')
   const unit = stockUnit(rec, page, stock.amountProp)
-  return `${number(amount)}/${typeof norm === 'number' && Number.isFinite(norm) ? number(norm) : '—'}${open || unit !== 'шт' ? ` ${unit}` : ''}`
+  return `${number(amount)}/${typeof norm === 'number' && Number.isFinite(norm) ? number(norm) : '—'}${unit ? ` ${unit}` : ''}`
 }
 
 export function stepperPatch(page: Page | undefined, rec: Rec | undefined, stock: StockConfig, step: -1 | 1, conflict: boolean): { patch: Partial<Rec>, becameLow: boolean } | null {

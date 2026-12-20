@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
-import { readLine } from '~/domain/auto'
+import { readLine, readModel } from '~/domain/auto'
+import { mentionOptions } from '~/domain/body'
+import { readResult } from '~/domain/prompt'
 import { fieldDoc, fieldText, inlineOf, mdTitle, menLinks, retitle } from '~/domain/mention'
 import { demoOpened, openedFromPages, openedHits, touchOpened, type Opened } from '~/domain/opened'
 import { toMarkdown } from '~/domain/export'
@@ -38,6 +40,11 @@ describe('the mention marker in a title', () => {
 
 describe('the composer field', () => {
   const links = [{ id: 'd', name: 'Стоматолог' }, { id: 'h', name: 'Здоровье' }]
+
+  it('finds a word after a separator in a non-Latin page name', () => {
+    const page = { id: 'p', kind: 'page' as const, name: '音乐 排练' }
+    expect(mentionOptions({ query: '排', context: '', records: [], pages: [page], linked: [] })).toEqual([page])
+  })
 
   it('reads chips as «@Name» and builds them back', () => {
     const doc = fieldDoc('позвонить @Стоматолог\nи @Здоровье', links)
@@ -105,7 +112,12 @@ describe('what a send with «@» makes', () => {
   it('links each record to the names in its own text, on both sides, and follows a rename', async () => {
     const { data, journal, dentist } = await seeded()
     const text = 'позвонить @Стоматолог, купить хлеб'
-    const drafts = readLine(text, '', { pages: journal.targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: NOW, sort: true }).drafts
+    const result = readResult({ items: [
+      { text: 'Позвонить @Стоматолог', pageId: data.livePages.find(p => p.title === 'Задачи')!.id },
+      { text: 'Хлеб', pageId: data.livePages.find(p => p.title === 'Покупки')!.id }
+    ] })
+    const drafts = readModel(result, text, '', { pages: journal.targets(), inboxId: data.inbox.id, now: NOW })
+    expect(drafts).toHaveLength(2)
     const filed = journal.write(text, drafts, { here: () => false, links: [dentist.id] })
     const made = filed.ids.map(id => data.records[id]!)
     const call = made.find(r => r.text.includes('@Стоматолог'))!
@@ -130,7 +142,7 @@ describe('what a send with «@» makes', () => {
     const { data, journal, health } = await seeded()
     const tasks = data.livePages.find(p => p.title === 'Задачи')!
     const text = 'записаться @Здоровье'
-    const drafts = readLine(text, '', { pages: journal.targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: NOW, place: { pageId: tasks.id, by: 'user' } }).drafts
+    const drafts = readLine(text, '', { pages: journal.targets(), inboxId: data.inbox.id, now: NOW, place: { pageId: tasks.id, by: 'user' } }).drafts
     const filed = journal.write(text, drafts, { here: () => true, links: [health.id] })
     const id = filed.ids[0]!
     expect(data.records[id]).toMatchObject({ text: 'Записаться @Здоровье', links: [health.id] })

@@ -2,8 +2,7 @@
 // The same for every provider, so experiments with one model carry over to another.
 import type { Id, Page, RepeatRule } from './types'
 import { dayKey } from './dates'
-import { isListPage } from './auto'
-import { isNorm, isSystemPropType } from './props'
+import { isListPage, isNorm, isSystemPropType } from './props'
 
 export interface ModelItem {
   text: string
@@ -13,6 +12,8 @@ export interface ModelItem {
   pageId: string | null
   date: string | null
   time: string | null
+  /** Exact scheduling fragments in title order. Older answers may omit them. */
+  dateParts?: string[]
   qty: string | null
   option: string | null
   /** Optional recurrence rule parsed by the model */
@@ -44,13 +45,14 @@ export const SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['text', 'note', 'pageId', 'date', 'time', 'qty', 'option', 'repeat', 'fields'],
+        required: ['text', 'note', 'pageId', 'date', 'time', 'dateParts', 'qty', 'option', 'repeat', 'fields'],
         properties: {
           text: { type: 'string' },
           note: { type: 'string' },
           pageId: nullable('string'),
           date: nullable('string'),
           time: nullable('string'),
+          dateParts: { type: 'array', items: { type: 'string' } },
           qty: nullable('string'),
           option: nullable('string'),
           repeat: {
@@ -86,19 +88,21 @@ export const SCHEMA = {
   }
 }
 
-export const INSTRUCTIONS = `You file short notes into the pages of a personal organiser. The user writes in Russian.
+export const INSTRUCTIONS = `You file short notes into the pages of a personal organiser. Keep the user's language.
 Decide what the line is:
-- "question": only an explicit search for what is already stored («найди…», «где…»). No items. Any other question («когда менять фильтр воды?») is something the user keeps: a "record" like any line.
-- "record": one or more records. A line often holds several («Купить молоко и позвонить маме завтра» is two: a thing to buy and a call). Each item is one record with its own pageId: the page it belongs to, or null when no page clearly fits (it then waits in the inbox; never guess).
-Each page has a description that says what goes there; it matters more than the title. Pages the user made («own»: true) are fair targets: «пазл для Пети» belongs on «Подарки» when there is one.
+- "question": only an explicit search for what is already stored. No items. Save other questions as records.
+- "record": one or more records. Each item has its own pageId or null when no page clearly fits (it then waits in the inbox).
+Each page's description matters more than its title. Include pages the user made ("own": true).
 items: on a page with "list": true (shopping) each thing is its own item.
-text: a short title in the user's words, starting with a capital letter, without the date, time, repeat phrase, or extracted field values. A thing to buy keeps only its name, wherever it goes: no «купить» («Купить пазл для Пети» → «Пазл для Пети»), in the nominative case («2 л молока» → «Молоко»). Also without a first word that only repeats the page («почитать» or «книга» on a book list, «идея:» on ideas).
-note: details that are not the name, as typed («Купить молоко 2,5% большую пачку» → text «Молоко», note «2,5%, большую пачку»); "" when there are none.
-qty: on a list page only, like «2 л», «300 г», «10 шт»; elsewhere numbers stay in fields or text and qty is null.
-date: YYYY-MM-DD of one specific day, resolved from today («завтра», «в пятницу», «25-го», or the next matching day for a repeating task); null for vague times («к лету»). time: HH:MM or null.
-repeat: recurrence rule when the user specifies one («каждый день» -> {every:1,unit:"day",weekdays:false}, «по будням» -> {every:1,unit:"day",weekdays:true}, «по вторникам»/«каждую неделю» -> {every:1,unit:"week",weekdays:false}, «каждый месяц» -> {every:1,unit:"month",weekdays:false}), else null.
+text: a short title in the user's words, starting with a capital letter. Omit only extracted details, dates, times, repeats, quantities and field values. Keep mentions intact.
+note: other details as typed, or "" when there are none.
+qty: on a list page only, the quantity as typed including any unit. Elsewhere numbers stay in fields or text and qty is null.
+date: YYYY-MM-DD of one specific day resolved from today, or the next matching day for a repeating task. Use null for vague times.
+time: HH:MM or null. Preserve explicit 24-hour times (07:30 is morning).
+dateParts: exact verbatim fragments of the line expressing the date, time or repeat, in order. Include adjoining words in one fragment. Use [] if there is no matching phrase or no schedule.
+repeat: recurrence rule only when specified, else null.
 option: the name of a choice from the page's select property that fits the item (for shopping, the store department), else null.
-fields: array of {propId, value} matching the chosen page's "props" when the line explicitly contains a value for that property (e.g. a number with its unit, a URL, a date, a checkbox, or an option name). Never invent values not present in the line; [] when none.`
+fields: array of {propId, value} matching the chosen page's "props" when the line explicitly contains a value for that property. Use plain decimal numbers, ISO dates and true or false for checkboxes. Never invent values not present in the line; [] when none.`
 
 /** The user message: today, the pages (or only the pinned page) with full non-system schema, and the line */
 export function promptInput(text: string, pages: Page[], now: number, pinnedPageId?: Id | null): string {
@@ -123,7 +127,7 @@ export function promptInput(text: string, pages: Page[], now: number, pinnedPage
       }))
   }))
   const d = new Date(now)
-  return JSON.stringify({ today: dayKey(now), weekday: d.toLocaleDateString('ru-RU', { weekday: 'long' }), time: d.toTimeString().slice(0, 5), pages: context, line: text })
+  return JSON.stringify({ today: dayKey(now), weekday: d.getDay() || 7, time: d.toTimeString().slice(0, 5), pages: context, line: text })
 }
 
 const str = (v: unknown) => typeof v === 'string' && v.trim() ? v.trim() : null
@@ -185,6 +189,7 @@ export function readResult(answer: unknown): ModelResult {
         pageId: str(it?.pageId) ?? top,
         date: str(it?.date),
         time: str(it?.time),
+        ...(Array.isArray(it?.dateParts) && it.dateParts.every(part => str(part)) ? { dateParts: it.dateParts } : {}),
         qty: str(it?.qty),
         option: str(it?.option),
         ...(repeat ? { repeat } : {}),
@@ -217,7 +222,7 @@ export const TRIAGE_SCHEMA = {
   }
 }
 
-export const TRIAGE_INSTRUCTIONS = `You sort a user's Russian inbox notes into existing pages of a personal organiser.
+export const TRIAGE_INSTRUCTIONS = `You sort a user's inbox notes into existing pages of a personal organiser.
 For each item in "items", choose the single best matching pageId from "pages" based on each page's title and description.
 Return pageId: null when no page clearly fits — never guess or force a weak match.`
 
@@ -261,13 +266,13 @@ export const DISTILL_SCHEMA = {
   }
 }
 
-export const DISTILL_INSTRUCTIONS = `Extract clear, concise actionable items from the user's Russian note.
+export const DISTILL_INSTRUCTIONS = `Extract clear, concise actionable items from the user's note in its original language.
 Each item should be a short task or bullet starting with a capital letter, without dates/times in text.
 Resolve explicit dates from "today" as YYYY-MM-DD (or null) and times as HH:MM (or null). Preserve the user's meaning; never invent items.`
 
 export function distillInput(text: string, now: number): string {
   const d = new Date(now)
-  return JSON.stringify({ today: dayKey(now), weekday: d.toLocaleDateString('ru-RU', { weekday: 'long' }), note: text.slice(0, 4000) })
+  return JSON.stringify({ today: dayKey(now), weekday: d.getDay() || 7, note: text.slice(0, 4000) })
 }
 
 export function readDistillResult(answer: unknown): { text: string, date: string | null, time: string | null }[] {

@@ -1,4 +1,4 @@
-// Russian text helpers: plural agreement, case, word stems for matching
+// Russian UI copy, search and word keys for the user's history
 
 /** 1 запись, 2 записи, 5 записей */
 export function plural(n: number, forms: readonly [string, string, string]): string {
@@ -58,17 +58,14 @@ export function normalize(s: string): string {
   return fold(s).replace(/\s+/g, ' ').trim()
 }
 
-const STOP = new Set([
-  'и', 'в', 'во', 'на', 'с', 'со', 'к', 'ко', 'по', 'за', 'из', 'у', 'о', 'об', 'от', 'до', 'для', 'не', 'ни', 'а', 'но',
-  'это', 'то', 'что', 'как', 'же', 'ли', 'бы', 'мне', 'мой', 'моя', 'мои', 'надо', 'нужно', 'например', 'или', 'все', 'всё'
-])
+export function words(s: string): string[] {
+  return s.toLowerCase().normalize().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? []
+}
 
-/** Rough stems: lower case, no ё, first five letters of each meaningful word */
-export function stems(s: string, min = 3): string[] {
-  return normalize(s)
-    .split(/[^a-zа-я0-9]+/)
-    .filter(w => w.length >= min && !STOP.has(w))
-    .map(w => w.slice(0, 5))
+/** Keep the five-character history keys. A short word can be the whole title. */
+export function stems(s: string): string[] {
+  const tokens = words(s)
+  return tokens.map(w => [...w].slice(0, 5)).filter(w => tokens.length === 1 || w.length >= 3).map(w => w.join(''))
 }
 
 /** Where `query` occurs in `text`, for highlighting a search match */

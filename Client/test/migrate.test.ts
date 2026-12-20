@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { Storage } from '~/db/idb'
-import { parseSnapshot, toJSON } from '~/domain/export'
+import { parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { DEFAULT_SETTINGS, newPage, newRecord } from '~/domain/factory'
 import { doneViewOf, isPlainDoneView, MIGRATIONS, migrateDataset, migratePage, migrateRecord, MIGRATION_VERSION, showsInlineDone, visiblePageViews, type MigrationStep } from '~/domain/migrate'
+import { formatRecordProp, quantityProp, TYPE_CATALOG } from '~/domain/props'
 import { formatQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import { enableStock } from '~/domain/stock'
 import { applyTemplate, listView } from '~/domain/templates'
@@ -13,6 +14,55 @@ import { useDataStore } from '~/stores/data'
 const now = 1_700_000_000_000
 
 describe('startup data migration and view visibility', () => {
+  it('keeps every current type and saved value when importing an unversioned schema and moving a record', async () => {
+    const props = TYPE_CATALOG.map(({ type, defaultName }) => ({
+      id: type, type, name: defaultName,
+      ...(type === 'select' ? { options: [{ id: 'old', name: 'Утро' }] } : {})
+    }))
+    const values = { text: 'Чай', number: 0, select: 'old', date: '2026-10-25', checkbox: true, url: 'https://example.org/Ab', link: 'Кухня' }
+    const retired = { id: 'link', type: 'relation', name: 'Связь' }
+    const page = newPage({
+      title: 'Планы',
+      templates: [{ id: 'tpl', name: 'Завтрак', subs: [], body: null, values }]
+    }, now)
+    const row = newRecord({ pageId: page.id, text: 'Завтрак', values, updatedAt: now + 1 }, now)
+    const legacy = parseSnapshot(JSON.stringify({
+      app: 'cerulean', version: 1, pages: [{ ...page, props: [...props, retired] }], records: [row]
+    }))
+    const dbName = 'old-property-types'
+    const data = useDataStore(createPinia())
+    await data.init({ dbName })
+    await data.importSnapshot(legacy)
+    await data.flush()
+
+    const reopened = useDataStore(createPinia())
+    await reopened.init({ dbName })
+    expect(reopened.pages[page.id]!.props).toEqual([...props, { ...retired, type: 'text' }])
+    expect(reopened.records[row.id]).toMatchObject({ values, addedAt: now, updatedAt: now + 1 })
+    expect(reopened.createFromRecordTemplate(page.id, 'tpl')?.values).toEqual(values)
+
+    const target = reopened.createPage({
+      title: 'Архив',
+      props: props.map(p => ({
+        ...p, id: `to-${p.type}`,
+        ...(p.type === 'select' ? { options: [{ id: 'new', name: 'Утро' }] } : {})
+      }))
+    })
+    expect(await reopened.prepareMove([row.id]).run({ page: target, create: false })).toMatchObject({ moved: 1 })
+    await reopened.flush()
+    const db = await Storage.open(dbName)
+    const saved = await db.load()
+    db.close()
+    const moved = saved.records.find(r => r.id === row.id)!
+    expect(moved.pageId).toBe(target.id)
+    expect(moved.addedAt).toBe(now)
+    expect(moved.updatedAt).toBeGreaterThan(now + 1)
+    expect(moved.values).toEqual({
+      ...values, 'to-text': 'Чай', 'to-number': 0, 'to-select': 'new',
+      'to-date': '2026-10-25', 'to-checkbox': true, 'to-url': 'https://example.org/Ab'
+    })
+  })
+
   it('upgrades a pre-stocks shopping page losslessly without losing values, order, or updatedAt', () => {
     const legacyPage: Page = {
       ...newPage({
@@ -179,7 +229,7 @@ describe('startup data migration and view visibility', () => {
     expect(doneViewOf(shop)?.name).toBe('Куплено')
     expect(showsInlineDone(shop, shop.views[0]!)).toBe(true)
 
-    const stockedShop = enableStock(shop, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    const stockedShop = enableStock(shop, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' }, shop.views[0])
     expect(visiblePageViews(stockedShop, stockedShop.views).map(v => v.name)).toEqual(['Купить', 'Запасы'])
     expect(showsInlineDone(stockedShop, stockedShop.views.find(v => v.id === 'stock')!)).toBe(false)
 
@@ -205,7 +255,8 @@ describe('startup data migration and view visibility', () => {
 
   it('respects user hidden toggles, never converts arbitrary non-shop normProp pages, and repairs array record values', () => {
     const base = newPage({ title: 'Покупки' }, now)
-    const shop = enableStock({ ...base, ...applyTemplate(base, 'shop') }, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' })
+    const plain = { ...base, ...applyTemplate(base, 'shop') }
+    const shop = enableStock(plain, { amount: 'left', norm: 'norm', buy: 'buy', stock: 'stock' }, plain.views[0])
     // User explicitly hides «Осталось» from shown in the buy view — migratePage must NOT force it back
     const userHidden: Page = {
       ...shop,
@@ -376,8 +427,27 @@ describe('quantity helpers', () => {
     expect(formatQuantity(1.5, 'кг')).toBe('1,5 кг')
     expect(stepQuantity('2 л', 1)).toBe('3 л')
     expect(stepQuantity('2 л', -1)).toBe('1 л')
-    expect(stepQuantity('300 г', 1)).toBe('400 г')
-    expect(stepQuantity('300 г', -1)).toBe('200 г')
-    expect(stepQuantity('', 1, 'шт')).toBe('1 шт')
+    expect(stepQuantity('300 г', 1)).toBe('301 г')
+    expect(stepQuantity('300 г', -1)).toBe('299 г')
+    expect(stepQuantity('0 мл', 1)).toBe('1 мл')
+    expect(stepQuantity('0,5 分钟', -1)).toBe('0 分钟')
+    expect(stepQuantity('', 1)).toBe('1')
+  })
+
+  it('displays the current property unit only on bare quantities, including in Markdown', () => {
+    const page = newPage({ quantityPropId: 'qty', props: [{ id: 'qty', type: 'text', name: 'Объём', unit: '分钟' }] })
+    const prop = quantityProp(page)!
+    const rec = newRecord({ pageId: page.id, text: 'Чай', values: { qty: stepQuantity('', 1) } })
+    expect(formatRecordProp(prop, rec, now)).toBe('1 分钟')
+    rec.values.qty = stepQuantity(String(rec.values.qty), 1)
+    expect(rec.values.qty).toBe('2')
+    prop.unit = '杯'
+    expect(formatRecordProp(prop, rec, now)).toBe('2 杯')
+    expect(toMarkdown([page], [rec], [])).toContain('Объём: 2 杯')
+    for (const text of ['2 л', '3 杯', 'сколько нужно']) {
+      rec.values.qty = text
+      expect(formatRecordProp(prop, rec, now)).toBe(text)
+      expect(toMarkdown([page], [rec], [])).toContain(`Объём: ${text}\n`)
+    }
   })
 })

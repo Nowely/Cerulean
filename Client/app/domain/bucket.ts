@@ -157,6 +157,8 @@ export function mergeSides(here: Side, there: Side): Merged {
 // ---------- the first connect ----------
 
 export interface First {
+  /** System page IDs replaced on this connection, local to this browser. */
+  system: Record<Id, Id>
   /** This side as the bucket will know it: its Входящие and Сегодня, and the untouched pages, under the bucket's ids */
   here: Side
   /** What goes from here: its own Входящие and Сегодня and the untouched pages the bucket has, with their examples */
@@ -165,6 +167,17 @@ export interface First {
   retired: Record<SyncKind, Record<Id, number>>
   /** What came from the bucket, for the receipt */
   added: { pages: number, records: number }
+}
+
+/** A first connect renames page references in both the saved record and any open editor. */
+export function remapRecord(r: Rec, to: ReadonlyMap<Id, Id>): Rec {
+  const replaced = (id: Id) => to.has(id)
+  if (!replaced(r.pageId) && !r.mentions?.some(replaced) && !r.links?.some(replaced) && !r.guesses?.some(replaced)) return r
+  const id = (x: Id) => to.get(x) ?? x
+  return {
+    ...r, pageId: id(r.pageId), links: r.links?.map(id), mentions: r.mentions?.map(id), guesses: r.guesses?.map(id),
+    body: r.body ? remapMentions(r.body, id) : r.body
+  }
 }
 
 /**
@@ -189,6 +202,7 @@ export function firstMerge(here: Side, there: Side): First {
       taken.add(t.id)
     }
   }
+  const system = Object.fromEntries(to)
   const owned = new Set(here.records.filter(r => !r.seed || r.updatedAt !== undefined).map(r => r.pageId))
   const hasSeed = new Set(here.records.filter(r => r.seed && r.updatedAt === undefined).map(r => r.pageId))
   const hasUserBody = (p: Page, seeded: Set<Id>) => !seeded.has(p.id) && !isEmptyDoc(bodyOf(p))
@@ -217,16 +231,13 @@ export function firstMerge(here: Side, there: Side): First {
 
   const dropped: First['dropped'] = { pages: [...to.keys()], records: [], sections: [], entries: [] }
   const id = (x: Id) => to.get(x) ?? x
-  const ids = (xs?: Id[]) => xs?.map(id)
   const records: Rec[] = []
   for (const r of here.records) {
     if (starters.has(r.pageId)) dropped.records.push(r.id)
-    else records.push(to.has(r.pageId) || r.mentions?.some(m => to.has(m)) || r.links?.some(l => to.has(l)) || r.guesses?.some(g => to.has(g))
-      ? { ...r, pageId: id(r.pageId), links: ids(r.links), mentions: ids(r.mentions), guesses: ids(r.guesses), body: r.body ? remapMentions(r.body, id) : r.body }
-      : r)
+    else records.push(remapRecord(r, to))
   }
   const pages = here.pages.filter(p => !to.has(p.id)).map(p => p.mentions?.some(m => to.has(m)) || p.views.some(v => v.pages?.some(x => to.has(x)))
-    ? { ...p, mentions: ids(p.mentions), body: p.body ? remapMentions(p.body, id) : p.body, views: p.views.map(v => v.pages ? { ...v, pages: v.pages.map(id) } : v) }
+    ? { ...p, mentions: p.mentions?.map(id), body: p.body ? remapMentions(p.body, id) : p.body, views: p.views.map(v => v.pages ? { ...v, pages: v.pages.map(id) } : v) }
     : p)
   const entries = here.entries.map(e => e.pageId && to.has(e.pageId) ? { ...e, pageId: id(e.pageId) } : e)
   const learned = here.learned && { ...here.learned, value: Object.fromEntries(Object.entries(here.learned.value).map(([w, p]) => [w, id(p)])) }
@@ -236,7 +247,7 @@ export function firstMerge(here: Side, there: Side): First {
     pages: theirPages.filter(p => p.kind === 'page' && !mineIds.has(p.id) && !taken.has(p.id) && retired.pages[p.id] === undefined).length,
     records: live(there.records, there.gone.records).filter(r => !r.seed && !mineIds.has(r.id) && livePageIds.has(r.pageId)).length
   }
-  return { here: { ...here, pages, records, entries, learned }, dropped, retired, added }
+  return { here: { ...here, pages, records, entries, learned }, system, dropped, retired, added }
 }
 
 /** The receipt of the first connect: «Из бакета добавлено: 1 страница, 3 записи»; nothing new is «Синхронизация включена» */
@@ -255,6 +266,8 @@ export type SyncError = 'key' | 'access' | 'reach'
  * and where the last round trip left off
  */
 export interface CloudMeta {
+  /** A tab can reconcile a connection from IndexedDB before receiving the tab message. */
+  system?: First['system']
   endpoint: string
   region: string
   bucket: string

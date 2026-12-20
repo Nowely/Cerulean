@@ -4,6 +4,13 @@ import { BASE, DESKTOP, MOBILE, expect, open, shows, store } from './lib.mjs'
 
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
+async function chooseCounter(p, name) {
+  await p.getByRole('button', { name: 'Счётчики', exact: true }).click()
+  const picker = p.getByRole('dialog', { name: 'Счётчики', exact: true })
+  await picker.getByRole('button', { name, exact: true }).click()
+  await picker.waitFor({ state: 'hidden' })
+}
+
 async function openShelfOption(p) {
   await open(p, '/', false)
   const id = await store(p, async (data) => {
@@ -44,7 +51,248 @@ async function openCounterPage(p, layout) {
   return id
 }
 
+async function selectStockTab(p, name) {
+  const tab = p.getByRole('tab', { name, exact: true })
+  // Tapping the current tab opens its settings.
+  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click()
+}
+
+// Repeat the same inventory cycle on the demo record. Only a tick in «Купить» is a purchase.
+async function stockCycle(p, id, surface) {
+  const pageId = await store(p, async (data, { id, surface }) => {
+    const apple = data.records[id]
+    const { amountProp, buyViewId, stockViewId } = data.pages[apple.pageId].stocks[0]
+    const layout = surface === 'record' ? 'list' : surface
+    for (const viewId of [buyViewId, stockViewId]) {
+      data.updateView(apple.pageId, viewId, { layout, groupBy: layout === 'board' ? 'due' : null })
+    }
+    data.updateRecord(id, { values: { ...apple.values, [amountProp]: 0.5 } })
+    await data.flush()
+    return apple.pageId
+  }, { id, surface })
+  async function check(amount, done) {
+    const state = await store(p, (data, id) => {
+      const rec = data.records[id]
+      const { amountProp, normProp } = data.pages[rec.pageId].stocks[0]
+      return [rec.values[amountProp], rec.values[normProp], rec.stockUnits?.[amountProp], rec.done]
+    }, id)
+    expect(state.join() === [amount, 3, 'кг', done].join(), `${surface}: expected ${amount}/3 кг, done=${done}, got ${state}`)
+  }
+  const button = name => p.getByRole('button', { name, exact: true })
+  const purchase = p.getByRole('checkbox', { name: /«Яблоки»/ })
+  async function checkRowFields(visible) {
+    if (surface !== 'list' && surface !== 'calendar') return
+    const row = rowOf(p, 'Яблоки')
+    for (const text of ['2 кг', 'Для пирога']) {
+      expect(await row.getByText(text, { exact: true }).isVisible() === visible, `${surface}: expected ${text} visible=${visible}`)
+    }
+  }
+  async function inventory(amount) {
+    if (surface === 'record') {
+      await store(p, data => data.flush())
+      await open(p, `/r/${id}`, false)
+      await button(`Осталось: ${amount} из 3 кг`).waitFor()
+      return
+    }
+    await selectStockTab(p, 'Запасы')
+    if (surface === 'board') await p.locator('[data-board-pill="none"][aria-selected="true"]').waitFor()
+    if (surface === 'calendar') await button('Свернуть до недели').waitFor()
+    if (surface === 'list') await p.locator(`[data-tree-row="${id}"]`).waitFor()
+    const row = surface === 'calendar' || surface === 'list' ? rowOf(p, 'Яблоки') : null
+    const height = row && (await row.boundingBox()).height
+    if (surface === 'table') await button(`Осталось: ${amount}/3 кг — Яблоки`).waitFor()
+    else await button(`Осталось ${amount}/3 кг: Яблоки`).click()
+    await checkRowFields(true)
+    if (row) expect((await row.boundingBox()).height === height, `${surface}: stock controls moved the next row`)
+    expect(!await purchase.count(), `${surface}: inventory has a completion checkbox`)
+  }
+  async function decrement() {
+    if (surface === 'table') {
+      await p.getByRole('row').filter({ hasText: 'Яблоки' }).getByRole('button', { name: /Осталось/ }).click()
+      const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
+      await editor.getByRole('button', { name: 'Уменьшить остаток' }).click()
+      await editor.getByRole('button', { name: 'Готово' }).click()
+      await editor.waitFor({ state: 'hidden' })
+    } else {
+      await button(surface === 'record' ? 'Уменьшить «Осталось»' : 'Уменьшить остаток: Яблоки').click()
+    }
+  }
+  async function buy() {
+    await store(p, data => data.flush())
+    await open(p, `/p/${pageId}`, false)
+    await selectStockTab(p, 'Купить')
+    await purchase.waitFor()
+    await checkRowFields(false)
+    expect(!await purchase.isChecked(), `${surface}: purchase still checked`)
+  }
+
+  await inventory('0,5')
+  await decrement()
+  await check(0, false)
+  await decrement()
+  await check(0, false)
+  await buy()
+  await purchase.click()
+  await purchase.waitFor({ state: 'detached' })
+  await check(3, true)
+  await inventory('3')
+  await decrement()
+  await check(2, false)
+  await buy()
+  await check(2, false)
+}
+
+async function openRepeatPage(p, enabled) {
+  await open(p, '/', false)
+  const fixture = await store(p, async (data, enabled) => {
+    const { id, views } = data.createPage({
+      title: 'На неделю',
+      props: [{ id: 'amount', name: 'Объём', type: 'number', unit: 'л' }, { id: 'skip', name: 'Отложено', type: 'checkbox' }]
+    })
+    data.updateView(id, views[0].id, {
+      shown: ['amount'], filter: [...views[0].filter, { field: 'skip', op: 'empty' }],
+      ...(enabled && { repeatDone: true })
+    })
+    const titles = [
+      'Молоко', 'Молоко', 'Яйца', 'Бананы', 'Зубная паста', 'Сыр', 'Хлеб', 'Чай', 'Оливковое масло', 'Кофе в зёрнах',
+      'Яблоки', 'Огурцы', 'Творог', 'Гречка', 'Кефир', 'Салфетки', 'Шоколад', 'Лимоны', 'Печенье', 'Морковь',
+      'Груши', 'Бумага', 'Спагетти', 'Какао', 'Тыква', 'Конфеты', 'Орехи', 'Батон', 'Фасоль', 'Рис'
+    ]
+    const now = Date.now()
+    const done = titles.map((text, i) => data.addRecord({
+      pageId: id, text, done: true, doneAt: now - (i + 1) * 60000,
+      note: ['Для кофе', 'Безлактозное'][i] ?? '', values: i < 2 ? { amount: i + 1 } : {}
+    }).id)
+    // A newer exact match outside this view must be absent from both surfaces.
+    data.addRecord({ pageId: id, text: 'Молоко', done: true, doneAt: now, values: { skip: true } })
+    for (const text of ['Помидоры', 'Фильтр для воды', 'Корм для кота']) data.addRecord({ pageId: id, text })
+    await data.flush()
+    return { id, done }
+  }, enabled)
+  await open(p, `/p/${fixture.id}`, false)
+  return fixture
+}
+
+const undoRepeat = p => p.locator('[data-notice]').getByRole('button', { name: 'Отменить' })
+
+async function repeatPage(p, desktop) {
+  const { id, done } = await openRepeatPage(p, true)
+  const press = button => desktop ? button.click() : button.tap()
+  const field = p.getByRole('textbox', { name: desktop ? 'Новая запись' : 'Запись', exact: true })
+  const draft = () => desktop ? field.inputValue() : field.innerText().then(s => s.trim())
+  const hints = p.locator('[data-repeat-suggestions]')
+  if (desktop) await p.locator('main [data-add-row]').click()
+  await press(field)
+  await field.fill('М')
+  expect(!await hints.isVisible(), 'one letter showed repeat suggestions')
+  await field.fill('Мо')
+  await hints.getByText(/Безлактозное/).first().waitFor()
+  const matches = hints.locator('[data-repeat-id]')
+  expect(await matches.nth(1).getAttribute('data-repeat-id') === done[1], 'wrong second milk')
+  const details = await hints.innerText()
+  expect(['Для кофе', '1 л', '2 л'].every(s => details.includes(s)), `ambiguous milk suggestions: ${details}`)
+  await press(matches.nth(1))
+  const restored = p.locator(`[data-tree-row="${done[1]}"]`)
+  await restored.waitFor()
+  expect(!await draft() && !await hints.isVisible(), 'return left a pending draft')
+  expect(await store(p, (data, { id, done }) => {
+    const r = data.records[done[1]]
+    return data.recordsOf(id).length === 34 && !r.done && r.values.amount === 2 && r.note === 'Безлактозное'
+      && data.records[done[0]].done
+  }, { id, done }), 'repeat created a copy or changed the wrong milk or its fields')
+  await press(undoRepeat(p))
+  await restored.waitFor({ state: 'detached' })
+  await hints.waitFor()
+  expect(await draft() === 'Мо', 'undo lost the draft')
+  await press(hints.getByRole('button', { name: 'Скрыть подсказки' }))
+  expect(!await hints.isVisible() && await draft() === 'Мо', 'dismissal submitted or cleared the draft')
+  await field.fill('Молоко')
+  await hints.waitFor()
+  expect(await matches.count() === 2, 'filtered match leaked into suggestions')
+  await field.press('Enter')
+  if (desktop) {
+    const home = p.getByRole('textbox', { name: 'Запись', exact: true })
+    await home.click() // Blur the page add row.
+    await home.fill('Молоко')
+    expect(!await hints.isVisible(), 'page suggestions leaked into Home')
+    await home.press('Enter')
+    expect(await store(p, data => data.recordsOf(data.inbox.id).some(r => r.text === 'Молоко')), 'quick capture followed the page')
+  }
+  expect(await store(p, (data, { id, done }) => {
+    const rows = data.recordsOf(id)
+    const milk = rows.filter(r => r.text === 'Молоко' && !r.done)
+    return rows.length === 35 && milk.length === 1 && !milk[0].note && !milk[0].values.amount && done.every(key => data.records[key].done)
+  }, { id, done }), 'ordinary submit reused a record or created duplicates')
+
+  if (desktop) {
+    // The archive sits outside the add form. Its controls must not submit the draft on blur.
+    await p.locator('main [data-add-row]').click()
+    await field.fill('Мо')
+    await hints.waitFor()
+    await p.locator('[data-done-toggle]').click()
+    await p.locator('[data-done-section] [data-repeat-id]').first().click()
+    expect(await store(p, (data, { id, done }) => !data.records[done[0]].done
+      && !data.recordsOf(id).some(r => r.text === 'Мо'), { id, done }), 'archive action missed its target or submitted the draft')
+    expect(await field.isVisible() && await draft() === 'Мо', 'archive action lost the open draft')
+  }
+}
+
 export default [
+  { id: 'repeat-page-phone', device: MOBILE, run: p => repeatPage(p, false) },
+  { id: 'repeat-page-desktop', device: DESKTOP, run: p => repeatPage(p, true) },
+  { id: 'repeat-recent', device: MOBILE, run: async (p) => {
+    const { id, done } = await openRepeatPage(p, false)
+    const section = p.locator('[data-done-section]')
+    const toggle = section.locator('[data-done-toggle]')
+    const rows = section.locator('[data-repeat-id]')
+    async function configure(enabled) {
+      await p.locator('[data-page-customize]').tap()
+      const option = p.locator('[data-repeat-toggle]')
+      expect(await option.getAttribute('aria-checked') === String(!enabled), 'unexpected repeat setting')
+      await option.tap()
+      await store(p, data => data.flush())
+      await open(p, `/p/${id}`, false)
+      await toggle.tap()
+    }
+    expect((await toggle.innerText()).includes('Сделано'), 'recent enabled by default')
+    await configure(true)
+    await section.locator('[data-repeat-more]').waitFor()
+    expect(await rows.count() === 10 && await rows.first().getAttribute('data-repeat-id') === done[0], 'expected ten most recent matches')
+    await rows.first().tap()
+    const first = p.locator(`[data-tree-row="${done[0]}"]`)
+    await first.waitFor()
+    await undoRepeat(p).tap()
+    await first.waitFor({ state: 'detached' })
+
+    await section.locator('[data-repeat-select]').tap()
+    const confirm = p.locator('[data-repeat-confirm]')
+    expect(await confirm.isDisabled(), 'empty selection can be restored')
+    const selected = [done[1], done[3]]
+    for (const key of selected) await section.locator(`[data-repeat-pick="${key}"]`).tap()
+    await confirm.tap()
+    expect(await store(p, (data, { done, selected }) => done.every(key => data.records[key].done !== selected.includes(key)), { done, selected }),
+      'batch restored the wrong records')
+    await undoRepeat(p).tap()
+    for (const key of selected) await section.locator(`[data-repeat-id="${key}"]`).waitFor()
+    expect(await store(p, (data, done) => done.every(key => data.records[key].done), done), 'one undo did not restore the full batch')
+    await section.getByRole('button', { name: 'Действия с завершёнными записями' }).tap()
+    await p.getByRole('button', { name: 'Очистить все · 30' }).tap()
+    await section.waitFor({ state: 'detached' })
+    expect(await store(p, (data, id) => data.recordsOf(id).filter(r => r.done).every(r => r.values.skip)
+      && data.recordsOf(id).length === 4, id), 'clearing missed hidden rows or included a filtered one')
+    await undoRepeat(p).tap()
+    await section.locator('[data-repeat-more]').tap()
+    expect(await rows.count() === 30 && await rows.last().getAttribute('data-repeat-id') === done.at(-1), 'archive lost records or ignored the filter')
+
+    await p.getByRole('button', { name: 'Найти на странице' }).tap()
+    await p.getByRole('textbox', { name: 'Найти на странице' }).fill('а')
+    await section.locator('[data-row-text]', { hasText: 'Фасоль' }).waitFor()
+    expect(await section.locator('[data-row-text]').count() > 10 && !await rows.count(), 'search kept the recent limit or repeat actions')
+    await p.getByRole('button', { name: 'Закрыть поиск' }).tap()
+    await configure(false)
+    expect(!await rows.count() && await section.locator('[data-row-text]').count() === 30, 'disabling repeat did not restore the full archive')
+  } },
+
   { id: 'np-cut-child', device: MOBILE, run: p => cutNote(p, true) },
   { id: 'np-cut-page', device: MOBILE, run: p => cutNote(p, false) },
   { id: 'np-cut-full', device: MOBILE, run: p => cutNote(p, false, true) },
@@ -303,6 +551,120 @@ export default [
     expect(await store(p, (data, id) => !data.pages[id], draft), 'empty new page left behind after opening a match')
   } },
 
+  { id: 'np-starter-guard', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Чтение' })
+      await data.flush()
+      return page.id
+    })
+    await open(p, `/p/${id}`, false)
+    const starters = p.locator('[data-starters]')
+    await starters.waitFor()
+    expect(await starters.getByRole('button').count() === 6, 'a page title alone hid starter actions')
+    const search = p.getByRole('button', { name: 'Найти на странице' })
+    expect(!await search.count(), 'a fresh page offered search before there was anything to find')
+    const views = await store(p, (data, id) => data.pages[id].views, id)
+    for (const change of [{ named: true, name: 'Романы' }, { dues: ['today'] }, { sort: 'name' }, { shown: [] }]) {
+      await store(p, (data, { id, views, change }) => {
+        data.updatePage(id, { views: [{ ...views[0], ...change }, views[1]] })
+      }, { id, views, change })
+      expect(!await starters.count(), `starters could overwrite ${JSON.stringify(change)}`)
+      expect(await search.isVisible(), 'an empty configured view lost search')
+    }
+    await store(p, (data, { id, views }) => {
+      data.updatePage(id, { views })
+      data.setBody({ kind: 'page', id }, { type: 'doc', content: [{ type: 'horizontalRule' }] })
+    }, { id, views })
+    expect(!await starters.count(), 'starters could overwrite a divider')
+    await store(p, (data, id) => data.setBody({ kind: 'page', id }, null), id)
+    await starters.waitFor()
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('dialog').getByRole('button', { name: 'Новый вид' }).tap()
+    await p.getByRole('dialog', { name: 'Новый вид' }).getByRole('button', { name: 'Список' }).tap()
+    const second = p.getByRole('tab', { name: 'Список 2' })
+    await second.waitFor()
+    expect(!await starters.count(), 'second list still allows replacing all views')
+    await store(p, data => data.flush())
+    await p.reload()
+    await second.waitFor()
+    expect(!await starters.count() && await p.getByRole('textbox', { name: 'Запись', exact: true }).isVisible(),
+      'reopening a configured list restored starters or lost capture')
+
+    // Leaving an untitled page should only discard a pristine list, never a configured one.
+    for (const configured of [true, false]) {
+      const empty = await store(p, async (data, configured) => {
+        const page = data.createPage()
+        if (configured) data.updateView(page.id, page.views[0].id, { sort: 'name' })
+        await data.flush()
+        return page.id
+      }, configured)
+      await open(p, `/p/${empty}`, false)
+      await p.getByRole('link', { name: 'Главная' }).first().tap()
+      await p.locator('[data-home]').first().waitFor()
+      const saved = await store(p, (data, id) => data.pages[id]?.views[0].sort, empty)
+      expect(saved === (configured ? 'name' : undefined), `wrong untitled page cleanup, configured=${configured}`)
+    }
+  } },
+
+  { id: 'np-untitled-note-back', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    await p.locator('[data-new-page]').first().tap()
+    const note = p.locator('.page-note .ProseMirror[contenteditable="true"]')
+    await note.tap()
+    const path = new URL(p.url()).pathname
+    // Go back before the editor's debounced save. A tap outside would flush it.
+    await p.keyboard.insertText('Сохранить первую мысль')
+    await p.goBack()
+    await p.locator('[data-home]').first().waitFor()
+    await store(p, data => data.flush())
+    await open(p, path, false)
+    expect(await shows(p.locator('.page-note').getByText('Сохранить первую мысль')), 'Back discarded the pending page note')
+  } },
+
+  { id: 'np-narrow-inbox-tabs', device: { ...MOBILE, viewport: { width: 320, height: 680 } }, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id, views } = data.inbox
+      data.addRecord({ pageId: id, text: 'Билеты' })
+      data.addRecord({ pageId: id, text: 'Взять вещи' })
+      data.updatePage(id, { views: [...views, { ...views[0], id: 'v2', name: 'Список 2' }] })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${id}`, false)
+    const bar = p.locator('[data-page-bar]')
+    // Measure before a Playwright action can scroll the selected tab into view for us.
+    async function visibleTab(name) {
+      const tab = bar.getByRole('tab', { selected: true, name, exact: true })
+      expect(await tab.evaluate((el) => {
+        const strip = el.closest('[role="tablist"]').getBoundingClientRect()
+        const box = el.getBoundingClientRect()
+        return box.left >= strip.left - 1 && box.right <= strip.right + 1
+      }), `selected tab outside the strip: ${name}`)
+    }
+    await visibleTab('Список')
+    const add = bar.getByRole('button', { name: 'Новый вид' })
+    const search = bar.getByRole('button', { name: 'Найти на странице' })
+    for (const button of [add, search, bar.getByRole('button', { name: /Фильтр/ }), bar.locator('[data-page-customize]')]) {
+      const box = await button.boundingBox()
+      expect(box.width >= 44 && box.height >= 44, 'a toolbar tap target shrank')
+    }
+    await add.tap()
+    await p.getByRole('dialog', { name: 'Новый вид' }).getByRole('button', { name: 'Таблица' }).tap()
+    await visibleTab('Таблица')
+    await search.tap()
+    await bar.getByRole('button', { name: 'Закрыть поиск' }).tap()
+    await visibleTab('Таблица')
+    await bar.locator('[data-page-customize]').tap()
+    await p.getByRole('dialog').getByRole('button', { name: 'Удалить вид' }).tap()
+    await visibleTab('Список')
+    await p.locator('[data-notice]').getByRole('button', { name: 'Отменить' }).tap()
+    await visibleTab('Таблица')
+    await p.locator('[data-inbox-triage-btn]').tap()
+    await p.locator('[data-inbox-triage]').waitFor()
+  } },
+
   // 1. Single-view pages hide redundant tab chrome («Список» / «Сделано») and offer one compact «Настройки страницы» hub
   { id: 'np-1-single-view-clean', device: MOBILE, run: async (p) => {
     await open(p, '/', true)
@@ -476,6 +838,27 @@ export default [
     expect(!(await p.locator('[data-page-bar] [role="tablist"]').count()), 'deleting second view did not hide tablist')
   } },
 
+  { id: 'np-inline-link', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Книги', props: [{ id: 'url', type: 'url', name: 'Адрес' }] })
+      data.updateView(page.id, page.views[0].id, { shown: ['url'] })
+      data.addRecord({ pageId: page.id, text: 'Книга', values: { url: 'ftp://example.org' } })
+      await data.flush()
+      return page.id
+    })
+    await open(p, `/p/${id}`, false)
+    await p.getByRole('button', { name: /^Адрес:/ }).tap()
+    const form = p.getByRole('dialog')
+    await form.getByRole('textbox').fill('example.org/Read')
+    await form.getByRole('button', { name: 'Готово' }).tap()
+    await form.waitFor({ state: 'hidden' })
+    await store(p, data => data.flush())
+    await open(p, `/p/${id}`, false)
+    const link = p.getByRole('link', { name: /^Адрес:/ })
+    expect(await link.getAttribute('href') === 'https://example.org/Read', 'bare link did not survive inline editing')
+  } },
+
   // 4. Inline row editing for Select options and Due dates without leaving the list
   { id: 'np-4-inline-row-edit', device: MOBILE, run: async (p) => {
     await open(p, '/', true)
@@ -498,6 +881,17 @@ export default [
     await p.locator('[data-home] [data-name]', { hasText: /^Покупки$/ }).first().click()
     const milkRow = rowOf(p, 'Молоко')
     await milkRow.waitFor()
+    // An existing two-view page can opt in without losing its custom inventory view.
+    const section = p.locator('section[aria-label="Запасы"]')
+    expect(!await section.count(), 'changed a legacy view before opt-in')
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('switch', { name: 'Раздел «Запасы»' }).tap()
+    await p.keyboard.press('Escape')
+    await p.getByRole('dialog').waitFor({ state: 'hidden' })
+    await section.getByText('Макароны', { exact: true }).waitFor()
+    expect(await p.getByRole('tab', { name: 'Запасы' }).isVisible()
+      && await section.getByText('Яблоки', { exact: true }).count() === 1
+      && !await section.getByText('Молоко', { exact: true }).count(), 'wrong section membership or missing legacy tab')
     const milkHeight = (await milkRow.boundingBox()).height
     expect(!(await milkRow.getByText('Количество', { exact: true }).count()), 'property name visible at rest')
     // Tap existing «2 л» chip → inline stepper → tap + → «3 л»
@@ -508,24 +902,234 @@ export default [
     await p.waitForTimeout(150)
     expect((await milkRow.locator('[data-row-qty]').innerText()).trim() === '3 л', `expected 3 л, got ${await milkRow.locator('[data-row-qty]').innerText()}`)
 
-    // Tap quiet «+1» on uncounted «Хлеб» → starts at «1 шт» with inline stepper open
+    // A bare value follows the property unit even after stepping. Explicit units stay intact.
     const breadRow = rowOf(p, 'Хлеб')
-    await breadRow.locator('[data-row-count-start]').click()
-    await p.waitForTimeout(150)
-    expect((await breadRow.locator('[data-row-qty]').innerText()).trim() === '1 шт', `expected 1 шт on Хлеб, got ${await breadRow.locator('[data-row-qty]').innerText()}`)
+    expect(!await breadRow.locator('[data-row-count-start]').count(), 'empty list counter visible at rest')
+    await chooseCounter(p, 'Количество')
+    const applesRow = rowOf(p, 'Яблоки')
+    const stock = applesRow.getByRole('button', { name: 'Осталось 0/3 шт: Яблоки' })
+    const increase = applesRow.getByRole('button', { name: 'Больше: Яблоки' })
+    await p.setViewportSize({ width: 320, height: 844 })
+    await applesRow.scrollIntoViewIfNeeded()
+    expect(await applesRow.locator('[data-row-qty]').innerText() === '—' && await store(p, (data) => {
+      const rec = data.liveRecords.find(r => r.text === 'Яблоки')
+      return !(data.pages[rec.pageId].quantityPropId in rec.values)
+    }), 'opening the quantity counter on stock wrote an empty value')
+    for (const control of [applesRow.getByRole('button', { name: 'Меньше: Яблоки' }), increase, stock]) {
+      const box = await control.boundingBox()
+      expect(box && box.x >= 0 && box.x + box.width <= 320, 'quantity and stock controls do not fit at 320px')
+    }
+    await increase.tap()
+    expect(await applesRow.locator('[data-row-qty]').innerText() === '1' && await stock.isVisible(), 'quantity step changed the stock')
+    await p.setViewportSize(MOBILE.viewport)
+    await breadRow.getByRole('button', { name: 'Больше: Хлеб' }).tap()
+    expect(await breadRow.locator('[data-row-qty]').innerText() === '1', 'starter invented a unit')
+    await p.locator('[data-page-bar]').getByRole('button', { name: 'Готово' }).tap()
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('button', { name: /^Поля и свойства/ }).tap()
+    await p.getByRole('button', { name: 'Изменить свойство «Количество»' }).tap()
+    await p.getByLabel('Единица измерения').fill('分钟')
+    await store(p, data => data.flush())
+    await p.reload()
+    await breadRow.getByRole('button', { name: 'Количество 1 分钟: Хлеб' }).tap()
+    await breadRow.getByRole('button', { name: 'Больше: Хлеб' }).tap()
+    expect(await breadRow.locator('[data-row-qty]').innerText() === '2 分钟', 'missing configured unit')
+    expect(await milkRow.locator('[data-row-qty]').innerText() === '3 л', 'property replaced a manual unit')
+    expect(await store(p, (data) => {
+      const rec = data.liveRecords.find(r => r.text === 'Хлеб')
+      return rec.values[data.pages[rec.pageId].quantityPropId] === '2'
+    }), 'stepping wrote a property unit into the record')
 
     // Tap tracked stock «Яблоки» (0/3) → expand → tap center value → opens StockEditor right from list
-    const applesRow = rowOf(p, 'Яблоки')
-    await applesRow.getByRole('button', { name: /Осталось.*Яблоки/ }).click()
+    await stock.click()
     const center = applesRow.getByRole('button', { name: /Настроить остаток и норму: Яблоки/ })
     expect(await center.getByText('Осталось', { exact: true }).isVisible(), 'stock property label missing')
     await applesRow.getByRole('button', { name: /Увеличить остаток: Яблоки/ }).click()
-    expect((await center.innerText()).includes('1/3'), 'stock step changed the norm or missed the amount')
+    expect((await center.innerText()).includes('1/3 шт'), 'stock step changed the norm or lost its unit')
     await center.click()
     const editor = p.getByRole('dialog', { name: 'Запас', exact: true })
     await editor.waitFor()
-    expect(await editor.getByRole('button', { name: 'кг', exact: true }).isVisible(), 'quick unit chips missing in StockEditor')
+    expect(await editor.getByLabel('Единица', { exact: true }).getAttribute('placeholder') === 'шт', 'stock editor lost its property unit')
     await editor.getByRole('button', { name: 'Отмена' }).click()
+  } },
+
+  { id: 'np-stock-section', device: { ...MOBILE, viewport: { width: 320, height: 844 } }, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const page = data.createPage({ title: 'Палитра' })
+      await data.flush()
+      return page.id
+    })
+    await open(p, `/p/${id}`, false)
+    const settings = p.locator('[data-page-customize]')
+    const dialog = p.getByRole('dialog')
+    const section = p.locator('section[aria-label="Запасы"]')
+    const toggle = dialog.getByRole('switch', { name: 'Раздел «Запасы»' })
+    await settings.tap()
+    await dialog.getByRole('button', { name: /^Параметры страницы/ }).tap()
+    await dialog.getByRole('button', { name: 'Включить запасы' }).tap()
+    await dialog.getByRole('button', { name: 'Включить', exact: true }).tap()
+    await dialog.getByRole('button', { name: 'Добавить вид «Запасы»' }).waitFor()
+    await dialog.getByRole('button', { name: 'Назад', exact: true }).tap()
+    expect(await toggle.isChecked(), 'new stock setup did not enable the section')
+    await toggle.tap()
+    await p.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    expect(!await section.count() && !await p.getByRole('tab', { name: 'Запасы' }).count(), 'section stayed visible or setup created an extra tab')
+    await settings.tap()
+    await toggle.tap()
+    await p.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+
+    const add = section.getByRole('button', { name: 'Добавить запас', exact: true })
+    const form = p.locator('[data-section-form]')
+    const name = form.getByLabel('Название')
+    const submit = form.getByRole('button', { name: 'Добавить', exact: true })
+    await add.tap()
+    await name.fill('Проба')
+    await form.getByRole('button', { name: 'Отмена' }).tap()
+    await form.waitFor({ state: 'hidden' })
+    expect(await store(p, (data, id) => !data.recordsOf(id).length, id), 'cancel created a record')
+    await add.tap()
+    expect(!await name.inputValue() && await form.getByLabel('Осталось').inputValue() === '0'
+      && await form.getByLabel('Норма').inputValue() === '1' && !await form.getByLabel('Единица').inputValue(), 'wrong new stock defaults')
+    await name.fill('Акрил')
+    await form.getByLabel('Осталось').fill('8')
+    await form.getByLabel('Норма').fill('6')
+    await form.getByLabel('Единица').fill('ml')
+    await submit.tap()
+    await section.getByText('8/6 ml', { exact: true }).waitFor()
+    await section.locator('h3 button[aria-expanded="true"]').tap()
+    const rows = section.locator('[data-row-text]')
+    await rows.waitFor({ state: 'hidden' })
+    await add.tap()
+    await name.fill('Гуашь')
+    await submit.tap()
+    await section.getByText('0/1', { exact: true }).waitFor()
+    expect((await rows.allInnerTexts()).join() === 'Гуашь,Акрил', 'new low stock did not move above full stock')
+    expect(!await rowOf(p, 'Акрил').getByRole('checkbox').count(), 'full stock has a completion action')
+
+    await p.getByRole('button', { name: 'Действия со страницей' }).tap()
+    await p.getByText('Выбрать записи', { exact: true }).tap()
+    await p.locator('[data-bulk-bar]').waitFor()
+    await rows.filter({ hasText: 'Акрил' }).tap()
+    await p.locator('[data-bulk-bar]').getByText('Выбрано: 1').waitFor()
+    expect(!await p.locator('[data-bulk-done]').count(), 'bulk completion offered for full stock')
+    await p.locator('[data-bulk-toggle-all]').tap()
+    await p.locator('[data-bulk-done]').tap()
+    await store(p, data => data.flush())
+    await p.reload()
+    await section.getByText('1/1', { exact: true }).waitFor()
+    await section.getByText('8/6 ml', { exact: true }).waitFor()
+    expect((await rows.allInnerTexts()).join() === 'Акрил,Гуашь', 'refill did not restore manual order within full stock')
+    expect(!await section.getByRole('checkbox').count() && !await p.locator('[data-done-section]').count(), 'inventory treated as completed tasks')
+    expect(await rows.evaluateAll(els => els.every(el => !getComputedStyle(el.firstElementChild).textDecorationLine.includes('line-through'))),
+      'full stock is struck through')
+    expect(await store(p, (data, id) => {
+      const records = data.recordsOf(id)
+      const { amountProp, normProp } = data.pages[id].stocks[0]
+      const full = records.find(r => r.text === 'Акрил')
+      return records.length === 2 && records.find(r => r.text === 'Гуашь').done && !full.done
+        && full.values[amountProp] === 8 && full.values[normProp] === 6 && full.stockUnits[amountProp] === 'ml'
+    }, id), 'bulk refill changed full inventory')
+  } },
+
+  { id: 'np-group-counters', device: DESKTOP, run: async (p) => {
+    await open(p, '/', false)
+    const id = await store(p, async (data) => {
+      const { id, views } = data.createPage({ title: 'Киносъёмка', props: [
+        { id: 'shift', name: 'Смена', type: 'select', options: [{ id: 'day', name: 'День' }, { id: 'night', name: 'Ночь' }] },
+        { id: 'frames', name: 'Кадры', type: 'number', display: 'always' },
+        { id: 'takes', name: 'Дубли', type: 'number', display: 'always' },
+        { id: 'left', name: 'Осталось', type: 'number', normProp: 'norm' },
+        { id: 'norm', name: 'Норма', type: 'number' }
+      ] })
+      const pair = { amountProp: 'left', normProp: 'norm' }
+      data.updatePage(id, { stocks: [{ ...pair, buyViewId: views[0].id }] })
+      data.updateView(id, views[0].id, { groupBy: 'shift', shown: ['frames', 'takes', 'shift', 'left'], stock: { ...pair, mode: 'buy', section: true } })
+      data.addRecord({ pageId: id, text: 'Мост', values: { shift: 'day', frames: 4 } })
+      data.addRecord({ pageId: id, text: 'Плёнка', values: { shift: 'day', left: 0, norm: 3 } })
+      await data.flush()
+      return id
+    })
+    await open(p, `/p/${id}`, false)
+    const button = name => p.getByRole('button', { name, exact: true })
+    const form = p.locator('[data-section-form]')
+    async function add(text, group) {
+      await form.getByLabel('Название').fill(text)
+      await form.getByRole('button', { name: 'Добавить', exact: true }).click()
+      await form.waitFor({ state: 'detached' })
+      await p.locator(`section[aria-label="${group}"] [data-row-text]`, { hasText: text }).waitFor()
+    }
+    await button('Добавить в «День»').click()
+    await add('Берег', 'День')
+    await button('Добавить в группу').click()
+    await button('Ночь').click()
+    await add('Луна', 'Ночь')
+    const inventory = p.locator('section[aria-label="Запасы"]')
+    await inventory.getByRole('button', { name: 'Смена: День — Плёнка' }).waitFor()
+    expect(await inventory.getByRole('checkbox').isVisible(), 'low stock has no refill action in the list')
+    expect(!await p.locator('main [data-row-count-start]').count(), 'empty numeric fields clutter the list')
+    await chooseCounter(p, 'Дубли')
+    const step = button('Увеличить «Дубли»: Луна')
+    await step.waitFor()
+    expect(await p.getByRole('button', { name: /^Увеличить «Дубли»:/ }).count() === 4 && !await button('Увеличить «Кадры»: Луна').count(),
+      'picker did not expand just the selected property on all rows')
+    const rec = await store(p, (data, id) => {
+      const records = data.recordsOf(id)
+      return records.length === 4 && records.every(r => !('takes' in r.values))
+        && records.find(r => r.text === 'Берег').values.shift === 'day' && records.find(r => r.text === 'Луна' && r.values.shift === 'night')?.id
+    }, id)
+    expect(rec, 'group add lost the selected option or opening counters wrote values')
+    await step.click()
+    await p.locator('[data-page-bar]').getByRole('button', { name: 'Готово' }).click()
+    await p.locator('[data-page-customize]').click()
+    await p.getByRole('button', { name: /^Поля и свойства/ }).click()
+    await button('Изменить свойство «Дубли»').click()
+    const format = p.getByRole('radiogroup', { name: 'Формат' })
+    expect(await format.getByRole('radio', { name: 'Счётчик' }).isChecked(), 'number did not default to a counter')
+    await format.getByRole('radio', { name: 'Значение' }).click()
+    await store(p, data => data.flush())
+    await p.reload()
+    await button('Дубли: 1 — Луна').click()
+    await p.getByRole('dialog', { name: 'Дубли', exact: true }).waitFor()
+    expect(await store(p, (data, rec) => {
+      const row = data.records[rec]
+      return row.values.takes === 1 && row.values.frames === undefined && data.pages[row.pageId].views[0].shown.join() === 'frames,takes,shift,left'
+    }, rec), 'step or format changed other fields or view visibility')
+    await open(p, `/r/${rec}`, false)
+    await button('Дубли: 1').waitFor()
+    expect(!await button('Увеличить «Дубли»').count() && await button('Увеличить «Кадры»').isVisible(), 'record ignored the field formats')
+
+    await button('Найти').first().click()
+    await p.getByRole('combobox', { name: 'Найти' }).fill('Киносъёмка')
+    const preview = p.getByRole('dialog').filter({ has: p.locator('#find-list') })
+    await preview.locator('[data-row-text]', { hasText: 'Луна' }).waitFor()
+    const stock = preview.locator('section[aria-label="Запасы"]')
+    await stock.getByText('0/3', { exact: true }).waitFor()
+    expect(await stock.getByText('День', { exact: true }).isVisible() && !await stock.getByRole('checkbox').count(), 'stock preview lost the group or offers completion')
+    expect(!await preview.getByRole('button', { name: /^(Счётчики|Добавить в |Кадры:)/ }).count(), 'read-only preview offers list edits')
+  } },
+
+  { id: 'np-numeric-input', device: MOBILE, run: async (p) => {
+    const id = await openCounterPage(p, 'list')
+    const row = rowOf(p, 'Кисти')
+    const editor = p.getByRole('dialog', { name: 'Наборы', exact: true })
+    const input = editor.getByPlaceholder('Наборы')
+    const edit = async (before, text) => {
+      await row.getByRole('button', { name: `Наборы: ${before} — Кисти` }).tap()
+      await row.getByRole('button', { name: /Изменить «Наборы»/ }).tap()
+      await input.fill(text)
+      await editor.getByRole('button', { name: 'Готово' }).tap()
+      await editor.waitFor({ state: 'hidden' })
+    }
+    await edit('2', '1e3')
+    await edit('1000', '0x10')
+    await store(p, data => data.flush())
+    await open(p, `/p/${id}`, false)
+    await row.getByRole('button', { name: 'Наборы: 1000 — Кисти' }).waitFor()
+    expect(await store(p, (data, id) => data.recordsOf(id).find(r => r.text === 'Кисти').values.sets, id) === 1000,
+      'invalid input changed the saved numeric value')
   } },
 
   { id: 'np-counter-fields', device: MOBILE, run: async (p) => {
@@ -573,16 +1177,18 @@ export default [
 
   { id: 'np-stock-board-calendar', device: MOBILE, run: async (p) => {
     await open(p, '/', true)
-    const id = await store(p, async (data) => {
+    const { id, pageId } = await store(p, async (data) => {
       const apple = data.liveRecords.find(r => r.text === 'Яблоки')
       const { amountProp, buyViewId, stockViewId } = data.pages[apple.pageId].stocks[0]
-      data.updateRecord(apple.id, { stockUnits: { [amountProp]: 'кг' } })
-      data.updateView(apple.pageId, buyViewId, { layout: 'board', shown: [amountProp] })
-      data.updateView(apple.pageId, stockViewId, { layout: 'calendar' })
+      const qty = data.pages[apple.pageId].props.find(p => p.name === 'Количество')
+      data.updateRecord(apple.id, { values: { ...apple.values, [qty.id]: '2 кг' }, stockUnits: { [amountProp]: 'кг' } })
+      data.setBody({ kind: 'record', id: apple.id }, { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Для пирога' }] }] })
+      data.updateView(apple.pageId, buyViewId, { layout: 'board', shown: [amountProp], noteOff: true })
+      data.updateView(apple.pageId, stockViewId, { layout: 'calendar', shown: [amountProp, qty.id], noteOff: false })
       await data.flush()
-      return apple.pageId
+      return { id: apple.id, pageId: apple.pageId }
     })
-    await open(p, `/p/${id}`, false)
+    await open(p, `/p/${pageId}`, false)
     const card = p.locator('[data-board-card]', { hasText: 'Яблоки' })
     const button = name => p.getByRole('button', { name, exact: true })
     const step = direction => button(`${direction} остаток: Яблоки`).click()
@@ -616,8 +1222,10 @@ export default [
     await step('Уменьшить')
     await store(p, data => data.flush())
     await p.reload()
-    await p.getByRole('tab', { name: 'Купить' }).click()
+    await selectStockTab(p, 'Купить')
     await button('Осталось 2/3 кг: Яблоки').waitFor()
+
+    for (const surface of ['board', 'list', 'calendar', 'table', 'record']) await stockCycle(p, id, surface)
   } },
 
   { id: 'np-stock-table-record', device: MOBILE, run: async (p) => {
@@ -639,7 +1247,7 @@ export default [
     await editor.getByRole('button', { name: 'Увеличить остаток' }).click()
     expect(await amount.inputValue() === '1,1234', 'stock editor rounded the amount')
     await editor.getByLabel('Норма', { exact: true }).fill('')
-    await editor.getByRole('button', { name: 'кг', exact: true }).click()
+    await editor.getByLabel('Единица', { exact: true }).fill('кг')
     await editor.getByRole('button', { name: 'Готово' }).click()
     await editor.waitFor({ state: 'hidden' })
     expect(!await row.getByRole('checkbox').count(), 'inventory table still has an ordinary tick')
@@ -764,6 +1372,67 @@ export default [
     await p.keyboard.press('Enter')
     await sheet.waitFor({ state: 'hidden' })
     expect((await goalRow.innerText()).includes('На паузе'), 'inline created select option not applied to row')
+  } },
+
+  { id: 'np-due-card', device: MOBILE, run: async (p) => {
+    await open(p, '/', false)
+    const { inbox, empty, filled, other } = await store(p, async (data) => {
+      const inbox = data.inbox.id
+      const empty = data.addRecord({ pageId: inbox, text: 'Позвонить в сервис' }).id
+      const filled = data.addRecord({ pageId: inbox, text: 'Билеты', due: { date: '2026-12-19' } }).id
+      const other = data.addRecord({ pageId: data.createPage({ title: 'Планы' }).id, text: 'Книги' }).id
+      await data.flush()
+      return { inbox, empty, filled, other }
+    })
+    const card = p.locator('[data-record-values]')
+    const label = card.getByRole('button', { name: 'Свойство «Срок»' })
+    const choose = card.getByRole('button', { name: 'Выбрать дату' })
+    const hidden = card.locator('[data-toggle-hidden-props]')
+    const menu = p.getByRole('dialog', { name: 'Срок', exact: true })
+    async function setFromCard(mode) {
+      await label.tap()
+      await menu.waitFor()
+      expect(!await menu.getByRole('button', { name: /Изменить свойство|Удалить/ }).count(), 'built-in date offered schema edits')
+      await menu.getByRole('button', { name: mode, exact: true }).tap()
+      await menu.waitFor({ state: 'hidden' })
+      await store(p, data => data.flush())
+    }
+
+    await open(p, `/r/${empty}`, false)
+    expect(await choose.innerText() === 'Выбрать дату', 'empty date should invite a choice at rest')
+    await choose.tap()
+    await p.locator('[data-date-picker]').waitFor()
+    await p.keyboard.press('Escape')
+    await setFromCard('Если заполнено')
+    await hidden.waitFor()
+    expect(!await label.count(), 'empty date stayed visible')
+    await open(p, `/r/${filled}`, false)
+    await card.getByRole('button', { name: /^Срок:/ }).waitFor()
+    await setFromCard('Скрывать')
+    await p.reload()
+    await hidden.waitFor()
+    expect(!await label.count(), 'filled date reappeared on reload')
+    await hidden.tap()
+    await setFromCard('Всегда')
+
+    await open(p, `/p/${inbox}`, false)
+    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('button', { name: /^Поля и свойства/ }).tap()
+    await p.getByRole('switch', { name: 'Срок' }).tap()
+    await p.getByRole('button', { name: 'Изменить свойство «Срок»' }).tap()
+    await menu.getByRole('radio', { name: 'Всегда', checked: true }).waitFor()
+    expect(!await menu.locator('input, [aria-label^="Тип свойства"]').count() && !await menu.getByText('Удалить свойство').count(), 'Срок must keep its name and type')
+    for (const name of ['Если заполнено', 'Скрывать', 'Всегда']) {
+      await menu.getByRole('radio', { name }).tap()
+      await menu.getByRole('radio', { name, checked: true }).waitFor()
+    }
+    await store(p, data => data.flush())
+    await open(p, `/r/${empty}`, false)
+    await choose.waitFor()
+    expect(await store(p, data => !data.inbox.views[0].shown.includes('due')), 'card edit changed the list switch')
+    await open(p, `/r/${other}`, false)
+    await hidden.waitFor()
+    expect(!await label.count(), 'Inbox settings leaked to another page')
   } },
 
   // 11. Clickable record property label menu (card visibility) & inline collapsible «Ещё N свойств»

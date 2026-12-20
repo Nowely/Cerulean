@@ -5,14 +5,18 @@
 // On a computer the page is on the right beside Главная (computer delta, items 4, 5, 17, 18): no way back, only «⋯» at
 // the window's top-right; no field of its own (Главная's is the one), the bar only for a selection, «@» or an address,
 // and «Начать с» sits under the title
-import { computed, ref, useTemplateRef } from 'vue'
-import { useHead, useRoute } from '#imports'
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { definePageMeta, useHead, useRoute, useRouter } from '#imports'
+import type { Rec } from '~/domain/types'
+import { count, RECORD_FORMS } from '~/domain/text'
 import { useDataStore } from '~/stores/data'
+import { useBackLayer } from '~/composables/useBackLayer'
 import { useScreen } from '~/composables/useScreen'
 import { useTitleCollapse } from '~/composables/useTitleCollapse'
 import AppScreen from '~/components/shell/AppScreen.vue'
 import ScreenHeader from '~/components/shell/ScreenHeader.vue'
 import PageView from '~/components/page/PageView.vue'
+import InboxTriage from '~/components/page/InboxTriage.vue'
 import PageMenu from '~/components/page/PageMenu.vue'
 import PageTile from '~/components/common/PageTile.vue'
 import FlowField from '~/components/composer/FlowField.vue'
@@ -20,10 +24,23 @@ import BulkActionBar from '~/components/page/BulkActionBar.vue'
 import EditingBar from '~/components/body/EditingBar.vue'
 import { useBodyEditing } from '~/composables/useBodyEditing'
 
+// A bucket can give an open system page a new ID. Keep its field mounted across the URL replacement.
+definePageMeta({
+  key: (route) => {
+    const kind = useDataStore().routePage(route.params.id as string)?.kind
+    return kind === 'inbox' || kind === 'today' ? `/p/system/${kind}` : route.path
+  }
+})
+
 const route = useRoute()
+const router = useRouter()
 const data = useDataStore()
 const { isDesktop } = useScreen()
-const page = computed(() => data.pages[route.params.id as string])
+const page = computed(() => data.routePage(route.params.id as string))
+const switching = computed(() => !!page.value && page.value.id !== route.params.id)
+watch(switching, (active) => {
+  if (active) void router.replace({ path: `/p/${page.value!.id}`, query: route.query, hash: route.hash })
+}, { immediate: true, flush: 'post' })
 const live = computed(() => page.value && !page.value.deletedAt)
 /** The «+ Новая запись» line has the caret: the field steps aside */
 const editing = ref(false)
@@ -38,6 +55,25 @@ const selecting = computed(() => Boolean(view.value?.selecting))
 // Past the title block the header names the page and its tab (v23, B2)
 const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-title-block]', 'bottom', () => route.params.id)
 
+const field = useTemplateRef<InstanceType<typeof FlowField>>('field')
+const triage = useTemplateRef<InstanceType<typeof InboxTriage>>('triage')
+const inbox = shallowRef<Rec[]>()
+let beforeTriage = 0
+function startTriage(roots: Rec[]) {
+  beforeTriage = screen.value?.scroller?.scrollTop ?? 0
+  field.value?.close()
+  inbox.value = roots
+}
+function closeTriage() {
+  inbox.value = undefined
+}
+watch(() => page.value?.id, closeTriage)
+watch(inbox, (active) => {
+  const box = screen.value?.scroller
+  if (box) box.scrollTop = active ? 0 : beforeTriage
+}, { flush: 'post' })
+useBackLayer(() => !isDesktop.value && !!inbox.value, closeTriage, 0)
+
 useHead({ title: computed(() => `${page.value?.title || 'Без названия'} · Cerulean`) })
 </script>
 
@@ -48,7 +84,27 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
       ref="screen"
     >
       <template #header>
+        <header
+          v-if="inbox"
+          class="mx-auto flex h-11 w-full max-w-204 items-center justify-between px-4 text-13 text-toned lg:h-12 lg:px-8"
+        >
+          <button
+            type="button"
+            class="inline-flex h-11 cursor-pointer items-center gap-1 text-sm hover:text-highlighted"
+            data-bulk-cancel
+            data-triage-cancel
+            @click="closeTriage"
+          >
+            <UIcon
+              name="i-lucide-x"
+              class="size-4"
+            />
+            Закрыть
+          </button>
+          Разбор
+        </header>
         <ScreenHeader
+          v-else
           back-to="/"
           back-label="Главная"
           :collapsed="collapsed"
@@ -77,7 +133,15 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
         </ScreenHeader>
       </template>
 
+      <InboxTriage
+        v-if="inbox"
+        ref="triage"
+        :page="page"
+        :records="inbox"
+        @close="closeTriage"
+      />
       <div
+        v-show="!inbox"
         class="mx-auto w-full lg:px-8"
         :class="view?.wide ? 'lg:max-w-none' : 'lg:max-w-204'"
       >
@@ -86,13 +150,52 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
           :key="page.id"
           :page="page"
           @editing="v => editing = v"
+          @triage="startTriage"
         />
       </div>
 
       <template
-        v-if="!isDesktop || barUp || selecting"
+        v-if="!isDesktop || barUp || selecting || inbox"
         #dock
       >
+        <div
+          v-if="inbox && triage?.hasTargets"
+          class="flex flex-col gap-2 border-t border-line pt-2.5"
+        >
+          <UButton
+            v-if="triage.count > 1 && triage.missing < triage.count"
+            color="neutral"
+            variant="soft"
+            size="lg"
+            icon="i-lucide-folder-input"
+            data-triage-common
+            @click="triage.pick($event, 'common')"
+          >
+            Выбрать общую страницу
+          </UButton>
+          <UButton
+            v-if="triage.missing"
+            color="primary"
+            variant="solid"
+            size="lg"
+            trailing-icon="i-lucide-chevron-down"
+            data-triage-missing
+            :data-triage-common="triage.allMissing ? '' : undefined"
+            :label="triage.allMissing ? 'Выбрать общую страницу' : `Выбрать страницу · ${triage.missing}`"
+            @click="triage.pick($event, triage.allMissing ? 'common' : 'missing')"
+          />
+          <UButton
+            v-else
+            color="primary"
+            variant="solid"
+            size="lg"
+            :disabled="!triage.count"
+            :label="triage.count ? `Переместить ${count(triage.count, RECORD_FORMS)}` : 'Переместить'"
+            trailing-icon="i-lucide-arrow-right"
+            data-triage-apply
+            @click="triage.confirm()"
+          />
+        </div>
         <BulkActionBar
           v-if="selecting && view"
           :count="view.bulk.count"
@@ -111,12 +214,14 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
         />
         <FlowField
           v-if="!isDesktop"
-          v-show="!editing && !noting && !selecting"
-          :key="page.id"
+          v-show="!editing && !noting && !selecting && !inbox"
+          ref="field"
+          :switching-page="switching"
+          :repeat-source="inbox || switching ? undefined : view?.repeatSource"
           :mode="page.kind === 'today' ? 'today' : 'page'"
           :page-id="page.kind === 'today' ? undefined : page.id"
         />
-        <EditingBar v-if="barUp && !selecting" />
+        <EditingBar v-if="barUp && !selecting && !inbox" />
       </template>
     </AppScreen>
     <div

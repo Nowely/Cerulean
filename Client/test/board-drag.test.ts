@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { Storage } from '~/db/idb'
 import { dueBucketOf, dueForBoardColumn, hitTestBoardDesktop, hitTestBoardMobile } from '~/domain/boardDrag'
 import { useDataStore } from '~/stores/data'
 import type { Group } from '~/domain/views'
@@ -94,7 +95,8 @@ describe('data.placeRecord Board enhancements', () => {
   async function setupBoard() {
     setActivePinia(createPinia())
     const data = useDataStore()
-    await data.init({ dbName: `board-drag-${++seq}` })
+    const dbName = `board-drag-${++seq}`
+    await data.init({ dbName })
     const page = data.createPage({ title: 'Спринт' })
     const status = data.addProp(page.id, {
       name: 'Статус',
@@ -110,24 +112,76 @@ describe('data.placeRecord Board enhancements', () => {
     const r1 = data.addRecord({ pageId: page.id, text: 'Первая', values: { [status.id]: 'opt-todo', [prio.id]: 2 } })
     const r2 = data.addRecord({ pageId: page.id, text: 'Вторая', values: { [status.id]: 'opt-todo', [prio.id]: 1 } })
     const r3 = data.addRecord({ pageId: page.id, text: 'Третья', values: { [status.id]: 'opt-doing', [prio.id]: 3 } })
-    return { data, page: () => data.pages[page.id]!, view: () => data.pages[page.id]!.views[0]!, status, prio, r1, r2, r3 }
+    return { data, dbName, page: () => data.pages[page.id]!, view: () => data.pages[page.id]!.views[0]!, status, prio, r1, r2, r3 }
   }
 
-  it('moves across columns when view.groupBy is null using explicit propId and cleans up none drops', async () => {
+  it('changes only the stage on a sorted board, including after saving and undoing', async () => {
+    const { data, dbName, page, view, status, prio, r1, r2, r3 } = await setupBoard()
+    const sort = { sort: 'manual', sortProp: prio.id, sortDir: 'asc' } as const
+    data.updateView(page().id, view().id, sort)
+    const hidden = data.addRecord({ pageId: page().id, text: 'Скрытая', order: 50 })
+    const groups: Group[] = [
+      { key: 'opt-todo', label: 'Надо', records: [r2, r1] },
+      { key: 'opt-doing', label: 'В работе', records: [r3] }
+    ]
+    await data.flush()
+    const db = await Storage.open(dbName)
+    const before = await db.load()
+    const order = r3.order
+    const move = data.placeRecord(page().id, view().id, groups, r3.id, 'opt-todo', null, { propId: status.id })!
+    expect(move.manual).toBe(false)
+    expect(move.into?.key).toBe('opt-todo')
+    async function checkSaved(stage: string) {
+      await data.flush()
+      const saved = await db.load()
+      expect(saved.pages.find(p => p.id === page().id)!.views[0]).toMatchObject(sort)
+      expect(saved.records.find(r => r.id === r3.id)).toMatchObject({ order, values: { [status.id]: stage } })
+      for (const { id } of [r1, r2, hidden]) {
+        expect(saved.records.find(r => r.id === id)).toEqual(before.records.find(r => r.id === id))
+      }
+    }
+    await checkSaved('opt-todo')
+    expect(move.undo()).toBe('restored')
+    await checkSaved('opt-doing')
+    db.close()
+  })
+
+  it('keeps recurring times and the built-in sort on a date column command', async () => {
+    const { data, page, view, r1, r2 } = await setupBoard()
+    data.updateView(page().id, view().id, { groupBy: 'due', sort: 'name', sortDir: 'desc' })
+    const due = { date: '2026-12-13', time: '14:30', repeat: { every: 1, unit: 'week' as const } }
+    data.updateRecord(r1.id, { due, order: 70 })
+    data.updateRecord(r2.id, { due: { date: '2026-12-14' }, order: 20 })
+    const groups: Group[] = [
+      { key: 'today', label: 'Сегодня', records: [r1] },
+      { key: 'tomorrow', label: 'Завтра', records: [r2] }
+    ]
+    const move = data.placeRecord(page().id, view().id, groups, r1.id, 'tomorrow', null, {
+      allowDueMove: true, due: dueForBoardColumn('tomorrow', due, NOW)
+    })!
+    expect(r1).toMatchObject({ order: 70, due: { ...due, date: '2026-12-14' } })
+    expect(r2.order).toBe(20)
+    expect(view()).toMatchObject({ sort: 'name', sortDir: 'desc' })
+    expect(move.undo()).toBe('restored')
+    expect(r1.due).toEqual(due)
+  })
+
+  it.each([0, null])('moves to the top of a manual column with explicit propId (index %s) and cleans up none drops', async (index) => {
     const { data, page, view, status, r1, r2, r3 } = await setupBoard()
     const groups = (): Group[] => [
       { key: 'none', label: 'Без статуса', records: [] },
       { key: 'opt-todo', label: 'Надо', records: [data.records[r1.id]!, data.records[r2.id]!] },
       { key: 'opt-doing', label: 'В работе', records: [data.records[r3.id]!] }
     ]
-    const move = data.placeRecord(page().id, view().id, groups(), r1.id, 'opt-doing', 0, { propId: status.id })!
+    const move = data.placeRecord(page().id, view().id, groups(), r1.id, 'opt-doing', index, { propId: status.id })!
     expect(move.into?.key).toBe('opt-doing')
+    expect(r1.order).toBeLessThan(r3.order)
     expect(data.records[r1.id]!.values[status.id]).toBe('opt-doing')
     move.undo()
     expect(data.records[r1.id]!.values[status.id]).toBe('opt-todo')
 
     // Dropping into 'none' omits the key cleanly and undoes back
-    const toNone = data.placeRecord(page().id, view().id, groups(), r1.id, 'none', 0, { propId: status.id })!
+    const toNone = data.placeRecord(page().id, view().id, groups(), r1.id, 'none', index, { propId: status.id })!
     expect(Object.hasOwn(data.records[r1.id]!.values, status.id)).toBe(false)
     toNone.undo()
     expect(data.records[r1.id]!.values[status.id]).toBe('opt-todo')
@@ -147,6 +201,17 @@ describe('data.placeRecord Board enhancements', () => {
     move.undo()
     expect(view().sortProp).toBe(prio.id)
     expect(view().sortDir).toBe('asc')
+  })
+
+  it('does not undo a drag back to a sort property that was deleted', async () => {
+    const { data, page, view, status, prio, r1, r2 } = await setupBoard()
+    data.updateView(page().id, view().id, { sort: 'manual', sortProp: prio.id, sortDir: 'asc' })
+    const groups = [{ key: 'opt-todo', label: 'Надо', records: [r2, r1] }]
+    const move = data.placeRecord(page().id, view().id, groups, r1.id, 'opt-todo', 0, { propId: status.id })!
+    await data.removeProp(page().id, prio.id)
+    expect(move.undo()).toBe('partial')
+    expect(view().sortProp).toBeUndefined()
+    expect(view().sortDir).toBeUndefined()
   })
 
   it('normalizes equal-order ties in manual mode so dropping between tied cards still reorders', async () => {

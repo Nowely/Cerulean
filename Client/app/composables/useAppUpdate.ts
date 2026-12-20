@@ -99,7 +99,6 @@ export interface UpdateDraft {
   noteOpen?: boolean
   noteBy?: 'model' | null
   manualDue?: Due | null
-  noDate?: string | null
   noModelDue?: string | null
   byTemplate?: Id | null
   skippedProps?: Id[]
@@ -122,6 +121,8 @@ export function takeDraft(where: string): UpdateDraft | null {
     const d = raw ? JSON.parse(raw) as UpdateDraft : null
     if (!d || d.where !== where) return null
     sessionStorage.removeItem(DRAFT_KEY)
+    // Previous builds kept the dismissed schedule words separately.
+    if ('noDate' in d && d.noDate) d.noModelDue = d.title
     return d
   } catch {
     return null

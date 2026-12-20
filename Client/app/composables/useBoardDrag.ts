@@ -31,7 +31,7 @@ export interface BoardDragOptions {
   root: () => HTMLElement | null
   scroller: () => HTMLElement | null
   canDrop?: (recId: Id, fromColId: string, toColId: string) => boolean
-  onDrop: (recId: Id, fromColId: string, toColId: string, index: number) => void
+  onDrop: (recId: Id, fromColId: string, toColId: string, index: number | null) => void
 }
 
 const DESKTOP_SLOP = 5
@@ -222,7 +222,8 @@ export function useBoardDrag(opts: BoardDragOptions) {
     cleanup()
     if (!cur) return
     swallowNextClick(240)
-    if (cur.target) opts.onDrop(cur.id, cur.fromColId, cur.target.colId, cur.target.index)
+    const target = cur.target
+    if (target) opts.onDrop(cur.id, cur.fromColId, target.colId, target.kind === 'pill' ? null : target.index)
   }
 
   function onPointerCancel(e: PointerEvent) {

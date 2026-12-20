@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
-import { applyView } from '~/domain/views'
+import { applyView, limitGroups } from '~/domain/views'
 
 const NOW = new Date('2026-11-02T12:00:00').getTime()
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v, (key, value) => key === 'updatedAt' ? undefined : value))
@@ -54,6 +54,78 @@ describe('tree moves in grouped and sorted views', () => {
     if (result.ok) expect(result.undo()).toBe('restored')
     expect(moved).toMatchObject({ parentId: parent.id, order: 3, values: { group: 'a', extra: 'preserve' } })
     expect(plain(child)).toEqual(childBefore)
+  })
+
+  it('outdents a subtree between property-sorted roots and undoes the visible order and sort', () => {
+    const { data, page, parent, moved, child, other, groups } = setup()
+    const rank = data.addProp(page.id, { type: 'number', name: 'Приоритет' })!
+    const sort = { sort: 'manual', sortProp: rank.id, sortDir: 'desc' } as const
+    data.updateView(page.id, 'view', sort)
+    data.updateRecord(moved.id, { parentId: parent.id, values: { ...moved.values, [rank.id]: 9 } })
+    data.updateRecord(parent.id, { values: { ...parent.values, [rank.id]: 2 } })
+    data.updateRecord(other.id, { values: { ...other.values, [rank.id]: 1 } })
+    const visible = () => groups().find(g => g.key === 'b')!.records.map(r => r.id)
+    expect(visible()).toEqual([parent.id, other.id])
+    const before = plain(data.records)
+    const result = data.placeTreeRecord(page.id, 'view', groups(), moved.id, null, 'b', 1, NOW)
+    expect(result).toMatchObject({ ok: true, manual: true })
+    expect(page.views[0]!.sortProp).toBeUndefined()
+    expect(page.views[0]!.sortDir).toBeUndefined()
+    expect(visible()).toEqual([parent.id, moved.id, other.id])
+    expect(child.parentId).toBe(moved.id)
+    if (result.ok) expect(result.undo()).toBe('restored')
+    expect(page.views[0]).toMatchObject(sort)
+    expect(plain(data.records)).toEqual(before)
+  })
+
+  it.each([
+    ['child', 0, 101], ['child', 100, 102], ['root', 100, 101], ['fresh', 0, 100]
+  ] as const)('keeps a %s row visible at index %i and shows only %i rows', (kind, index, visibleCount) => {
+    const data = useDataStore()
+    const page = data.createPage({ title: 'Long list' })
+    const rank = data.addProp(page.id, { type: 'number', name: 'Приоритет' })!
+    const view = page.views[0]!.id
+    data.updateView(page.id, view, { sort: 'manual', sortProp: rank.id, sortDir: 'asc' })
+    const roots = Array.from({ length: 103 }, (_, i) => data.addRecord({
+      pageId: page.id, text: String(i + 1), values: { [rank.id]: i },
+      order: i < 100 ? i : 90 - i, addedAt: i === 101 ? NOW : NOW - 1
+    }))
+    const child = data.addRecord({ pageId: page.id, text: 'Child', parentId: roots[0]!.id, addedAt: NOW - 1 })
+    const groups = () => applyView(page, data.recordsOf(page.id), page.views[0]!, NOW)
+    const ids = () => groups()[0]!.records.map(r => r.id)
+    const before = ids()
+    const hidden = [{ ...roots[102]! }, { ...roots[100]! }]
+    const fresh = roots[101]!
+    const shown = limitGroups(groups(), 100, NOW)
+    expect(shown[0]!.records.map(r => r.id)).toEqual([...before.slice(0, 100), fresh.id])
+    const moved = kind === 'child' ? child : kind === 'root' ? roots[99]! : fresh
+    const expected = shown[0]!.records.map(r => r.id).filter(id => id !== moved.id)
+    expected.splice(index, 0, moved.id)
+    const result = kind === 'child'
+      ? data.placeTreeRecord(page.id, view, shown, moved.id, null, 'all', index, NOW)
+      : data.placeRecord(page.id, view, shown, moved.id, 'all', index)
+    const undo = result && ('ok' in result ? result.ok && result.undo : result.undo)
+    expect(ids()).toEqual([...expected, ...hidden.map(r => r.id)])
+    expect(groups()[0]!.records.at(-3)!.order).toBeLessThan(hidden[0]!.order)
+    expect([roots[102], roots[100]]).toEqual(hidden)
+    const displayed = () => limitGroups(groups(), 100, NOW, moved.id)[0]!.records.map(r => r.id)
+    expect(displayed()[index]).toBe(moved.id)
+    expect(displayed()).toHaveLength(visibleCount)
+    expect(undo && undo()).toBe('restored')
+    expect(ids()).toEqual(before)
+    expect(displayed()).toEqual(shown[0]!.records.map(r => r.id))
+    expect(child.parentId).toBe(roots[0]!.id)
+  })
+
+  it('keeps a later property sort when undoing a drop from a built-in sort', () => {
+    const { data, page, parent, moved, groups } = setup('name')
+    const result = data.placeTreeRecord(page.id, 'view', groups(), moved.id, parent.id, 'b', 0, NOW)
+    expect(result.ok).toBe(true)
+    const later = { sort: 'manual', sortProp: 'group', sortDir: 'asc' } as const
+    data.updateView(page.id, 'view', later)
+    if (result.ok) expect(result.undo()).toBe('partial')
+    expect(page.views[0]).toMatchObject(later)
+    expect(moved.parentId).toBeNull()
   })
 
   it('outdents into the no-value group and restores the original select value', () => {

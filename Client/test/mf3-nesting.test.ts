@@ -109,6 +109,25 @@ describe('nested record trees', () => {
     expect([root.pageId, second.pageId, anchor.pageId]).toEqual([page.id, page.id, other.id])
   })
 
+  it('keeps the dictionary on moves to Inbox and learns shared words in selection order on triage', async () => {
+    const { data, page, other, root } = tree()
+    const inbox = data.createPage({ kind: 'inbox', title: 'Входящие' })
+    const second = data.addRecord({ pageId: page.id, text: 'Root чай' })
+    data.learned = { хлеб: page.id }
+    const before = data.learned
+    const ids = [root.id, second.id]
+    const incoming = await data.prepareMove(ids).run({ page: inbox, create: false })
+    expect(incoming).toMatchObject({ moved: 4, roots: 2 })
+    expect(data.learned).toBe(before)
+
+    const sorted = await data.prepareMove(ids).run(new Map([[second.id, other.id], [root.id, page.id]]))
+    if (typeof sorted === 'string') throw new Error(sorted)
+    expect(before).toEqual({ хлеб: page.id })
+    expect(data.learned).toEqual({ хлеб: page.id, root: other.id, чай: other.id })
+    expect(await sorted.undo()).toBe(true)
+    expect([root.pageId, second.pageId]).toEqual([inbox.id, inbox.id])
+  })
+
   it('does not overwrite an existing value when property ids collide', async () => {
     const { data, page, other, root } = tree()
     data.updatePage(page.id, { props: [

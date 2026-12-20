@@ -2,9 +2,9 @@
 import type { Due, DueChip, FilterRule, GroupBy, Id, Page, PropDef, Rec, ViewDef } from './types'
 import { addDays, dayKey, formatDue } from './dates'
 import { fold, ofProp } from './text'
-import { searchText } from './body'
-import { formatRecordProp } from './props'
-import { matchesStock } from './stock'
+import { searchText, type NameOf } from './body'
+import { propSearchValues } from './props'
+import { matchesStock, needsRefill, stockSection, tracksStock } from './stock'
 
 export interface Group {
   key: string
@@ -12,6 +12,12 @@ export interface Group {
   /** Due groups: «Просрочено» is written in warn */
   tone?: 'warn'
   records: Rec[]
+  /** Derived inventory section; its key is never a writable property value. */
+  stock?: boolean
+  /** Count before folding or the long-list limit. */
+  replenishCount?: number
+  /** First manual position among roots behind «Показать ещё». */
+  minHiddenOrder?: number
 }
 
 function matches(rec: Rec, rule: FilterRule, page?: Page, now = Date.now()): boolean {
@@ -213,7 +219,7 @@ export function computeViewSummary(page: Page, records: Rec[], summary: ViewDef[
   }
   const total = nums.reduce((acc, n) => acc + n, 0)
   const raw = summary.op === 'avg' ? (nums.length ? total / nums.length : 0) : total
-  const value = Math.round(raw * 100) / 100
+  const value = Number.isInteger(raw) ? raw : Math.round(raw * 100) / 100
   const numText = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value)
   const formatted = prop.unit ? `${numText} ${prop.unit}` : numText
   const prefix = summary.op === 'avg' ? 'Среднее' : 'Итого'
@@ -269,9 +275,79 @@ export function applyView(page: Page, records: Rec[], view: ViewDef, now: number
   return groupRecords(sorted, view.groupBy, page, now)
 }
 
+/** Keep ordinary groups intact. Only the list shows inventory beyond the purchase queue. */
+export function listGroups(page: Page, records: Rec[], view: ViewDef, now: number, leaving?: Leaving): Group[] {
+  const section = stockSection(page, view)
+  if (!section) return applyView(page, records, view, now, leaving)
+
+  const ordinary: Rec[] = []
+  const inventory: Rec[] = []
+  const live = new Map<Id, Rec>()
+  for (const rec of records) {
+    const listed = asListed(rec, leaving)
+    if (!rec.parentId && rec.pageId === page.id && tracksStock(listed, section)) {
+      inventory.push(listed)
+      if (listed !== rec) live.set(rec.id, rec)
+    } else ordinary.push(rec)
+  }
+  const groups = applyView(page, ordinary, { ...view, stock: undefined }, now, leaving)
+  // Refilling sets done. Ignore only the structural open rule; all user predicates still apply.
+  const filter = view.filter.filter(r => !(r.field === 'done' && r.op === 'is' && r.value === false))
+  const filtered = filterRecords(inventory, { ...view, filter, stock: undefined }, undefined, now, page)
+  const sorted = sortRecords(filtered, view.sort, { page, propId: view.sortProp, dir: view.sortDir })
+  const needed: Rec[] = []
+  const stocked: Rec[] = []
+  for (const rec of sorted) {
+    const band = needsRefill(rec, section) ? needed : stocked
+    band.push(live.get(rec.id) ?? rec)
+  }
+
+  // Imported option IDs can be arbitrary strings. Keep the fold key independent of visible rows.
+  let key = `stock:${section.amountProp}`
+  while (page.props.some(p => p.options?.some(o => o.id === key))) key += ':'
+  return [...groups, { key, label: 'Запасы', stock: true, replenishCount: needed.length, records: [...needed, ...stocked] }]
+}
+
 /** «Очистить купленное»: the ticked records a view shows (v22, N9) */
 export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leaving): Rec[] {
   return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
+}
+
+/** Keep new rows and the last drop visible without revealing the entire gap between them. */
+export function limitGroups(groups: Group[], limit: number, since = Infinity, lastPlaced?: Id): Group[] {
+  const shown: Group[] = []
+  let i = 0
+  for (const group of groups) {
+    let minHiddenOrder = Infinity
+    const records: Rec[] = []
+    for (const rec of group.records) {
+      if (i++ < limit || rec.addedAt >= since || (lastPlaced && rec.id === lastPlaced)) records.push(rec)
+      else minHiddenOrder = Math.min(minHiddenOrder, rec.order)
+    }
+    if (records.length || group.stock) shown.push({ ...group, records, minHiddenOrder })
+  }
+  return shown
+}
+
+/** Only an explicit position replaces a sort. A column command puts the card first on a manual board. */
+export function dropOrder(view: ViewDef, groups: Group[], index: number | null) {
+  const { sort, sortProp, sortDir } = view
+  const sorted = sort !== 'manual' || Boolean(sortProp)
+  const previousSort = sorted && index !== null ? { sort, sortProp, sortDir } : null
+  const positions = new Map<Id, number>()
+  if (previousSort) {
+    // Leave room for a drop after the last visible row without rewriting the hidden tail.
+    let start = 0
+    let count = 0
+    for (const group of groups) {
+      count += group.records.length
+      if (group.minHiddenOrder !== undefined) start = Math.min(start, group.minHiddenOrder - count - 1)
+    }
+    for (const group of groups) {
+      for (const rec of group.records) positions.set(rec.id, start + positions.size)
+    }
+  }
+  return { previousSort, positions, index: sorted ? index : index ?? 0 }
 }
 
 /**
@@ -284,7 +360,7 @@ export function dropPlace(
   prop: PropDef | undefined,
   rec: Rec,
   to: string,
-  index: number,
+  index: number | null,
   orders: (r: Rec) => number = r => r.order,
   allowUntypedCross = false
 ): { order: number, values: Rec['values'], into: Group | null } | null {
@@ -293,12 +369,15 @@ export function dropPlace(
   if (!target) return null
   const into = from && from.key !== target.key ? target : null
   if (into && !prop && !allowUntypedCross) return null
-  const others = target.records.filter(r => r.id !== rec.id)
-  const before = others[index - 1]
-  const after = others[index]
-  const order = before && after
-    ? (orders(before) + orders(after)) / 2
-    : before ? orders(before) + 1 : after ? orders(after) - 1 : orders(rec)
+  let order = rec.order
+  if (index !== null) {
+    const others = target.records.filter(r => r.id !== rec.id)
+    const before = others[index - 1]
+    const after = others[index]
+    order = before && after
+      ? (orders(before) + orders(after)) / 2
+      : before ? orders(before) + 1 : after ? orders(after) - 1 : orders(rec)
+  }
   let values = rec.values
   if (into && prop) {
     if (into.key === 'none') {
@@ -333,15 +412,14 @@ export function groupOptions(page: Page): { value: GroupBy, label: string }[] {
 }
 
 /** Search inside one page: title, body, formatted property values, and due date */
-export function matchesQuery(rec: Rec, q: string, page?: Page, now = Date.now()): boolean {
+export function matchesQuery(rec: Rec, q: string, page?: Page, now = Date.now(), nameOf?: NameOf): boolean {
   const f = fold(q.trim())
   if (!f) return true
-  if (fold(rec.text).includes(f) || fold(searchText(rec)).includes(f)) return true
+  if (fold(rec.text).includes(f) || fold(searchText(rec, nameOf)).includes(f)) return true
   if (rec.due && fold(formatDue(rec.due, now)).includes(f)) return true
   if (page) {
     for (const p of page.props) {
-      const val = formatRecordProp(p, rec, now)
-      if (val && fold(val).includes(f)) return true
+      if (propSearchValues(p, rec, now).some(val => fold(val).includes(f))) return true
     }
   }
   return false

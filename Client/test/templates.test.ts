@@ -255,7 +255,7 @@ describe('record templates in the store', () => {
     const heading = { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'План' }, { type: 'mention', attrs: { id: page.id, label: page.title } }] }
     data.updateTemplate(tpl.id, { body: doc(heading), values: { mins: 45 }, subs: ['Итоги'] })
     const drafts = readLine('Встреча', 'Бюджет\nСроки', {
-      pages: [page], inboxId: page.id, learned: {}, recent: [], now: Date.now(), place: { pageId: page.id, by: 'page' }
+      pages: [page], inboxId: page.id, now: Date.now(), place: { pageId: page.id, by: 'page' }
     }).drafts
     const id = useJournalStore().write('Встреча', drafts, { here: () => true }).ids[0]!
     data.fillFromTemplate(id, tpl.id)

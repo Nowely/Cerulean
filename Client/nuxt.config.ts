@@ -87,6 +87,13 @@ export default defineNuxtConfig({
     }
   },
 
+  // Loading these on the first page can make Vite reload during the initial navigation.
+  vite: {
+    optimizeDeps: {
+      include: ['@tiptap/pm/view', 'idb', 'openai']
+    }
+  },
+
   hooks: {
     // No <link rel="prefetch"> for every lazy chunk: on a phone they compete with the first screen for
     // the network, and the service worker caches the whole app right after it anyway

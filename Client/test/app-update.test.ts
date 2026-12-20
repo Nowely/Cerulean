@@ -235,6 +235,10 @@ describe('useAppUpdate', () => {
       expect(takeDraft('home')).toBeNull()
       expect(takeDraft('page:p1')).toEqual({ where: 'page:p1', title: 'Хлеб', note: 'свежий', links: [], picked: null })
       expect(takeDraft('page:p1')).toBeNull()
+
+      const legacy = { where: 'home', title: 'Поезд завтра в 07:30', note: '', links: [], picked: null, noDate: 'завтра в 07:30' }
+      expect(keepDraft(legacy)).toBe(true)
+      expect(takeDraft('home')?.noModelDue).toBe(legacy.title)
     } finally {
       vi.unstubAllGlobals()
     }

@@ -30,11 +30,11 @@ watch(() => props.name, (now, before) => {
   <button
     :key="auto ? flash : 'plain'"
     type="button"
-    class="relative inline-flex max-w-full shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap font-medium transition-colors after:absolute after:inset-x-0"
+    class="relative inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap font-medium transition-colors after:absolute after:inset-x-0"
     :class="[
       small
-        ? 'h-7.5 max-w-33 rounded-full pr-1.5 pl-2.25 text-sm after:-inset-y-1.75'
-        : 'h-7.5 max-w-64 rounded-item px-1.5 text-sm after:-inset-y-1.75',
+        ? 'h-7.5 max-w-33 shrink-0 rounded-full pr-1.5 pl-2.25 text-sm after:-inset-y-1.75'
+        : 'h-7.5 max-w-64 min-w-0 rounded-item px-1.5 text-13 after:-inset-y-1.75',
       auto
         ? 'bg-accent-soft text-accent-ink'
         : 'text-toned hover:bg-hover hover:text-highlighted active:bg-pressed',

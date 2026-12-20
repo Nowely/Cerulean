@@ -10,7 +10,7 @@ const inbox = pages.find(p => p.kind === 'inbox')!
 const shop = pages.find(p => p.title === 'Покупки')!
 const todo = pages.find(p => p.title === 'Задачи')!
 const department = shop.props.find(p => p.type === 'select')!
-const ctx = (extra: Partial<LineContext> = {}): LineContext => ({ pages, inboxId: inbox.id, learned: {}, recent: [], now, sort: true, ...extra })
+const ctx = (extra: Partial<LineContext> = {}): LineContext => ({ pages, inboxId: inbox.id, now, ...extra })
 const item = (text: string, pageId: string | null, option: string | null = null): ModelItem => ({ text, pageId, option, qty: null, note: '', date: null, time: null })
 const result = (...items: ModelItem[]): ModelResult => ({ kind: 'record', items })
 
@@ -23,10 +23,10 @@ describe('mf3-ai: independent field functions', () => {
     expect(restored.aiSplit).toBe(false)
   })
 
-  it('routes one unsplit line locally and ignores multiple model items without losing text', () => {
+  it('accepts a model destination for one unsplit line and ignores multiple model items without losing text', () => {
     const title = 'хлеб и позвонить маме'
     const options = ctx({ route: true, split: false })
-    expect(readLine(title, '', options).drafts).toHaveLength(1)
+    expect(readLine(title, '', options).drafts).toMatchObject([{ pageId: inbox.id, text: 'Хлеб и позвонить маме' }])
     const drafts = readModel(result(item('Хлеб', shop.id), item('Позвонить маме', todo.id)), title, '', options)
     expect(drafts).toHaveLength(1)
     expect(drafts[0]!.text.toLowerCase()).toContain('позвонить маме')
@@ -38,20 +38,20 @@ describe('mf3-ai: independent field functions', () => {
 
   it('splits without moving away from the chosen page or inbox', () => {
     const options = ctx({ route: false, split: true, place: { pageId: shop.id, by: 'page' } })
-    expect(readLine('хлеб, молоко', '', options).drafts.map(d => d.pageId)).toEqual([shop.id, shop.id])
+    expect(readLine('хлеб, молоко', '', options).drafts.map(d => d.pageId)).toEqual([shop.id])
     const answer = result(item('Хлеб', shop.id), item('Позвонить маме', todo.id))
     expect(readModel(answer, 'хлеб и позвонить маме', '', options).map(d => d.pageId)).toEqual([shop.id, shop.id])
     expect(readModel(answer, 'хлеб и позвонить маме', '', ctx({ route: false, split: true })).map(d => d.pageId)).toEqual([inbox.id, inbox.id])
   })
 
-  it('turns off both rule and model department assignment without disabling the other functions', () => {
+  it('turns off model department assignment without disabling the other functions', () => {
     const options = ctx({ route: true, split: true, department: false, place: { pageId: shop.id, by: 'page' } })
     const local = readLine('молоко, хлеб', '', options).drafts
-    expect(local).toHaveLength(2)
+    expect(local).toHaveLength(1)
     expect(local.every(d => d.values[department.id] === undefined)).toBe(true)
     const model = readModel(result(item('Молоко', shop.id, 'Молочное')), 'молоко', '', options)
     expect(model[0]!.values[department.id]).toBeUndefined()
-    expect(readLine('молоко', '', { ...options, department: true }).drafts[0]!.values[department.id]).toBeDefined()
+    expect(readLine('молоко', '', { ...options, department: true }).drafts[0]!.values[department.id]).toBeUndefined()
     expect(readModel(result(item('Молоко', shop.id, 'Молочное')), 'молоко', '', { ...options, department: true })[0]!.values[department.id]).toBeDefined()
   })
 
@@ -61,8 +61,7 @@ describe('mf3-ai: independent field functions', () => {
       split: key && split,
       department: enabled
     })).drafts
-    expect(drafts).toHaveLength(key && split ? 2 : 1)
-    expect(drafts.every(d => d.pageId === shop.id)).toBe(true)
-    expect(drafts[0]!.values[department.id] !== undefined).toBe(enabled)
+    expect(drafts).toMatchObject([{ text: 'Молоко, позвонить маме', pageId: shop.id }])
+    expect(drafts[0]!.values).toEqual({})
   })
 })

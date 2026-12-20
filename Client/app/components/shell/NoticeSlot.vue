@@ -8,8 +8,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useUiStore } from '~/stores/ui'
 import { useDataStore } from '~/stores/data'
 import { useCopy } from '~/composables/useCopy'
-import { useNoticeSlot } from '~/composables/useNotify'
+import { useNoticeSlot, useNotify } from '~/composables/useNotify'
 import { useNoticeSwipe } from '~/composables/useNoticeSwipe'
+import { clip } from '~/domain/text'
+import { bodyMarkdown, bodyOf } from '~/domain/body'
 
 const props = withDefaults(defineProps<{
   /** dock: above the composer; bare: the foot of a screen without one; sheet: the foot of an open sheet */
@@ -19,15 +21,45 @@ const props = withDefaults(defineProps<{
 
 const ui = useUiStore()
 const data = useDataStore()
-const { saveCopy } = useCopy()
+const { saveCopy, saveEdit } = useCopy()
+const notify = useNotify()
 const slot = useNoticeSlot(props.place === 'sheet' ? 1 : 0, () => props.active)
+const recovery = computed(() => data.unsaved ? null : data.recovery)
+
+async function restore() {
+  if (await data.restoreRecovery() === false) notify('Не удалось восстановить правку. Попробуйте ещё раз.')
+}
+
+function discard() {
+  const copy = recovery.value
+  if (!copy) return
+  ui.confirm({
+    title: 'Сбросить правку?',
+    text: 'Локальная правка пропадёт. Сохранённые данные останутся без изменений.',
+    action: 'Сбросить правку',
+    run: () => data.discardRecovery(copy)
+  })
+}
+
 // An undo or a refused send gets its usual time. A refused edit is still here afterwards.
 const notice = computed(() => {
   if (!slot.shows.value) return null
-  if (ui.notice || !data.unsaved) return ui.notice
-  return data.editConflict
-    ? { id: 0, title: 'Правки не сохранены. Версии расходятся', action: { label: 'Скачать копию', run: () => saveCopy('json') } }
-    : { id: 0, title: 'Изменения не сохранены', action: { label: 'Повторить', run: data.retryEdits } }
+  if (ui.notice) return ui.notice
+  const copy = recovery.value
+  const edit = data.unsavedEdit ?? copy
+  if (!edit) return null
+  const { kind, more } = edit
+  const title = 'title' in edit ? edit.title : ('text' in edit.value ? edit.value.text : edit.value.title).trim() || 'Без названия'
+  const conflict = copy?.conflict ?? data.editConflict
+  return {
+    id: 0,
+    title: conflict ? 'Версии расходятся' : copy ? 'Есть несохранённая правка' : 'Изменения не сохранены',
+    subject: `${kind === 'pages' ? 'Страница' : 'Запись'} «${copy ? title : clip(title)}»`,
+    note: copy && bodyMarkdown(bodyOf(copy.value)),
+    more,
+    conflict,
+    action: undefined
+  }
 })
 const noticeBox = ref<HTMLElement>()
 const swipe = useNoticeSwipe(noticeBox, () => notice.value?.id, (id) => {
@@ -133,7 +165,64 @@ defineExpose({ showing: computed(() => !!notice.value) })
             @touchcancel.passive="slot.hold('touch', false); swipe.touchEnd()"
           >
             <!-- The padding sits outside the clamp, or the clipped third line peeks through it -->
-            <span class="min-w-0 flex-1 py-1.5 leading-snug">
+            <div
+              v-if="'subject' in notice"
+              class="min-w-0 flex-1 pt-1.5 leading-snug"
+            >
+              <div class="font-medium">
+                {{ notice.title }}
+              </div>
+              <div
+                v-if="data.noBackup"
+              >
+                При закрытии вкладки правки могут пропасть.
+              </div>
+              <div class="flex gap-1">
+                <span :class="recovery ? 'max-h-24 min-w-0 overflow-y-auto whitespace-pre-wrap wrap-anywhere' : 'truncate'">
+                  {{ notice.subject }}<span
+                    v-if="notice.note"
+                    class="block"
+                  >{{ notice.note }}</span>
+                </span>
+                <span
+                  v-if="notice.more"
+                  class="shrink-0"
+                >и ещё {{ notice.more }}</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-x-2.5 text-13 font-medium">
+                <button
+                  v-if="!notice.conflict"
+                  type="button"
+                  class="h-11 cursor-pointer"
+                  @mousedown.prevent
+                  @click="recovery ? restore() : data.retryEdits()"
+                >
+                  {{ recovery ? 'Восстановить' : 'Повторить' }}
+                </button>
+                <button
+                  type="button"
+                  class="h-11 cursor-pointer"
+                  @mousedown.prevent
+                  @click="recovery ? saveEdit(recovery.value) : saveCopy('json')"
+                >
+                  {{ recovery ? 'Скачать правку' : 'Скачать копию' }}
+                </button>
+                <button
+                  v-if="recovery"
+                  type="button"
+                  aria-label="Сбросить правку"
+                  class="ml-auto flex size-11 cursor-pointer items-center justify-center"
+                  @mousedown.prevent
+                  @click="discard"
+                >
+                  <UIcon name="i-lucide-trash-2" />
+                </button>
+              </div>
+            </div>
+            <span
+              v-else
+              class="min-w-0 flex-1 py-1.5 leading-snug"
+            >
               <span
                 v-if="moved"
                 class="flex min-w-0 items-baseline gap-1"

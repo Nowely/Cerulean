@@ -1,21 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import { dayAim, formatDue, formatDueLong, formatAdded } from '~/domain/dates'
-import { cleanRecordText, dropPrefix, parseDue, parseQty, splitItems, splitParts } from '~/domain/parse'
+import { cleanRecordText } from '~/domain/parse'
 import { plural, lowerFirst, genitive } from '~/domain/text'
 import { demo } from '~/domain/seed'
+import { newPage, newRecord } from '~/domain/factory'
 import { pageSubline, recordSummary } from '~/domain/summary'
-import { classify, guessOption, pageNamed } from '~/domain/rules'
+import { classify, learnWord, pageNamed } from '~/domain/rules'
 import { recent } from '~/domain/search'
-import { applyView, boardProp, noValueLabel } from '~/domain/views'
-import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber, stepNumberValue } from '~/domain/props'
+import { applyView, boardProp, computeViewSummary, filterRecords, noValueLabel } from '~/domain/views'
+import { canCreate, convertValues, formatValue, nextColor, optionColor, optionOf, orderFromListed, propKeys, propList, readDate, readNumber, readNumberInput, stepNumberValue } from '~/domain/props'
 import { findGlyphs, pageColor } from '~/domain/look'
 import { applyTemplate, DONE_VIEW, listView, readPage, TEMPLATES } from '~/domain/templates'
 import { GLYPH_WORDS, GLYPHS, PAGE_COLORS } from '~/domain/types'
 import type { PropDef } from '~/domain/types'
-import { toMarkdown, parseSnapshot, toJSON } from '~/domain/export'
+import { toMarkdown, parseSnapshot, toJSON, type Snapshot } from '~/domain/export'
 
 // Sunday 19 October 2026, 9:14: the moment of the mockups
 const NOW = new Date(2026, 9, 19, 9, 14).getTime()
+const settings: Snapshot['settings'] = {
+  model: 'fast', rulesFirst: true, aiRoute: true, aiSplit: true, aiDepartment: true, aiIcon: true,
+  homeRows: 'summary', dismissed: [], folded: []
+}
 
 /** The demo as the app shows it: what is in Корзина is left out */
 function liveDemo() {
@@ -44,32 +49,11 @@ describe('dates', () => {
   })
 })
 
-describe('parse', () => {
-  it('finds dates and times', () => {
-    expect(parseDue('позвонить стоматологу сегодня в 10', NOW)).toEqual({ due: { date: '2026-10-19', time: '10:00' }, rest: 'позвонить стоматологу' })
-    expect(parseDue('пробежка в 7', NOW).due).toEqual({ date: '2026-10-19', time: '19:00' })
-    expect(parseDue('встреча в 7 утра', NOW).due).toEqual({ date: '2026-10-20', time: '7:00' })
-    expect(parseDue('вернуть книгу в субботу', NOW)).toEqual({ due: { date: '2026-10-24' }, rest: 'вернуть книгу' })
-    expect(parseDue('записаться на забег до 1 ноября', NOW)).toEqual({ due: { date: '2026-11-01' }, rest: 'записаться на забег' })
-    expect(parseDue('оплатить через неделю', NOW).due).toEqual({ date: '2026-10-26' })
-    expect(parseDue('хлеб', NOW)).toEqual({ due: null, rest: 'хлеб' })
-  })
-  it('reads quantities and lists', () => {
-    expect(parseQty('молоко 2 л')).toEqual({ qty: '2 л', rest: 'молоко' })
-    expect(parseQty('сыр 300 грамм')).toEqual({ qty: '300 г', rest: 'сыр' })
-    expect(splitItems('молоко, яйца и сыр')).toEqual(['Молоко', 'Яйца', 'Сыр'])
-    expect(splitItems('купить молоко и хлеб')).toEqual(['Молоко', 'Хлеб'])
-    expect(splitItems('надо взять сыр')).toEqual(['Сыр'])
-  })
-  it('splits a send on commas, semicolons and new lines, but not «2,5 л» (v22, U3)', () => {
-    expect(splitParts('сыр, позвонить бабушке')).toEqual(['сыр', 'позвонить бабушке'])
-    expect(splitParts('молоко 2,5 л; хлеб\nсыр')).toEqual(['молоко 2,5 л', 'хлеб', 'сыр'])
-    expect(splitItems('молоко 2,5 л, яйца')).toEqual(['Молоко 2,5 л', 'Яйца'])
-  })
-  it('keeps the text as typed, drops only a routing prefix (v22, U11)', () => {
+describe('record text', () => {
+  it('keeps the text and routing prefix as typed', () => {
     expect(cleanRecordText('где паспорт?')).toBe('Где паспорт?')
     expect(cleanRecordText('позвонить в ЖЭК!,')).toBe('Позвонить в ЖЭК!')
-    expect(dropPrefix('идея: сервис для обмена книгами')).toBe('сервис для обмена книгами')
+    expect(cleanRecordText('идея: сервис для обмена книгами')).toBe('Идея: сервис для обмена книгами')
   })
   it('agrees numbers and keeps abbreviations', () => {
     expect(plural(1, ['дело', 'дела', 'дел'])).toBe('дело')
@@ -183,7 +167,7 @@ describe('demo summaries match the spec', () => {
     expect(md).toContain('### Покупки')
     expect(md).toContain('- [ ] Молоко · Отдел: Молочное, Количество: 2 л')
     expect(md).toContain('  - [ ] Взять два десятка, если будет скидка')
-    const json = toJSON({ ...d, settings: { model: 'fast', rulesFirst: true, aiRoute: true, aiSplit: true, aiDepartment: true, aiIcon: true, homeRows: 'summary', dismissed: [], folded: [] }, learned: {} }, NOW)
+    const json = toJSON({ ...d, settings, learned: {} }, NOW)
     expect(json).not.toContain('apiKey')
     expect(parseSnapshot(json).pages).toHaveLength(d.pages.length)
     expect(() => parseSnapshot('{"a":1}')).toThrow('Это не файл экспорта Cerulean')
@@ -198,40 +182,27 @@ describe('words and lists', () => {
   })
 })
 
-describe('simple rules', () => {
+describe('Inbox suggestions', () => {
   const d = liveDemo()
   const id = (title: string) => d.pages.find(p => p.title === title)!.id
-  it('files clear lines', () => {
-    expect(classify('кефир', d.pages).pageId).toBe(id('Покупки'))
-    expect(classify('молоко, яйца, сыр', d.pages).pageId).toBe(id('Покупки'))
-    expect(classify('позвонить стоматологу сегодня в 10', d.pages).pageId).toBe(id('Задачи'))
-    expect(classify('вызвать сантехника', d.pages).pageId).toBe(id('Дела по дому'))
-    expect(classify('прочитать «Мастер и Маргарита»', d.pages).pageId).toBe(id('Книги'))
-    // A typed prefix names the page over a topic word of another one
-    expect(classify('идея: сад на балконе', d.pages).pageId).toBe(id('Идеи'))
-    expect(classify('цель: купить велосипед', d.pages).pageId).toBe(id('Цели'))
+  it.each([
+    'кефир', 'молоко, яйца, сыр', 'позвонить стоматологу сегодня в 10', 'вызвать сантехника',
+    'прочитать «Мастер и Маргарита»', 'идея: сад на балконе', 'цель: купить велосипед',
+    'подарок маме на др', 'позвонить маме', 'оплатить интернет', '购物：牛奶'
+  ])('does not infer a destination for %s without history', (text) => {
+    expect(classify(text, d.pages).pageId).toBeNull()
   })
-  it('leaves unclear lines unfiled', () => {
-    const r = classify('подарок маме на др', d.pages, {})
-    expect(r.pageId).toBeNull()
+  it('uses past moves without breaking ties by repeated words or suggesting missing pages', () => {
+    const ideas = id('Идеи')
+    const learned = { подар: ideas, маме: id('Задачи'), цветы: ideas }
+    expect(classify('Подарок маме, маме', d.pages, learned).pageId).toBeNull()
+    expect(classify('Подарок маме: цветы', d.pages, learned).pageId).toBe(ideas)
+    expect(classify('Подарок', d.pages.filter(p => p.id !== ideas), learned).pageId).toBeNull()
   })
-  it('files calls and payments to Задачи (U5)', () => {
-    expect(classify('позвонить маме', d.pages).pageId).toBe(id('Задачи'))
-    expect(classify('оплатить интернет', d.pages).pageId).toBe(id('Задачи'))
-  })
-  it('returns null when no matching page exists (U5)', () => {
-    const shop = d.pages.find(p => p.title === 'Покупки')!
-    const r = classify('позвонить маме', [shop], {})
-    expect(r.pageId).toBeNull()
-  })
-  it('learns from a move', () => {
-    const r = classify('подарок маме на др', d.pages, { подар: id('Идеи'), маме: id('Идеи') })
-    expect(r.pageId).toBe(id('Идеи'))
-  })
-  it('guesses shopping department option', () => {
-    const p = d.pages.find(x => x.title === 'Покупки')!
-    const dept = p.props.find(x => x.name === 'Отдел')!
-    expect(dept.options!.find(o => o.id === guessOption('батон', dept))!.name).toBe('Хлеб и выпечка')
+  it.each(['Купить', 'Подарок', '购物清单', '牛奶', 'أغراض', 'Épices'])('uses the same learned key for %s in any script', (word) => {
+    const pageId = id('Идеи')
+    const learned = learnWord({}, word, pageId)
+    expect(classify(word.normalize('NFD').toLowerCase(), d.pages, learned).pageId).toBe(pageId)
   })
   it('finds a page by its name in any case', () => {
     const gifts = { ...d.pages.find(p => p.title === 'Идеи')!, id: 'gifts', title: 'Подарки' }
@@ -283,10 +254,38 @@ describe('properties (v22 item 30)', () => {
     expect(again.values.get('a')).toBe(lenta!.id)
   })
 
-  it('accepts only finite decimal property values', () => {
+  it('reads a whole signed decimal with an optional exponent in an explicit number field', () => {
+    for (const [text, value] of [
+      ['1e3', 1000], ['1,5', 1.5], ['.5', 0.5], ['+2', 2], ['2.', 2], ['0', 0],
+      ['-1', -1], ['−1', -1], [' 1,5E-2 ', 0.015], ['1e308', 1e308]
+    ] as const) expect(readNumberInput(text)).toBe(value)
+    for (const empty of ['', '  ']) expect(readNumberInput(empty)).toBeNull()
+    for (const invalid of ['1e309', '0x10', 'NaN', '1,2,3', '2 л', '1e', '1 000', '.']) {
+      expect(readNumberInput(invalid)).toBeUndefined()
+    }
+    expect(stepNumberValue(readNumberInput('1e3'), 1)).toBe(1001)
+  })
+
+  it.each([['1e3', 1000], ['1e308', 1e308]] as const)('filters and sums %s after a JSON round trip', (input, expected) => {
+    const view = listView('Список', { filter: [{ field: 'price', op: 'gt', value: readNumberInput('9e2')! }] })
+    const page = newPage({ props: [{ id: 'price', type: 'number', name: 'Цена' }], views: [view] })
+    const records = [input, '1,5'].map(text =>
+      newRecord({ pageId: page.id, text, values: { price: readNumberInput(text)! } }))
+    const json = toJSON({ pages: [page], records, sections: [], entries: [], settings, learned: {} })
+    const copy = parseSnapshot(json)
+    const [reopened] = copy.pages
+    const visible = filterRecords(copy.records, reopened!.views[0]!)
+    expect(visible.map(r => r.values.price)).toEqual([expected])
+    const sum = computeViewSummary(reopened!, visible, { propId: 'price', op: 'sum' })
+    expect(sum?.value).toBe(expected)
+    if (expected === 1000) expect(sum?.formatted).toMatch(/^1\s000$/)
+  })
+
+  it('keeps decimal-only parsing for automatic values and type changes', () => {
     expect(readNumber(' -2,5 ')).toBe(-2.5)
     expect(readNumber(' 0.25 ')).toBe(0.25)
     for (const invalid of ['0x10', '1e3', '9'.repeat(309)]) expect(readNumber(invalid)).toBeNull()
+    expect(convertValues(qty, 'number', [['a', '1e3']], NOW, id).dropped).toEqual(['a'])
   })
 
   it('does not overflow when stepping a large finite counter', () => {
@@ -303,11 +302,11 @@ describe('properties (v22 item 30)', () => {
     expect(toText.prop.unit).toBeUndefined()
     const when: PropDef = { id: 'w', name: 'Когда', type: 'text' }
     const toDate = convertValues(when, 'date', [['a', 'завтра'], ['b', '2026-11-02'], ['c', 'купить завтра'], ['d', 'когда-нибудь']], NOW, id)
-    expect([...toDate.values]).toEqual([['a', '2026-10-20'], ['b', '2026-11-02'], ['c', null], ['d', null]])
-    expect(toDate.dropped).toEqual(['c', 'd'])
+    expect([...toDate.values]).toEqual([['a', null], ['b', '2026-11-02'], ['c', null], ['d', null]])
+    expect(toDate.dropped).toEqual(['a', 'c', 'd'])
     expect(convertValues(toDate.prop, 'text', [['b', '2026-11-02']], NOW, id).values.get('b')).toBe(formatValue(toDate.prop, '2026-11-02', NOW))
     expect(readNumber('1 000')).toBeNull()
-    expect(readDate('2026-11-02', NOW)).toBe('2026-11-02')
+    expect(readDate('2026-11-02')).toBe('2026-11-02')
   })
 
   it('writes a value the way the record page shows it', () => {

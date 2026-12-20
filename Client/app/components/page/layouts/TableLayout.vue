@@ -10,7 +10,7 @@ import { useNotify } from '~/composables/useNotify'
 import { useInlineCapture, type CapturePreview } from '~/composables/useInlineCapture'
 import { computeViewSummary, filterRecords, sortRecords } from '~/domain/views'
 import { isInventoryRecord } from '~/domain/stock'
-import { propList, TYPE_ICONS } from '~/domain/props'
+import { propList, quantityProp, TYPE_ICONS } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
 import CheckBox from '../../common/CheckBox.vue'
@@ -18,11 +18,13 @@ import CaptureChips from '../../common/CaptureChips.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import TableCell from './TableCell.vue'
 import TableNoteCell from './TableNoteCell.vue'
+import { listTree, matchedRows, type TreeMatches } from './listTree'
 
 const props = defineProps<{
   page: Page
   view: ViewDef
   records: Rec[]
+  matches?: TreeMatches
   readonly?: boolean
   canAdd?: boolean
   preview?: CapturePreview
@@ -157,24 +159,15 @@ const topRecords = computed(() => sortRecords(
   props.view.sort,
   { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
 ))
-const summary = computed(() => computeViewSummary(props.page, topRecords.value, props.view.summary))
 const rows = computed(() => {
   const records = topRecords.value
-  if (props.view.from && props.view.from !== 'self') return records.map(rec => ({ rec, depth: 0 }))
-  const result: { rec: Rec, depth: number }[] = []
-  const seen = new Set<string>()
-  function visit(rec: Rec, depth: number) {
-    if (seen.has(rec.id)) return
-    seen.add(rec.id)
-    result.push({ rec, depth })
-    if (depth >= 2) return
-    for (const child of data.subitemsOf(rec.id)) {
-      if (child.pageId === props.page.id) visit(child, depth + 1)
-    }
-  }
-  for (const rec of records) visit(rec, 0)
-  return result
+  if (collecting.value) return records.map(rec => ({ rec, depth: 0 }))
+  if (props.matches) return matchedRows(records, props.matches)
+  return listTree(records, id => data.subitemsOf(id).filter(r => r.pageId === props.page.id), new Set())
 })
+const summary = computed(() => props.view.summary && computeViewSummary(
+  props.page, props.matches ? rows.value.map(row => row.rec) : topRecords.value, props.view.summary
+))
 watch(() => rows.value.map(r => r.rec.id), ids => emit('visible-ids', ids), { immediate: true })
 watch(() => props.selecting, (on) => {
   if (on) {
@@ -189,6 +182,7 @@ const cols = computed(() => propList(props.page).filter(p =>
   && !(props.view.hiddenCols ?? []).includes(p.key)
 ))
 const showNote = computed(() => !props.view.noteOff)
+const quantityId = computed(() => quantityProp(props.page)?.id)
 const totalCols = computed(() => 1 + cols.value.length + (showNote.value ? 1 : 0) + (props.readonly ? 0 : 1))
 
 function width(col: ListedProp): number {
@@ -196,7 +190,7 @@ function width(col: ListedProp): number {
   if (col.type === 'created' || col.type === 'updated') return 148
   if (col.type === 'checkbox') return 108
   if (col.prop?.normProp) return 120
-  if (col.prop?.name === 'Количество') return 124
+  if (col.key === quantityId.value) return 124
   if (col.type === 'select') return 156
   if (col.type === 'number') return 112
   return 184
@@ -452,14 +446,6 @@ function width(col: ListedProp): number {
         </tr>
       </thead>
       <tbody>
-        <tr v-if="!rows.length && (!canAdd || readonly)">
-          <td
-            :colspan="totalCols"
-            class="px-4 py-6 text-center text-meta text-toned"
-          >
-            Записей нет.
-          </td>
-        </tr>
         <tr
           v-for="{ rec: r, depth } in rows"
           :key="r.id"
@@ -498,7 +484,7 @@ function width(col: ListedProp): number {
               <button
                 type="button"
                 class="h-[39px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted lg:h-[43px]"
-                :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done }]"
+                :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done && !isInventoryRecord(page, view, r) }]"
                 @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
               >
                 {{ r.text }}
@@ -585,6 +571,7 @@ function width(col: ListedProp): number {
       </tfoot>
     </table>
   </div>
+  <slot v-if="!rows.length" />
   <div
     v-if="summary"
     class="flex items-center justify-between gap-2 px-4 pt-2 pb-1 text-13 text-toned tabular-nums lg:px-0"

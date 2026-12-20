@@ -4,8 +4,8 @@ import type { PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
-import { formatRecordProp, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue, TYPE_ICONS } from '~/domain/props'
-import { stockUnit, stockView } from '~/domain/stock'
+import { formatRecordProp, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepCounterValue, TYPE_ICONS } from '~/domain/props'
+import { stockSection, stockUnit, stockView } from '~/domain/stock'
 import { stepperPatch } from './stock-stepper'
 import DueButton from './DueButton.vue'
 import DatePicker from './DatePicker.vue'
@@ -39,9 +39,10 @@ const stock = computed(() => page.value?.stocks?.find(s => s.amountProp === prop
 const system = computed(() => isSystemPropType(props.prop?.type))
 const value = computed(() => props.prop ? props.rec.values[props.prop.id] ?? null : null)
 const checked = computed(() => value.value === true)
+const unit = computed(() => stock.value && page.value ? stockUnit(props.rec, page.value, stock.value.amountProp) : props.prop?.unit)
 const text = computed(() => {
   if (!props.prop) return ''
-  const prop = stock.value && page.value ? { ...props.prop, unit: stockUnit(props.rec, page.value, props.prop.id) } : props.prop
+  const prop = stock.value ? { ...props.prop, unit: unit.value } : props.prop
   return formatRecordProp(prop, props.rec, now.value)
 })
 const href = computed(() => props.prop?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
@@ -51,9 +52,13 @@ const norm = computed(() => props.prop?.normProp ? props.rec.values[props.prop.n
 const hasNorm = computed(() => props.prop?.type === 'number' && hasValue(value.value) && typeof norm.value === 'number' && typeof value.value === 'number')
 const low = computed(() => hasNorm.value && Number(norm.value) > 0 && Number(value.value) < Number(norm.value))
 const display = computed(() => hasNorm.value
-  ? `${String(value.value).replace('.', ',')} из ${String(norm.value).replace('.', ',')}${stock.value && page.value ? ` ${stockUnit(props.rec, page.value, stock.value.amountProp)}` : props.prop?.unit ? ` ${props.prop.unit}` : ''}`
+  ? `${String(value.value).replace('.', ',')} из ${String(norm.value).replace('.', ',')}${unit.value ? ` ${unit.value}` : ''}`
   : text.value)
-const canStepNumber = computed(() => props.table && !props.readonly && props.prop?.type === 'number' && typeof value.value === 'number' && Number.isFinite(value.value))
+const canStep = computed(() => {
+  if (!props.table || props.readonly || !props.prop || !page.value) return false
+  if (stock.value) return props.prop.type === 'number' && Number.isFinite(value.value)
+  return isCounter(page.value, props.prop)
+})
 
 function setValue(v: string | number | boolean | null) {
   const before = props.rec.values[props.prop!.id]
@@ -67,19 +72,19 @@ function toggleCheckbox() {
   setValue(checked.value ? null : true)
 }
 
-function stepNumber(direction: -1 | 1) {
-  if (props.readonly || !props.prop || props.prop.type !== 'number') return
-  if (stock.value && page.value) {
+function step(direction: -1 | 1) {
+  if (!canStep.value || !props.prop || !page.value) return
+  if (stock.value) {
     const result = stepperPatch(page.value, props.rec, stock.value, direction, props.rec.id in data.waiting)
     if (!result) return
     data.updateRecord(props.rec.id, result.patch)
     if (result.becameLow) {
       const buy = stockView(page.value, stock.value, 'buy')
-      notify(buy ? `${props.rec.text} теперь в «${buy.name}»` : `${props.rec.text}: запас заканчивается`)
+      notify(buy && !stockSection(page.value, buy) ? `${props.rec.text} теперь в «${buy.name}»` : `${props.rec.text}: запас заканчивается`)
     }
     return
   }
-  const next = stepNumberValue(value.value, direction)
+  const next = stepCounterValue(page.value, props.prop, value.value, direction)
   if (next === null) return void edit()
   setValue(next)
 }
@@ -98,9 +103,8 @@ async function edit() {
 
 function saveText() {
   if (!editing.value) return
-  const t = draft.value.trim()
-  // A number keeps what reads as one; anything else leaves the old value
-  setValue(props.prop!.type === 'number' ? (t === '' ? null : readNumber(t) ?? value.value) : t || null)
+  const next = props.prop!.type === 'number' ? readNumberInput(draft.value) : draft.value.trim() || null
+  if (next !== undefined) setValue(next)
   editing.value = false
   emit('closed')
 }
@@ -319,16 +323,16 @@ defineExpose({
     </button>
   </div>
 
-  <!-- Number or stock in Notion property table: inline − / value / + controls flush with value column -->
+  <!-- Counter or stock in the record's property table -->
   <div
-    v-else-if="canStepNumber"
+    v-else-if="canStep"
     class="flex min-h-8 flex-wrap items-center gap-1 tabular-nums"
   >
     <button
       type="button"
       class="hit-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
       :aria-label="`Уменьшить «${prop!.name}»`"
-      @click="stepNumber(-1)"
+      @click="step(-1)"
     >
       −
     </button>
@@ -345,7 +349,7 @@ defineExpose({
       type="button"
       class="hit-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
       :aria-label="`Увеличить «${prop!.name}»`"
-      @click="stepNumber(1)"
+      @click="step(1)"
     >
       +
     </button>

@@ -1,6 +1,7 @@
 // Export and import: the only way data moves between devices. The model key never goes into a file.
 import type { ConnectionField, Entry, Id, KeepingField, Page, PropDef, PropOption, Rec, Section, Settings } from './types'
 import type { Learned } from './rules'
+import { departmentStem } from './departmentMemory'
 import { formatAdded, formatDue } from './dates'
 import { count, normalize, PAGE_FORMS, RECORD_FORMS } from './text'
 import { uid } from './ids'
@@ -10,6 +11,7 @@ import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
 import { DEFAULT_SETTINGS } from './factory'
 import { homeOrder, type HomePosition } from './homeOrder'
+import { formatRecordProp, isStockProperty, isSystemPropType, quantityProp, safeHref } from './props'
 
 export interface Snapshot {
   app: 'cerulean'
@@ -49,7 +51,9 @@ export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], n
         const v = r.values[p.id]
         if (v === null || v === undefined || v === '' || v === false) return ''
         if (p.type === 'checkbox') return `${p.name}: Да`
-        const unit = page.stocks?.some(s => s.amountProp === p.id) ? stockUnit(r, page, p.id) : p.unit
+        if (p.type === 'text' && p.unit) return `${p.name}: ${formatRecordProp(p, r, now)}`
+        const stock = page.stocks?.find(s => s.amountProp === p.id || s.normProp === p.id)
+        const unit = stock ? stockUnit(r, page, stock.amountProp) : p.unit
         const text = p.type === 'select' ? p.options?.find(o => o.id === v)?.name : `${v}${unit ? ` ${unit}` : ''}`
         return text ? `${p.name}: ${text}` : ''
       })
@@ -285,7 +289,7 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
         const next = { ...memory[mapped.id] }
         for (const [stem, option] of Object.entries(words)) {
           const mappedOption = mapped.options.get(option)
-          if (!/^[a-zа-я0-9]{3,5}$/.test(stem) || !source.options?.some(o => o.id === option) || !mappedOption || Object.hasOwn(next, stem)) continue
+          if (departmentStem(stem) !== stem || !source.options?.some(o => o.id === option) || !mappedOption || Object.hasOwn(next, stem)) continue
           next[stem] = mappedOption
           memoryChanged = true
         }
@@ -416,7 +420,7 @@ function sameStockData(a: Rec, aPage: Page, b: Rec, bPage: Page): boolean {
 }
 
 /**
- * Ordinary properties match by name and type, options by name. Stock pairs match only by their explicit IDs;
+ * Ordinary properties match by name and type, system timestamps by type alone. Stock pairs match only by their explicit IDs;
  * otherwise they and their specialized views are added without changing existing views or properties.
  */
 function mergeProps(page: Page, source: Page, update: (page: Page) => void): PropMap {
@@ -445,10 +449,13 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
     props = next
     update({ ...page, props })
   }
+  const matches = (p: PropDef, f: PropDef) =>
+    p.type === f.type && (isSystemPropType(f.type) || normalize(p.name) === normalize(f.name))
+    && !isStockProperty(page, p.id) && ![...stockIds].some(id => out.get(id)?.id === p.id)
   for (const f of source.props) {
     let mine = stockIds.has(f.id)
       ? (sameStockIds.has(f.id) ? props.find(p => p.id === f.id && p.type === f.type) : undefined)
-      : props.find(p => !page.stocks?.some(s => s.amountProp === p.id || s.normProp === p.id) && ![...stockIds].some(id => out.get(id)?.id === p.id) && normalize(p.name) === normalize(f.name) && p.type === f.type)
+      : props.find(p => matches(p, f))
     if (!mine) {
       // The options come over one by one below
       mine = { ...f, id: props.some(p => p.id === f.id) ? uid('f') : f.id, name: stockIds.has(f.id) ? uniqueStockName(f.name, props.map(p => p.name)) : f.name, options: f.options ? [] : undefined }
@@ -457,7 +464,11 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
     }
     const options = new Map<Id, Id>()
     for (const o of f.options ?? []) {
-      const same = mine.options?.find(x => normalize(x.name) === normalize(o.name))
+      // URL → select keeps paths, queries and fragments verbatim, even on intranet hosts.
+      // safeHref alone would also treat single-word labels as hosts.
+      const url = /^(?:https?|mailto):|\/|[?#]./i.test(o.name.trim()) && safeHref(o.name)
+      const same = mine.options?.find(x => x.name === o.name)
+        ?? (url ? undefined : mine.options?.find(x => normalize(x.name) === normalize(o.name)))
       if (same) {
         options.set(o.id, same.id)
         continue
@@ -506,6 +517,19 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
     const stockViewId = stock && makeView(stock)
     stocks.push({ amountProp: amount, normProp: norm, ...(buyViewId ? { buyViewId } : {}), ...(stockViewId ? { stockViewId } : {}) })
   }
-  if (props !== page.props || views !== page.views || stocks.length !== (page.stocks?.length ?? 0)) update({ ...page, props, views, ...(stocks.length ? { stocks } : {}) })
+  const merged = { ...page, props, views, ...(stocks.length ? { stocks } : {}) }
+  // Keep the local counter even when an imported namesake makes a legacy page ambiguous.
+  const local = quantityProp(page)
+  const incoming = quantityProp(source)
+  if (local && quantityProp(merged)?.id !== local.id) merged.quantityPropId = local.id
+  else if (!local && incoming) {
+    // The value map can use the first matching column. A role needs a unique match.
+    const id = out.get(incoming.id)?.id
+    if (id && !props.some(p => p.id !== id && matches(p, incoming))) {
+      merged.quantityPropId = quantityProp({ ...merged, quantityPropId: id })?.id
+    }
+  }
+  if (props !== page.props || views !== page.views || stocks.length !== (page.stocks?.length ?? 0)
+    || merged.quantityPropId !== page.quantityPropId) update(merged)
   return out
 }

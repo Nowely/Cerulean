@@ -21,14 +21,17 @@ import { useToggleDone } from '~/composables/useToggleDone'
 import { usePlaces } from '~/composables/usePlaces'
 import { isOverdue } from '~/domain/dates'
 import { nb } from '~/domain/text'
-import { hasValue, isNorm, isQuantityProp, isStockProperty, isSystemPropType, optionOf } from '~/domain/props'
+import { hasValue, isCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
+import { asListed } from '~/domain/views'
 import RecordMark from '../common/RecordMark.vue'
+import { recordMarkKind } from '../common/recordMark'
 import CheckBox from '../common/CheckBox.vue'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 import PlacesPopover from '../composer/PlacesPopover.vue'
 import StockStepper from './StockStepper.vue'
+import DueButton from './DueButton.vue'
 import InlinePropChip from './InlinePropChip.vue'
 import QuantityChip from './QuantityChip.vue'
 
@@ -50,7 +53,7 @@ const props = withDefaults(defineProps<{
   /** Carried by a drag: the list draws the lift around the row, and the swipe and hover glyphs keep still */
   lifted?: boolean
   /** Desktop: the ⋮⋮ handle's bindings (`useDragSort().handle`) */
-  grip?: Record<string, unknown>
+  grip?: (id: Id) => Record<string, unknown>
   /** Written from elsewhere since the page was last opened: the fresh tint as the page opens (main flow, item 10) */
   tint?: boolean
   /** A tick is taking the row out of its list: it fades in the moment's last 0.2 s */
@@ -60,6 +63,8 @@ const props = withDefaults(defineProps<{
   treeActions?: boolean
   nestUnder?: Rec
   purchase?: boolean
+  inStockSection?: boolean
+  counterId?: Id | null
   dropTarget?: boolean
 }>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
 
@@ -69,6 +74,7 @@ const emit = defineEmits<{
   'nest': [parent: Rec]
   'outdent': []
   'stock-open': [id: Id, open: boolean]
+  'due-open': [id: Id, open: boolean]
   'select': []
   'toggle-select': [shiftKey: boolean]
 }>()
@@ -105,7 +111,10 @@ onBeforeUnmount(() => clearTimeout(swipeFadeTimer))
 const later = useLater()
 const Bare: FunctionalComponent = (_, { slots }) => slots.default?.()
 Bare.inheritAttrs = false
-const menuOpen = ref(false)
+const hovering = ref(false)
+// Keep a menu mounted after its first open so closing animations, focus and pending actions can finish.
+const menuOpen = ref<boolean>()
+const toolsReady = computed(() => (hovering.value || menuOpen.value !== undefined) && later.ready.value)
 function openMenu() {
   menuOpen.value = true
   void later.load()
@@ -123,9 +132,15 @@ onMounted(() => {
 })
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const inbox = computed(() => props.page.kind === 'inbox')
-/** Quantity property («Количество») when visible in the current view */
-const qtyProp = computed(() => props.page.props.find(p => isQuantityProp(p) && props.view?.shown.includes(p.id)
-  && !p.normProp && !isNorm(props.page, p) && !isStockProperty(props.page, p.id)))
+const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
+const inboxDue = computed(() => moving.value && props.view?.layout === 'list' && props.view.shown.includes('due'))
+const qtyProp = computed(() => {
+  const prop = quantityProp(props.page)
+  return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
+})
+const canStart = computed(() => !props.readonly && !props.selecting && !props.rec.done && !props.rec.parentId)
+const editingQty = computed(() => canStart.value && !!qtyProp.value && props.counterId === qtyProp.value.id)
+const starters = computed(() => canStart.value && props.view?.layout !== 'list')
 const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
 
@@ -136,11 +151,13 @@ const right = computed(() => {
   for (const key of shown) {
     if (key === 'due') {
       const due = props.rec.due
-      if (!due) continue
+      if (!due || inboxDue.value) continue
       if (late.value || !props.day || due.time) out.push({ key, due: true })
       continue
     }
-    if (key === 'note' || key === qtyProp.value?.id) continue
+    if (key === 'note') continue
+    // At rest a filled quantity can share the wrapping fields with stock.
+    if (key === qtyProp.value?.id && (!hasStock.value || editingQty.value || !hasValue(props.rec.values[key]))) continue
     const prop = props.page.props.find(p => p.id === key)
     if (!prop) continue
     if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
@@ -154,12 +171,12 @@ const right = computed(() => {
       continue
     }
     if (!hasValue(value)) {
-      // Top-level open rows offer a quiet +1 starter for shown regular number counters
-      if (prop.type === 'number' && !props.readonly && !props.rec.done && !props.rec.parentId) out.push({ key, prop })
+      if (prop.type === 'number' && isCounter(props.page, prop)
+        && (starters.value || (canStart.value && props.counterId === key))) out.push({ key, prop })
       continue
     }
     if (prop.type === 'select') {
-      if (key === props.view?.groupBy) continue
+      if (key === props.view?.groupBy && !props.inStockSection) continue
       if (optionOf(prop, value)) out.push({ key, prop })
     } else {
       out.push({ key, prop })
@@ -180,13 +197,21 @@ const stock = computed(() => {
 const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => {
   const prop = props.page.props.find(p => p.id === s.amountProp)
   return (props.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
-    && typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp])
+    && ((typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp]))
+      || (canStart.value && props.counterId === s.amountProp))
 }))
 const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
-const inventory = computed(() => isInventoryRecord(props.page, props.view, props.rec))
+const inventory = computed(() => isInventoryRecord(props.page, props.view, asListed(props.rec, data.leaving)))
+const showMark = computed(() => {
+  if (inventory.value) return false
+  // A preview can tick ordinary rows, but without a purchase context it would not refill stock.
+  if (props.inStockSection && !props.rec.parentId) return props.purchase && !props.readonly
+  return !stock.value || (props.purchase && props.view?.stock?.mode === 'buy')
+})
 const showQtyChip = computed(() => !hasStock.value && (
   (!!qtyProp.value && hasValue(props.rec.values[qtyProp.value.id]))
-  || (!props.readonly && !props.rec.done && !props.rec.parentId && (!!qtyProp.value || !!primaryStockShown.value))
+  || editingQty.value
+  || (starters.value && (!!qtyProp.value || !!primaryStockShown.value))
 ))
 
 /**
@@ -203,7 +228,7 @@ function step(by: number) {
 
 const menu = computed(() => {
   const tree = [
-    ...(props.treeActions && props.nestUnder ? [{ label: `Вложить в «${props.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => emit('nest', props.nestUnder!) }] : []),
+    ...(props.treeActions && props.nestUnder && data.canPlaceSubtree(props.rec.id, props.nestUnder.id) ? [{ label: `Вложить в «${props.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => emit('nest', props.nestUnder!) }] : []),
     ...(props.treeActions && props.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: () => emit('outdent') }] : [])
   ]
   const org = [
@@ -270,7 +295,7 @@ function onKey(e: KeyboardEvent) {
     rows[rows.indexOf(e.currentTarget as HTMLElement) + (e.key === 'ArrowUp' ? -1 : 1)]?.focus()
   } else if (e.key === ' ') {
     e.preventDefault()
-    toggle()
+    if (showMark.value && recordMarkKind(props.rec, props.page) === 'check') toggle()
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
     e.preventDefault()
     remove()
@@ -284,12 +309,10 @@ function onKey(e: KeyboardEvent) {
 
 const toggleRec = useToggleDone()
 function toggle() {
-  if (inventory.value) return
+  if (!showMark.value) return
   toggleRec(props.rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: props.purchase })
 }
 const allPlaces = usePlaces()
-/** Every open record in Входящие ends with it; a ticked one has none, and a preview only reads */
-const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
 const movePop = ref<ReturnType<typeof actions.prepareInboxMove> | null>(null)
 function moveTo(choice: { pageId: Id } | { newList: string }) {
   const move = movePop.value
@@ -300,7 +323,7 @@ watch(() => props.selecting, (on) => {
   if (on) {
     swipe.close()
     movePop.value = null
-    menuOpen.value = false
+    if (menuOpen.value) menuOpen.value = false
   }
 })
 watch(() => swipe.dragging.value, (dragging) => {
@@ -321,7 +344,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
   >
     <!-- Swipe actions slide over the right edge of the row without reflowing text or changing row height -->
     <div
-      v-if="!readonly && !isDesktop && !selecting"
+      v-if="!readonly && !isDesktop && !selecting && (swipe.offset.value !== 0 || swipeClosing)"
       class="absolute inset-y-0 right-1 z-2 overflow-hidden"
       :class="{ 'pointer-events-none': swipe.offset.value === 0 }"
       :style="{ width: `${actionsWidth}px` }"
@@ -371,8 +394,8 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
     </div>
 
     <component
-      :is="later.ready.value && isDesktop ? LazyUContextMenu : Bare"
-      :items="menu"
+      :is="isDesktop && later.ready.value ? LazyUContextMenu : Bare"
+      :items="isDesktop && later.ready.value ? menu : undefined"
       :disabled="readonly || selecting"
     >
       <div
@@ -386,6 +409,8 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           readonly || selecting ? '' : 'touch-pan-y'
         ]"
         :style="swipe.offset.value ? { '--swipe-cut': `${Math.min(actionsWidth, -swipe.offset.value)}px` } : undefined"
+        @pointerenter="isDesktop && (hovering = true)"
+        @pointerleave="hovering = false"
         @pointerdown.capture="!readonly && !selecting && swipe.onStart($event)"
         @pointermove="!readonly && !selecting && !lifted && swipe.onMove($event)"
         @pointerup="swipe.onEnd($event)"
@@ -394,12 +419,12 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
       >
         <!-- Desktop: the ⋮⋮ handle in the gutter left of the row, on hover and keyboard focus, so the text never moves -->
         <component
-          :is="later.ready.value ? LazyUTooltip : Bare"
+          :is="toolsReady ? LazyUTooltip : Bare"
           v-if="grip && isDesktop && !readonly && !selecting"
           text="Перетащить"
         >
           <span
-            v-bind="grip"
+            v-bind="grip(rec.id)"
             class="absolute top-1 -left-6.5 h-8 w-6 items-center justify-center rounded-item"
             :class="lifted ? 'flex text-toned' : 'hidden text-dimmed group-hover/row:flex group-focus-within/row:flex hover:bg-hover hover:text-highlighted'"
             aria-hidden="true"
@@ -430,7 +455,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
         />
         <!-- Запасы (MobileStock): no tick, the text on the gutter and the norm under it -->
         <RecordMark
-          v-else-if="!inventory && (!stock || (purchase && view?.stock?.mode === 'buy'))"
+          v-else-if="showMark"
           :rec="rec"
           :page="page"
           :tabbable="readonly"
@@ -442,22 +467,24 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           class="w-2.5 shrink-0 lg:w-2"
         />
         <!-- The name and its interactive inline values. Titles wrap naturally up to 3 lines -->
-        <div class="group/fields flex min-w-0 flex-1 items-start gap-x-2 max-lg:flex-wrap">
+        <div class="group/fields flex min-w-0 flex-1 flex-wrap items-start gap-x-2">
           <button
             ref="text"
             type="button"
             data-row-text
-            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left max-lg:basis-40 max-lg:group-has-[[data-counter-open]]/fields:basis-16 lg:min-h-10 lg:py-2"
+            class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 rounded-item py-1.25 pr-1 pl-0.5 text-left group-has-[[data-counter-open]]/fields:basis-16 lg:min-h-10 lg:py-2"
+            :class="hasStock ? 'basis-16' : 'basis-40'"
             @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
             @keydown="onKey"
           >
             <span
               class="line-clamp-3 break-words text-record"
-              :class="rec.done ? 'text-dimmed line-through' : 'text-highlighted'"
+              :class="rec.done && !inventory ? 'text-dimmed line-through' : 'text-highlighted'"
             >{{ nb(rec.text) }}</span>
             <span
-              v-if="noteLine && !hasStock"
-              class="line-clamp-2 text-meta leading-4.25 break-words text-toned"
+              v-if="noteLine"
+              class="text-meta leading-4.25 break-words text-toned"
+              :class="hasStock ? 'line-clamp-1 lg:line-clamp-2' : 'line-clamp-2'"
               data-row-note
             >{{ noteLine }}</span>
             <span
@@ -472,15 +499,26 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             </span>
           </button>
 
+          <!-- Keep the stock slot and let the selected quantity wrap below the title on narrow rows. -->
+          <QuantityChip
+            v-if="hasStock && editingQty"
+            class="max-w-full self-start wrap-anywhere"
+            :page="page"
+            :rec="rec"
+            :prop="qtyProp"
+            force-counter
+          />
+
+          <!-- On a phone, 26px controls plus 18px between lines keep the 44px hit areas apart. -->
           <span
-            v-if="subs.length || right.length"
-            class="mt-2 flex shrink-0 items-center gap-1.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
+            v-if="subs.length || right.length || inboxDue"
+            class="mt-2 flex max-w-full shrink-0 flex-wrap items-center gap-x-1.5 gap-y-4.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
             :class="{ 'pointer-events-none': selecting }"
           >
             <button
               v-if="subs.length && treeFold && !selecting"
               type="button"
-              class="hit-44 relative flex cursor-pointer items-center gap-1 rounded-item text-toned"
+              class="hit-44 relative flex cursor-pointer items-center gap-1 rounded-item text-toned max-lg:min-h-6.5"
               :aria-label="`Подпункты ${rec.text}: ${subsDone} из ${subs.length}`"
               :aria-expanded="!subsFolded"
               @pointerdown.stop
@@ -500,12 +538,19 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             <InlinePropChip
               v-for="r in right"
               :key="r.key"
+              class="max-w-full wrap-anywhere max-lg:min-h-6.5"
               :page="page"
               :rec="rec"
               :prop="r.prop"
               :due="r.due"
               :day="day"
               :readonly="readonly || selecting"
+              :force-counter="counterId === r.key"
+            />
+            <DueButton
+              v-if="inboxDue"
+              :rec="rec"
+              @open-change="open => emit('due-open', rec.id, open)"
             />
           </span>
         </div>
@@ -518,6 +563,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :rec="rec"
           :prop="qtyProp"
           :stock="primaryStock"
+          :force-counter="editingQty"
           :readonly="readonly || selecting"
         />
 
@@ -528,6 +574,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :page="page"
           :rec="rec"
           :stock="config"
+          :force-counter="counterId === config.amountProp"
           :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
           @open-change="(id, open) => emit('stock-open', id, open)"
         />
@@ -575,7 +622,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           class="relative -mr-1.5 ml-0.5 flex shrink-0 lg:mt-0.5 lg:mr-0"
         >
           <component
-            :is="later.ready.value && isDesktop && !movePop ? LazyUTooltip : Bare"
+            :is="isDesktop && toolsReady && !movePop ? LazyUTooltip : Bare"
             text="Переместить"
           >
             <button
@@ -615,7 +662,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
         >
           <!-- In Входящие the move button is the row's own; subitems cannot move independently -->
           <component
-            :is="later.ready.value ? LazyUTooltip : Bare"
+            :is="toolsReady ? LazyUTooltip : Bare"
             v-if="!moving && !rec.parentId"
             text="Переместить"
           >
@@ -630,7 +677,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             />
           </component>
           <component
-            :is="later.ready.value ? LazyUTooltip : Bare"
+            :is="toolsReady ? LazyUTooltip : Bare"
             text="Удалить"
           >
             <UButton
@@ -644,13 +691,13 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             />
           </component>
           <component
-            :is="later.ready.value ? LazyUDropdownMenu : Bare"
+            :is="toolsReady ? LazyUDropdownMenu : Bare"
             v-model:open="menuOpen"
             :items="menu"
             :content="{ align: 'end', onCloseAutoFocus: backToRow }"
           >
             <component
-              :is="later.ready.value ? LazyUTooltip : Bare"
+              :is="toolsReady ? LazyUTooltip : Bare"
               text="Все действия"
             >
               <UButton
@@ -660,7 +707,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
                 size="sm"
                 tabindex="-1"
                 :aria-label="`Действия: ${rec.text}`"
-                @click="!later.ready.value && openMenu()"
+                @click="!toolsReady && openMenu()"
               />
             </component>
           </component>
@@ -675,6 +722,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             @click="openMenu()"
           />
           <ActionMenu
+            v-if="menuOpen !== undefined"
             v-model:open="menuOpen"
             :items="sheet"
             :title="rec.text"

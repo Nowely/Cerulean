@@ -5,7 +5,6 @@ import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { capitalize } from '~/domain/text'
-import { suggestedGlyphs } from '~/domain/look'
 import { isConnected } from '~/domain/model'
 import { askIcon } from '~/domain/iconModel'
 
@@ -41,7 +40,7 @@ export function useCreatePage() {
     const same = data.livePages.find(p => (p.kind === 'page' || p.kind === 'inbox') && p.title.trim().toLowerCase() === low)
     if (same) return same
     const enabled = data.settings.aiIcon !== false
-    const page = data.createPage({ title, glyph: enabled ? suggestedGlyphs(title)[0] : 'list' })
+    const page = data.createPage({ title, glyph: 'list' })
     const connection = { ...data.settings }
     const stamp = page.updatedAt
     const glyph = page.glyph

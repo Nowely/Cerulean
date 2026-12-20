@@ -181,7 +181,52 @@ describe('«Загрузить копию»', () => {
     expect([added.pages, added.records, added.sections]).toEqual([[], [], []])
   })
 
-  it('rolls back a refused add before notifying anyone and can retry the same file', async () => {
+  it.each([
+    ['https://example.test/Ab', 'https://example.test/ab', false],
+    ['https://example.test/Ab', 'https://example.test/ab', true],
+    ['example.test/Ab', 'example.test/ab', true],
+    ['mailto:Ab@example.test', 'mailto:ab@example.test', true]
+  ] as const)('keeps %s and %s distinct on a same-title page (existing choice: %s)', async (upper, lower, existing) => {
+    const { data: source } = await tab()
+    const title = 'Чтение'
+    const page = source.createPage({ title, props: [
+      { id: 'link', name: 'Адрес', type: 'url' },
+      { id: 'status', name: 'Статус', type: 'select', options: [{ id: 'read', name: 'Прочитано' }] }
+    ] })
+    const urls = [upper, lower, upper]
+    const ids = urls.map((link, i) => source.addRecord({
+      pageId: page.id, text: `Статья ${i}`, values: { link, status: 'read' }
+    }).id)
+    await source.retypeProp(page.id, 'link', 'select')
+    const file = parseSnapshot(toJSON(source.snapshot()))
+
+    const { data, dbName } = await tab()
+    const target = newPage({ title, props: [
+      { id: 'state', name: 'Статус', type: 'select', options: [{ id: 'done', name: 'прочитано' }] }
+    ] })
+    if (existing) target.props.push({ id: 'address', name: 'Адрес', type: 'select', options: [{ id: 'local', name: lower }] })
+    // Load the destination from a v1 backup without a schemaVersion.
+    await data.importSnapshot(parseSnapshot(JSON.stringify({
+      app: 'cerulean', version: 1, pages: [...data.snapshot().pages, target], records: []
+    })))
+    const before = state(data)
+    const added = await data.addSnapshot(file)
+    const { data: reopened } = await tab(dbName)
+    const copy = parseSnapshot(toJSON(reopened.snapshot()))
+    const props = copy.pages.find(p => p.id === target.id)!.props
+    const link = props.find(p => p.name === 'Адрес')!
+    const rows = ids.map(id => copy.records.find(r => r.id === id && r.pageId === target.id)!)
+    expect(rows.map(r => link.options!.find(o => o.id === r.values[link.id])?.name)).toEqual(urls)
+    expect(link.options).toHaveLength(2)
+    if (existing) expect(rows[1]!.values[link.id]).toBe('local')
+    expect(rows.map(r => r.values.state)).toEqual(['done', 'done', 'done'])
+    expect((await reopened.addSnapshot(file)).changed).toBe(false)
+    expect((await reopened.addSnapshot(copy)).changed).toBe(false)
+    await reopened.takeBack(added)
+    expect(state((await tab(dbName)).data)).toEqual(before)
+  })
+
+  it.each(['sections', 'pages', 'records', 'learned'])('rolls back a refused %s write before notifying anyone and can retry the same file', async (part) => {
     const { data, dbName } = await tab()
     const before = state(data)
     const section = newSection('Каталог', 0)
@@ -195,7 +240,7 @@ describe('«Загрузить копию»', () => {
     const put = IDBObjectStore.prototype.put
     const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
       const request = put.call(this, value, key)
-      if (this.name === 'records' && value.id === rec.id) request.onsuccess = () => this.transaction.abort()
+      if (this.name === part || (this.name === 'meta' && key === part)) request.onsuccess = () => this.transaction.abort()
       return request
     })
     await expect(data.addSnapshot(file)).rejects.toThrow()
@@ -207,7 +252,13 @@ describe('«Загрузить копию»', () => {
     await data.addSnapshot(file)
     expect(change).toHaveBeenCalledOnce()
     expect(data.learned.кино).toBe(page.id)
-    expect((await tab(dbName)).data.records[rec.id]?.text).toBe('Дюна')
+    const { data: reopened } = await tab(dbName)
+    expect(reopened.sections[section.id]?.name).toBe('Каталог')
+    expect(reopened.pages[page.id]?.sectionId).toBe(section.id)
+    expect(reopened.records[rec.id]?.text).toBe('Дюна')
+    expect(reopened.records[rec.id]?.pageId).toBe(page.id)
+    expect(reopened.learned.кино).toBe(page.id)
+    expect((await reopened.addSnapshot(file)).changed).toBe(false)
   })
 
   it('aborts undo if a new child is queued as its parent is deleted, then retries safely', async () => {
@@ -678,12 +729,216 @@ describe('two tabs', () => {
 })
 
 describe('a refused write', () => {
+  function localCopies() {
+    const storage: Record<string, string> = {}
+    vi.stubGlobal('localStorage', Object.assign(storage, {
+      getItem: (key: string) => storage[key] ?? null,
+      setItem: (key: string, value: string) => { storage[key] = value },
+      removeItem: (key: string) => { delete storage[key] }
+    }))
+    return () => Object.keys(storage).filter(k => k.includes(':recovery:')).map(k => storage[k]!)
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   function fullDisk() {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
       throw new DOMException('Full', 'QuotaExceededError')
     })
   }
+
+  it('offers only refused objects after reopening, keeps their latest text through another abort and commits once', async () => {
+    const copies = localCopies()
+    const { data, dbName } = await tab()
+    data.setSettings({ apiKey: 'fake-test-key' })
+    const page = data.createPage({ title: 'Plans' })
+    const row = data.addRecord({ text: 'Before', pageId: page.id })
+    data.addRecord({ text: 'Unrelated', pageId: page.id })
+    await data.flush()
+    expect(copies()).toHaveLength(0)
+    const disk = fullDisk()
+    data.updateRecord(row.id, { text: 'After' })
+    await data.flush()
+    data.setBody({ kind: 'record', id: row.id }, noteDoc('Latest'))
+    data.updatePage(page.id, { title: 'New plans' })
+    const created = data.addRecord({ text: 'New', pageId: page.id }, 'inline')
+    await data.flush()
+    const child = data.addRecord({ text: 'Child', pageId: page.id, parentId: created.id }, 'inline')
+    data.updateRecord(created.id, { text: 'Final' })
+    // Neither last-edit time nor key enumeration order puts the parent first.
+    const key = Object.keys(localStorage).find(k => k.endsWith('records:' + created.id))!
+    const parentCopy = localStorage.getItem(key)!
+    localStorage.removeItem(key)
+    localStorage.setItem(key, parentCopy)
+    expect(copies()).toHaveLength(4)
+    expect(copies().join('')).not.toMatch(/fake-test-key|Unrelated|settings|parents|host/)
+    const next = (await tab(dbName)).data
+    next.hold(row.id)
+    expect(next.records[row.id]!.text).toBe('Before')
+    expect(next.records[created.id]).toBeUndefined()
+    expect(next.recovery).toMatchObject({ more: 3, conflict: false, value: { text: 'After', body: noteDoc('Latest') } })
+    expect(await next.restoreRecovery()).toBe(false)
+    expect(next.records[row.id]!.text).toBe('Before')
+    expect(copies()).toHaveLength(4)
+    disk.mockRestore()
+    await Promise.all([next.restoreRecovery(), next.restoreRecovery()])
+    expect(next.records[row.id]!.body).toEqual(noteDoc('Latest'))
+    expect(next.waiting[row.id]).toBeUndefined()
+    expect(next.recovery?.more).toBe(2)
+    await next.restoreRecovery()
+    expect(next.recovery?.value.id).toBe(created.id)
+    await next.restoreRecovery()
+    expect(next.recovery?.value.id).toBe(child.id)
+    await next.restoreRecovery()
+    expect(copies()).toHaveLength(0)
+    const saved = (await tab(dbName)).data
+    expect(saved.recovery).toBeNull()
+    expect(saved.records[row.id]).toMatchObject({ text: 'After', body: noteDoc('Latest') })
+    expect(saved.pages[page.id]!.title).toBe('New plans')
+    expect(saved.recordsOf(page.id).map(r => r.text).sort()).toEqual(['After', 'Final', 'Unrelated'])
+    expect(saved.subitemsOf(created.id)).toEqual([expect.objectContaining({ id: child.id, text: 'Child' })])
+  })
+
+  it.each(['removed', 'pending'])('protects an inline value when its field is %s on reopening', async (field) => {
+    const copies = localCopies()
+    const { data, dbName } = await tab()
+    const qty = { id: 'qty', name: 'Количество', type: 'text' } as const
+    const page = data.createPage({ title: 'Plans', props: field === 'removed' ? [qty] : [] })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    const disk = fullDisk()
+    if (field === 'pending') data.updatePage(page.id, { props: [qty] })
+    const row = data.addRecord({ text: 'Milk', pageId: page.id, values: { qty: '2 л' } }, 'inline')
+    await data.flush()
+    if (field === 'pending') data.updatePage(page.id, { title: 'Shopping' })
+    await data.flush()
+    disk.mockRestore()
+    if (field === 'removed') expect(await peer.removeProp(page.id, qty.id)).toBeTruthy()
+    const next = (await tab(dbName)).data
+    if (field === 'pending') {
+      expect(next.recovery?.value.id).toBe(page.id)
+      await next.restoreRecovery()
+    }
+    await next.restoreRecovery()
+    const saved = (await tab(dbName)).data
+    if (field === 'removed') {
+      expect(next.recovery).toMatchObject({ conflict: true, value: { values: { qty: '2 л' } } })
+      expect(saved.records[row.id]).toBeUndefined()
+      expect(copies()).toHaveLength(1)
+    } else {
+      expect(saved.pages[page.id]?.props).toContainEqual(qty)
+      expect(saved.records[row.id]?.values.qty).toBe('2 л')
+      expect(copies()).toHaveLength(0)
+    }
+  })
+
+  it('offers an unrelated recovery before an earlier conflict without discarding either', async () => {
+    const copies = localCopies()
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Plans' })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    const disk = fullDisk()
+    data.updatePage(page.id, { title: 'First' })
+    const row = data.addRecord({ text: 'Second', pageId: data.inbox.id }, 'inline')
+    await data.flush()
+    disk.mockRestore()
+    peer.updatePage(page.id, { title: 'Saved' })
+    await peer.flush()
+    const next = (await tab(dbName)).data
+    expect(next.recovery?.value.id).toBe(row.id)
+    await next.restoreRecovery()
+    expect(next.records[row.id]?.text).toBe('Second')
+    expect(next.recovery).toMatchObject({ conflict: true, value: { title: 'First' } })
+    expect(copies()).toHaveLength(1)
+  })
+
+  it('retires the proposal when its original tab retries successfully', async () => {
+    localCopies()
+    const { data, dbName } = await tab()
+    const row = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    const disk = fullDisk()
+    data.updateRecord(row.id, { text: 'After' })
+    await data.flush()
+    const next = (await tab(dbName)).data
+    expect(next.recovery?.value.id).toBe(row.id)
+    disk.mockRestore()
+    await data.retryEdits()
+    await vi.waitFor(() => expect(next.records[row.id]?.text).toBe('After'))
+    expect(next.recovery).toBeNull()
+  })
+
+  it('separates tabs and checks the committed version again despite a delayed notification', async () => {
+    const copies = localCopies()
+    const { data, dbName } = await tab()
+    const row = data.addRecord({ text: 'Before', pageId: data.inbox.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const disk = fullDisk()
+    data.updateRecord(row.id, { text: 'First' })
+    await data.flush()
+    peer.updateRecord(row.id, { text: 'Second' })
+    await peer.flush()
+    expect(copies()).toHaveLength(2)
+    const next = (await tab(dbName)).data
+    expect(next.recovery?.conflict).toBe(false)
+    disk.mockRestore()
+    await peer.retryEdits()
+    expect(copies()).toHaveLength(1)
+    await next.restoreRecovery()
+    expect(next.recovery).toMatchObject({ conflict: true })
+    const reopened = (await tab(dbName)).data
+    expect(reopened.records[row.id]!.text).toBe('Second')
+    expect(reopened.recovery).toMatchObject({ conflict: true, value: { text: 'First' } })
+    reopened.discardRecovery(reopened.recovery!)
+    expect(copies()).toHaveLength(0)
+  })
+
+  it('never restores over a newer unsaved edit or across a wipe before its notification arrives', async () => {
+    const copies = localCopies()
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Before' })
+    await data.flush()
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const disk = fullDisk()
+    data.updatePage(page.id, { title: 'First' })
+    await data.flush()
+    const next = (await tab(dbName)).data
+    const stale = (await tab(dbName)).data
+    next.updatePage(page.id, { title: 'Second' })
+    await next.flush()
+    disk.mockRestore()
+    await next.restoreRecovery()
+    expect(next.pages[page.id]?.title).toBe('Second')
+    expect(copies()).toHaveLength(2)
+    await next.wipe()
+    expect(copies()).toHaveLength(0)
+    await stale.restoreRecovery()
+    expect(stale.recovery).toBeNull()
+    expect((await tab(dbName)).data.pages[page.id]).toBeUndefined()
+  })
+
+  it('warns when both stores refuse an edit, without losing the live retry', async () => {
+    const copies = localCopies()
+    const { data, dbName } = await tab()
+    const disk = fullDisk()
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError')
+    })
+    const row = data.addRecord({ pageId: data.inbox.id, text: 'Still here' }, 'inline')
+    await data.flush()
+    expect(data.noBackup).toBe(true)
+    expect(copies()).toHaveLength(0)
+    disk.mockRestore()
+    await data.retryEdits()
+    expect(data.noBackup).toBe(false)
+    expect((await tab(dbName)).data.records[row.id]?.text).toBe('Still here')
+  })
 
   it('keeps late edits recoverable across a new send, a failed retry and a blocked import', async () => {
     const { data, dbName } = await tab()
@@ -696,21 +951,55 @@ describe('a refused write', () => {
     data.updateView(page.id, page.views[0]!.id, { name: 'Changed' })
     await data.flush()
     expect(data.unsaved).toBe(true)
+    expect(data.unsavedEdit).toEqual({ kind: 'records', title: 'After', more: 1 })
     expect((await tab(dbName)).data.records[rec.id]!.text).toBe('Before')
     await data.retryEdits()
     expect(data.unsaved).toBe(true)
     disk.mockRestore()
     data.clearWriteFailed()
-    data.addRecord({ text: 'Unrelated', pageId: page.id })
+    const other = data.addRecord({ text: 'Unrelated', pageId: page.id })
     await data.flush()
+    expect(data.unsavedEdit).toEqual({ kind: 'records', title: 'After', more: 1 })
     await expect(data.addSnapshot(fileFrom())).rejects.toThrow()
     expect(data.unsaved).toBe(true)
     expect(data.snapshot().records.find(r => r.id === rec.id)?.body).toEqual(noteDoc('New note'))
     await data.retryEdits()
     expect(data.unsaved).toBe(false)
+    expect(data.unsavedEdit).toBeNull()
     const next = (await tab(dbName)).data
     expect(next.records[rec.id]).toMatchObject({ text: 'After', body: noteDoc('New note'), updatedAt: rec.updatedAt })
+    expect(next.records[other.id]?.text).toBe('Unrelated')
     expect(next.pages[page.id]!.views[0]!.name).toBe('Changed')
+  })
+
+  it('names the next retryable edit before a conflict and tracks later changes to either title', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Plans' })
+    const rec = data.addRecord({ text: 'Before', pageId: page.id })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    const disk = fullDisk()
+    data.updateRecord(rec.id, { text: 'Here' })
+    data.updatePage(page.id, { title: '', body: noteDoc('Private note') })
+    await data.flush()
+    expect(data.unsavedEdit).toEqual({ kind: 'records', title: 'Here', more: 1 })
+    disk.mockRestore()
+    peer.updateRecord(rec.id, { text: 'There' })
+    await vi.waitFor(() => expect(data.unsavedEdit).toEqual({ kind: 'pages', title: 'Без названия', more: 1 }))
+    expect(data.editConflict).toBe(false)
+    const full = fullDisk()
+    data.updatePage(page.id, { title: 'Trip' })
+    await data.flush()
+    expect(data.unsavedEdit).toEqual({ kind: 'pages', title: 'Trip', more: 1 })
+    full.mockRestore()
+    await data.retryEdits()
+    data.updateRecord(rec.id, { text: 'Here again' })
+    expect(data.editConflict).toBe(true)
+    expect(data.unsavedEdit).toEqual({ kind: 'records', title: 'Here again', more: 0 })
+    expect(await data.canReload()).toBe(false)
+    const next = (await tab(dbName)).data
+    expect(next.pages[page.id]?.title).toBe('Trip')
+    expect(next.records[rec.id]?.text).toBe('There')
   })
 
   it('retires only the edit saved again or superseded by deletion or replacement', async () => {
@@ -739,6 +1028,7 @@ describe('a refused write', () => {
     const again = fullDisk()
     data.updatePage(page.id, { title: 'Failed' })
     await data.flush()
+    expect(data.unsavedEdit).toEqual({ kind: 'pages', title: 'Failed', more: 0 })
     again.mockRestore()
     await data.wipe()
     await data.retryEdits()
@@ -841,7 +1131,7 @@ describe('a refused write', () => {
     expect((await tab(dbName)).data.records[rec.id]!.text).toBe('Second edit')
   })
 
-  it('keeps a failed held edit until the person accepts the peer version', async () => {
+  it.each(['unchanged', 'edited', 'purged'])('keeps a failed held edit until the person accepts the latest peer version (%s)', async (later) => {
     const { data, dbName } = await tab()
     const rec = data.addRecord({ text: 'Before', pageId: data.inbox.id })
     await data.flush()
@@ -854,10 +1144,18 @@ describe('a refused write', () => {
     peer.updateRecord(rec.id, { text: 'There' })
     await vi.waitFor(() => expect(data.editConflict).toBe(true))
     data.release(rec.id)
+    if (later !== 'unchanged') {
+      if (later === 'edited') peer.updateRecord(rec.id, { text: 'Latest' })
+      else peer.purgeRecords([rec.id])
+      // Wait for delivery while the card is closed. The unchanged case reopens immediately.
+      const marker = peer.addRecord({ text: 'Marker', pageId: peer.inbox.id })
+      await vi.waitFor(() => expect(data.records[marker.id]).toBeDefined())
+    }
     expect(data.records[rec.id]!.text).toBe('Here')
     data.hold(rec.id)
     data.takeWaiting(rec.id)
-    expect(data.records[rec.id]!.text).toBe('There')
+    if (later === 'purged') expect(data.records[rec.id]).toBeUndefined()
+    else expect(data.records[rec.id]!.text).toBe(later === 'edited' ? 'Latest' : 'There')
     expect(await data.canReload()).toBe(true)
   })
 

@@ -23,6 +23,7 @@ const links = defineModel<Id[]>('links', { required: true })
 const emit = defineEmits<{ enter: [], focus: [boolean] }>()
 
 interface EditorApi {
+  hasDateMark: boolean
   mention: FieldMention | null
   pick: (t: { id: Id, name: string }) => void
   focus: () => void
@@ -75,6 +76,7 @@ const empty = computed(() => !text.value)
 
 const editor = () => ready.value ? inner.value : null
 defineExpose({
+  hasDateMark: computed(() => editor()?.hasDateMark ?? false),
   mention: computed(() => editor()?.mention ?? null),
   pick: (t: MentionTarget | { id: Id, name: string }) => editor()?.pick(t),
   focus: () => editor() ? editor()!.focus() : area.value?.focus(),

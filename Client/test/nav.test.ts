@@ -105,14 +105,14 @@ describe('deleting a section (v22, G12)', () => {
 describe('«Записать «…»» from an empty search (v22, N19)', () => {
   it('writes search-like words down directly as records', async () => {
     const { data, journal } = await fresh()
-    const drafts = readLine('где гараж', '', { pages: journal.targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: Date.now() }).drafts
+    const drafts = readLine('где гараж', '', { pages: journal.targets(), inboxId: data.inbox.id, now: Date.now() }).drafts
     const filed = journal.write('где гараж', drafts, { here: () => false })
     expect(filed.ids.map(id => data.records[id]!.text)).toEqual(['Где гараж'])
   })
 
   it('files a plain word into Входящие when no model sorts it', async () => {
     const { data, journal } = await fresh()
-    const drafts = readLine('гараж', '', { pages: journal.targets(), inboxId: data.inbox.id, learned: data.learned, recent: data.recent, now: Date.now() }).drafts
+    const drafts = readLine('гараж', '', { pages: journal.targets(), inboxId: data.inbox.id, now: Date.now() }).drafts
     const filed = journal.write('гараж', drafts, { here: () => false })
     expect(data.records[filed.ids[0]!]!.text).toBe('Гараж')
     expect(data.records[filed.ids[0]!]!.pageId).toBe(data.inbox.id)

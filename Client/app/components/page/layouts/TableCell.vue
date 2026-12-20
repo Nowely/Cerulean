@@ -4,7 +4,7 @@ import type { Page, Rec } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
-import { formatRecordProp, formatValue, hasValue, isSystemPropType, optionOf, readNumber, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
+import { formatRecordProp, formatValue, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import { stockLow, stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -38,7 +38,7 @@ const stockText = computed(() => {
     if (!prop.value) return ''
     return formatValue(stockConfig.value ? { ...prop.value, unit } : prop.value, amount, now.value)
   }
-  return `${String(amount).replace('.', ',')}/${String(norm).replace('.', ',')}${unit === 'шт' ? '' : ` ${unit}`}`
+  return `${String(amount).replace('.', ',')}/${String(norm).replace('.', ',')}${unit ? ` ${unit}` : ''}`
 })
 const text = computed(() => prop.value ? formatRecordProp(prop.value, props.rec, now.value) : '')
 
@@ -72,8 +72,8 @@ function stepNumber(delta: -1 | 1) {
 }
 function save() {
   if (!editing.value || !prop.value) return
-  const t = draft.value.trim()
-  setValue(prop.value.type === 'number' ? (t === '' ? null : readNumber(t) ?? value.value ?? null) : t || null)
+  const next = prop.value.type === 'number' ? readNumberInput(draft.value) : draft.value.trim() || null
+  if (next !== undefined) setValue(next)
   editing.value = false
 }
 </script>
@@ -204,7 +204,7 @@ function save() {
       </button>
     </div>
     <div
-      v-else-if="prop?.type === 'number' && !readonly"
+      v-else-if="prop?.type === 'number' && !readonly && isCounter(page, prop)"
       class="flex h-10 w-full min-w-0 items-center gap-1 lg:h-11"
     >
       <button

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Page, Rec, StockConfig } from '~/domain/types'
-import { stockLow, stockView } from '~/domain/stock'
+import { stockLow, stockSection, stockView } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { stepperPatch, stepperText } from './stock-stepper'
@@ -9,7 +9,7 @@ import StockEditor from './StockEditor.vue'
 import QuantityChip from './QuantityChip.vue'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean }>()
+const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, forceCounter?: boolean }>()
 const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean] }>()
 const data = useDataStore()
 const notify = useNotify()
@@ -19,7 +19,7 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let session: { pageId: string, recId: string, stock: StockConfig } | undefined
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const page = computed(() => data.pages[props.page.id] ?? props.page)
-const text = computed(() => stepperText(current.value, page.value, props.stock, open.value))
+const text = computed(() => stepperText(current.value, page.value, props.stock))
 const amountName = computed(() => page.value.props.find(p => p.id === props.stock.amountProp)?.name)
 const low = computed(() => stockLow(current.value, props.stock))
 
@@ -38,25 +38,28 @@ function touch() {
 }
 
 function show() {
-  if (!text.value) return
-  session = { pageId: props.page.id, recId: props.rec.id, stock: { ...props.stock } }
-  open.value = true
-  emit('open-change', session.recId, true)
+  // A list can show every stepper at once. Freeze only the row being edited.
+  if (!session) {
+    session = { pageId: props.page.id, recId: props.rec.id, stock: { ...props.stock } }
+    open.value = true
+    emit('open-change', session.recId, true)
+  }
   touch()
 }
 
 function openEditor() {
+  show()
   clearTimeout(timer)
   timer = undefined
   editorOpen.value = true
 }
 
-function editorClosed() {
-  touch()
-}
+watch(editorOpen, (editing) => {
+  if (!editing) touch()
+})
 
 function step(direction: -1 | 1) {
-  touch()
+  show()
   if (!session) return
   const rec = data.records[session.recId]
   const result = stepperPatch(data.pages[session.pageId], rec, session.stock, direction, session.recId in data.waiting)
@@ -65,17 +68,32 @@ function step(direction: -1 | 1) {
   if (result.becameLow) {
     const currentPage = data.pages[session.pageId]
     const buy = currentPage && stockView(currentPage, session.stock, 'buy')
-    notify(buy ? `${rec.text} теперь в «${buy.name}»` : `${rec.text}: запас заканчивается`)
+    notify(buy && currentPage && !stockSection(currentPage, buy) ? `${rec.text} теперь в «${buy.name}»` : `${rec.text}: запас заканчивается`)
   }
 }
 
-watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly], close, { flush: 'sync' })
+watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly, props.forceCounter], close, { flush: 'sync' })
 onBeforeUnmount(close)
 </script>
 
 <template>
+  <button
+    v-if="forceCounter && !readonly && !text"
+    v-bind="$attrs"
+    type="button"
+    class="hit-44 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-item bg-card px-2 text-13 text-toned hover:bg-hover active:bg-pressed"
+    :aria-label="`Добавить запас: ${rec.text}`"
+    @pointerdown.stop
+    @click.stop="openEditor"
+  >
+    <UIcon
+      name="i-lucide-plus"
+      class="size-3.5"
+    />
+    Запас
+  </button>
   <QuantityChip
-    v-if="!text"
+    v-else-if="!text"
     class="mb-1 lg:mb-0"
     :page="page"
     :rec="rec"
@@ -97,7 +115,7 @@ onBeforeUnmount(close)
     @pointerdown.stop="touch"
     @keydown.stop
   >
-    <template v-if="open">
+    <template v-if="open || forceCounter">
       <button
         type="button"
         class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
@@ -113,6 +131,7 @@ onBeforeUnmount(close)
         @click="openEditor"
       >
         <span
+          v-if="!forceCounter"
           class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
           :title="amountName"
         >{{ amountName }}</span>
@@ -145,6 +164,5 @@ onBeforeUnmount(close)
     :page="page"
     :rec="current"
     :stock="stock"
-    @closed="editorClosed"
   />
 </template>
