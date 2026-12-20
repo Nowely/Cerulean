@@ -142,7 +142,157 @@ async function stockCycle(p, id, surface) {
   await check(2, false)
 }
 
+async function openRepeatPage(p, enabled) {
+  await open(p, '/', false)
+  const fixture = await store(p, async (data, enabled) => {
+    const { id, views } = data.createPage({
+      title: 'На неделю',
+      props: [{ id: 'amount', name: 'Объём', type: 'number', unit: 'л' }, { id: 'skip', name: 'Отложено', type: 'checkbox' }]
+    })
+    data.updateView(id, views[0].id, {
+      shown: ['amount'], filter: [...views[0].filter, { field: 'skip', op: 'empty' }],
+      ...(enabled && { repeatDone: true })
+    })
+    const titles = [
+      'Молоко', 'Молоко', 'Яйца', 'Бананы', 'Зубная паста', 'Сыр', 'Хлеб', 'Чай', 'Оливковое масло', 'Кофе в зёрнах',
+      'Яблоки', 'Огурцы', 'Творог', 'Гречка', 'Кефир', 'Салфетки', 'Шоколад', 'Лимоны', 'Печенье', 'Морковь',
+      'Груши', 'Бумага', 'Спагетти', 'Какао', 'Тыква', 'Конфеты', 'Орехи', 'Батон', 'Фасоль', 'Рис'
+    ]
+    const now = Date.now()
+    const done = titles.map((text, i) => data.addRecord({
+      pageId: id, text, done: true, doneAt: now - (i + 1) * 60000,
+      note: ['Для кофе', 'Безлактозное'][i] ?? '', values: i < 2 ? { amount: i + 1 } : {}
+    }).id)
+    // A newer exact match outside this view must be absent from both surfaces.
+    data.addRecord({ pageId: id, text: 'Молоко', done: true, doneAt: now, values: { skip: true } })
+    for (const text of ['Помидоры', 'Фильтр для воды', 'Корм для кота']) data.addRecord({ pageId: id, text })
+    await data.flush()
+    return { id, done }
+  }, enabled)
+  await open(p, `/p/${fixture.id}`, false)
+  return fixture
+}
+
+const undoRepeat = p => p.locator('[data-notice]').getByRole('button', { name: 'Отменить' })
+
+async function repeatPage(p, desktop) {
+  const { id, done } = await openRepeatPage(p, true)
+  const press = button => desktop ? button.click() : button.tap()
+  const field = p.getByRole('textbox', { name: desktop ? 'Новая запись' : 'Запись', exact: true })
+  const draft = () => desktop ? field.inputValue() : field.innerText().then(s => s.trim())
+  const hints = p.locator('[data-repeat-suggestions]')
+  if (desktop) await p.locator('main [data-add-row]').click()
+  await press(field)
+  await field.fill('М')
+  expect(!await hints.isVisible(), 'one letter showed repeat suggestions')
+  await field.fill('Мо')
+  await hints.getByText(/Безлактозное/).first().waitFor()
+  const matches = hints.locator('[data-repeat-id]')
+  expect(await matches.nth(1).getAttribute('data-repeat-id') === done[1], 'wrong second milk')
+  const details = await hints.innerText()
+  expect(['Для кофе', '1 л', '2 л'].every(s => details.includes(s)), `ambiguous milk suggestions: ${details}`)
+  await press(matches.nth(1))
+  const restored = p.locator(`[data-tree-row="${done[1]}"]`)
+  await restored.waitFor()
+  expect(!await draft() && !await hints.isVisible(), 'return left a pending draft')
+  expect(await store(p, (data, { id, done }) => {
+    const r = data.records[done[1]]
+    return data.recordsOf(id).length === 34 && !r.done && r.values.amount === 2 && r.note === 'Безлактозное'
+      && data.records[done[0]].done
+  }, { id, done }), 'repeat created a copy or changed the wrong milk or its fields')
+  await press(undoRepeat(p))
+  await restored.waitFor({ state: 'detached' })
+  await hints.waitFor()
+  expect(await draft() === 'Мо', 'undo lost the draft')
+  await press(hints.getByRole('button', { name: 'Скрыть подсказки' }))
+  expect(!await hints.isVisible() && await draft() === 'Мо', 'dismissal submitted or cleared the draft')
+  await field.fill('Молоко')
+  await hints.waitFor()
+  expect(await matches.count() === 2, 'filtered match leaked into suggestions')
+  await field.press('Enter')
+  if (desktop) {
+    const home = p.getByRole('textbox', { name: 'Запись', exact: true })
+    await home.click() // Blur the page add row.
+    await home.fill('Молоко')
+    expect(!await hints.isVisible(), 'page suggestions leaked into Home')
+    await home.press('Enter')
+    expect(await store(p, data => data.recordsOf(data.inbox.id).some(r => r.text === 'Молоко')), 'quick capture followed the page')
+  }
+  expect(await store(p, (data, { id, done }) => {
+    const rows = data.recordsOf(id)
+    const milk = rows.filter(r => r.text === 'Молоко' && !r.done)
+    return rows.length === 35 && milk.length === 1 && !milk[0].note && !milk[0].values.amount && done.every(key => data.records[key].done)
+  }, { id, done }), 'ordinary submit reused a record or created duplicates')
+
+  if (desktop) {
+    // The archive sits outside the add form. Its controls must not submit the draft on blur.
+    await p.locator('main [data-add-row]').click()
+    await field.fill('Мо')
+    await hints.waitFor()
+    await p.locator('[data-done-toggle]').click()
+    await p.locator('[data-done-section] [data-repeat-id]').first().click()
+    expect(await store(p, (data, { id, done }) => !data.records[done[0]].done
+      && !data.recordsOf(id).some(r => r.text === 'Мо'), { id, done }), 'archive action missed its target or submitted the draft')
+    expect(await field.isVisible() && await draft() === 'Мо', 'archive action lost the open draft')
+  }
+}
+
 export default [
+  { id: 'repeat-page-phone', device: MOBILE, run: p => repeatPage(p, false) },
+  { id: 'repeat-page-desktop', device: DESKTOP, run: p => repeatPage(p, true) },
+  { id: 'repeat-recent', device: MOBILE, run: async (p) => {
+    const { id, done } = await openRepeatPage(p, false)
+    const section = p.locator('[data-done-section]')
+    const toggle = section.locator('[data-done-toggle]')
+    const rows = section.locator('[data-repeat-id]')
+    async function configure(enabled) {
+      await p.locator('[data-page-customize]').tap()
+      const option = p.locator('[data-repeat-toggle]')
+      expect(await option.getAttribute('aria-checked') === String(!enabled), 'unexpected repeat setting')
+      await option.tap()
+      await store(p, data => data.flush())
+      await open(p, `/p/${id}`, false)
+      await toggle.tap()
+    }
+    expect((await toggle.innerText()).includes('Сделано'), 'recent enabled by default')
+    await configure(true)
+    await section.locator('[data-repeat-more]').waitFor()
+    expect(await rows.count() === 10 && await rows.first().getAttribute('data-repeat-id') === done[0], 'expected ten most recent matches')
+    await rows.first().tap()
+    const first = p.locator(`[data-tree-row="${done[0]}"]`)
+    await first.waitFor()
+    await undoRepeat(p).tap()
+    await first.waitFor({ state: 'detached' })
+
+    await section.locator('[data-repeat-select]').tap()
+    const confirm = p.locator('[data-repeat-confirm]')
+    expect(await confirm.isDisabled(), 'empty selection can be restored')
+    const selected = [done[1], done[3]]
+    for (const key of selected) await section.locator(`[data-repeat-pick="${key}"]`).tap()
+    await confirm.tap()
+    expect(await store(p, (data, { done, selected }) => done.every(key => data.records[key].done !== selected.includes(key)), { done, selected }),
+      'batch restored the wrong records')
+    await undoRepeat(p).tap()
+    for (const key of selected) await section.locator(`[data-repeat-id="${key}"]`).waitFor()
+    expect(await store(p, (data, done) => done.every(key => data.records[key].done), done), 'one undo did not restore the full batch')
+    await section.getByRole('button', { name: 'Действия с завершёнными записями' }).tap()
+    await p.getByRole('button', { name: 'Очистить все · 30' }).tap()
+    await section.waitFor({ state: 'detached' })
+    expect(await store(p, (data, id) => data.recordsOf(id).filter(r => r.done).every(r => r.values.skip)
+      && data.recordsOf(id).length === 4, id), 'clearing missed hidden rows or included a filtered one')
+    await undoRepeat(p).tap()
+    await section.locator('[data-repeat-more]').tap()
+    expect(await rows.count() === 30 && await rows.last().getAttribute('data-repeat-id') === done.at(-1), 'archive lost records or ignored the filter')
+
+    await p.getByRole('button', { name: 'Найти на странице' }).tap()
+    await p.getByRole('textbox', { name: 'Найти на странице' }).fill('а')
+    await section.locator('[data-row-text]', { hasText: 'Фасоль' }).waitFor()
+    expect(await section.locator('[data-row-text]').count() > 10 && !await rows.count(), 'search kept the recent limit or repeat actions')
+    await p.getByRole('button', { name: 'Закрыть поиск' }).tap()
+    await configure(false)
+    expect(!await rows.count() && await section.locator('[data-row-text]').count() === 30, 'disabling repeat did not restore the full archive')
+  } },
+
   { id: 'np-cut-child', device: MOBILE, run: p => cutNote(p, true) },
   { id: 'np-cut-page', device: MOBILE, run: p => cutNote(p, false) },
   { id: 'np-cut-full', device: MOBILE, run: p => cutNote(p, false, true) },

@@ -6,6 +6,7 @@ import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted
 import { createReusableTemplate, useOnline } from '@vueuse/core'
 import { useRouter } from '#imports'
 import type { Due, Id, Layout, Page, PropDef, Rec, ViewDef } from '~/domain/types'
+import type { RepeatSource } from '~/domain/repeat'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
@@ -546,9 +547,10 @@ const shown = computed(() => {
   const found = treeMatches.value
   return records.value.filter(r => found ? found.has(r.id) : matchesOwnerQuery(r))
 })
+const hasInlineDone = computed(() => showsInlineDone(props.page, view.value))
 /** Completed items folded cleanly at the bottom of an open checkbox list view instead of a permanent tab */
 const inlineDoneRecords = computed(() => {
-  if (!showsInlineDone(props.page, view.value)) return []
+  if (!hasInlineDone.value) return []
   const archive = doneView.value
   // The footer inherits the active filters, replacing only the open rule and the buy predicate.
   const filter = view.value.filter.filter(rule => rule.field !== 'done')
@@ -559,6 +561,30 @@ const inlineDoneRecords = computed(() => {
   return [...list].sort((a, b) => (b.doneAt ?? b.tickedAt ?? b.addedAt) - (a.doneAt ?? a.tickedAt ?? a.addedAt))
 })
 const inlineDoneLabel = computed(() => doneView.value?.name || (props.page.template === 'shop' ? 'Куплено' : 'Сделано'))
+const repeatSource = computed<RepeatSource | undefined>(() => {
+  const active = view.value
+  if (active.repeatDone !== true || !full.value || !hasInlineDone.value || searching.value || selecting.value) return
+  // The archive uses the old tick during a transition. Never reopen a stale row.
+  const records = inlineDoneRecords.value.filter(r => r.done && !(r.id in data.leaving) && !(r.id in data.waiting))
+  return {
+    page: props.page,
+    view: active,
+    records,
+    restore(ids, afterUndo) {
+      if (repeatSource.value?.records !== records) return false
+      const requested = new Set(ids)
+      const targets = records.filter(r => requested.has(r.id))
+      if (!targets.length || targets.length !== requested.size) return false
+      const { applied, undo } = data.bulkToggleDone(targets, false)
+      recordActions.undoNotice(`Возвращено: ${count(applied, RECORD_FORMS)}`, async () => {
+        const restored = await undo()
+        if (restored) afterUndo?.()
+        return restored
+      })
+      return true
+    }
+  }
+})
 const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, now.value, data.leaving).filter(matchesOwnerQuery), now.value))
 const todayDoneOpen = ref(false)
 const todayDone = computed(() => {
@@ -889,6 +915,7 @@ defineExpose({
   bulkMove,
   bulkRemove,
   selecting,
+  repeatSource,
   canSelect,
   bulk,
   wide,
@@ -1420,6 +1447,7 @@ defineExpose({
           :view="view"
           :records="shown"
           :done-records="inlineDoneRecords"
+          :repeat-source="repeatSource"
           :done-view="doneView"
           :done-label="inlineDoneLabel"
           :counter-id="activeCounterId"
@@ -1448,6 +1476,7 @@ defineExpose({
               ref="adder"
               label="Новая запись"
               :preview="preview"
+              :repeat-source="repeatSource"
               :class="hasOwn ? '' : 'pt-1.5'"
               @add="addHere"
               @open="v => addRowOpen = v"

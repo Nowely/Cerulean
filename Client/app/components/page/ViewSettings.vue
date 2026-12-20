@@ -7,6 +7,7 @@ import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
 import { boardProp, groupOptions } from '~/domain/views'
+import { showsInlineDone } from '~/domain/migrate'
 import { pageHasSubitems, propList, TYPE_ICONS, TYPE_NAMES } from '~/domain/props'
 import { collects, filterWords, SOURCES, togglePicked } from '~/domain/collect'
 import { isChoosable } from '~/domain/picker'
@@ -364,6 +365,23 @@ function turnOffStocks() {
           :model-value="hasStockSection"
           aria-label="Раздел «Запасы»"
           @update:model-value="toggleStockSection"
+        />
+      </div>
+
+      <div
+        v-if="showsInlineDone(page, view)"
+        class="flex min-h-11 items-center gap-2.5 px-2.5 lg:min-h-9.5"
+      >
+        <UIcon
+          name="i-lucide-history"
+          class="size-4 shrink-0 text-toned"
+        />
+        <span class="flex-1 text-highlighted">Повторное добавление</span>
+        <USwitch
+          data-repeat-toggle
+          :model-value="view.repeatDone === true"
+          aria-label="Повторное добавление"
+          @update:model-value="patch({ repeatDone: $event })"
         />
       </div>
 

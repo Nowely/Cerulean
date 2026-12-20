@@ -517,6 +517,10 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-20 · Add directly to a section.** Use the plus beside a choice group to create an entry with that exact property value, including on a renamed page. Empty choices stay available through «Добавить в группу». The stock section has its own plus even when empty. Start a draft with an editable amount of 0 and norm of 1, use the configured unit if present and create a single record on confirmation. Cancel leaves no record. The ordinary input keeps its original destination.
 
+- **2026-12-20 · Reuse completed records by choice.** Turn on «Повторное добавление» separately for each open list with a completed section. It starts off. After two characters, the page input offers up to three matches from the full filtered history. The plus reopens the chosen record with its properties, note and subitems in the view’s usual order. Sending the line still creates a new record, even on an exact match. The desktop quick field stays independent.
+
+- **2026-12-20 · Keep recent completions close.** With the same setting on, expanding «Сделано» or «Куплено» shows the ten latest completions first. Reveal the rest on demand or search the whole view. Return one entry with the plus or choose several and return them with one undo. The limit affects display only. Clearing the section names the full count.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.

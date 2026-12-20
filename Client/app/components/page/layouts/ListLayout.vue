@@ -8,6 +8,7 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { createReusableTemplate } from '@vueuse/core'
 import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
+import type { RepeatSource } from '~/domain/repeat'
 import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
@@ -27,6 +28,8 @@ import { optionOf, pageHasSubitems } from '~/domain/props'
 import { isListPage } from '~/domain/auto'
 import { count, RECORD_FORMS } from '~/domain/text'
 import { canPlaceListRoot, listTree, matchedRows, type TreeMatches } from './listTree'
+import RecentDone from './RecentDone.vue'
+import ActionMenu from '../../overlay/ActionMenu.vue'
 import SectionAdd from '../SectionAdd.vue'
 import RecordRow from '../../record/RecordRow.vue'
 import RecordHoldMenu from '../../record/RecordHoldMenu.vue'
@@ -41,6 +44,7 @@ const props = defineProps<{
   canAdd?: boolean
   /** Completed records folded quietly at the bottom of an open checkbox list view */
   doneRecords?: Rec[]
+  repeatSource?: RepeatSource
   /** Canonical done view used to render completed rows without legacy stock chrome */
   doneView?: ViewDef
   /** Caption for the collapsible completed section («Сделано» or «Куплено») */
@@ -344,13 +348,45 @@ const inlineDone = computed(() => {
 })
 const inlineDoneLabel = computed(() => props.doneLabel ?? (isListPage(props.page) ? 'Куплено' : 'Сделано'))
 const showDoneRows = computed(() => !!props.matches || doneOpen.value)
+const doneCount = computed(() => props.repeatSource?.records.length ?? inlineDone.value.length)
+const showAllDone = ref(false)
+const picking = ref(false)
+// The desktop add line submits on blur. Keep its draft while using the archive below it.
+function keepDraft(event: MouseEvent) {
+  if (props.repeatSource && isDesktop.value && root.value?.querySelector('[data-add-line] input:focus')) event.preventDefault()
+}
+const recent = computed(() => {
+  const source = props.repeatSource
+  if (!source || !doneOpen.value || !source.records.length) return
+  return showAllDone.value ? source.records : source.records.slice(0, 10)
+})
+watch(recent, (rows) => {
+  if (rows) return
+  showAllDone.value = false
+  picking.value = false
+})
+const clearMenu = computed(() => {
+  // The menu calls back after closing. Never sweep up records completed in the meantime.
+  const records = props.repeatSource?.records ?? []
+  return [[{
+    label: `Очистить все · ${records.length}`,
+    icon: 'i-lucide-trash-2',
+    danger: true,
+    onSelect: () => {
+      const ids = new Set(records.map(r => r.id))
+      clearDone(props.repeatSource?.records.filter(r => ids.has(r.id)).map(r => r.id) ?? [])
+    }
+  }]]
+})
 
 const visibleIds = computed<Id[]>(() => {
   const out: Id[] = []
   for (const g of visibleGroups.value) {
     for (const row of g.rows) out.push(row.rec.id)
   }
-  if (showDoneRows.value) {
+  if (recent.value) {
+    for (const rec of recent.value) out.push(rec.id)
+  } else if (!props.repeatSource && showDoneRows.value) {
     for (const row of inlineDone.value) out.push(row.rec.id)
   }
   return out
@@ -512,7 +548,7 @@ function clearDone(ids?: Id[]) {
       :g="g"
     />
     <slot
-      v-if="!total && !inlineDone.length"
+      v-if="!total && !doneCount"
       name="empty"
     />
     <SectionAdd
@@ -547,23 +583,28 @@ function clearDone(ids?: Id[]) {
     </button>
     <!-- Collapsible completed section («Сделано» / «Куплено») at the bottom of open checkbox lists -->
     <section
-      v-if="inlineDone.length"
+      v-if="doneCount"
       class="mt-2 border-t border-line/70 pt-1.5 lg:mt-3 lg:pt-2"
-      :aria-label="`${inlineDoneLabel}: ${inlineDone.length}`"
+      :aria-label="`${inlineDoneLabel}: ${doneCount}`"
       data-done-section
+      @mousedown="keepDraft"
     >
-      <div class="flex min-h-8 items-center gap-2 pr-3 pl-4 lg:min-h-9 lg:px-0">
+      <div
+        class="flex min-h-8 items-center gap-2 pr-3 pl-4 lg:min-h-9 lg:px-0"
+        :class="{ 'sticky top-(--sticky-top,0px) z-1 bg-canvas transition-[top] duration-200 ease-out': recent }"
+      >
         <span
           v-if="matches"
           class="flex items-center gap-1.5 text-cap text-toned"
         >
           {{ inlineDoneLabel }}
-          <span class="font-normal text-dimmed tabular-nums">{{ inlineDone.length }}</span>
+          <span class="font-normal text-dimmed tabular-nums">{{ doneCount }}</span>
         </span>
         <button
           v-else
           type="button"
-          class="hit-44 relative flex cursor-pointer items-center gap-1.5 text-cap text-toned transition-colors hover:text-highlighted"
+          class="hit-44 relative flex min-w-0 cursor-pointer items-center gap-1.5 text-cap text-toned transition-colors hover:text-highlighted"
+          :class="{ 'min-h-11': recent }"
           :aria-expanded="showDoneRows"
           data-done-toggle
           @click="doneOpen = !showDoneRows"
@@ -573,12 +614,30 @@ function clearDone(ids?: Id[]) {
             class="size-3.5 shrink-0 text-dimmed transition-transform duration-150"
             :class="showDoneRows ? '' : '-rotate-90'"
           />
-          <span>{{ inlineDoneLabel }}</span>
-          <span class="font-normal text-dimmed tabular-nums">{{ inlineDone.length }}</span>
+          <span class="truncate">{{ inlineDoneLabel }}</span>
+          <span class="shrink-0 font-normal text-dimmed tabular-nums">
+            {{ recent && recent.length < doneCount ? `${recent.length} из ${doneCount}` : doneCount }}
+          </span>
         </button>
         <span class="flex-1" />
+        <template v-if="recent">
+          <button
+            type="button"
+            class="h-11 shrink-0 cursor-pointer px-1 text-13 font-medium text-accent-ink hover:underline"
+            data-repeat-select
+            @click="picking = !picking"
+          >
+            {{ picking ? 'Отмена' : 'Выбрать' }}
+          </button>
+          <ActionMenu
+            v-if="!picking"
+            label="Действия с завершёнными записями"
+            :title="inlineDoneLabel"
+            :items="clearMenu"
+          />
+        </template>
         <button
-          v-if="showDoneRows && !matches && !readonly && !selecting"
+          v-else-if="showDoneRows && !matches && !readonly && !selecting"
           type="button"
           class="hit-44 relative cursor-pointer rounded-item px-2 py-1 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           @click="clearDone(inlineDone.map(row => row.rec.id))"
@@ -586,7 +645,16 @@ function clearDone(ids?: Id[]) {
           Очистить
         </button>
       </div>
+      <RecentDone
+        v-if="recent && repeatSource"
+        v-model:picking="picking"
+        :source="repeatSource"
+        :records="recent"
+        @open="emit('open', $event)"
+        @more="showAllDone = true"
+      />
       <Transition
+        v-else
         name="mf3-fold"
         @before-enter="enableEntering"
         @before-leave="disableLeaving"

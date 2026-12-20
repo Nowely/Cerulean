@@ -217,6 +217,7 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
           v-show="!editing && !noting && !selecting && !inbox"
           ref="field"
           :switching-page="switching"
+          :repeat-source="inbox || switching ? undefined : view?.repeatSource"
           :mode="page.kind === 'today' ? 'today' : 'page'"
           :page-id="page.kind === 'today' ? undefined : page.id"
         />

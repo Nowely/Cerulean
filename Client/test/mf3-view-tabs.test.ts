@@ -16,7 +16,7 @@ describe('mf3 view tabs', () => {
     const changes: Partial<ViewDef>[] = [
       { named: true }, { name: 'Планы' }, { layout: 'table' }, { filter: [] }, { dues: ['today'] },
       { groupBy: 'due' }, { sort: 'name' }, { from: 'all' }, { from: 'self', pages: ['ideas'] },
-      { noteOff: true }, { shown: [] }
+      { noteOff: true }, { shown: [] }, { repeatDone: true }
     ]
     for (const change of changes) {
       for (const index of [0, 1]) {

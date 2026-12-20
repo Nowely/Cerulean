@@ -21,6 +21,7 @@ import { useSpeech } from '~/composables/useSpeech'
 import { useScreen } from '~/composables/useScreen'
 import { useCreatePage } from '~/composables/useCreatePage'
 import { usePlaces } from '~/composables/usePlaces'
+import { useRepeatSuggestions } from '~/composables/useRepeatSuggestions'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { useRecordFrom } from '~/composables/useRightPage'
 import { askModel, ModelError, type ModelResult } from '~/domain/model'
@@ -39,11 +40,13 @@ import { collectingDestination, isChoosable } from '~/domain/picker'
 import { visiblePageViews } from '~/domain/migrate'
 import { boardProp } from '~/domain/views'
 import { extractCapture } from '~/domain/capture'
+import type { RepeatSource } from '~/domain/repeat'
 import ComposerField from './ComposerField.vue'
 import ComposerTray from './ComposerTray.vue'
 import MentionRow from './MentionRow.vue'
 import PlaceChip from './PlaceChip.vue'
 import PlacesPopover from './PlacesPopover.vue'
+import RepeatSuggestions from '~/components/common/RepeatSuggestions.vue'
 import AdaptiveOverlay from '~/components/overlay/AdaptiveOverlay.vue'
 import DatePicker from '~/components/record/DatePicker.vue'
 import UpdateBanner from '~/components/shell/UpdateBanner.vue'
@@ -53,6 +56,7 @@ const props = withDefaults(defineProps<{
   mode: 'home' | 'page' | 'today'
   pageId?: Id
   switchingPage?: boolean
+  repeatSource?: RepeatSource
 }>(), { pageId: undefined })
 
 const route = useRoute()
@@ -552,9 +556,17 @@ watch(speech.error, (e) => {
   if (e) notify(e)
 })
 
-// ---------- «@» ----------
+// ---------- «@» and completed records ----------
 
 const mention = computed(() => field.value?.mention ?? null)
+const { suggestions, repeat, dismiss, composing } = useRepeatSuggestions(() => {
+  const source = props.repeatSource
+  if (!source || !open.value || source.page.id !== place.value?.pageId) return
+  if (pop.value !== null || addMenu.value || duePickerOpen.value || speech.listening.value) return
+  if (mention.value || links.value.length || noteOpen.value || note.value || due.value || byTemplate.value) return
+  if (list.value || captured.value.length || skippedProps.value.size) return
+  return source
+}, title, focusTitle)
 const dockLine = inject(DOCK_LINE, null)
 watchEffect(() => {
   if (dockLine) dockLine.value = !!mention.value
@@ -824,7 +836,7 @@ function noteKey(e: KeyboardEvent) {
   }
 }
 function titleKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.isComposing) {
     if (addMenu.value || duePickerOpen.value) {
       e.stopPropagation()
       addMenu.value = false
@@ -1054,6 +1066,7 @@ function titleKey(e: KeyboardEvent) {
           :class="expanded ? 'flex-col gap-0.5 pt-2 pb-1.5' : [hasWords ? 'items-end' : 'items-center', 'gap-1.5 py-1.5']"
           @click="tapResting"
           @submit.prevent="send()"
+          @keydown.esc.capture="dismiss"
         >
           <ComposerField
             ref="field"
@@ -1069,6 +1082,15 @@ function titleKey(e: KeyboardEvent) {
             @enter="send()"
             @keydown="titleKey"
             @focus="v => v && (open = true)"
+            @compositionstart="composing = true"
+            @compositionend="composing = false"
+          />
+          <RepeatSuggestions
+            v-if="suggestions"
+            v-bind="suggestions"
+            class="order-first -mx-3 -mt-2 mb-1 border-b border-line"
+            @repeat="repeat"
+            @dismiss="dismiss"
           />
 
           <!-- Progressive-disclosure note field -->
@@ -1196,13 +1218,17 @@ function titleKey(e: KeyboardEvent) {
 
             <button
               type="submit"
-              class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default"
-              :class="hasWords ? 'bg-accent text-on-accent hover:bg-accent/90 active:bg-accent/85' : 'bg-hover text-dimmed'"
+              class="hit-44 relative flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default"
+              :class="[
+                hasWords ? 'bg-accent text-on-accent hover:bg-accent/90 active:bg-accent/85' : 'bg-hover text-dimmed',
+                suggestions ? 'gap-1.5 px-3 text-13 font-medium' : 'w-8'
+              ]"
               :disabled="!hasWords"
-              aria-label="Записать"
+              :aria-label="suggestions ? 'Создать' : 'Записать'"
               @pointerdown.prevent
               @mousedown.prevent
             >
+              <span v-if="suggestions">Создать</span>
               <UIcon
                 name="i-lucide-arrow-right"
                 class="size-4.25"
