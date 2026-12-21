@@ -88,6 +88,7 @@ export function waitForInstalling(worker: Pick<ServiceWorker, 'state' | 'addEven
 
 /** The field's words kept across «Обновить», for the same field (Главная, or one page) */
 const DRAFT_KEY = 'cerulean:update-draft'
+const DRAFT_TTL_MS = 120_000
 export interface UpdateDraft {
   where: string
   title: string
@@ -104,10 +105,27 @@ export interface UpdateDraft {
   skippedProps?: Id[]
   rows?: Record<string, Id>
 }
+interface StoredUpdateDraft extends UpdateDraft {
+  savedAt?: number
+}
 export function keepDraft(d: UpdateDraft, probe = false) {
   try {
-    if (sessionStorage.getItem(DRAFT_KEY) !== null) return false
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d))
+    const existing = sessionStorage.getItem(DRAFT_KEY)
+    if (existing !== null) {
+      let fresh = false
+      try {
+        const parsed = JSON.parse(existing) as Partial<StoredUpdateDraft> | null
+        const valid = !!parsed && typeof parsed.where === 'string' && typeof parsed.title === 'string'
+        const age = typeof parsed?.savedAt === 'number' ? Date.now() - parsed.savedAt : 0
+        fresh = valid && age >= 0 && age < DRAFT_TTL_MS
+      } catch {
+        fresh = false
+      }
+      if (fresh) return false
+      sessionStorage.removeItem(DRAFT_KEY)
+    }
+    const stored: StoredUpdateDraft = { ...d, savedAt: Date.now() }
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(stored))
     // Test the actual size before switching workers or clearing caches. Only a reload leaves a draft behind.
     if (probe) sessionStorage.removeItem(DRAFT_KEY)
     return true
@@ -118,13 +136,21 @@ export function keepDraft(d: UpdateDraft, probe = false) {
 export function takeDraft(where: string): UpdateDraft | null {
   try {
     const raw = sessionStorage.getItem(DRAFT_KEY)
-    const d = raw ? JSON.parse(raw) as UpdateDraft : null
-    if (!d || d.where !== where) return null
+    const d = raw ? JSON.parse(raw) as StoredUpdateDraft : null
+    if (!d || typeof d.where !== 'string') {
+      if (raw !== null) sessionStorage.removeItem(DRAFT_KEY)
+      return null
+    }
+    if (d.where !== where) return null
     sessionStorage.removeItem(DRAFT_KEY)
     // Previous builds kept the dismissed schedule words separately.
     if ('noDate' in d && d.noDate) d.noModelDue = d.title
-    return d
+    const { savedAt: _savedAt, ...draft } = d
+    return draft
   } catch {
+    try {
+      sessionStorage.removeItem(DRAFT_KEY)
+    } catch { /* Storage unavailable */ }
     return null
   }
 }

@@ -430,6 +430,7 @@ async function onKey(e: KeyboardEvent) {
     v-model:q="q"
     v-model:section="sectionId"
     v-model:status="status"
+    :query="debouncedQ"
     :groups="groups"
     :restored="restored"
     @close="closeScreen"

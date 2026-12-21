@@ -133,16 +133,25 @@ export const useJournalStore = defineStore('journal', () => {
       return r.pageId === d.pageId && r.text === d.text && docOf(r) === d.note && JSON.stringify(r.due) === JSON.stringify(d.due) && JSON.stringify(r.values) === JSON.stringify(departmentValues(data.pages[d.pageId]!, d.text, d.values))
     })
     if (same) return null
+    const entryLinks = data.entries.find(e => e.id === filed.entryId)?.links
     const at = old[0]!.addedAt
     const ids = drafts.map((d, i) => {
       const fields = { pageId: d.pageId, text: d.text, due: d.due, values: departmentValues(data.pages[d.pageId]!, d.text, d.values), body: noteDoc(d.note), via: opts.here(d) ? 'manual' as const : 'chat' as const, addedAt: at }
       const r = old[i]
       if (r) {
-        data.updateRecord(r.id, { ...fields, note: '', parentId: null, ...(r.pageId !== d.pageId ? { order: endOf(d.pageId) } : {}) })
+        const cleanedLinks = entryLinks?.length && r.links?.length ? r.links.filter(id => !entryLinks.includes(id)) : undefined
+        data.updateRecord(r.id, {
+          ...fields,
+          note: '',
+          parentId: null,
+          ...(cleanedLinks !== undefined ? { links: cleanedLinks.length ? cleanedLinks : undefined } : {}),
+          ...(r.pageId !== d.pageId ? { order: endOf(d.pageId) } : {})
+        })
         return r.id
       }
       return data.addRecord({ ...fields, order: endOf(d.pageId) }).id
     })
+    linkWords(ids, entryLinks)
     data.purgeRecords(filed.ids.slice(drafts.length))
     const pages = [...new Set(drafts.map(d => d.pageId))]
     data.updateEntry(filed.entryId, { pageId: pages[0], recordIds: ids, split: pages.length > 1 || undefined })

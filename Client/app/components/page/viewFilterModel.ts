@@ -92,8 +92,8 @@ export function viewFilters(page: Page, view: ViewDef) {
   for (const [id, values] of Object.entries(view.selectFilters ?? {})) {
     if (!values.length) continue
     const p = page.props.find(p => p.id === id && p.type === 'select')
-    const names = values.map(value => p?.options?.find(o => o.id === value)?.name ?? `Удалённый вариант: ${value}`)
-    chips.push({ key: `select:${id}`, label: `${p?.name ?? `Удалённое свойство: ${id}`}: ${names.join(', ')}`, field: { kind: 'select', id } })
+    const names = values.map(value => p?.options?.find(o => o.id === value)?.name ?? 'Удалённый вариант')
+    chips.push({ key: `select:${id}`, label: `${p?.name ?? 'Удалённое свойство'}: ${names.join(', ')}`, field: { kind: 'select', id } })
   }
   const rules = new Map<Id, FilterRule>()
   for (const saved of view.filter) {

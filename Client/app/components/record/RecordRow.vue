@@ -507,12 +507,13 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             :rec="rec"
             :prop="qtyProp"
             force-counter
+            @open-change="(id, open) => emit('stock-open', id, open)"
           />
 
           <!-- On a phone, 26px controls plus 18px between lines keep the 44px hit areas apart. -->
           <span
             v-if="subs.length || right.length || inboxDue"
-            class="mt-2 flex max-w-full shrink-0 flex-wrap items-center gap-x-1.5 gap-y-4.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 lg:mt-1.75"
+            class="mt-2 flex max-w-full shrink-0 flex-wrap items-center gap-x-1.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 max-lg:gap-y-4.5 lg:mt-1.75 lg:gap-y-1.5"
             :class="{ 'pointer-events-none': selecting }"
           >
             <button
@@ -546,6 +547,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :day="day"
               :readonly="readonly || selecting"
               :force-counter="counterId === r.key"
+              @open-change="(id, open) => emit('due-open', id, open)"
             />
             <DueButton
               v-if="inboxDue"
@@ -565,6 +567,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :stock="primaryStock"
           :force-counter="editingQty"
           :readonly="readonly || selecting"
+          @open-change="(id, open) => emit('stock-open', id, open)"
         />
 
         <StockStepper

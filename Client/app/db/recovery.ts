@@ -50,6 +50,14 @@ export class RecoveryCopies {
     }
   }
 
+  hasOwn(key: string) {
+    try {
+      return localStorage.getItem(this.own(key)) !== null
+    } catch {
+      return false
+    }
+  }
+
   remove(key: string) {
     try {
       localStorage.removeItem(this.own(key))
@@ -68,17 +76,31 @@ export class RecoveryCopies {
     const copies: Recovery[] = []
     for (const key of this.keys()) {
       if (key.startsWith(this.own(''))) continue
+      const removeCorrupt = () => {
+        try {
+          localStorage.removeItem(key)
+        } catch { /* Site data blocked. */ }
+      }
       try {
         const raw = localStorage.getItem(key)
         if (!raw) continue
         const copy = JSON.parse(raw) as Refused
         const { kind, value, base } = copy
-        if (!value?.id || !key.endsWith(`:${kind}:${value.id}`) || !(base === null || Number.isFinite(base))) continue
+        if (!value?.id || !key.endsWith(`:${kind}:${value.id}`) || !(base === null || Number.isFinite(base))) {
+          removeCorrupt()
+          continue
+        }
         if (kind === 'pages'
           ? !('title' in value && Array.isArray(value.views) && Array.isArray(value.props))
-          : kind !== 'records' || !('pageId' in value && typeof value.text === 'string')) continue
+          : kind !== 'records' || !('pageId' in value && typeof value.text === 'string')) {
+          removeCorrupt()
+          continue
+        }
         copies.push({ ...copy, key, raw })
-      } catch { /* One unreadable copy must not prevent startup or hide another edit. */ }
+      } catch {
+        // One unreadable copy must not prevent startup, hide another edit, or keep consuming quota.
+        removeCorrupt()
+      }
     }
     return copies.sort((a, b) => stampOf(a.value) - stampOf(b.value))
   }
@@ -98,6 +120,15 @@ export class RecoveryCopies {
         localStorage.removeItem(copy.key)
       } catch { /* Site data blocked. */ }
     }
+  }
+
+  pruneOtherDatasets() {
+    const root = `${this.name}:recovery:`
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(root) && !key.startsWith(this.prefix)) localStorage.removeItem(key)
+      }
+    } catch { /* Site data blocked. */ }
   }
 
   replace(dataset?: string) {

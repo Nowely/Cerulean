@@ -97,6 +97,7 @@ async function pickCatalogType(meta: PropTypeMeta) {
 }
 
 let nameTimer: ReturnType<typeof setTimeout> | undefined
+let unitTimer: ReturnType<typeof setTimeout> | undefined
 let pendingOption: { id: Id, timer: ReturnType<typeof setTimeout> } | undefined
 
 function flushName() {
@@ -122,11 +123,27 @@ function onName(v: string) {
   nameTimer = setTimeout(flushName, 180)
 }
 
+function flushUnit() {
+  if (unitTimer === undefined) return
+  clearTimeout(unitTimer)
+  unitTimer = undefined
+  const clean = unit.value?.trim() || undefined
+  if (saved.value && clean !== (saved.value.unit || undefined)) data.updateProp(props.page.id, saved.value.id, { unit: clean })
+}
+
+function finishUnit() {
+  flushUnit()
+  unit.value = undefined
+}
+
 function onUnit(v: string) {
+  if (isNew.value) {
+    draft.unit = v
+    return
+  }
   unit.value = v
-  const clean = v.trim() || undefined
-  if (isNew.value) draft.unit = v
-  else data.updateProp(props.page.id, props.propId!, { unit: clean })
+  clearTimeout(unitTimer)
+  unitTimer = setTimeout(flushUnit, 180)
 }
 
 function setDisplay(mode: PropDisplay) {
@@ -238,6 +255,7 @@ async function retype(t: PropType) {
 const usage = ref(0)
 async function removeProp() {
   flushName()
+  flushUnit()
   flushOptions()
   const page = data.pages[props.page.id]
   const prop = page?.props.find(p => p.id === props.propId)
@@ -274,6 +292,7 @@ function create() {
 
 function tidy() {
   finishName()
+  finishUnit()
   flushOptions()
   for (const k of Object.keys(optionNames)) delete optionNames[k]
   const prop = saved.value
@@ -410,7 +429,7 @@ defineExpose({ tidy })
         autocomplete="off"
         class="w-full"
         @update:model-value="v => onUnit(String(v))"
-        @blur="unit = undefined"
+        @blur="finishUnit"
       />
     </template>
 

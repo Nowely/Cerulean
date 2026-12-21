@@ -2,7 +2,7 @@
 // The same for every provider, so experiments with one model carry over to another.
 import type { Id, Page, RepeatRule } from './types'
 import { dayKey } from './dates'
-import { isListPage, isNorm, isSystemPropType } from './props'
+import { isListPage, isNorm, isStockProperty, isSystemPropType } from './props'
 
 export interface ModelItem {
   text: string
@@ -117,7 +117,7 @@ export function promptInput(text: string, pages: Page[], now: number, pinnedPage
     own: !p.template,
     selects: p.props.filter(f => f.type === 'select').map(f => ({ name: f.name, options: f.options?.map(o => o.name) ?? [] })),
     props: p.props
-      .filter(f => !isSystemPropType(f.type) && !isNorm(p, f))
+      .filter(f => !isSystemPropType(f.type) && !isNorm(p, f) && !f.normProp && !isStockProperty(p, f.id))
       .map(f => ({
         id: f.id,
         name: f.name,

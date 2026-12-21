@@ -47,7 +47,7 @@ export default defineNuxtPlugin(() => {
   }
   document.addEventListener('visibilitychange', () => {
     if (hidden()) tallyShown(true)
-    else shownSince = Date.now()
+    else if (updateWaiting.value) shownSince = Date.now()
   })
   setInterval(() => tallyShown(false), 60_000)
 
@@ -130,7 +130,12 @@ export default defineNuxtPlugin(() => {
       switching = forced = false
       return
     }
-    await updateServiceWorker(true)
+    try {
+      await updateServiceWorker(true)
+    } catch {
+      switching = forced = false
+      return
+    }
     if (forced) {
       // Fallback if controllerchange was already consumed or suppressed by browser state
       setTimeout(() => {
@@ -138,6 +143,11 @@ export default defineNuxtPlugin(() => {
         reloadWanted = true
         void reloadIfFree()
       }, 2500)
+    } else {
+      // Release lock if background worker switch never fires controllerchange
+      setTimeout(() => {
+        if (!reloadWanted && !forced) switching = false
+      }, 5000)
     }
   }
 

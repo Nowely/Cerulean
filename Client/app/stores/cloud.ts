@@ -137,8 +137,8 @@ export const useCloudStore = defineStore('cloud', () => {
         const quiet = data.clockNow() === mark
         const merged = mergeSides(here(), there.side)
         applyTheme(data.takeRemote(merged, writer)?.theme)
-        if (quiet) synced = data.clockNow()
         ahead = merged.ahead
+        if (quiet && !(ahead && newer)) synced = data.clockNow()
       } else {
         ahead = latest > m.synced
       }
@@ -152,6 +152,8 @@ export const useCloudStore = defineStore('cloud', () => {
       etag = (await write(cfg, JSON.stringify(fileOf(here())), got.status === 404 ? { ifNoneMatch: true } : { ifMatch: etag })).etag
       if (mine !== session) return
       synced = at
+    } else if (ahead && newer) {
+      synced = m.synced
     }
     await data.patchCloud(m, { etag, at: Date.now(), synced, error: null, newer })
   }

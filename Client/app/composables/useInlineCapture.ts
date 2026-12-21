@@ -18,7 +18,7 @@ export function useInlineCapture(preview: () => CapturePreview | undefined, text
   }
 
   function staysInside(event: FocusEvent) {
-    return !!preview() && (event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)
+    return (event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)
   }
 
   return { chips, skippedProps, drop, staysInside }

@@ -234,8 +234,11 @@ if (entry?.viewId && !props.page.views.some(v => v.id === entry.viewId)) {
 }
 const viewId = ref<Id | null>(entry?.viewId ?? null)
 const view = computed(() => views.value.find(v => v.id === viewId.value) ?? views.value[0]!)
-watch(() => view.value.id, (id) => {
-  if (entry && !today.value && props.page.views.length) entry.viewId = id
+watch(() => view.value.id, (id, old) => {
+  if (entry && !today.value && props.page.views.length) {
+    entry.viewId = id
+    if (old && old !== id) entry.listLimit = undefined
+  }
 }, { immediate: true })
 const doneView = computed(() => doneViewOf(props.page))
 const glance = computed(() => props.container === 'glance')
@@ -726,6 +729,9 @@ const counters = computed(() => {
 watch([() => props.page.id, () => view.value.id, counters], ([page, view, fields], [prevPage, prevView]) => {
   if (page !== prevPage || view !== prevView || !fields.some(p => p.id === activeCounterId.value)) activeCounterId.value = null
 })
+useBackLayer(() => !isDesktop.value && !!activeCounterId.value, () => {
+  activeCounterId.value = null
+}, 0)
 const selectedIds = shallowRef<Set<Id>>(new Set())
 const lastSelectedId = ref<Id | null>(null)
 const layoutVisibleIds = ref<Id[]>([])

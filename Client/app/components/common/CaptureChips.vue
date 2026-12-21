@@ -15,7 +15,7 @@ const emit = defineEmits<{ drop: [propId: Id] }>()
       v-for="chip in chips"
       :key="chip.propId"
       type="button"
-      class="relative inline-flex min-w-0 max-w-44 cursor-pointer items-center gap-1 rounded-item font-medium text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
+      class="hit-44 relative inline-flex max-w-44 min-w-0 cursor-pointer items-center gap-1 rounded-item font-medium text-accent-ink hover:underline"
       :aria-label="`${chip.propName}: ${chip.label}. Оставить в названии`"
       data-captured-chip
       @pointerdown.prevent

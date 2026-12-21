@@ -96,6 +96,7 @@ function save() {
   <AdaptiveOverlay
     v-model:open="open"
     :title="title"
+    :back="!group && optionId ? () => { optionId = undefined; error = '' } : undefined"
     stacked
   >
     <template #trigger>
@@ -103,7 +104,7 @@ function save() {
         type="button"
         :aria-label="label"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned hover:bg-hover hover:text-highlighted active:bg-pressed"
-        :class="group ? 'size-11' : 'mx-1.5 min-h-11 gap-2 px-2.5 text-sm lg:mx-0'"
+        :class="group ? 'hit-44 relative size-11 lg:size-8' : 'mx-1.5 min-h-11 gap-2 px-2.5 text-sm lg:mx-0'"
       >
         <UIcon
           name="i-lucide-plus"
@@ -140,7 +141,7 @@ function save() {
         placeholder="Название"
         autocomplete="off"
         autocapitalize="sentences"
-        class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
+        class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
       >
       <CaptureChips
         :chips="chips"

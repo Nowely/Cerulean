@@ -99,6 +99,7 @@ onBeforeUnmount(close)
     :rec="rec"
     :stock="stock"
     :readonly="readonly"
+    @open-change="(id, open) => emit('open-change', id, open)"
   />
   <span
     v-else-if="readonly"
@@ -118,7 +119,7 @@ onBeforeUnmount(close)
     <template v-if="open || forceCounter">
       <button
         type="button"
-        class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Уменьшить остаток: ${rec.text}`"
         @click="step(-1)"
       >
@@ -139,7 +140,7 @@ onBeforeUnmount(close)
       </button>
       <button
         type="button"
-        class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Увеличить остаток: ${rec.text}`"
         @click="step(1)"
       >

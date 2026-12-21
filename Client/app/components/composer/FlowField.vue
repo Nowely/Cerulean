@@ -567,11 +567,17 @@ const { suggestions, repeat, dismiss, composing } = useRepeatSuggestions(() => {
   if (list.value || captured.value.length || skippedProps.value.size) return
   return source
 }, title, focusTitle)
+useBackLayer(() => !isDesktop.value && !!suggestions.value, dismiss, 1)
 const dockLine = inject(DOCK_LINE, null)
 watchEffect(() => {
   if (dockLine) dockLine.value = !!mention.value
 })
+let alive = true
+const activeWriteStops = new Set<() => void>()
 onBeforeUnmount(() => {
+  alive = false
+  activeWriteStops.forEach(stop => stop())
+  activeWriteStops.clear()
   if (dockLine) dockLine.value = false
 })
 
@@ -727,7 +733,7 @@ function send(stay = true) {
   const typed = snapshot()
   const filed = file(t, drafts, typed, tpl?.id, column)
   const hasBoardStage = (column || boardStage?.dueDate) && drafts.some(d => d.pageId === boardStage?.pageId)
-  if (modelOn.value && !ready && !tpl && !manualDue.value && !captured.value.length && !hasBoardStage && noModelDue.value !== title.value) {
+  if (modelOn.value && !ready && !tpl && !manualDue.value && !hasBoardStage && noModelDue.value !== title.value) {
     const keepTitle = (d: LineDraft): LineDraft => typedNote ? { ...d, text: drafts[0]!.text, note: typedNote } : d
     void journal.lateRead(filed, t, typedNote, lineCtx, { here, keepTitle }, (again) => {
       const read = again.ids.map(id => data.records[id]).filter(r => !!r).map(r => ({ pageId: r!.pageId, due: r!.due } as LineDraft))
@@ -795,9 +801,13 @@ function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, temp
   const children = templateId ? filed.ids.flatMap(id => data.fillFromTemplate(id, templateId)) : []
   if (modelOn.value) for (const d of drafts) if (d.by === 'user') data.teach(d.text, d.pageId)
   landed(filed, drafts, typed)
-  const stop = watch(() => data.writeFailed, (failure) => {
-    if (!failure || !filed.ids.some(id => failure.ids.includes(id))) return
+  const cleanup = () => {
     stop()
+    activeWriteStops.delete(cleanup)
+  }
+  const stop = watch(() => data.writeFailed, (failure) => {
+    if (!alive || !failure || !filed.ids.some(id => failure.ids.includes(id))) return
+    cleanup()
     if (!filed.ids.some(id => data.records[id])) return // Already undone.
     const empty = !title.value && !note.value && !manualDue.value && !byTemplate.value && !auto.value
       && picked.value === (props.mode === 'home' && !desktopHome.value ? typed?.picked : null)
@@ -809,13 +819,14 @@ function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, temp
     }
     notify(failure.reason === 'quota' ? 'Не сохранилось: в браузере нет места' : 'Не сохранилось', { label: 'Повторить', run: retry }, UNDO_MS)
   }, { flush: 'sync' })
+  activeWriteStops.add(cleanup)
   void data.flush().then(() => {
-    stop()
+    if (!alive) return
     // A missing subitem retries in place. Only a failed root gets the whole draft back.
     if (sendNotice?.entryId === filed.entryId && ui.notice?.id === sendNotice.id && data.hasUnsavedRecords(children)) {
       ui.notice = null
     }
-  })
+  }).finally(cleanup)
   return filed
 }
 
@@ -1088,7 +1099,7 @@ function titleKey(e: KeyboardEvent) {
           <RepeatSuggestions
             v-if="suggestions"
             v-bind="suggestions"
-            class="order-first -mx-3 -mt-2 mb-1 border-b border-line"
+            class="order-first -mx-3 -mt-2 mb-1 overflow-hidden rounded-t-2xl border-b border-line"
             @repeat="repeat"
             @dismiss="dismiss"
           />

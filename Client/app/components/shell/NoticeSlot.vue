@@ -32,12 +32,21 @@ async function restore() {
 
 function discard() {
   const copy = recovery.value
-  if (!copy) return
+  if (copy) {
+    ui.confirm({
+      title: 'Сбросить правку?',
+      text: 'Локальная правка пропадёт. Сохранённые данные останутся без изменений.',
+      action: 'Сбросить правку',
+      run: () => data.discardRecovery(copy)
+    })
+    return
+  }
+  if (!data.editConflict) return
   ui.confirm({
     title: 'Сбросить правку?',
-    text: 'Локальная правка пропадёт. Сохранённые данные останутся без изменений.',
+    text: 'Несохранённая правка пропадёт, и откроется актуальная версия.',
     action: 'Сбросить правку',
-    run: () => data.discardRecovery(copy)
+    run: () => void data.discardConflictedEdits()
   })
 }
 
@@ -189,11 +198,11 @@ defineExpose({ showing: computed(() => !!notice.value) })
                   class="shrink-0"
                 >и ещё {{ notice.more }}</span>
               </div>
-              <div class="flex flex-wrap items-center gap-x-2.5 text-13 font-medium">
+              <div class="-mx-2 flex flex-wrap items-center gap-x-1 text-13 font-medium">
                 <button
                   v-if="!notice.conflict"
                   type="button"
-                  class="h-11 cursor-pointer"
+                  class="h-11 cursor-pointer rounded-item px-2 active:bg-canvas/15 lg:hover:bg-canvas/10"
                   @mousedown.prevent
                   @click="recovery ? restore() : data.retryEdits()"
                 >
@@ -201,17 +210,17 @@ defineExpose({ showing: computed(() => !!notice.value) })
                 </button>
                 <button
                   type="button"
-                  class="h-11 cursor-pointer"
+                  class="h-11 cursor-pointer rounded-item px-2 active:bg-canvas/15 lg:hover:bg-canvas/10"
                   @mousedown.prevent
                   @click="recovery ? saveEdit(recovery.value) : saveCopy('json')"
                 >
                   {{ recovery ? 'Скачать правку' : 'Скачать копию' }}
                 </button>
                 <button
-                  v-if="recovery"
+                  v-if="recovery || notice.conflict"
                   type="button"
                   aria-label="Сбросить правку"
-                  class="ml-auto flex size-11 cursor-pointer items-center justify-center"
+                  class="ml-auto flex size-11 cursor-pointer items-center justify-center rounded-item active:bg-canvas/15 lg:hover:bg-canvas/10"
                   @mousedown.prevent
                   @click="discard"
                 >

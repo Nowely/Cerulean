@@ -15,7 +15,7 @@ export function isPlainDoneView(page: Pick<Page, 'stocks'>, view: ViewDef): bool
   if (view.sort !== 'manual' || view.sortProp || view.summary) return false
   if (view.named) return false
   if (!CANONICAL_DONE_NAMES.has(view.name.trim().toLowerCase())) return false
-  if (view.dues?.length || view.asking) return false
+  if (view.dues?.length) return false
   if (Object.values(view.selectFilters ?? {}).some(list => list.length > 0)) return false
   if (!Array.isArray(view.filter)) return false
   const hasDoneTrue = view.filter.some(r => r.field === 'done' && r.op === 'is' && r.value === true)

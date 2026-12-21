@@ -55,7 +55,8 @@ async function choose() {
     <button
       v-if="active"
       type="button"
-      class="hit-44 h-8 shrink-0 cursor-pointer rounded-item px-2 font-medium hover:bg-hover active:bg-pressed"
+      data-bulk-cancel
+      class="hit-44 relative h-8 shrink-0 cursor-pointer rounded-item px-2 font-medium hover:bg-hover active:bg-pressed"
       @click="selected = null"
     >
       Готово

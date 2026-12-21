@@ -5,7 +5,7 @@
 // On a computer the page is on the right beside Главная (computer delta, items 4, 5, 17, 18): no way back, only «⋯» at
 // the window's top-right; no field of its own (Главная's is the one), the bar only for a selection, «@» or an address,
 // and «Начать с» sits under the title
-import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { definePageMeta, useHead, useRoute, useRouter } from '#imports'
 import type { Rec } from '~/domain/types'
 import { count, RECORD_FORMS } from '~/domain/text'
@@ -59,6 +59,7 @@ const field = useTemplateRef<InstanceType<typeof FlowField>>('field')
 const triage = useTemplateRef<InstanceType<typeof InboxTriage>>('triage')
 const inbox = shallowRef<Rec[]>()
 let beforeTriage = 0
+let triageRestoreFrame = 0
 function startTriage(roots: Rec[]) {
   beforeTriage = screen.value?.scroller?.scrollTop ?? 0
   field.value?.close()
@@ -69,9 +70,22 @@ function closeTriage() {
 }
 watch(() => page.value?.id, closeTriage)
 watch(inbox, (active) => {
+  cancelAnimationFrame(triageRestoreFrame)
+  triageRestoreFrame = 0
   const box = screen.value?.scroller
-  if (box) box.scrollTop = active ? 0 : beforeTriage
+  if (!box) return
+  screen.value?.freezeHeader('inbox-triage-restore', true)
+  box.scrollTop = active ? 0 : beforeTriage
+  triageRestoreFrame = requestAnimationFrame(() => {
+    triageRestoreFrame = 0
+    screen.value?.freezeHeader('inbox-triage-restore', false)
+    screen.value?.revealHeader()
+  })
 }, { flush: 'post' })
+onBeforeUnmount(() => {
+  cancelAnimationFrame(triageRestoreFrame)
+  screen.value?.freezeHeader('inbox-triage-restore', false)
+})
 useBackLayer(() => !isDesktop.value && !!inbox.value, closeTriage, 0)
 
 useHead({ title: computed(() => `${page.value?.title || 'Без названия'} · Cerulean`) })
@@ -86,11 +100,11 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
       <template #header>
         <header
           v-if="inbox"
-          class="mx-auto flex h-11 w-full max-w-204 items-center justify-between px-4 text-13 text-toned lg:h-12 lg:px-8"
+          class="mx-auto flex h-10 w-full max-w-204 items-center justify-between border-b border-line px-4 text-13 text-toned lg:h-12 lg:px-8"
         >
           <button
             type="button"
-            class="inline-flex h-11 cursor-pointer items-center gap-1 text-sm hover:text-highlighted"
+            class="hit-44 relative inline-flex h-10 cursor-pointer items-center gap-1 text-sm hover:text-highlighted lg:h-11"
             data-bulk-cancel
             data-triage-cancel
             @click="closeTriage"
@@ -155,7 +169,7 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
       </div>
 
       <template
-        v-if="!isDesktop || barUp || selecting || inbox"
+        v-if="!isDesktop || barUp || selecting || (inbox && !!triage?.hasTargets)"
         #dock
       >
         <div
@@ -189,7 +203,8 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
             color="primary"
             variant="solid"
             size="lg"
-            :disabled="!triage.count"
+            :disabled="!triage.count || triage.applying"
+            :loading="triage.applying"
             :label="triage.count ? `Переместить ${count(triage.count, RECORD_FORMS)}` : 'Переместить'"
             trailing-icon="i-lucide-arrow-right"
             data-triage-apply
