@@ -9,6 +9,7 @@ import { useRegisterSW } from 'virtual:pwa-register/vue'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import {
+  checkForUpdate,
   preserveDrafts,
   setCacheReset,
   setUpdateApply,
@@ -20,6 +21,7 @@ import {
   waitForInstalling
 } from '~/composables/useAppUpdate'
 
+const FOCUS_COOLDOWN_MS = 30_000
 const CHECK_MS = 15 * 60_000
 /** How long an update waits in front of the person before the quiet notice may show (option В) */
 const STALE_MS = 30 * 60_000
@@ -106,8 +108,11 @@ export default defineNuxtPlugin(() => {
         if (safe()) void apply()
         return
       }
-      // Check immediately on cold start so newly deployed builds aren't delayed 15 min
-      check()
+      // A first installation has no previous worker to replace.
+      if (r?.active) check()
+    },
+    onRegisterError() {
+      if (!updateWaiting.value) updateResult.value = navigator.onLine ? 'error' : 'offline'
     },
     onNeedRefresh() {
       waiting()
@@ -165,33 +170,39 @@ export default defineNuxtPlugin(() => {
     await apply()
   })
 
-  setUpdateCheck(async () => {
+  let lastCheck = -Infinity
+  setUpdateCheck(async (signal) => {
+    lastCheck = Date.now()
     if (updateWaiting.value || registration?.waiting) {
       waiting()
       return 'available'
     }
     if (!navigator.onLine) return 'offline'
-    const reg = registration ?? await navigator.serviceWorker.getRegistration().catch(() => undefined)
-    if (!reg) return 'unsupported'
+    const reg = registration ?? await navigator.serviceWorker.getRegistration()
+    if (signal.aborted) return 'timeout'
+    if (!reg) return import.meta.dev ? 'unsupported' : 'error'
     registration = reg
-    await reg.update()
+    if (!reg.waiting && !reg.installing) await reg.update()
+    if (signal.aborted) return 'timeout'
+    const installing = reg.installing
+    if (installing && !reg.waiting) {
+      const installed = await waitForInstalling(installing, signal)
+      if (signal.aborted) return 'timeout'
+      if (!installed && !reg.waiting && installing.state === 'redundant') return 'error'
+    }
     if (reg.waiting) {
       waiting()
       return 'available'
-    }
-    if (reg.installing) {
-      const installed = await waitForInstalling(reg.installing)
-      if (installed || reg.waiting) {
-        waiting()
-        return 'available'
-      }
     }
     return 'current'
   })
 
   function check() {
-    if (!registration || registration.installing || !navigator.onLine) return
-    registration.update().catch(() => {})
+    if (updateWaiting.value) {
+      if (safe()) void apply()
+      return
+    }
+    void checkForUpdate()
   }
 
   const touch = () => {
@@ -209,6 +220,11 @@ export default defineNuxtPlugin(() => {
       return
     }
     touched = false
+    check()
+  })
+  // A different window can take focus without hiding this tab.
+  window.addEventListener('focus', () => {
+    if (hidden() || Date.now() - lastCheck < FOCUS_COOLDOWN_MS) return
     check()
   })
   window.addEventListener('online', check)

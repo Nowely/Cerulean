@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
@@ -71,6 +71,12 @@ describe('useAppUpdate', () => {
     updateCheckedAt.value = null
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
   it('tracks checkForUpdate outcomes and prevents overlapping checks', async () => {
     let calls = 0
     let release!: (res: 'available' | 'current') => void
@@ -88,7 +94,7 @@ describe('useAppUpdate', () => {
 
     release('available')
     await expect(first).resolves.toBe('available')
-    await concurrent
+    await expect(concurrent).resolves.toBe('available')
     expect(updateChecking.value).toBe(false)
     expect(updateResult.value).toBe('available')
     expect(updateCheckedAt.value).toBeTypeOf('number')
@@ -105,26 +111,127 @@ describe('useAppUpdate', () => {
     expect(updateChecking.value).toBe(false)
   })
 
+  it('bounds even a stalled registration lookup and ignores an expired check after retry', async () => {
+    installUpdate(vi.fn())
+    let finish!: (reg: ServiceWorkerRegistration) => void
+    const getRegistration = vi.fn(() => new Promise<ServiceWorkerRegistration>((resolve) => {
+      finish = resolve
+    }))
+    Object.assign(navigator.serviceWorker, { getRegistration })
+    const first = checkForUpdate()
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(updateChecking.value).toBe(false)
+    await expect(first).resolves.toBe('timeout')
+    expect(updateCheckedAt.value).toBeNull()
+
+    getRegistration.mockResolvedValueOnce({ update: vi.fn() } as unknown as ServiceWorkerRegistration)
+    await expect(checkForUpdate()).resolves.toBe('current')
+    const checked = updateCheckedAt.value
+    expect(checked).toBe(Date.now())
+    finish({ waiting: {} } as ServiceWorkerRegistration)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updateWaiting.value).toBe(false)
+    expect(updateResult.value).toBe('current')
+    expect(updateCheckedAt.value).toBe(checked)
+  })
+
+  it('shares automatic and manual checks, throttles focus and recovers after a network stall', async () => {
+    const { hooks } = installUpdate(vi.fn())
+    const update = vi.fn(async () => {})
+    const reg = { update, active: {}, waiting: null }
+    hooks.onRegisteredSW!('', reg as unknown as ServiceWorkerRegistration)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(update).toHaveBeenCalledOnce()
+    const success = updateCheckedAt.value
+    expect(success).toBeTypeOf('number')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    let finish!: () => void
+    update.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finish = resolve
+    }))
+    window.dispatchEvent(new Event('focus'))
+    const joined = checkForUpdate()
+    expect(update).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(updateChecking.value).toBe(false)
+    await expect(joined).resolves.toBe('timeout')
+    expect(updateCheckedAt.value).toBe(success)
+    await expect(checkForUpdate()).resolves.toBe('current')
+    Object.assign(reg, { waiting: {} })
+    finish()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updateResult.value).toBe('current')
+    expect(updateWaiting.value).toBe(false)
+
+    Object.assign(reg, { waiting: null })
+    window.dispatchEvent(new Event('focus'))
+    expect(update).toHaveBeenCalledTimes(3)
+    update.mockRejectedValueOnce(new Error('offline'))
+    window.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updateResult.value).toBe('error')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updateResult.value).toBe('current')
+    expect(update).toHaveBeenCalledTimes(5)
+    const lastSuccess = updateCheckedAt.value
+    Object.assign(navigator, { onLine: false })
+    await expect(checkForUpdate()).resolves.toBe('offline')
+    expect(updateCheckedAt.value).toBe(lastSuccess)
+    expect(update).toHaveBeenCalledTimes(5)
+  })
+
+  it('uses the remaining budget for installation and still accepts a later worker event', async () => {
+    const { hooks, switchWorker } = installUpdate(vi.fn())
+    const worker = fakeWorker('installing')
+    const remove = vi.spyOn(worker, 'removeEventListener')
+    const reg = {
+      active: {},
+      update: async () => {
+        await new Promise(resolve => setTimeout(resolve, 10_000))
+        Object.assign(reg, { installing: worker })
+      }
+    }
+    hooks.onRegisteredSW!('', reg as unknown as ServiceWorkerRegistration)
+    await vi.advanceTimersByTimeAsync(11_999)
+    expect(updateChecking.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updateChecking.value).toBe(false)
+    expect(updateResult.value).toBe('timeout')
+    expect(remove).toHaveBeenCalledOnce()
+    expect(updateCheckedAt.value).toBeNull()
+
+    window.dispatchEvent(new Event('keydown'))
+    worker.transition('installed')
+    Object.assign(reg, { installing: null, waiting: worker })
+    hooks.onNeedRefresh!()
+    expect(updateResult.value).toBe('available')
+    expect(switchWorker).not.toHaveBeenCalled()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(switchWorker).toHaveBeenCalledOnce()
+  })
+
   it('resolves waitForInstalling cleanly on installed, redundant, activated, or timeout', async () => {
+    const controller = new AbortController()
     const w1 = fakeWorker('installing')
-    const p1 = waitForInstalling(w1, 1000)
+    const p1 = waitForInstalling(w1, controller.signal)
     w1.transition('installed')
     await expect(p1).resolves.toBe(true)
 
     const w2 = fakeWorker('installing')
-    const p2 = waitForInstalling(w2, 1000)
+    const p2 = waitForInstalling(w2, controller.signal)
     w2.transition('redundant')
     await expect(p2).resolves.toBe(false)
 
-    await expect(waitForInstalling(fakeWorker('installed'), 100)).resolves.toBe(true)
-    await expect(waitForInstalling(fakeWorker('activated'), 100)).resolves.toBe(false)
+    await expect(waitForInstalling(fakeWorker('installed'), controller.signal)).resolves.toBe(true)
+    await expect(waitForInstalling(fakeWorker('activated'), controller.signal)).resolves.toBe(false)
 
-    vi.useFakeTimers()
     const stalled = fakeWorker('installing')
-    const pTimeout = waitForInstalling(stalled, 500)
-    vi.advanceTimersByTime(500)
+    const pTimeout = waitForInstalling(stalled, controller.signal)
+    controller.abort()
     await expect(pTimeout).resolves.toBe(false)
-    vi.useRealTimers()
   })
 
   it('blocks background updates while typing and preserves a mounted draft before a forced update', async () => {
@@ -167,9 +274,6 @@ describe('useAppUpdate', () => {
       expect(events).toEqual(['kept', 'apply', 'apply'])
     } finally {
       scope.stop()
-      vi.useRealTimers()
-      vi.restoreAllMocks()
-      vi.unstubAllGlobals()
     }
   })
 
@@ -216,9 +320,6 @@ describe('useAppUpdate', () => {
       expect(takeDraft('home')).toEqual(draft)
     } finally {
       scope.stop()
-      vi.useRealTimers()
-      vi.restoreAllMocks()
-      vi.unstubAllGlobals()
     }
   })
 

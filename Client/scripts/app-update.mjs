@@ -84,6 +84,11 @@ function result(name, ok) {
 // Back to the front after use: the new build switches before the person touches anything
 {
   const { ctx, p } = await installed()
+  // The app shell must not intercept a direct navigation to the worker in a controlled tab.
+  const script = await ctx.newPage()
+  const response = await script.goto(`${URL}sw.js`)
+  result('upd-script: worker URL serves JavaScript', response?.ok() && /javascript/.test(response.headers()['content-type']))
+  await script.close()
   await touch(p)
   await serve('B')
   await setVis(p, 'hidden')
