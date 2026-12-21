@@ -1,10 +1,10 @@
 // Monotonic clock, touch scopes, cross-tab broadcast coalescing, system page switching,
 // incoming tab reconciliation, and held-record waiting queue for useDataStore.
 // Zero db/* imports: all storage/TabSync I/O flows through structural callbacks from stores/data.ts.
-import type { ComputedRef, Ref } from 'vue'
+import { ref, type ComputedRef, type Ref } from 'vue'
 import { isSystemPageKind, type Entry, type Id, type Page, type Rec, type Section, type Settings } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
-import { noneGone, remapRecord, SYNC_KINDS, type CloudMeta, type First, type Gone, type SyncKind } from '~/domain/bucket'
+import { noneGone, remapRecord, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type SyncKind } from '~/domain/bucket'
 import { DEFAULT_SETTINGS } from '~/domain/factory'
 import type { Dataset } from '~/domain/seed'
 import { migratePage, migrateRecord } from '~/domain/migrate'
@@ -50,15 +50,20 @@ export function createReplication(ctx: ReplicationContext) {
   // made here after a round trip is always later than what that round trip brought, whatever the other device's clock
 
   let clock = 0
+  const lastStamp = ref(0)
 
   function stamp(): number {
     clock = Math.max(Date.now(), clock + 1)
+    lastStamp.value = clock
     return clock
   }
 
   /** A stamp seen elsewhere (another tab, the bucket) */
   function see(at: number | undefined) {
-    if (at && at > clock) clock = at
+    if (at && at > clock) {
+      clock = at
+      lastStamp.value = clock
+    }
   }
 
   /** The latest stamp given here: a round trip marks what it sends with it */
@@ -273,7 +278,7 @@ export function createReplication(ctx: ReplicationContext) {
   }
 
   function take(kind: SyncKind, id: Id, value: SyncEntity | undefined, pageMap = pages.value) {
-    see(value?.updatedAt)
+    if (value) see(stampOf(value))
     if (reconcileIncoming(kind, id, value)) return
     if (kind === 'pages') into(pageMap, id, value && migratePage(value as Page).page)
     else if (kind === 'sections') into(sections.value, id, value as Section | undefined)
@@ -301,7 +306,10 @@ export function createReplication(ctx: ReplicationContext) {
     if (all || meta.has('settings')) settings.value = { ...DEFAULT_SETTINGS, ...(meta.get('settings') as Partial<Settings> | undefined) }
     if (all || meta.has('learned')) learned.value = (meta.get('learned') as Learned | undefined) ?? {}
     if (all || meta.has('cloud')) cloud.value = (meta.get('cloud') as CloudMeta | undefined) ?? null
-    if (all || meta.has('gone')) gone.value = { ...noneGone(), ...(meta.get('gone') as Gone | undefined) }
+    if (all || meta.has('gone')) {
+      gone.value = { ...noneGone(), ...(meta.get('gone') as Gone | undefined) }
+      for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) see(at)
+    }
     if (all || meta.has('stamps')) stamps.value = { settings: 0, learned: 0, ...(meta.get('stamps') as Stamps | undefined) }
     see(Math.max(stamps.value.settings, stamps.value.learned))
   }
@@ -331,6 +339,7 @@ export function createReplication(ctx: ReplicationContext) {
     stamp,
     see,
     clockNow,
+    lastStamp,
     getSeq: () => seq,
     getTouched: (key: string) => touched.get(key) ?? 0,
     getOutgoing: () => outgoing,

@@ -9,7 +9,7 @@ import { useTemplates } from '~/composables/useTemplates'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { isOverdue } from '~/domain/dates'
 import { emptyListCounters, hasValue, isCounter, isListCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
-import { bodyOf, docText } from '~/domain/body'
+import { previewText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
 import { asListed } from '~/domain/views'
 import type { MenuItem } from '../overlay/ActionMenu.vue'
@@ -192,7 +192,7 @@ export function useRecordRowModel(props: RecordRowModelInput, cb: RecordRowModel
    * Mail and Telegram), its lines joined by a space: it replaces the note glyph of «Справа в строке», and the view can
    * still switch it off (v24 fixes, 14)
    */
-  const noteLine = computed(() => props.view?.noteOff ? '' : docText(bodyOf(props.rec), data.nameOf).split('\n').map(l => l.trim()).filter(Boolean).join(' '))
+  const noteLine = computed(() => props.view?.noteOff ? '' : previewText(props.rec, data.nameOf, 200))
 
   function step(by: number) {
     if (!stock.value) return

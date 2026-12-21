@@ -29,6 +29,7 @@ export interface SyncActionsContext {
   cloud: Ref<CloudMeta | null>
   gone: Ref<Gone>
   stamps: Ref<Stamps>
+  lastStamp: Ref<number>
   unsaved: ComputedRef<boolean>
   hasStorage: () => boolean
   getDatasetId: () => string | undefined
@@ -64,9 +65,11 @@ export interface SyncActionsContext {
   receive: (change: SyncChange, start?: number) => Promise<void>
 }
 
+const NO_PENDING: { count: number, first: number | null } = Object.freeze({ count: 0, first: null })
+
 export function createSyncActions(ctx: SyncActionsContext) {
   const {
-    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, unsaved,
+    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, lastStamp, unsaved,
     hasStorage, getDatasetId, isReplacing, getSeq, clockNow, getOutgoing, attachOutgoingSystem,
     beginTouchScope, runBatch, keeping, replaceAll, datasetBatch, mergeBatch, switchesPage,
     publishPages, saveMany, drop, saveMeta, take, readMeta, tell, see, stamp, receive
@@ -214,6 +217,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
    * Changes to show in Settings. Journal lines ride along with the records they made and do not count twice.
    */
   function pendingAfter(since: number): { count: number, first: number | null } {
+    if (lastStamp.value <= since) return NO_PENDING
     let count = 0
     let first: number | null = null
     const add = (at: number) => {
@@ -227,7 +231,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
     for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) add(at)
     add(stamps.value.settings)
     add(stamps.value.learned)
-    return { count, first }
+    return count === 0 ? NO_PENDING : { count, first }
   }
 
   /** Stage a pull and, on first connect, any starter removals and renamed references before it.

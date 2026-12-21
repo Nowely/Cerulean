@@ -5,7 +5,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec, RecTemplate } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { isStockProperty, isSystemPropType, optionColor, pageHasSubitems, readNumberInput, TYPE_ICONS } from '~/domain/props'
+import { isStockProperty, isSystemPropType, optionColor, readNumberInput, TYPE_ICONS } from '~/domain/props'
 import { formatDue } from '~/domain/dates'
 import { useToday } from '~/composables/useNow'
 import TitleField from '../common/TitleField.vue'
@@ -55,7 +55,7 @@ function dateLabel(prop: PropDef): string {
 }
 
 const subs = computed(() => props.tpl.subs)
-const showSubs = computed(() => pageHasSubitems(props.page, data.liveRecords) || subs.value.length > 0)
+const showSubs = computed(() => data.pageHasSubitems(props.page) || subs.value.length > 0)
 const rows: (InstanceType<typeof TemplateSub> | null)[] = []
 const keepRow = (i: number, el: unknown) => {
   rows[i] = el as InstanceType<typeof TemplateSub> | null

@@ -67,6 +67,7 @@ const templates = useTemplates()
 
 const rootEl = useTemplateRef<HTMLElement>('rootEl')
 const scrollerEl = useTemplateRef<HTMLElement>('scrollerEl')
+const ghostEl = useTemplateRef<HTMLElement>('ghostEl')
 
 function toggle(rec: Rec) {
   toggleRec(rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: true })
@@ -235,6 +236,11 @@ const ghostStyle = computed(() => {
     transform: `translate3d(${cur.x - cur.offsetX}px, ${cur.y - cur.offsetY}px, 0) scale(1.02)`
   }
 })
+watch([ghostEl, drag.ghostPos], ([el, pos]) => {
+  const cur = drag.active.value
+  if (!el || !cur || !pos) return
+  el.style.transform = `translate3d(${pos.x - cur.offsetX}px, ${pos.y - cur.offsetY}px, 0) scale(1.02)`
+}, { flush: 'post' })
 
 // ---------- keyboard reordering (Alt + Arrow keys) ----------
 
@@ -403,9 +409,10 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             :rec="r"
             :page="page"
             :view="view"
+            :col-id="c.id"
             :shown-props="shownProps"
             :next-col="nextOf(c.id)"
-            :menu-items="menuFor(r, c.id)"
+            :menu-for="menuFor"
             :subs-text="subsOf(r)"
             :inventory="isInv(r)"
             :has-card-props="hasCardProps(r)"
@@ -478,6 +485,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
       to="body"
     >
       <div
+        ref="ghostEl"
         data-board-ghost
         class="pointer-events-none fixed top-0 left-0 z-50 rounded-card border border-line2 bg-elev py-1.5 pr-3 shadow-float ring ring-ring"
         :style="ghostStyle"

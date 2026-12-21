@@ -87,7 +87,7 @@ watch(() => props.page.id, () => {
 const openInboxRecords = computed(() => props.page.kind === 'inbox' ? records.value.filter(r => !r.done && !r.parentId) : [])
 const today = computed(() => props.page.kind === 'today')
 /** Any record of its own, done or not: the page's views (its tabs) show from the first one (main flow, item 2) */
-const hasOwn = computed(() => data.liveRecords.some(r => r.pageId === props.page.id))
+const hasOwn = computed(() => records.value.length > 0 || data.hasSubitems(props.page.id))
 const gathers = computed(() => props.page.views.some(collects))
 /**
  * A page with no records and no kind yet (no template) is its title and its text (main flow, item 16, as a

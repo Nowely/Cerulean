@@ -36,7 +36,12 @@ const { create } = useCreatePage()
 const gallery = useTemplateGallery()
 
 const onSettings = computed(() => side && route.path.startsWith('/settings'))
-const sign = computed(() => cloud.sign(now.value))
+const sign = computed(() => {
+  if (!cloud.on) return null
+  if (cloud.stopped) return 'warn' as const
+  if (cloud.online) return null
+  return cloud.sign(now.value)
+})
 const signLabel = computed(() => sign.value === 'warn' ? 'Синхронизация остановлена' : `Синхронизация ждёт сети: ${pendingWords(cloud.pending.count)}`)
 /** Настройки first, the sheet over them: closing it stays in Настройки */
 async function openSync() {

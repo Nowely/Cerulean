@@ -122,24 +122,18 @@ export function isDropLineBefore(dragActive: BoardDragState | null, col: BoardCo
   if (!dragActive || !isDropTargetBoardCol(dragActive, col.id)) return false
   const rec = col.records[recIndex]
   if (!rec || rec.id === dragActive.id) return false
-  const othersIndex = col.records.slice(0, recIndex).filter(r => r.id !== dragActive.id).length
+  const origIndex = dragActive.fromColId === col.id ? col.records.findIndex(r => r.id === dragActive.id) : -1
+  const othersIndex = origIndex >= 0 && origIndex < recIndex ? recIndex - 1 : recIndex
   if (dragActive.target!.index !== othersIndex) return false
-  if (dragActive.fromColId === col.id) {
-    const origIndex = col.records.findIndex(r => r.id === dragActive.id)
-    if (origIndex === othersIndex) return false
-  }
-  return true
+  return origIndex !== othersIndex
 }
 
 export function isDropLineAtEnd(dragActive: BoardDragState | null, col: BoardColumn): boolean {
   if (!dragActive || !isDropTargetBoardCol(dragActive, col.id)) return false
-  const othersCount = col.records.filter(r => r.id !== dragActive.id).length
+  const origIndex = dragActive.fromColId === col.id ? col.records.findIndex(r => r.id === dragActive.id) : -1
+  const othersCount = origIndex >= 0 ? col.records.length - 1 : col.records.length
   if (dragActive.target!.index !== othersCount) return false
-  if (dragActive.fromColId === col.id) {
-    const origIndex = col.records.findIndex(r => r.id === dragActive.id)
-    if (origIndex === othersCount) return false
-  }
-  return true
+  return origIndex !== othersCount
 }
 
 export function nextBoardColumn(columns: BoardColumn[], byDue: boolean, colId: string): BoardColumn | undefined {

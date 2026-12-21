@@ -159,14 +159,17 @@ const rowsByDay = computed<[string, Rec[]][]>(() => {
   if (isDesktop.value) return []
   return [[picked.value, byDay.value.get(picked.value) ?? []]]
 })
-const dateLabel = (d: string) => capitalize(keyToDate(d).toLocaleDateString('ru-RU', {
-  day: 'numeric', month: 'long', weekday: 'long', year: props.searching ? 'numeric' : undefined
-}))
+const DATE_LABEL_FMT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', weekday: 'long' })
+const DATE_LABEL_YEAR_FMT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', weekday: 'long', year: 'numeric' })
+const DAY_SHEET_FMT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' })
+const DAY_CELL_FMT = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' })
+
+const dateLabel = (d: string) => capitalize((props.searching ? DATE_LABEL_YEAR_FMT : DATE_LABEL_FMT).format(keyToDate(d)))
 const daySheetRecords = computed(() => daySheet.value ? (byDay.value.get(daySheet.value) ?? []) : [])
-const daySheetTitle = computed(() => daySheet.value ? capitalize(keyToDate(daySheet.value).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' })) : '')
+const daySheetTitle = computed(() => daySheet.value ? capitalize(DAY_SHEET_FMT.format(keyToDate(daySheet.value))) : '')
 const dayLabel = (d: string) => {
   const n = byDay.value.get(d)?.length ?? 0
-  return `${keyToDate(d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}${d === today.value ? ', сегодня' : ''}${n ? `, записей: ${n}` : ''}`
+  return `${DAY_CELL_FMT.format(keyToDate(d))}${d === today.value ? ', сегодня' : ''}${n ? `, записей: ${n}` : ''}`
 }
 </script>
 

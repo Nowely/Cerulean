@@ -17,7 +17,11 @@ const cloud = useCloudStore()
 const today = useToday()
 const side = useSide()
 
-const due = computed(() => !data.storageError && copyDue(data.settings, Object.values(data.records), today.value, data.persisted, cloud.working))
+const due = computed(() => {
+  if (data.storageError || data.persisted || cloud.working) return false
+  const recs = data.settings.copiedAt ? [] : Object.values(data.records)
+  return copyDue(data.settings, recs, today.value, data.persisted, cloud.working)
+})
 const last = computed(() => data.settings.copiedAt ? `Последняя копия ${formatDate(data.settings.copiedAt, today.value)}` : 'Копию ещё не сохраняли')
 </script>
 

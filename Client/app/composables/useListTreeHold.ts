@@ -1,8 +1,15 @@
-import { onBeforeUnmount, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, shallowRef } from 'vue'
 import type { Id } from '~/domain/types'
 
 export type TreeDrop = { id: Id, target: Id, zone: 'inside' | 'before' | 'after', x: number }
-type Held = { id: Id, rect: DOMRect, down: boolean, offset: { x: number, y: number } | null }
+type Held = { id: Id, rect: DOMRect, down: boolean }
+
+function sameOver(a: TreeDrop | null, b: TreeDrop | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  if (a.id !== b.id || a.target !== b.target || a.zone !== b.zone) return false
+  return a.zone === 'inside' || Math.floor(a.x / 8) === Math.floor(b.x / 8)
+}
 
 export function useListTreeHold(options: {
   disabled: (id: Id) => boolean
@@ -10,6 +17,8 @@ export function useListTreeHold(options: {
   drop: (drop: TreeDrop) => void
 }) {
   const held = shallowRef<Held | null>(null)
+  const offset = shallowRef<{ x: number, y: number } | null>(null)
+  const dragging = computed(() => offset.value !== null)
   const over = shallowRef<TreeDrop | null>(null)
   let press: { id: Id, el: HTMLElement, pointer: number, x: number, y: number, timer: ReturnType<typeof setTimeout> } | null = null
 
@@ -24,6 +33,7 @@ export function useListTreeHold(options: {
   function close() {
     clearPress()
     held.value = null
+    offset.value = null
     over.value = null
   }
   function stopScroll(e: TouchEvent) {
@@ -38,7 +48,8 @@ export function useListTreeHold(options: {
     const { clientX: x, clientY: y } = e
     const timer = setTimeout(() => {
       if (!press || options.disabled(id)) return
-      held.value = { id, rect: el.getBoundingClientRect(), down: true, offset: null }
+      offset.value = null
+      held.value = { id, rect: el.getBoundingClientRect(), down: true }
       navigator.vibrate?.(10)
     }, 400)
     press = { id, el, pointer, x, y, timer }
@@ -56,16 +67,20 @@ export function useListTreeHold(options: {
       if (distance > 8) clearPress()
       return
     }
-    if (distance <= 6 && !held.value.offset) return
+    if (distance <= 6 && !offset.value) return
     e.preventDefault()
-    held.value = { ...held.value, offset: { x: dx, y: dy } }
+    offset.value = { x: dx, y: dy }
     const el = document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest<HTMLElement>('[data-tree-row]')).find(Boolean)
     const rect = el?.getBoundingClientRect()
-    if (!el || !rect || !el.dataset.treeRow) return void (over.value = null)
+    if (!el || !rect || !el.dataset.treeRow) {
+      if (over.value !== null) over.value = null
+      return
+    }
     const fraction = (e.clientY - rect.top) / rect.height
     const zone = fraction < 0.25 ? 'before' : fraction > 0.75 ? 'after' : 'inside'
     const candidate: TreeDrop = { id: press.id, target: el.dataset.treeRow, zone, x: e.clientX }
-    over.value = options.target(candidate) ? candidate : null
+    const next = options.target(candidate) ? candidate : null
+    if (!sameOver(over.value, next)) over.value = next
   }
   function suppressClick() {
     const stop = (e: Event) => {
@@ -86,10 +101,11 @@ export function useListTreeHold(options: {
     if (!held.value) return clearPress()
     suppressClick()
     const drop = over.value
-    const dragging = !!held.value.offset
+    const wasDragging = offset.value !== null
     clearPress()
-    if (dragging) {
+    if (wasDragging) {
       held.value = null
+      offset.value = null
       over.value = null
       if (drop) options.drop(drop)
     } else held.value = { ...held.value, down: false }
@@ -98,5 +114,5 @@ export function useListTreeHold(options: {
     close()
   }
   onBeforeUnmount(close)
-  return { held, over, down, close }
+  return { held, offset, dragging, over, down, close }
 }

@@ -3,7 +3,7 @@
 // «Удалить навсегда», which asks first (v23, B7, M12)
 import { computed } from 'vue'
 import { useHead, useRouter } from '#imports'
-import type { Page } from '~/domain/types'
+import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useToday } from '~/composables/useNow'
@@ -33,9 +33,16 @@ type Item = typeof data.trash[number]
 const items = computed<Item[]>(() => data.trash)
 const keyOf = (i: Item) => i.kind === 'page' ? i.page.id : i.rec.id
 
-/** Records that go with a deleted page */
+/** Records that go with a deleted page, indexed in one pass */
+const insideCounts = computed(() => {
+  const counts = new Map<Id, number>()
+  for (const r of Object.values(data.records)) {
+    if (!r.parentId && !r.deletedAt) counts.set(r.pageId, (counts.get(r.pageId) ?? 0) + 1)
+  }
+  return counts
+})
 function inside(page: Page): number {
-  return Object.values(data.records).filter(r => r.pageId === page.id && !r.parentId && !r.deletedAt).length
+  return insideCounts.value.get(page.id) ?? 0
 }
 
 /** «Задачи · удалено вчера», «4 записи · удалено 14 окт» (a page: its glyph says so): only the day, on one line; it wraps after a «·», never inside a date */

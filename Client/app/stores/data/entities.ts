@@ -236,16 +236,23 @@ export function createEntityActions(ctx: EntityActionsContext) {
    */
   function follow(id: Id, was: string, now: string) {
     if (!was.trim() || !now.trim()) return
+    const recPatches = new Map<Id, Partial<Rec>>()
     for (const r of Object.values(records.value)) {
       if (!r.links?.includes(id)) continue
       const text = retitle(r.text, was, now)
-      if (text !== r.text) updateRecord(r.id, { text })
+      if (text !== r.text) recPatches.set(r.id, { text })
     }
+    if (recPatches.size) updateRecords(recPatches)
+    const changedEntries: Entry[] = []
     for (const e of entries.value) {
       if (!e.links?.includes(id)) continue
       const text = retitle(e.text, was, now)
-      if (text !== e.text) updateEntry(e.id, { text })
+      if (text !== e.text) {
+        e.text = text
+        changedEntries.push(e)
+      }
     }
+    if (changedEntries.length) saveMany('entries', changedEntries, 'edit')
   }
 
   /**

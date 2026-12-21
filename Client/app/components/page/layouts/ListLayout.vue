@@ -18,7 +18,7 @@ import { useStockSessions } from '~/composables/useStockSessions'
 import { useViewFolded } from '~/composables/useViewFolded'
 import { computeViewSummary, limitGroups, listGroups, type Group } from '~/domain/views'
 import { stockSection } from '~/domain/stock'
-import { isListPage, optionOf, pageHasSubitems } from '~/domain/props'
+import { isListPage, optionOf } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import { listTree, matchedRows, type TreeMatches, type VisibleListGroup } from './listTree'
 import { useListDrag } from './useListDrag'
@@ -128,7 +128,7 @@ function add(group: Group | undefined, text: string, skippedProps?: ReadonlySet<
   emit('add', text, skippedProps, seed)
 }
 
-const hasSubitems = computed(() => pageHasSubitems(props.page, data.liveRecords))
+const hasSubitems = computed(() => data.pageHasSubitems(props.page))
 const visibleGroups = computed<VisibleListGroup[]>(() => {
   const foldedRecords = new Set(data.settings.folded)
   return shown.value.filter(g => !props.matches || g.records.length).map(g => ({
@@ -325,7 +325,7 @@ function clearDone(ids?: Id[]) {
     :title="controller.heldRecord.value.text"
     :rect="controller.tree.held.value.rect"
     :down="controller.tree.held.value.down"
-    :offset="controller.tree.held.value.offset"
+    :offset="controller.tree.offset.value"
     :items="controller.heldItems.value"
     @close="controller.tree.close()"
     @open="controller.openHeld"

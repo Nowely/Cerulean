@@ -139,11 +139,14 @@ function cardOrder(records: Rec[]): Rec[] {
     return `${due.date} ${String(due.time ? h! * 60 + m! : 1500).padStart(4, '0')}`
   }
   const newest = (a: Rec, b: Rec) => b.addedAt - a.addedAt || a.order - b.order
-  return [...records].sort((a, b) => {
-    if (a.due && b.due) return key(a.due) < key(b.due) ? -1 : key(a.due) > key(b.due) ? 1 : newest(a, b)
-    if (a.due || b.due) return a.due ? -1 : 1
-    return newest(a, b)
-  })
+  return records
+    .map(rec => ({ rec, key: rec.due ? key(rec.due) : null }))
+    .sort((a, b) => {
+      if (a.key && b.key) return a.key < b.key ? -1 : a.key > b.key ? 1 : newest(a.rec, b.rec)
+      if (a.key || b.key) return a.key ? -1 : 1
+      return newest(a.rec, b.rec)
+    })
+    .map(x => x.rec)
 }
 
 /** A name as the card says it: preserves user capitalization, with its day and time when dated */

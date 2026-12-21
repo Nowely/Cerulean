@@ -45,7 +45,7 @@ const copiedAt = computed(() => data.settings.copiedAt)
 /** The status line carries the copy's state (v23, B6, M11): «копии нет» or «копия 12 сентября» */
 const copyState = computed(() => copiedAt.value ? `копия ${formatDate(copiedAt.value, today.value)}` : 'копии нет')
 /** «Сохранить» in the status line while a copy is due: none yet, or the monthly reminder of Главная is due */
-const copyNeeded = computed(() => !copiedAt.value || copyDue(data.settings, Object.values(data.records), today.value, data.persisted, cloud.working))
+const copyNeeded = computed(() => !copiedAt.value || (!data.persisted && !cloud.working && copyDue(data.settings, [], today.value, data.persisted, cloud.working)))
 /** The status line while sync is on: the copy is in the bucket (its name with unbroken hyphens), or sync stopped */
 const syncLine = computed(() => cloud.meta ? `Работает офлайн, копия в бакете «${cloud.meta.bucket.replace(/-/g, '\u2011')}»${cloud.stopped ? ' · синхронизация остановлена' : ''}` : '')
 </script>

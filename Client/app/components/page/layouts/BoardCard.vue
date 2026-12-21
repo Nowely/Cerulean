@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Single Kanban card inside BoardLayout. Keeps <article> as the single root without declaring
 // pointerdown/keydown emits so parent drag/keyboard listeners fall through directly to <article>.
+import { computed, ref } from 'vue'
 import type { Id, Page, Rec, ViewDef } from '~/domain/types'
 import { nb } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
@@ -12,13 +13,14 @@ import QuantityChip from '../../record/QuantityChip.vue'
 import StockStepper from '../../record/StockStepper.vue'
 import type { BoardColumn, ShownBoardProp } from './boardModel'
 
-defineProps<{
+const props = defineProps<{
   rec: Rec
   page: Page
   view: ViewDef
+  colId: string
   shownProps: ShownBoardProp[]
   nextCol?: BoardColumn
-  menuItems: MenuItem[][]
+  menuFor: (rec: Rec, colId: string) => MenuItem[][]
   subsText: string | null
   inventory: boolean
   hasCardProps: boolean
@@ -38,6 +40,11 @@ const emit = defineEmits<{
   'move-next': []
   'stock-open': [id: Id, open: boolean]
 }>()
+
+const EMPTY_MENU: MenuItem[][] = []
+const menuOpen = ref(false)
+// Evaluate card menu lazily on open; keep last snapshot during close animation without staying subscribed while idle.
+const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(props.rec, props.colId) : (prev ?? EMPTY_MENU))
 </script>
 
 <template>
@@ -151,6 +158,7 @@ const emit = defineEmits<{
       class="order-1 pt-0.5 lg:pt-1 lg:pr-1 lg:opacity-0 lg:transition-opacity lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
     >
       <ActionMenu
+        v-model:open="menuOpen"
         :items="menuItems"
         :title="rec.text"
         :label="`Действия: ${rec.text}`"

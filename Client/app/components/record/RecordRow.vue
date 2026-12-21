@@ -104,16 +104,22 @@ watch(() => swipe.offset.value, (next, prev) => {
 })
 onBeforeUnmount(() => clearTimeout(swipeFadeTimer))
 
+const EMPTY_MENU: never[] = []
 // Until the menu code is in (useLater) the row, its hover buttons and «⋯» stand without their menus and
 // tooltips; a phone never gets the right-click menu or the tooltips at all
 const hovering = ref(false)
 // Keep a menu mounted after its first open so closing animations, focus and pending actions can finish.
 const menuOpen = ref<boolean>()
 const moveOpen = ref(false)
-const toolsReady = computed(() => (hovering.value || menuOpen.value !== undefined) && later.ready.value)
+const menuActive = computed(() => hovering.value || menuOpen.value !== undefined)
+const toolsReady = computed(() => menuActive.value && later.ready.value)
 function openMenu() {
   menuOpen.value = true
   void later.load()
+}
+function onRowPointerDown(e: PointerEvent) {
+  if (isDesktop.value && e.button === 2) hovering.value = true
+  if (!props.readonly && !props.selecting) swipe.onStart(e)
 }
 
 /** A delete from the keyboard or the menu: the focus goes on to the next row (the one above after the last), not to the page */
@@ -248,7 +254,7 @@ function onKey(e: KeyboardEvent) {
 
     <component
       :is="isDesktop && later.ready.value ? LazyUContextMenu : Bare"
-      :items="isDesktop && later.ready.value ? menu : undefined"
+      :items="isDesktop && later.ready.value && menuActive ? menu : EMPTY_MENU"
       :disabled="readonly || selecting"
     >
       <div
@@ -264,7 +270,8 @@ function onKey(e: KeyboardEvent) {
         :style="swipe.offset.value ? { '--swipe-cut': `${Math.min(actionsWidth, -swipe.offset.value)}px` } : undefined"
         @pointerenter="isDesktop && (hovering = true)"
         @pointerleave="hovering = false"
-        @pointerdown.capture="!readonly && !selecting && swipe.onStart($event)"
+        @contextmenu.capture="isDesktop && (hovering = true)"
+        @pointerdown.capture="onRowPointerDown"
         @pointermove="!readonly && !selecting && !lifted && swipe.onMove($event)"
         @pointerup="swipe.onEnd($event)"
         @pointercancel="swipe.onEnd($event)"
@@ -494,8 +501,8 @@ function onKey(e: KeyboardEvent) {
           :lifted="lifted"
           :is-desktop="isDesktop"
           :tools-ready="toolsReady"
-          :menu="menu"
-          :sheet="sheet"
+          :menu="toolsReady ? menu : EMPTY_MENU"
+          :sheet="menuOpen !== undefined ? sheet : EMPTY_MENU"
           :swipe-dragging="swipe.dragging.value"
           :on-close-auto-focus="backToRow"
           @open-menu="openMenu"

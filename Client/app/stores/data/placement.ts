@@ -2,8 +2,10 @@
 // Zero db/* imports: all persistence flows through the callbacks supplied by stores/data.ts.
 import type { ComputedRef, Ref } from 'vue'
 import type { Due, Id, Page, Rec, Section, ViewDef } from '~/domain/types'
+import type { SyncKind } from '~/domain/bucket'
 import { departmentProp } from '~/domain/departmentMemory'
 import { dropOrder, dropPlace, groupRecords, type Group } from '~/domain/views'
+import type { Save, SyncEntity } from './helpers'
 
 export interface PlacementActionsContext {
   pages: Ref<Record<Id, Page>>
@@ -13,9 +15,10 @@ export interface PlacementActionsContext {
   homePages: (sectionId: Id | null) => Page[]
   recordsOf: (pageId: Id) => Rec[]
   subitemsOf: (parentId: Id) => Rec[]
-  updatePage: (id: Id, patch: Partial<Page>) => void
   updateView: (pageId: Id, viewId: Id, patch: Partial<ViewDef>) => void
   updateRecord: (id: Id, patch: Partial<Rec>) => void
+  updateRecords: (patches: Map<Id, Partial<Rec>>) => void
+  saveMany: (kind: SyncKind, values: SyncEntity[], mode?: Save) => void
   teachDepartment: (
     id: Id,
     propId: Id,
@@ -25,7 +28,7 @@ export interface PlacementActionsContext {
 }
 
 export function createPlacementActions(ctx: PlacementActionsContext) {
-  const { pages, records, sections, byParent, homePages, recordsOf, subitemsOf, updatePage, updateView, updateRecord, teachDepartment } = ctx
+  const { pages, records, sections, byParent, homePages, recordsOf, subitemsOf, updateView, updateRecord, updateRecords, saveMany, teachDepartment } = ctx
 
   /** Move relative to a page in the destination; only the two affected lists get positions. */
   function placeHomePage(id: Id, sectionId: Id | null, before: Id | null) {
@@ -41,17 +44,21 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
     if (from === sectionId && source.every((p, i) => p.id === dest[i]?.id)) return null
     const affected = (from === sectionId ? dest : [...source.filter(p => p.id !== id), ...dest]).filter(p => p.kind === 'page')
     const old = affected.map(p => ({ id: p.id, sectionId: p.sectionId, homeOrder: p.homeOrder ? { ...p.homeOrder } : undefined }))
+    const changed: Page[] = []
     const write = (list: Page[], section: Id | null) => list.forEach((p, position) => {
       if (p.kind !== 'page') return
       if (p.sectionId === section && p.homeOrder?.sectionId === section && p.homeOrder.position === position && p.homeOrder.importGroup === undefined) return
-      updatePage(p.id, { sectionId: section, homeOrder: { sectionId: section, position } })
+      Object.assign(p, { sectionId: section, homeOrder: { sectionId: section, position } })
+      changed.push(p)
     })
     if (from !== sectionId) write(source.filter(p => p.id !== id), from)
     write(dest, sectionId)
+    if (changed.length) saveMany('pages', changed, 'edit')
     const written = new Map(affected.map(p => [p.id, { sectionId: p.sectionId, homeOrder: p.homeOrder ? { ...p.homeOrder } : undefined }]))
     return {
       from,
       undo: () => {
+        const restored: Page[] = []
         for (const previous of old) {
           const current = pages.value[previous.id]
           const after = written.get(previous.id)!
@@ -60,8 +67,10 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
           if (!current || current.deletedAt || current.sectionId !== after.sectionId
             || current.homeOrder?.sectionId !== after.homeOrder?.sectionId || current.homeOrder?.position !== after.homeOrder?.position
             || current.homeOrder?.importGroup !== after.homeOrder?.importGroup) continue
-          updatePage(previous.id, { sectionId: previous.sectionId, homeOrder: previous.homeOrder })
+          Object.assign(current, { sectionId: previous.sectionId, homeOrder: previous.homeOrder })
+          restored.push(current)
         }
+        if (restored.length) saveMany('pages', restored, 'edit')
       }
     }
   }
@@ -118,12 +127,14 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
   /** Apply the other visible rows' positions only after validating the drop. Check all of them before undo. */
   function applyDropOrder(pageId: Id, viewId: Id, moved: Id, { positions, previousSort }: ReturnType<typeof dropOrder>) {
     const changes: { id: Id, parentId: Id | null, before: number, after: number }[] = []
+    const patches = new Map<Id, Partial<Rec>>()
     for (const [id, after] of positions) {
       const other = records.value[id]
       if (!other || id === moved || other.order === after) continue
       changes.push({ id, parentId: other.parentId, before: other.order, after })
-      updateRecord(id, { order: after })
+      patches.set(id, { order: after })
     }
+    if (patches.size) updateRecords(patches)
     if (previousSort) updateView(pageId, viewId, { sort: 'manual', sortProp: undefined, sortDir: undefined })
 
     function conflict() {
@@ -133,7 +144,9 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
       })
     }
     function restore() {
-      for (const change of changes) updateRecord(change.id, { order: change.before })
+      const undoPatches = new Map<Id, Partial<Rec>>()
+      for (const change of changes) undoPatches.set(change.id, { order: change.before })
+      if (undoPatches.size) updateRecords(undoPatches)
       if (!previousSort) return true
       const page = pages.value[pageId]
       if (!page || (previousSort.sortProp && !page.props.some(p => p.id === previousSort.sortProp))) return false
