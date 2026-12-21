@@ -296,7 +296,7 @@ describe('Architecture & data-safety invariants', () => {
   })
 
   it('confines app/db/ imports strictly to stores/data.ts (single persistence boundary)', () => {
-    const dbImport = /\bfrom\s+['"](?:[@~]\/db\/|(?:\.\.\/)+db\/)[^'"]+['"]/
+    const dbImport = /\b(?:from\s+|import\s*\(\s*)['"](?:[@~]\/db\/|(?:\.\.?\/)+db\/)[^'"]+['"]/
     const violations: string[] = []
     for (const file of CODE_FILES) {
       const path = rel(file)
@@ -304,6 +304,82 @@ describe('Architecture & data-safety invariants', () => {
       const lines = readFileSync(file, 'utf8').split('\n')
       lines.forEach((line, idx) => {
         if (dbImport.test(line)) violations.push(`${path}:${idx + 1} bypasses stores/data.ts to import app/db/`)
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('keeps stores/data/* submodules acyclic and isolated from Pinia/UI layers', () => {
+    const dataSubmodules = walk(join(APP_ROOT, 'stores/data'), new Set(['.ts']))
+    expect(dataSubmodules.length).toBeGreaterThanOrEqual(9)
+    const forbidden = /\b(?:from\s+|import\s*\(\s*)['"](?:\.\.\/data(?:\.ts)?|pinia|#imports|[@~]\/(?:stores|composables|components)(?:\/[^'"]*)?|(?:\.\.\/)+(?:stores|composables|components)(?:\/[^'"]*)?)['"]/
+    const violations: string[] = []
+    for (const file of dataSubmodules) {
+      const path = rel(file)
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (forbidden.test(line)) violations.push(`${path}:${idx + 1} breaks stores/data/* DAG isolation`)
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('keeps stores/data/* internal to stores/data.ts (public store facade)', () => {
+    const internalDataImport = /\b(?:from\s+|import\s*\(\s*)['"](?:[@~]\/stores\/data\/|(?:\.\.?\/)+stores\/data\/|\.\/data\/)[^'"]+['"]/
+    const violations: string[] = []
+    for (const file of CODE_FILES) {
+      const path = rel(file)
+      if (path === 'stores/data.ts' || path.startsWith('stores/data/')) continue
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (internalDataImport.test(line)) violations.push(`${path}:${idx + 1} imports stores/data/* internals directly`)
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('confines @tiptap/*, prosemirror*, and lazy editor chunks to the async editor boundary', () => {
+    const tiptapAllowed = new Set([
+      'components/body/BodyEditor.vue',
+      'components/body/extensions.ts',
+      'components/body/useBodyCut.ts',
+      'components/body/useBodyPersistence.ts',
+      'components/body/MentionNode.vue',
+      'components/body/TaskItemNode.vue',
+      'components/body/DetailsNode.vue',
+      'components/body/CalloutNode.vue',
+      'components/composer/ComposerEditor.vue'
+    ])
+    const tiptapImport = /\b(?:from\s+|import\s*\(\s*)['"](?:@tiptap\/|prosemirror)/
+    const staticLazyEntry = /\bfrom\s+['"][^'"]*(?:BodyEditor|ComposerEditor)\.vue['"]/
+    const internalEditorHelper = /\b(?:from\s+|import\s*\(\s*)['"][^'"]*(?:body\/extensions|\/useBodyCut|\/useBodyPersistence|\.\/extensions|\.\/useBodyCut|\.\/useBodyPersistence)['"]/
+    const violations: string[] = []
+    for (const file of CODE_FILES) {
+      const path = rel(file)
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (tiptapImport.test(line) && !tiptapAllowed.has(path)) {
+          violations.push(`${path}:${idx + 1} leaks Tiptap/ProseMirror outside async editor chunk`)
+        }
+        if (staticLazyEntry.test(line)) {
+          violations.push(`${path}:${idx + 1} statically imports lazy editor entrypoint`)
+        }
+        if (internalEditorHelper.test(line) && !tiptapAllowed.has(path)) {
+          violations.push(`${path}:${idx + 1} imports internal Tiptap editor helpers outside async editor chunk`)
+        }
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('keeps the openai SDK dynamically imported (never bundled statically)', () => {
+    const staticOpenai = /^\s*import\s+(?!type\b).*?\bfrom\s+['"]openai['"]/
+    const violations: string[] = []
+    for (const file of CODE_FILES) {
+      const path = rel(file)
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (staticOpenai.test(line)) violations.push(`${path}:${idx + 1} statically imports openai`)
       })
     }
     expect(violations).toEqual([])

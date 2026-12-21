@@ -6,7 +6,7 @@ import type { Hit } from '~/domain/search'
 import { bodyOf, mentionReason } from '~/domain/body'
 import { homeOrder } from '~/domain/homeOrder'
 import { recentPages } from '~/domain/seed'
-import { allChildren, descendantsOf } from './helpers'
+import { allChildren, descendantsOf } from '~/domain/tree'
 
 /** A row of «Связано» and why it is there: see `relatedOf` */
 export interface Related {
@@ -194,18 +194,13 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
   return {
     livePages,
     pageTemplates,
-    liveIds,
     liveRecords,
-    byPage,
     byParent,
-    childrenByParent,
     recordsOf,
     subitemsOf,
     descendants,
     recordScope,
-    incoming,
     nameOf,
-    hitOf,
     relatedOf,
     linksOf,
     mentioned,

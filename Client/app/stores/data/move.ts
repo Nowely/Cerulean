@@ -8,8 +8,9 @@ import { mentionIds } from '~/domain/body'
 import { noneGone, type Gone, type SyncKind } from '~/domain/bucket'
 import { choosable } from '~/domain/picker'
 import { planMove } from '~/domain/move'
+import { allChildren } from '~/domain/tree'
 import {
-  allChildren, clonePlain, refill, same,
+  clonePlain, refill, same,
   type BatchWriter, type Publication, type RunBatch, type Save, type Staged, type Stamps, type SyncEntity
 } from './helpers'
 

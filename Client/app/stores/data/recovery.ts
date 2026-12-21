@@ -5,8 +5,9 @@ import { isSystemPageKind, type Id, type Page, type Rec, type Section } from '~/
 import { remapRecord, stampOf, type CloudMeta, type Gone, type SyncKind } from '~/domain/bucket'
 import { neededSchema, pageEdit, type Retained } from '~/domain/importUndo'
 import { migratePage, migrateRecord } from '~/domain/migrate'
+import { recordDepth } from '~/domain/tree'
 import {
-  clonePlain, into, recordDepth, same,
+  clonePlain, into, same,
   type BatchTouched, type EntityMap, type Publication, type RunBatch, type Save, type SyncChange, type SyncEntity, type UndoMarks
 } from './helpers'
 

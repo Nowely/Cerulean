@@ -29,6 +29,7 @@ import LinkPicker from './LinkPicker.vue'
 import BodyField from '../body/BodyField.vue'
 import AddRow from '../common/AddRow.vue'
 import { bodyOf } from '~/domain/body'
+import { MAX_RECORD_DEPTH, recordDepth } from '~/domain/tree'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -45,18 +46,8 @@ const full = computed(() => props.container === 'full')
 const glance = computed(() => props.container === 'glance')
 const page = computed(() => data.pages[props.rec.pageId])
 const parent = computed(() => props.rec.parentId ? data.records[props.rec.parentId] : undefined)
-const depth = computed(() => {
-  let d = 0
-  const seen = new Set<Id>([props.rec.id])
-  let p = props.rec.parentId
-  while (p && !seen.has(p)) {
-    seen.add(p)
-    d++
-    p = data.records[p]?.parentId ?? null
-  }
-  return d
-})
-const canAddSub = computed(() => full.value && depth.value < 2)
+const depth = computed(() => recordDepth(data.records, props.rec.id))
+const canAddSub = computed(() => full.value && depth.value < MAX_RECORD_DEPTH)
 const subs = computed(() => data.subitemsOf(props.rec.id))
 const subsOpen = ref(true)
 const addingSub = ref(false)

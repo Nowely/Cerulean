@@ -6,6 +6,7 @@ import type { Node as PMNode } from '@tiptap/pm/model'
 import { TextSelection } from '@tiptap/pm/state'
 import type { BodyDoc } from '~/domain/types'
 import { closeUp, subText, type BodyOwner } from '~/domain/body'
+import { MAX_RECORD_DEPTH, recordDepth } from '~/domain/tree'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
@@ -32,18 +33,6 @@ export function useBodyCut(ctx: BodyCutContext) {
    * never deleting the row
    */
   let lastCut: { doc: PMNode, notice: number, rec: string, as: string, undo: () => void } | null = null
-
-  function recordDepth(id: string): number {
-    let d = 0
-    const seen = new Set<string>([id])
-    let p = data.records[id]?.parentId ?? null
-    while (p && !seen.has(p)) {
-      seen.add(p)
-      d++
-      p = data.records[p]?.parentId ?? null
-    }
-    return d
-  }
 
   /**
    * The selected words leave their line (v23, A6, S1): the line closes up (a whole sentence takes its full stop, no space
@@ -105,7 +94,7 @@ export function useBodyCut(ctx: BodyCutContext) {
     const owner = { ...ctx.owner() }
     const rec = owner.kind === 'record' ? data.records[owner.id] : undefined
     const page = owner.kind === 'page' ? data.pages[owner.id] : undefined
-    if ((!rec && !page) || (rec && recordDepth(rec.id) >= 2)) return
+    if ((!rec && !page) || (rec && recordDepth(data.records, rec.id) >= MAX_RECORD_DEPTH)) return
     const cut = cutSelection()
     if (!cut) return
     const made = data.addRecord({ pageId: rec?.pageId ?? owner.id, parentId: rec?.id ?? null, text: cut.text }, 'inline')
@@ -168,7 +157,6 @@ export function useBodyCut(ctx: BodyCutContext) {
   }
 
   return {
-    recordDepth,
     toSub,
     cutLive,
     undoCut

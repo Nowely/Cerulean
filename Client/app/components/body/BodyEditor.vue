@@ -10,6 +10,7 @@ import { TextSelection } from '@tiptap/pm/state'
 import { exitSuggestion, type SuggestionProps } from '@tiptap/suggestion'
 import type { BodyDoc } from '~/domain/types'
 import { mentionOptions, type BodyOwner, type MentionTarget } from '~/domain/body'
+import { MAX_RECORD_DEPTH, recordDepth } from '~/domain/tree'
 import { safeHref } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useFind } from '~/composables/useFind'
@@ -390,7 +391,7 @@ const session: BodySession = {
   owner: { ...props.owner },
   flush: persistence.flush,
   root: null as unknown as HTMLElement,
-  canSub: props.owner.kind !== 'template' && (props.owner.kind !== 'record' || bodyCut.recordDepth(props.owner.id) < 2),
+  canSub: props.owner.kind !== 'template' && (props.owner.kind !== 'record' || recordDepth(data.records, props.owner.id) < MAX_RECORD_DEPTH),
   subLabel: props.owner.kind === 'record' ? 'Сделать подпунктом' : 'Сделать записью',
   actions
 }

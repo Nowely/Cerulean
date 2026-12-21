@@ -98,7 +98,6 @@ export function useComposerReader(opts: ComposerReaderContext) {
   })
 
   return {
-    reading,
     fresh,
     modelDrafts,
     schedule,

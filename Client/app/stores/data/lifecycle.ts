@@ -8,13 +8,14 @@ import type { ImportData } from '~/domain/importUndo'
 import { nextRepeatDate } from '~/domain/dates'
 import { purchaseStock } from '~/domain/stock'
 import { addLeaving, doneIn, leavingWithStock, withoutLeaving, type Leaving } from '~/domain/views'
+import { recordDepth } from '~/domain/tree'
 import {
-  clonePlain, purchaseFields, recordDepth, same, tick, undoPurchase,
+  clonePlain, purchaseFields, same, tick, undoPurchase,
   type BatchWriter, type Purchase, type Staged, type SyncEntity, type Tick
 } from './helpers'
 import type { RecordChange, UndoField } from './move'
 
-export const TRASH_DAYS = 30
+const TRASH_DAYS = 30
 
 /** How long a ticked row stays in its list before it leaves (Josh 28 Oct, 12) */
 export const LEAVE_MS = 1500

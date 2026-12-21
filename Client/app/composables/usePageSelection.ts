@@ -164,7 +164,6 @@ export function usePageSelection(ctx: PageSelectionContext) {
   return {
     selecting,
     selectedIds,
-    visibleIds,
     canSelect,
     startSelect,
     exitSelection,
