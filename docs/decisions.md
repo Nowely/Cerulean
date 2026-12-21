@@ -535,7 +535,7 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-21 · Use neutral stock values.** A quantity below the target does not by itself warrant a warning. Keep the same colours across amounts in lists, boards, calendars, tables and records. Omit «мало» and «запас заканчивается». Keep the target, replenishment order, purchase actions and the notice when an item appears in a separate buying view. Conditional styling is deferred.
 
-- **2026-12-21 · Give counter values a background during interaction.** Show quantities, stock and numeric row values as plain text at rest, including in read-only previews. Highlight only the value being hovered, focused with the keyboard, pressed or edited. Keep the same padding, touch targets and neutral treatment for every amount.
+- **2026-12-21 · Keep counter values plain at rest and between the step buttons.** Highlight a collapsed value on hover, keyboard focus or press. When the stepper opens, keep the property name and value on the row background, with feedback only while hovering or pressing the centre. Preserve padding, touch targets and neutral colours for every amount.
 
 ## Not built on purpose
 
