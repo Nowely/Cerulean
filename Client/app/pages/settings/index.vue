@@ -14,6 +14,7 @@ import {
   applyUpdate,
   checkForUpdate,
   resetAppCache,
+  updateCheckedAt,
   updateChecking,
   updateResult,
   updateWaiting
@@ -22,7 +23,7 @@ import { checkConnection, ModelError, PROVIDERS } from '~/domain/model'
 import { copyDue } from '~/domain/keep'
 import { finishOpenRouter } from '~/domain/openrouter'
 import { measure, parseSnapshot, sizeText, type Snapshot } from '~/domain/export'
-import { formatDate } from '~/domain/dates'
+import { clock, dayKey, formatDate, formatMoment } from '~/domain/dates'
 import AppScreen from '~/components/shell/AppScreen.vue'
 import BackHeader from '~/components/shell/BackHeader.vue'
 import TitleHeader from '~/components/shell/TitleHeader.vue'
@@ -200,12 +201,15 @@ const buildLabel = computed(() => {
   return Number.isFinite(ts) ? `Версия ${formatDate(ts, now.value)} · ${id}` : `Версия ${id}`
 })
 const updateHint = computed(() => {
-  if (updateChecking.value) return 'Проверяем обновления…'
   if (updateWaiting.value) return `Есть новая версия · ${buildLabel.value}`
-  if (updateResult.value === 'current') return `Установлена последняя версия · ${buildLabel.value}`
-  if (updateResult.value === 'offline') return `Нет сети · ${buildLabel.value}`
-  if (updateResult.value === 'error') return `Не удалось проверить · ${buildLabel.value}`
-  return buildLabel.value
+  if (updateChecking.value) return 'Проверяем обновления…'
+  const at = updateCheckedAt.value
+  const checked = at && (dayKey(at) === dayKey(now.value) ? `в ${clock(at)}` : formatMoment(at, now.value))
+  const last = checked ? `Проверено ${checked} · ${buildLabel.value}` : buildLabel.value
+  if (updateResult.value === 'offline') return `Нет сети · ${last}`
+  if (updateResult.value === 'timeout') return `Время ожидания истекло · ${last}`
+  if (updateResult.value === 'error') return `Не удалось проверить · ${last}`
+  return last
 })
 const resettingCache = ref(false)
 
@@ -214,11 +218,13 @@ async function runUpdateAction() {
     await applyUpdate()
     return
   }
+  if (updateChecking.value) return
   const res = await checkForUpdate()
   if (res === 'available') notify('Есть новая версия — нажмите «Обновить»', undefined, 4000)
   else if (res === 'current') notify('Установлена последняя версия', undefined, 3000)
   else if (res === 'offline') notify('Нет сети для проверки обновлений', undefined, 3000)
   else if (res === 'unsupported') notify('Обновления применяются при перезагрузке страницы', undefined, 3500)
+  else if (res === 'timeout') notify('Проверка заняла слишком много времени. Попробуйте ещё раз', undefined, 4000)
   else if (res === 'error') notify('Не удалось проверить обновления', undefined, 3500)
 }
 
@@ -619,14 +625,14 @@ function runCacheReset() {
             icon="i-lucide-refresh-cw"
             :hint="updateHint"
             :dot="updateWaiting ? 'ok' : undefined"
-            :value="updateChecking ? 'Проверка…' : updateWaiting ? 'Обновить' : 'Проверить'"
+            :value="updateWaiting ? 'Обновить' : updateChecking ? 'Проверка…' : 'Проверить'"
             :value-tone="updateWaiting ? 'accent' : undefined"
             opens
             acts
             @open="runUpdateAction"
           >
             <UButton
-              :loading="updateChecking"
+              :loading="updateChecking && !updateWaiting"
               :class="{ 'text-accent-ink': updateWaiting }"
               @click="runUpdateAction"
             >

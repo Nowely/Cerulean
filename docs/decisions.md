@@ -525,6 +525,8 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-21 · Repo-local engineering skill and architecture invariants.** Codified the anti-magic, no-language-hardcoding, explicit-identity, complete-state-machine, single-persistence-boundary, and seam-audit principles from PR #30–#32 in `Client/.agents/skills/cerulean-engineering/SKILL.md` (linked from `AGENTS.md` alongside `cerulean-craft/SKILL.md`). Extended `Client/test/invariants.test.ts` to statically enforce framework-free `app/domain/`, a single `app/db/` boundary in `stores/data.ts`, no `useToast()` calls in `app/`, and `migrateDataset()` on every dataset ingress (`init`, `importSnapshot`, `addSnapshot`, `mergeBatch`). Source: Josh, 21 Dec 2026. Code: `Client/.agents/skills/cerulean-engineering/SKILL.md`, `AGENTS.md`, `Client/test/invariants.test.ts`.
 
+- **2026-12-21 · Bound update checks in an open tab.** Automatic and manual checks share a single 12-second budget for registration lookup, the browser update request and installation. Returning focus to a visible window also checks for updates, at most once per 30 seconds for focus events. Keep the existing visibility, network and 15-minute checks. Settings shows the last successful check in this tab and permits a retry after timeout. Late responses cannot overwrite a retry, but a worker that actually finishes installing can still offer an update. Preserve the existing safe reload and draft rules. Direct navigation to `/sw.js` bypasses the offline page fallback.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.
