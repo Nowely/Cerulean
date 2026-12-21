@@ -12,7 +12,7 @@ import type { BodyDoc, Id } from '~/domain/types'
 import { mentionIds, mentionOptions, type MentionTarget } from '~/domain/body'
 import { fieldDoc, fieldText, type FieldMention } from '~/domain/mention'
 import { useDataStore } from '~/stores/data'
-import { COMPOSER_MENTION_KEY, composerExtensions } from '../body/extensions'
+import { COMPOSER_MENTION_KEY, composerExtensions } from '../body/mentionExtension'
 
 const props = defineProps<{
   label: string

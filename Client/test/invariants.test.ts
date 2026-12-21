@@ -342,6 +342,9 @@ describe('Architecture & data-safety invariants', () => {
     const tiptapAllowed = new Set([
       'components/body/BodyEditor.vue',
       'components/body/extensions.ts',
+      'components/body/bodyBlockNodes.ts',
+      'components/body/detailsNodes.ts',
+      'components/body/mentionExtension.ts',
       'components/body/useBodyCut.ts',
       'components/body/useBodyPersistence.ts',
       'components/body/MentionNode.vue',
@@ -352,7 +355,7 @@ describe('Architecture & data-safety invariants', () => {
     ])
     const tiptapImport = /\b(?:from\s+|import\s*\(\s*)['"](?:@tiptap\/|prosemirror)/
     const staticLazyEntry = /\bfrom\s+['"][^'"]*(?:BodyEditor|ComposerEditor)\.vue['"]/
-    const internalEditorHelper = /\b(?:from\s+|import\s*\(\s*)['"][^'"]*(?:body\/extensions|\/useBodyCut|\/useBodyPersistence|\.\/extensions|\.\/useBodyCut|\.\/useBodyPersistence)['"]/
+    const internalEditorHelper = /\b(?:from\s+|import\s*\(\s*)['"][^'"]*(?:body\/(?:extensions|bodyBlockNodes|detailsNodes|mentionExtension)|\/useBodyCut|\/useBodyPersistence|\.\/(?:extensions|bodyBlockNodes|detailsNodes|mentionExtension|useBodyCut|useBodyPersistence))['"]/
     const violations: string[] = []
     for (const file of CODE_FILES) {
       const path = rel(file)
