@@ -1,26 +1,29 @@
 // Everything the user has, in memory, written through to IndexedDB on every change.
-// This file owns the single IndexedDB/TabSync/RecoveryCopies boundary, transactional batching,
-// dataset migrations, and wires focused DB-free submodules under ./data/*.
+// This file owns the single IndexedDB/TabSync/RecoveryCopies boundary, dataset ingress & migrations,
+// write-failure handling, and wires focused DB-free submodules under ./data/*.
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import { isSystemPageKind, type Entry, type Id, type Page, type Rec, type Section, type Settings } from '~/domain/types'
+import type { Entry, Id, Page, Rec, Section, Settings } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
-import { KINDS, plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
-import { TabSync, type Change } from '~/db/sync'
+import { plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
+import { TabSync } from '~/db/sync'
 import { RecoveryCopies, hasDestination, matchesBase } from '~/db/recovery'
 import { mergeSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
 import { receipt, type Added, type ImportData } from '~/domain/importUndo'
-import { noneGone, remapRecord, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone } from '~/domain/bucket'
+import { noneGone, SYNC_KINDS, type CloudMeta, type Gone } from '~/domain/bucket'
 import { DEFAULT_SETTINGS } from '~/domain/factory'
 import { demo, firstRun, type Dataset } from '~/domain/seed'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
 import { uid } from '~/domain/ids'
 import {
-  into, LOCAL_SETTINGS, madeOnDesk, quickStartFolds, refill, same,
-  type BatchWriter, type EntityMap, type Publication, type ReadAll, type RunBatch, type Save, type Staged, type Stamps, type SyncEntity, type SystemEditEntry, type UndoMarks
+  madeOnDesk, quickStartFolds, same,
+  type EntityMap, type ReadAll, type RunBatch, type Staged, type Stamps, type StoreReader, type UndoMarks
 } from './data/helpers'
 import { createViewSelectors } from './data/views'
+import { createReplication } from './data/replication'
 import { createRecoveryActions } from './data/recovery'
+import { createWriteActions } from './data/write'
+import { createSettingsActions } from './data/settings'
 import { createEntityActions } from './data/entities'
 import { createMoveActions } from './data/move'
 import { createLifecycleActions } from './data/lifecycle'
@@ -79,394 +82,18 @@ export const useDataStore = defineStore('data', () => {
   /** Things deleted for good, so that a purge reaches the bucket and never comes back from it */
   const gone = ref<Gone>(noneGone())
   const stamps = ref<Stamps>({ settings: 0, learned: 0 })
-  // Keep the exact destination while open system pages replace their route.
-  let switched: Partial<Record<'inbox' | 'today', { from: Id, to: Id }>> = {}
   let copies: RecoveryCopies
-
-  // ---------- the clock sync compares ----------
-  // Every change is stamped with the wall clock, never below a stamp seen before (here or in the bucket): a change
-  // made here after a round trip is always later than what that round trip brought, whatever the other device's clock
-
-  let clock = 0
-
-  function stamp(): number {
-    clock = Math.max(Date.now(), clock + 1)
-    return clock
-  }
-
-  /** A stamp seen elsewhere (another tab, the bucket) */
-  function see(at: number | undefined) {
-    if (at && at > clock) clock = at
-  }
-
-  /** The latest stamp given here: a round trip marks what it sends with it */
-  const clockNow = () => clock
-
-  // ---------- other tabs & touch scopes ----------
-  // Every write is announced once it is in IndexedDB; another tab reads the items back and puts them in place,
-  // without writing them again. Last write wins per item, as within one tab.
-
   let sync: TabSync | null = null
-  let outgoing: Change | null = null
-  let outgoingSeen: Partial<Record<Kind | 'meta', Set<Id>>> | null = null
-  /** Counts this tab's writes; a read for another tab that started before a write here yields to it */
-  let seq = 0
-  const touched = new Map<string, number>()
-  const TOUCHED_LIMIT = 1024
-  const activeTouchStarts = new Map<symbol, number>()
+  let replacing = false
 
-  function pruneTouched() {
-    if (!activeTouchStarts.size) {
-      if (touched.size) touched.clear()
-      return
-    }
-    if (touched.size <= TOUCHED_LIMIT) return
-    let minStart = Infinity
-    for (const s of activeTouchStarts.values()) if (s < minStart) minStart = s
-    for (const [k, v] of touched) {
-      if (v <= minStart) touched.delete(k)
-    }
-  }
-
-  function beginTouchScope(start = seq): () => void {
-    const token = Symbol('touch')
-    activeTouchStarts.set(token, start)
-    return () => {
-      activeTouchStarts.delete(token)
-      pruneTouched()
-    }
-  }
-
-  function touch(key: string, at: number) {
-    if (activeTouchStarts.size) touched.set(key, at)
-    if (touched.size > TOUCHED_LIMIT) pruneTouched()
-  }
-
-  function bumpTouch(key: string) {
-    const next = ++seq
-    touch(key, next)
-    return next
-  }
-
-  /** Who wants to know of the person's changes in this tab (sync runs 2 s after one) */
-  const listeners = new Set<() => void>()
-  function onChange(fn: () => void) {
-    listeners.add(fn)
-    return () => listeners.delete(fn)
-  }
-  const changed = () => listeners.forEach(fn => fn())
-
-  function tell(kind: Kind | 'meta', ids: Id[], remote = false) {
-    seq++
-    for (const id of ids) touch(`${kind}:${id}`, seq)
-    if (!sync) return
-    if (!outgoing) {
-      const change: Change = outgoing = remote ? { remote: true } : {}
-      outgoingSeen = {}
-      // One message per task, sent when the writes made in it are stored
-      queueMicrotask(() => {
-        outgoing = null
-        outgoingSeen = null
-        void storage.value?.flush().then(() => sync?.post(change))
-      })
-    } else if (!remote) {
-      delete outgoing.remote
-    }
-    const list = outgoing[kind] ?? (outgoing[kind] = [])
-    const seen = outgoingSeen![kind] ?? (outgoingSeen![kind] = new Set())
-    for (const id of ids) {
-      if (seen.has(id)) continue
-      seen.add(id)
-      list.push(id)
-    }
-  }
-
-  function attachOutgoingSystem(system: First['system'], targets: Id[]) {
-    if (!outgoing || !system || !targets.length) return
-    // A destination already on disk need not be among the bucket's writes.
-    outgoing.system = system
-    const missing = targets.filter(id => !outgoing?.pages?.includes(id))
-    if (missing.length) tell('pages', missing, true)
-  }
-
+  const hasStorage = () => !!storage.value
+  const getDatasetId = () => datasetId
+  const isReplacing = () => replacing
   const runBatch: RunBatch = (write, current, what, settled) => storage.value!.batch(
     (writer, readMeta, readAll) => write(writer, readMeta, readAll as ReadAll),
     current, what, settled
   )
   const flush = () => storage.value?.flush() ?? Promise.resolve()
-
-  function routePage(id: Id) {
-    if (pages.value[id]) return pages.value[id]
-    const move = Object.values(switched).find(pair => pair.from === id)
-    return move && pages.value[move.to]
-  }
-
-  function switchesPage(id: Id, value?: Page) {
-    const current = pages.value[id]
-    return value ? isSystemPageKind(value.kind) && !current : !!(current && isSystemPageKind(current.kind))
-  }
-
-  // Older connections have no explicit ID pair. Only infer an unambiguous replacement.
-  function replacement(before: Page, candidates: (Page | undefined)[], target?: Id, complete = true) {
-    const live = candidates.filter((p): p is Page => !!p && !p.deletedAt && p.kind === before.kind)
-    if (target) return live.find(p => p.id === target)
-    const added = live.filter(p => !pages.value[p.id])
-    const choices = added.length || !complete ? added : live
-    return choices.every(p => p.id === choices[0]?.id) ? choices[0] : undefined
-  }
-
-  function publishPages(next: Record<Id, Page>, system?: First['system']) {
-    const replaced = new Map<Id, Id>()
-    for (const before of livePages.value) {
-      if (!isSystemPageKind(before.kind) || next[before.id]) continue
-      const after = replacement(before, Object.values(next), system?.[before.id])
-      if (!after) continue
-      switched[before.kind] = { from: before.id, to: after.id }
-      replaced.set(before.id, after.id)
-    }
-    const held = holding.value && records.value[holding.value]
-    if (held && replaced.size) {
-      // Remap each version independently. A real peer edit still waits for «Обновить».
-      const pending = waiting.value[held.id]
-      Object.assign(held, remapRecord(held, replaced))
-      if (pending) Object.assign(pending, remapRecord(pending, replaced))
-      if (pending && same(held, pending, true)) take('records', held.id, pending)
-    }
-    pages.value = next
-  }
-
-  // ---------- writing ----------
-
-  function save(kind: Kind, value: SyncEntity, mode: Save = 'edit') {
-    saveMany(kind, [value], mode)
-  }
-
-  function saveMany(
-    kind: Kind, values: SyncEntity[], mode: Save | Publication = 'edit',
-    systemEdit?: SystemEditEntry | Map<Id, SystemEditEntry>
-  ) {
-    const db = storage.value
-    // A plain put would bypass the checks for refused edits and inline additions.
-    const editing = mode === 'edit' || mode === 'enableSubitems'
-    if (db && editing && (kind === 'records' || kind === 'pages')) {
-      values = recoveryMod.interceptPendingEdits(kind, values)
-    }
-    if (!values.length) return
-    const bases = values.map(stampOf)
-    if (mode !== 'visit') for (const v of values) v.updatedAt = stamp()
-    const ids = values.map(v => v.id)
-    if (typeof mode !== 'string') {
-      mode.writer.putMany(kind, values)
-      mode.publish.push(() => {
-        for (const v of values) {
-          if (mode.start !== undefined && (touched.get(`${kind}:${v.id}`) ?? 0) > mode.start) continue
-          // A local property change already has current data. Legacy migration can re-enable disabled stock.
-          if (kind === 'pages' && mode.localPage) into(pages.value, v.id, v as Page)
-          else if (kind === 'records' && v.id === holding.value && mode.publishHeld) mode.publishHeld(v as Rec)
-          else take(kind, v.id, v)
-        }
-        tell(kind, ids)
-      })
-      return
-    }
-    if (kind === 'records') for (const id of ids) delete waiting.value[id]
-    const trackable = editing || mode === 'create'
-    const settled = (ok: boolean, conflict = false) => {
-      if (!trackable || (kind !== 'pages' && kind !== 'records')) return
-      ids.forEach((id, i) => {
-        const key = `${kind}:${id}`
-        if (ok) recoveryMod.forget(key)
-        else if ((kind === 'pages' ? pages.value : records.value)[id] && !recoveryMod.hasEdit(key)) {
-          recoveryMod.remember(key, { kind, id, base: bases[i]!, conflict, ...(mode === 'create' ? { create: true } : {}) })
-        }
-      })
-    }
-    const systemEdits = systemEdit instanceof Map
-      ? (systemEdit.size ? systemEdit : undefined)
-      : systemEdit && values.length === 1
-        ? new Map([[values[0]!.id, systemEdit]])
-        : undefined
-    if (db && (mode === 'visit' || mode === 'enableSubitems')) {
-      // Neither a visit nor automatically enabling subitems can revive or overwrite a stale page.
-      const { id, seenAt, openedAt, updatedAt } = values[0] as Page
-      const dataset = datasetId
-      void db.batch(async (writer, getMeta, getAll) => {
-        const [saved, [page]] = await Promise.all([getMeta('datasetId'), getAll('pages', id)])
-        if (saved !== dataset || !page) return false
-        if (mode === 'enableSubitems' && (page.deletedAt || stampOf(page) !== bases[0])) return false
-        writer.putMany('pages', [mode === 'visit' ? { ...page, seenAt, openedAt } : { ...page, hasSubitems: true, updatedAt }])
-        return true
-      }, undefined, { kinds: ['pages'], ids }).then((written) => {
-        if (mode === 'enableSubitems') {
-          settled(written, !written)
-          if (written) {
-            tell('pages', ids)
-            changed()
-          }
-          return
-        }
-        // Only dates changed. Do not invalidate an import or restoration queued after this visit.
-        if (written) sync?.post({ pages: ids })
-      }, () => settled(false))
-      return
-    } else if (db && kind === 'records' && mode === 'inline') {
-      const row = values[0] as Rec
-      bumpTouch(`records:${row.id}`)
-      void recoveryMod.writeInline(row)
-      return
-    } else if (db && kind === 'records' && mode === 'create' && values.length === 1) {
-      recoveryMod.trackCreate(values[0] as Rec)
-    } else if (db && kind === 'records' && (systemEdits || ids.some(id => recoveryMod.isCreating(id)))) {
-      // Filling a template or linking words can queue more writes before the initial put settles.
-      const pending = ids.filter(id => recoveryMod.isCreating(id))
-      const copy = plain(values as Rec[])
-      const dataset = datasetId
-      seq++
-      for (const id of ids) touch(`${kind}:${id}`, seq)
-      void db.batch(async (writer, getMeta, getAll) => {
-        if (await getMeta('datasetId') !== dataset) throw new Error('Data replaced before edit')
-        for (const id of pending) if (!(await getAll('records', id)).length) throw new Error('Creation was refused')
-        let replaced: Map<Id, Id> | undefined
-        if (systemEdits) {
-          const allSystem = new Map<Id, Page['kind']>()
-          for (const spec of systemEdits.values()) {
-            for (const [pageId, pageKind] of spec.pages) allSystem.set(pageId, pageKind)
-          }
-          const switchedIds = await recoveryMod.committedSwitch(allSystem, getMeta, getAll)
-          if (!switchedIds) return { ok: false as const }
-          if (switchedIds.size) {
-            const conflicts: [Id, Rec | null][] = []
-            for (let i = 0; i < copy.length; i++) {
-              const row = copy[i]!
-              const spec = systemEdits.get(row.id)
-              if (!spec || ![...spec.pages.keys()].some(pid => switchedIds.has(pid))) continue
-              const [saved] = await getAll('records', row.id)
-              if (!saved || (saved.deletedAt && row.deletedAt !== null) || stampOf(saved) !== bases[i]) {
-                conflicts.push([row.id, saved ?? null])
-                continue
-              }
-              if (saved.pageId !== (switchedIds.get(row.pageId) ?? row.pageId)) {
-                conflicts.push([row.id, saved])
-                continue
-              }
-              const fields = Object.fromEntries(spec.fields.map(k => [k, row[k]]))
-              copy[i] = remapRecord({ ...saved, ...fields, updatedAt: row.updatedAt }, switchedIds)
-            }
-            if (conflicts.length) return { ok: false as const, conflicts }
-            replaced = switchedIds
-          }
-        }
-        writer.putMany(kind, copy)
-        return { ok: true as const, replaced }
-      }, undefined, { kinds: [kind], ids }, (ok, res) => {
-        const written = ok && !!res?.ok
-        settled(written, res?.ok === false)
-        if (written) {
-          if (res?.replaced?.size && systemEdits) {
-            for (const id of systemEdits.keys()) {
-              const row = records.value[id]
-              if (row) Object.assign(row, remapRecord(plain(row), res.replaced))
-            }
-          }
-          sync?.post({ [kind]: ids })
-          if (mode !== 'visit') changed()
-        } else if (res?.ok === false && res.conflicts?.length) {
-          for (const [id, saved] of res.conflicts) {
-            if (id === holding.value || id in waiting.value) waiting.value[id] = saved
-          }
-        }
-      }).catch(() => {})
-      return
-    } else void db?.putMany(kind, values, settled)
-    tell(kind, ids)
-    if (mode !== 'visit') changed()
-  }
-
-  /** Atomically writes a page and its starter records in one IDB transaction, tracking every item on refusal (even a 1-record template). */
-  function savePageWithRecords(page: Page, created: Rec[], pageMode: 'create' | 'edit') {
-    if (!created.length) {
-      save('pages', page, pageMode)
-      return
-    }
-    const db = storage.value
-    const pageKey = `pages:${page.id}`
-    const existingEdit = pageMode === 'edit' ? recoveryMod.getEdit(pageKey) : undefined
-    const pageBase = stampOf(page)
-    const recBases = created.map(stampOf)
-    page.updatedAt = stamp()
-    for (const r of created) {
-      r.updatedAt = stamp()
-      delete waiting.value[r.id]
-    }
-    const recIds = created.map(r => r.id)
-    const settled = (ok: boolean, conflict = false) => {
-      if (ok) {
-        recoveryMod.forget(pageKey)
-        for (const id of recIds) recoveryMod.forget(`records:${id}`)
-      } else {
-        if (pages.value[page.id]) {
-          if (existingEdit) recoveryMod.remember(pageKey, conflict ? { ...existingEdit, conflict: true } : existingEdit)
-          else if (!recoveryMod.hasEdit(pageKey)) {
-            recoveryMod.remember(pageKey, { kind: 'pages', id: page.id, base: pageBase, conflict, ...(pageMode === 'create' ? { create: true } : {}) })
-          }
-        }
-        recIds.forEach((id, i) => {
-          const key = `records:${id}`
-          if (records.value[id] && !recoveryMod.hasEdit(key)) {
-            recoveryMod.remember(key, { kind: 'records', id, base: recBases[i]!, conflict, create: true })
-          }
-        })
-      }
-    }
-    if (db) {
-      const dataset = datasetId
-      const pageCopy = plain(page)
-      const recCopies = plain(created)
-      void db.batch(async (writer, getMeta, getAll) => {
-        if (await getMeta('datasetId') !== dataset) return 'stale' as const
-        if (existingEdit) {
-          if (existingEdit.conflict) return 'conflict' as const
-          const [stored] = await getAll('pages', page.id)
-          if (existingEdit.create ? !!stored : (!stored || stampOf(stored) !== existingEdit.base)) return 'conflict' as const
-        }
-        writer.putMany('pages', [pageCopy])
-        writer.putMany('records', recCopies)
-        return 'ok' as const
-      }, undefined, { kinds: ['pages', 'records'], ids: [page.id, ...recIds] }, (ok, res) => {
-        settled(ok && res === 'ok', res === 'conflict')
-      }).catch(() => {})
-    }
-    tell('pages', [page.id])
-    tell('records', recIds)
-    changed()
-  }
-
-  /** Gone for good: a tombstone remembers when, for the bucket */
-  function drop(kind: Kind, ids: Id[], writer: BatchWriter | null = storage.value, batch?: Pick<Staged, 'gone' | 'meta' | 'publish'>) {
-    if (!ids.length) return
-    const at = stamp()
-    const deleted = batch?.gone ?? gone.value
-    for (const id of ids) deleted[kind][id] = at
-    writer?.delete(kind, ids)
-    if (batch) {
-      batch.meta.set('gone', deleted)
-      batch.publish.push(() => {
-        for (const id of ids) take(kind, id, undefined)
-        tell(kind, ids)
-      })
-      return
-    }
-    if (kind === 'records') for (const id of ids) delete waiting.value[id]
-    for (const id of ids) recoveryMod.forget(`${kind}:${id}`)
-    tell(kind, ids)
-    saveMeta('gone', gone.value, false, writer)
-    changed()
-  }
-
-  function saveMeta(key: string, value: unknown, remote = false, writer: BatchWriter | null = storage.value) {
-    writer?.setMeta(key, value)
-    tell('meta', [key], remote)
-  }
 
   function failed(e: unknown, what: Touched) {
     console.error(e)
@@ -490,214 +117,16 @@ export const useDataStore = defineStore('data', () => {
   async function canReload() {
     let start
     do {
-      start = seq
+      start = replicationMod.getSeq()
       await storage.value?.flush()
-    } while (start !== seq)
+    } while (start !== replicationMod.getSeq())
     return !unsaved.value && !storageError.value
-  }
-
-  let reloadSeq = 0
-
-  async function receive(change: Change, start = seq) {
-    const db = storage.value
-    if (!db) return
-    if (change.all) {
-      if (replacing) return
-      const ticket = ++reloadSeq
-      const loaded = await db.load()
-      if (replacing || ticket !== reloadSeq || storage.value !== db) return
-      apply(loaded)
-      readMeta(loaded.meta, true)
-      copies = copies.replace(datasetId)
-      waiting.value = {}
-      if (!change.remote) changed()
-      return
-    }
-    const endScope = beginTouchScope(start)
-    try {
-      const mine = (kind: Kind | 'meta', id: Id) => (touched.get(`${kind}:${id}`) ?? 0) > start
-      let applied = false
-      for (const kind of KINDS) {
-        const ids = change[kind]
-        if (!ids?.length) continue
-        // An unfamiliar Inbox can be independent or one half of a switch. Check the
-        // old ID in the same read, without applying changes outside the notification.
-        const readIds = kind === 'pages' && (ids.some(id => !pages.value[id]) || change.meta?.includes('cloud'))
-          ? [...ids, ...livePages.value.filter(p => isSystemPageKind(p.kind) && !ids.includes(p.id)).map(p => p.id)]
-          : ids
-        const values = await db.getMany(kind, readIds)
-        const nextPages = kind === 'pages' && ids.some((id, i) => switchesPage(id, values[i] as Page | undefined))
-          ? { ...pages.value }
-          : undefined
-        const wait = nextPages && new Set<Id>()
-        if (wait) {
-          // A delayed message can contain only half a switch. Never delete and reinsert
-          // the old page: equal-order independent Inboxes would change places.
-          const incoming = values as (Page | undefined)[]
-          for (const before of livePages.value) {
-            if (!isSystemPageKind(before.kind)) continue
-            const index = readIds.indexOf(before.id)
-            if (index < 0 || incoming[index]) continue
-            const after = replacement(before, incoming, change.system?.[before.id], !!change.meta?.includes('cloud'))
-            if (index < ids.length && after && !mine(kind, before.id) && !mine(kind, after.id)) continue
-            wait.add(before.id)
-            for (const p of incoming) if (p?.kind === before.kind && !pages.value[p.id]) wait.add(p.id)
-          }
-        }
-        ids.forEach((id, i) => {
-          if (!mine(kind, id)) {
-            if (!wait?.has(id)) take(kind, id, values[i], nextPages)
-            applied = true
-          }
-        })
-        if (nextPages) publishPages(nextPages, change.system)
-      }
-      const keys = change.meta
-      if (keys?.length) {
-        const values = await db.getMeta(keys)
-        readMeta(new Map(keys.flatMap((k, i) => mine('meta', k) ? [] : [[k, values[i]] as const])))
-        applied = true
-      }
-      recoveryMod.refreshRecovery()
-      // Non-leader tab edits wake the leader tab's cloud sync without re-triggering on S3 pulls
-      if (applied && !change.remote) changed()
-    } finally {
-      endScope()
-    }
-  }
-
-  function take(kind: Kind, id: Id, value: SyncEntity | undefined, pageMap = pages.value) {
-    see(value?.updatedAt)
-    if (recoveryMod.reconcileIncoming(kind, id, value)) return
-    if (kind === 'pages') into(pageMap, id, value && migratePage(value as Page).page)
-    else if (kind === 'sections') into(sections.value, id, value as Section | undefined)
-    else if (kind === 'records') {
-      const rec = value ? migrateRecord(value as Rec).rec : undefined
-      const here = records.value[id]
-      // The record open here waits; a version with no change to its fields goes in quietly
-      if (id === holding.value && here && !(rec && same(here, rec, true))) {
-        waiting.value[id] = rec ?? null
-      } else {
-        delete waiting.value[id]
-        into(records.value, id, rec)
-      }
-    } else {
-      const entry = value as Entry | undefined
-      const here = entries.value.find(e => e.id === id)
-      if (here && entry) refill(here, entry)
-      else if (here) entries.value = entries.value.filter(e => e !== here)
-      else if (entry) entries.value = [...entries.value, entry].sort((a, b) => a.at - b.at)
-    }
-  }
-
-  function readMeta(meta: Map<string, unknown>, all = false) {
-    if (all) datasetId = meta.get('datasetId') as string | undefined
-    if (all || meta.has('settings')) settings.value = { ...DEFAULT_SETTINGS, ...(meta.get('settings') as Partial<Settings> | undefined) }
-    if (all || meta.has('learned')) learned.value = (meta.get('learned') as Learned | undefined) ?? {}
-    if (all || meta.has('cloud')) cloud.value = (meta.get('cloud') as CloudMeta | undefined) ?? null
-    if (all || meta.has('gone')) gone.value = { ...noneGone(), ...(meta.get('gone') as Gone | undefined) }
-    if (all || meta.has('stamps')) stamps.value = { settings: 0, learned: 0, ...(meta.get('stamps') as Stamps | undefined) }
-    see(Math.max(stamps.value.settings, stamps.value.learned))
-  }
-
-  /** The record page holds its record while it is open; letting go takes in what waited */
-  function hold(id: Id | null) {
-    const was = holding.value
-    holding.value = id
-    if (was && was !== id && !recoveryMod.hasEdit(`records:${was}`)) takeWaiting(was)
-  }
-
-  /** A record page that goes lets go of its record, unless the next page already holds another one */
-  function release(id: Id) {
-    if (holding.value === id) hold(null)
-  }
-
-  /** «Обновить»: the version from the other tab replaces (or removes, if purged) the one on screen */
-  function takeWaiting(id: Id) {
-    if (!(id in waiting.value)) return
-    const rec = waiting.value[id]
-    delete waiting.value[id]
-    recoveryMod.forget(`records:${id}`)
-    into(records.value, id, rec ?? undefined)
-  }
-
-  // ---------- keeping data & settings ----------
-
-  async function readPersisted() {
-    try {
-      persisted.value = await navigator.storage.persisted()
-    } catch {
-      persisted.value = null // no StorageManager here (an old browser, a plain-http origin, tests)
-    }
-  }
-
-  /** Asks the browser to keep the data when the disk runs short; most decide without asking the user */
-  async function persist(): Promise<boolean | null> {
-    try {
-      persisted.value = await navigator.storage.persist()
-    } catch {
-      persisted.value = null
-    }
-    return persisted.value
-  }
-
-  function toggleFolded(key: string) {
-    const folded = settings.value.folded
-    setSettings({ folded: folded.includes(key) ? folded.filter(k => k !== key) : [...folded, key] })
-  }
-
-  function setSettings(patch: Partial<Settings>) {
-    settings.value = { ...settings.value, ...patch }
-    saveMeta('settings', settings.value)
-    if (Object.keys(patch).some(k => !LOCAL_SETTINGS.has(k))) touchSettings()
-  }
-
-  /** Best-effort backup timestamp: updates copiedAt only if IndexedDB accepts it without raising a write failure. */
-  async function markCopied(at = Date.now()) {
-    const db = storage.value
-    if (!db) {
-      settings.value = { ...settings.value, copiedAt: at }
-      return true
-    }
-    const dataset = datasetId
-    const start = seq
-    const endScope = beginTouchScope(start)
-    try {
-      const next = { ...settings.value, copiedAt: at }
-      const ok = await db.trySetMeta('settings', next)
-      if (!ok || datasetId !== dataset || replacing || (touched.get('meta:settings') ?? 0) > start) return false
-      settings.value = { ...settings.value, copiedAt: at }
-      tell('meta', ['settings'])
-      return true
-    } finally {
-      endScope()
-    }
-  }
-
-  /** A setting that follows the person changed (the theme lives outside the store: `stores/cloud.ts` calls this) */
-  function touchSettings() {
-    stamps.value = { ...stamps.value, settings: stamp() }
-    saveMeta('stamps', stamps.value)
-    changed()
-  }
-
-  function saveLearned() {
-    saveMeta('learned', learned.value)
-    stamps.value = { ...stamps.value, learned: stamp() }
-    saveMeta('stamps', stamps.value)
-    changed()
-  }
-
-  /** How this browser keeps the data: it goes through an import and «Удалить всё» */
-  function keeping(): Partial<Settings> {
-    const { copiedAt, copyHiddenAt, startedAt, persistAsked } = settings.value
-    return { copiedAt, copyHiddenAt, startedAt, persistAsked }
   }
 
   // ---------- dataset ingress & migrations ----------
 
   function apply(data: Dataset) {
-    switched = {}
+    replicationMod.resetSwitched()
     recoveryMod.reset()
     lifecycleMod.reset()
     // A replacement in either tab can be uploaded before the next startup.
@@ -742,7 +171,7 @@ export const useDataStore = defineStore('data', () => {
       if (datasetId) copies.pruneOtherDatasets()
       recoveryMod.loadPendingCopies()
       sync = new TabSync(name, change => void receive(change))
-      void readPersisted()
+      void settingsMod.readPersisted()
     } catch (e) {
       storage.value?.close()
       storage.value = null
@@ -753,8 +182,6 @@ export const useDataStore = defineStore('data', () => {
     }
     ready.value = true
   }
-
-  let replacing = false
 
   /** Everything is replaced; sync's own meta (its key, tombstones, stamps) only when `sync` hands it on */
   async function replaceAll(data: Dataset, keep: Partial<Settings> = {}, words: Learned = {}, kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps } | null = null) {
@@ -779,7 +206,7 @@ export const useDataStore = defineStore('data', () => {
       ['schemaVersion', MIGRATION_VERSION]
     ])
     if (kept) for (const [k, v] of Object.entries(kept)) meta.set(k, v)
-    reloadSeq++
+    replicationMod.bumpReloadSeq()
     replacing = true
     try {
       await storage.value.replaceAll(safeData, meta)
@@ -816,7 +243,7 @@ export const useDataStore = defineStore('data', () => {
       kept = { cloud: plain(cloud.value), gone: g, stamps: { settings: stamp(), learned: stamp() } }
     }
     const migrated = migrateDataset(copy, copy.schemaVersion ?? 0).data
-    await replaceAll(migrated, { ...copy.settings, provider, apiKey, baseUrl, modelId, keyState, ...keeping() }, copy.learned, kept)
+    await replaceAll(migrated, { ...copy.settings, provider, apiKey, baseUrl, modelId, keyState, ...settingsMod.keeping() }, copy.learned, kept)
     if (kept) changed()
   }
 
@@ -827,8 +254,8 @@ export const useDataStore = defineStore('data', () => {
     opts: { readMarks?: boolean } = {}
   ) {
     if (!storage.value || storageError.value) throw new Error('Storage unavailable')
-    const start = seq
-    const current = () => !replacing && datasetId === expected && seq === start
+    const start = replicationMod.getSeq()
+    const current = () => !replacing && datasetId === expected && replicationMod.getSeq() === start
     const publish: (() => void)[] = []
     const result = await storage.value.batch(async (writer, getMeta, getAll) => {
       const [id, allPages, allRecords, allSections, words, deleted, times, marks] = await Promise.all([
@@ -889,8 +316,8 @@ export const useDataStore = defineStore('data', () => {
   ) {
     if (!storage.value || storageError.value) return null
     const initial = connecting ? connecting.dataset : datasetId
-    const start = seq
-    const current = () => seq === start && !replacing && !unsaved.value && datasetId === initial
+    const start = replicationMod.getSeq()
+    const current = () => replicationMod.getSeq() === start && !replacing && !unsaved.value && datasetId === initial
     if (!current()) return null
     // Only first connect remaps the Inbox and waits for commit to publish its changes.
     const beforeCommit = connecting ? current : undefined
@@ -910,144 +337,119 @@ export const useDataStore = defineStore('data', () => {
     }, beforeCommit)
   }
 
-  // ---------- submodules ----------
+  // ---------- submodules (acyclic DAG wiring) ----------
 
   const {
     livePages, pageTemplates, liveRecords, byParent, recordsOf, subitemsOf,
     descendants, recordScope, nameOf, relatedOf, linksOf, mentioned, inbox,
     sectionList, recentlyMade, homePages, favorites, trash, recent, placeOf
   } = createViewSelectors({
-    pages,
-    records,
-    sections,
-    entries,
-    getSwitchedInbox: () => switched.inbox?.to
+    pages, records, sections, entries,
+    getSwitchedInbox: () => replicationMod.getSwitchedInbox()
   })
 
+  const replicationMod = createReplication({
+    pages, records, sections, entries, settings, learned, cloud, gone, stamps,
+    holding, waiting, livePages,
+    hasSync: () => !!sync,
+    flushThenPost: (change) => {
+      void storage.value?.flush().then(() => sync?.post(change))
+    },
+    getReader: () => storage.value as unknown as StoreReader | null,
+    isReplacing,
+    setDatasetId: (id) => {
+      datasetId = id
+    },
+    apply,
+    replaceCopies: () => {
+      copies = copies.replace(datasetId)
+    },
+    reconcileIncoming: (kind, id, value) => recoveryMod.reconcileIncoming(kind, id, value),
+    refreshRecovery: () => recoveryMod.refreshRecovery(),
+    hasEdit: key => recoveryMod.hasEdit(key),
+    forget: key => recoveryMod.forget(key)
+  })
+  const {
+    stamp, see, clockNow, getSeq, getTouched, getOutgoing, beginTouchScope, bumpTouch, touchMany,
+    onChange, changed, tell, attachOutgoingSystem, routePage, switchesPage, publishPages,
+    receive, take, readMeta, hold, release, takeWaiting
+  } = replicationMod
+
   const recoveryMod = createRecoveryActions({
-    pages,
-    records,
-    sections,
-    storedRecords,
-    holding,
-    waiting,
-    cloud,
-    gone,
-    hasStorage: () => !!storage.value,
-    getDatasetId: () => datasetId,
-    isReplacing: () => replacing,
-    getSeq: () => seq,
-    getTouched: key => touched.get(key) ?? 0,
-    bumpTouch,
-    beginTouchScope,
+    pages, records, sections, storedRecords, holding, waiting, cloud, gone,
+    hasStorage, getDatasetId, isReplacing, getSeq, getTouched, bumpTouch, beginTouchScope,
     getCopies: () => copies,
     matchesBase,
     hasDestination,
     getMany: <K extends 'pages' | 'records'>(kind: K, ids: Id[]) => storage.value!.getMany(kind, ids) as Promise<(EntityMap[K] | undefined)[]>,
-    runBatch,
-    routePage,
-    saveMany,
-    take,
-    takeWaiting,
-    tell,
-    see,
-    stamp,
-    changed,
-    receive
+    runBatch, routePage,
+    saveMany: (kind, values, mode) => writeMod.saveMany(kind, values, mode),
+    take, takeWaiting, tell, see, stamp, changed, receive
   })
   const {
     unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits,
     discardConflictedEdits, noBackup, recovery, restoreRecovery, discardRecovery, restoredImport
   } = recoveryMod
 
+  const writeMod = createWriteActions({
+    pages, records, holding, waiting, gone, hasStorage,
+    getWriter: () => storage.value,
+    putMany: (kind, values, settled) => {
+      void storage.value?.putMany(kind, values, settled)
+    },
+    runBatch,
+    postSync: change => sync?.post(change),
+    getDatasetId, stamp, getTouched, bumpTouch, touchMany, tell, take, changed,
+    interceptPendingEdits: recoveryMod.interceptPendingEdits,
+    hasEdit: recoveryMod.hasEdit,
+    getEdit: recoveryMod.getEdit,
+    remember: recoveryMod.remember,
+    forget: recoveryMod.forget,
+    writeInline: recoveryMod.writeInline,
+    trackCreate: recoveryMod.trackCreate,
+    isCreating: recoveryMod.isCreating,
+    committedSwitch: recoveryMod.committedSwitch
+  })
+  const { save, saveMany, savePageWithRecords, drop, saveMeta } = writeMod
+
+  const settingsMod = createSettingsActions({
+    settings, learned, stamps, persisted, hasStorage,
+    trySetMeta: (key, value) => storage.value!.trySetMeta(key, value),
+    getDatasetId, isReplacing, getSeq, getTouched, beginTouchScope, saveMeta, tell, stamp, changed
+  })
+  const { persist, toggleFolded, setSettings, markCopied, touchSettings, saveLearned, keeping } = settingsMod
+
   const {
     makePage, createPage, updatePage, removePage, restorePage, visitPage, toggleFavorite,
     addRecord, addGeneratedRows, updateRecord, updateRecords, teachDepartment, follow, setBody, toggleLink,
     createSection, moveSection, updateSection, removeSection, addEntry, updateEntry
   } = createEntityActions({
-    pages,
-    records,
-    sections,
-    entries,
-    settings,
-    livePages,
-    sectionList,
-    favorites,
-    recordsOf,
-    subitemsOf,
-    descendants,
-    mentioned,
-    nameOf,
-    routePage,
-    hasSwitched: () => Object.keys(switched).length > 0,
-    hasStorage: () => !!storage.value,
+    pages, records, sections, entries, settings, livePages, sectionList, favorites,
+    recordsOf, subitemsOf, descendants, mentioned, nameOf, routePage,
+    hasSwitched: replicationMod.hasSwitched,
+    hasStorage,
     hasPageEdit: id => recoveryMod.hasEdit(`pages:${id}`),
     systemPagesOf: recoveryMod.systemPagesOf,
-    save,
-    saveMany,
-    drop,
-    setSettings,
-    persist,
+    save, saveMany, drop, setSettings, persist,
     updateTemplate: (id, patch) => updateTemplate(id, patch)
   })
 
   const {
     prepareRecordChange, refreshSelection, editable, undoFields, prepareMove, teach
   } = createMoveActions({
-    pages,
-    records,
-    entries,
-    learned,
-    holding,
-    waiting,
-    livePages,
-    unsaved,
+    pages, records, entries, learned, holding, waiting, livePages, unsaved,
     hasEdit: recoveryMod.hasEdit,
     hasCreating: recoveryMod.hasCreating,
-    hasStorage: () => !!storage.value,
-    getDatasetId: () => datasetId,
-    isReplacing: () => replacing,
-    getSeq: () => seq,
-    getTouched: key => touched.get(key) ?? 0,
-    beginTouchScope,
-    flush,
-    runBatch,
-    descendants,
-    makePage,
-    updatePage,
-    updateRecord,
-    updateEntry,
-    save,
-    saveMany,
-    drop,
+    hasStorage, getDatasetId, isReplacing, getSeq, getTouched, beginTouchScope, flush, runBatch,
+    descendants, makePage, updatePage, updateRecord, updateEntry, save, saveMany, drop,
     purgePages: ids => lifecycleMod.purgePages(ids),
-    take,
-    readMeta,
-    tell,
-    see,
-    stamp,
-    changed,
-    saveLearned
+    take, readMeta, tell, see, stamp, changed, saveLearned
   })
 
   const lifecycleMod = createLifecycleActions({
-    pages,
-    records,
-    storedRecords,
-    waiting,
-    inbox,
-    recordsOf,
-    descendants,
-    hasStorage: () => !!storage.value,
-    getDatasetId: () => datasetId,
-    updateRecord,
-    updateRecords,
-    editable,
-    undoFields,
-    prepareRecordChange,
-    drop,
-    take,
-    datasetBatch
+    pages, records, storedRecords, waiting, inbox, recordsOf, descendants,
+    hasStorage, getDatasetId, updateRecord, updateRecords, editable, undoFields,
+    prepareRecordChange, drop, take, datasetBatch
   })
   const {
     leaving, bulkSetDue, bulkToggleDone, toggleDone, removeRecords, restoreRecords,
@@ -1055,41 +457,10 @@ export const useDataStore = defineStore('data', () => {
   } = lifecycleMod
 
   const syncMod = createSyncActions({
-    pages,
-    records,
-    storedRecords,
-    sections,
-    entries,
-    settings,
-    learned,
-    cloud,
-    gone,
-    stamps,
-    unsaved,
-    hasStorage: () => !!storage.value,
-    getDatasetId: () => datasetId,
-    isReplacing: () => replacing,
-    getSeq: () => seq,
-    clockNow,
-    getOutgoing: () => outgoing,
-    attachOutgoingSystem,
-    beginTouchScope,
-    runBatch,
-    keeping,
-    replaceAll,
-    datasetBatch,
-    mergeBatch,
-    switchesPage,
-    publishPages,
-    saveMany,
-    drop,
-    saveMeta,
-    take,
-    readMeta,
-    tell,
-    see,
-    stamp,
-    receive
+    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, unsaved,
+    hasStorage, getDatasetId, isReplacing, getSeq, clockNow, getOutgoing, attachOutgoingSystem,
+    beginTouchScope, runBatch, keeping, replaceAll, datasetBatch, mergeBatch,
+    switchesPage, publishPages, saveMany, drop, saveMeta, take, readMeta, tell, see, stamp, receive
   })
   const {
     snapshot, takeBack, wipe, setCloud, syncIfCurrent, patchCloud, side, pendingAfter, takeRemote, beginConnect
@@ -1098,50 +469,24 @@ export const useDataStore = defineStore('data', () => {
   const {
     propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, setPageHasDone, updateView, removeOption, retypeProp, removeProp
   } = createPropertyActions({
-    pages,
-    records,
-    liveRecords,
-    updatePage,
-    editable,
-    refreshSelection,
+    pages, records, liveRecords, updatePage, editable, refreshSelection,
     prepareRecordChange: (ids, change, scope) => prepareRecordChange(ids, change, scope)
   })
 
   const {
     placeHomePage, canPlaceSubtree, placeSubtree, placeTreeRecord, placeRecord
   } = createPlacementActions({
-    pages,
-    records,
-    sections,
-    byParent,
-    homePages,
-    recordsOf,
-    subitemsOf,
-    updatePage,
-    updateView,
-    updateRecord,
-    teachDepartment
+    pages, records, sections, byParent, homePages, recordsOf, subitemsOf,
+    updatePage, updateView, updateRecord, teachDepartment
   })
 
   const {
     applyQuickStart, savePageAsTemplate, updatePageTemplate, removePageTemplate, createFromPageTemplate,
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate
   } = createTemplateActions({
-    pages,
-    records,
-    settings,
-    livePages,
-    recordsOf,
-    subitemsOf,
-    makePage,
+    pages, records, settings, livePages, recordsOf, subitemsOf, makePage,
     savePage: (page, mode) => save('pages', page, mode),
-    savePageWithRecords,
-    updatePage,
-    updateRecord,
-    addRecord,
-    addGeneratedRows,
-    setSettings,
-    follow,
+    savePageWithRecords, updatePage, updateRecord, addRecord, addGeneratedRows, setSettings, follow,
     setBody: (owner, doc) => setBody(owner, doc)
   })
 
