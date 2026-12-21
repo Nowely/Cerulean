@@ -1,44 +1,36 @@
 <script setup lang="ts">
 // Calm inline starters for a genuinely blank page: switch directly to a working layout (Table/Board/Calendar)
-// or populate a template (Покупки, Задачи, Быстрый старт). Every chip produces an immediate visible result.
-import type { Page, TemplateKey } from '~/domain/types'
+// or open the unified «Шаблоны» gallery with live preview to apply any built-in or personal template to this page.
+import type { Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { applyTemplate } from '~/domain/templates'
+import { useTemplateGallery } from '~/composables/useTemplateGallery'
 import { uid } from '~/domain/ids'
 
 const props = defineProps<{ page: Page }>()
 const emit = defineEmits<{ picked: [focusAdd: boolean] }>()
 const data = useDataStore()
+const gallery = useTemplateGallery()
 
 type Starter = {
   name: string
   icon: string
   layout?: 'table' | 'board' | 'calendar'
-  template?: TemplateKey
-  quickStart?: boolean
+  gallery?: boolean
 }
 
 const STARTERS: Starter[] = [
   { name: 'Таблица', icon: 'i-lucide-table-2', layout: 'table' },
   { name: 'Доска', icon: 'i-lucide-kanban', layout: 'board' },
   { name: 'Календарь', icon: 'i-lucide-calendar', layout: 'calendar' },
-  { name: 'Покупки', icon: 'i-lucide-shopping-basket', template: 'shop' },
-  { name: 'Задачи', icon: 'i-lucide-square-check', template: 'todo' },
-  { name: 'Быстрый старт', icon: 'i-lucide-sparkles', quickStart: true }
+  { name: 'Шаблоны', icon: 'i-lucide-layout-template', gallery: true }
 ]
 
 function pick(s: Starter) {
   // Commit any typed title on TitleField before mutating the page so blur never races or overwrites starter defaults
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const p = data.pages[props.page.id] ?? props.page
-  if (s.quickStart) {
-    data.applyQuickStart(p.id)
-    emit('picked', false)
-    return
-  }
-  if (s.template) {
-    data.updatePage(p.id, applyTemplate(p, s.template))
-    emit('picked', true)
+  if (s.gallery) {
+    gallery.open({ targetPageId: p.id })
     return
   }
   if (s.layout) {

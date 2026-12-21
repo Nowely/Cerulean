@@ -561,7 +561,7 @@ export default [
     await open(p, `/p/${id}`, false)
     const starters = p.locator('[data-starters]')
     await starters.waitFor()
-    expect(await starters.getByRole('button').count() === 6, 'a page title alone hid starter actions')
+    expect(await starters.getByRole('button').count() === 4, 'a page title alone hid starter actions')
     const search = p.getByRole('button', { name: 'Найти на странице' })
     expect(!await search.count(), 'a fresh page offered search before there was anything to find')
     const views = await store(p, (data, id) => data.pages[id].views, id)

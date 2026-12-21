@@ -157,10 +157,22 @@ export interface BodyDoc extends BodyNode {
   type: 'doc'
 }
 
-export type PageKind = 'page' | 'inbox' | 'today'
+export type PageKind = 'page' | 'inbox' | 'today' | 'template'
 
-/** The starters of a page; 'week' (v24) makes a page whose first view collects «На неделе» from every page */
-export type TemplateKey = 'shop' | 'todo' | 'goal' | 'note' | 'week'
+/** System singleton pages (Входящие and Сегодня); distinct from user pages and saved page templates. */
+export const isSystemPageKind = (kind: PageKind): kind is 'inbox' | 'today' => kind === 'inbox' || kind === 'today'
+
+/** The starters and built-in gallery page templates; 'week' makes a page whose first view collects «На неделе» */
+export type TemplateKey = 'shop' | 'todo' | 'goal' | 'note' | 'week' | 'projects' | 'expenses'
+
+/** Self-contained record snapshot stored on a page template (never lives in `data.records`). */
+export interface PageTemplateRec {
+  text: string
+  note?: string
+  body?: BodyDoc | null
+  values?: Rec['values']
+  subs?: string[]
+}
 
 /**
  * A record template of a page (v24, И9): what «Сделать шаблоном» saved of a record, its body and its subitems'
@@ -222,6 +234,10 @@ export interface Page {
   template?: TemplateKey
   /** Record templates made here (v24); absent on older pages: none */
   templates?: RecTemplate[]
+  /** Optional starter records snapshotted on a saved page template (`kind === 'template'`). */
+  starterRecords?: PageTemplateRec[]
+  /** Optional short gallery description on a saved page template (`kind === 'template'`). */
+  templateHint?: string
   createdAt: number
   /** Last time the page was opened (search groups) */
   openedAt: number

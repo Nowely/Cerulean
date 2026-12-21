@@ -142,8 +142,112 @@ export const WEEK_STARTER: Template = {
 /** «Начать с шаблона» on a new page: the four starters, then «На неделе» */
 export const STARTERS: Template[] = [...TEMPLATES, WEEK_STARTER]
 
-function templateByKey(key: TemplateKey): Template {
-  return STARTERS.find(t => t.key === key)!
+/** Built-in gallery template: Projects (Board + List + Table + folded Done, Status & Priority & Created, subitems). */
+export const PROJECTS_TEMPLATE: Template = {
+  key: 'projects',
+  name: 'Проекты',
+  glyph: 'work',
+  description: 'проекты, этапы, релизы',
+  hasDone: true,
+  hasSubitems: true,
+  noun: ['задача', 'задачи', 'задач'],
+  props: () => [
+    {
+      id: uid('f'),
+      name: 'Статус',
+      type: 'select',
+      display: 'always',
+      options: [
+        { id: uid('o'), name: 'План', color: 'gray' },
+        { id: uid('o'), name: 'В работе', color: 'blue' },
+        { id: uid('o'), name: 'На проверке', color: 'yellow' }
+      ]
+    },
+    {
+      id: uid('f'),
+      name: 'Приоритет',
+      type: 'select',
+      display: 'nonEmpty',
+      options: [
+        { id: uid('o'), name: 'Высокий', color: 'pink' },
+        { id: uid('o'), name: 'Средний', color: 'yellow' },
+        { id: uid('o'), name: 'Низкий', color: 'gray' }
+      ]
+    },
+    { id: uid('f'), name: 'Создано', type: 'created', display: 'always' }
+  ],
+  views: ([status, priority, created]) => [
+    listView('Доска', {
+      layout: 'board',
+      groupBy: status!.id,
+      filter: [{ field: 'done', op: 'is', value: false }],
+      shown: ['due', priority!.id],
+      named: true
+    }),
+    listView('Список', {
+      filter: [{ field: 'done', op: 'is', value: false }],
+      shown: [status!.id, priority!.id, 'due'],
+      named: true
+    }),
+    listView('Таблица', {
+      layout: 'table',
+      filter: [],
+      shown: [status!.id, priority!.id, 'due', created!.id],
+      named: true
+    }),
+    doneView()
+  ]
+}
+
+/** Built-in gallery template: Expenses (Table with sum footer + grouped List by Category, no done checkboxes). */
+export const EXPENSES_TEMPLATE: Template = {
+  key: 'expenses',
+  name: 'Расходы',
+  glyph: 'money',
+  description: 'расходы, чеки, подписки',
+  hasDone: false,
+  noun: ['трата', 'траты', 'трат'],
+  props: () => [
+    { id: uid('f'), name: 'Сумма', type: 'number', unit: '₽', counter: false, display: 'always' },
+    {
+      id: uid('f'),
+      name: 'Категория',
+      type: 'select',
+      display: 'always',
+      options: [
+        { id: uid('o'), name: 'Еда', color: 'green' },
+        { id: uid('o'), name: 'Дом', color: 'brown' },
+        { id: uid('o'), name: 'Транспорт', color: 'blue' },
+        { id: uid('o'), name: 'Подписки', color: 'purple' },
+        { id: uid('o'), name: 'Прочее', color: 'gray' }
+      ]
+    },
+    { id: uid('f'), name: 'Оплачено', type: 'checkbox', display: 'always' },
+    { id: uid('f'), name: 'Создано', type: 'created', display: 'always' }
+  ],
+  views: ([amount, category, paid, created]) => [
+    listView('Таблица', {
+      layout: 'table',
+      filter: [],
+      shown: [amount!.id, category!.id, paid!.id, created!.id],
+      summary: { propId: amount!.id, op: 'sum' },
+      named: true
+    }),
+    listView('По категориям', {
+      layout: 'list',
+      groupBy: category!.id,
+      filter: [],
+      shown: [amount!.id, paid!.id],
+      summary: { propId: amount!.id, op: 'sum' },
+      named: true
+    })
+  ]
+}
+
+const ALL_TEMPLATES: Template[] = [...STARTERS, PROJECTS_TEMPLATE, EXPENSES_TEMPLATE]
+
+export function templateByKey(key: TemplateKey): Template {
+  return ALL_TEMPLATES.find(t => t.key === key)!
 }
 
 /** Fields a template sets on a page; an empty title takes the template's name */

@@ -14,10 +14,10 @@ export interface Recovery extends Refused {
   raw: string
 }
 
-/** Only an inline addition expects no existing object. A tombstone is not an empty slot. */
+/** A newly created object expects no existing row. A tombstone is not an empty slot. */
 export function matchesBase(copy: Refused, stored: Page | Rec | undefined, gone?: Gone) {
   return copy.base === null
-    ? copy.kind === 'records' && !stored && !gone?.records[copy.value.id]
+    ? !stored && !gone?.[copy.kind][copy.value.id]
     : !!stored && stampOf(stored) === copy.base
 }
 

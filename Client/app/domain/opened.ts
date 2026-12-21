@@ -28,11 +28,11 @@ export function openedHits(list: Opened[], pages: Record<Id, Page>, records: Rec
     if (out.length >= limit) break
     if (x.kind === 'page') {
       const page = livePage(x.id)
-      if (page && page.kind !== 'today' && (!sectionId || page.sectionId === sectionId)) out.push({ kind: 'page', page })
+      if (page && page.kind !== 'today' && page.kind !== 'template' && (!sectionId || page.sectionId === sectionId)) out.push({ kind: 'page', page })
     } else {
       const rec = records[x.id]
       const page = livePage(rec?.pageId)
-      if (rec && !rec.deletedAt && page && (!sectionId || page.sectionId === sectionId)) out.push({ kind: 'record', rec })
+      if (rec && !rec.deletedAt && page && page.kind !== 'template' && (!sectionId || page.sectionId === sectionId)) out.push({ kind: 'record', rec })
     }
   }
   return out
@@ -40,7 +40,7 @@ export function openedHits(list: Opened[], pages: Record<Id, Page>, records: Rec
 
 /** Before anything is opened in this browser: the pages by when they were last opened */
 export function openedFromPages(pages: Page[], limit = 6): Opened[] {
-  return pages.filter(p => !p.deletedAt && p.kind !== 'today' && p.openedAt > 0)
+  return pages.filter(p => !p.deletedAt && p.kind !== 'today' && p.kind !== 'template' && p.openedAt > 0)
     .sort((a, b) => b.openedAt - a.openedAt)
     .slice(0, limit)
     .map(p => ({ kind: 'page', id: p.id }))

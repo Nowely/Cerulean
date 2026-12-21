@@ -23,6 +23,7 @@ import PageTile from '../common/PageTile.vue'
 
 const DescriptionDialog = defineAsyncComponent(() => import('./DescriptionDialog.vue'))
 const TemplatesSheet = defineAsyncComponent(() => import('./TemplatesSheet.vue'))
+const SaveTemplateSheet = defineAsyncComponent(() => import('./SaveTemplateSheet.vue'))
 const DistillSheet = defineAsyncComponent(() => import('../body/DistillSheet.vue'))
 
 const props = defineProps<{
@@ -46,6 +47,7 @@ const system = computed(() => props.page.kind !== 'page')
 const describing = ref(false)
 const moving = ref(false)
 const distilling = ref(false)
+const savingTemplate = ref(false)
 
 async function copy() {
   const now = Date.now()
@@ -84,7 +86,7 @@ const noteWords = computed(() => {
   return words.length < text.length ? `${words}…` : words
 })
 
-/** «Шаблоны» (v24): a sheet on a phone; on desktop a popover at the «⋯» the menu gave the focus back to */
+/** «Шаблоны записей» (v24): a sheet on a phone; on desktop a popover at the «⋯» the menu gave the focus back to */
 const templating = ref(false)
 /** Mounted on first use and kept, so it can close with its animation and hand the focus on */
 const templatesUsed = ref(false)
@@ -127,7 +129,7 @@ const items = computed<MenuItem[][]>(() => {
       primary.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', opens: true, onSelect: () => distilling.value = true })
     }
     if (!props.home && !onlyCollects(props.page)) {
-      primary.push({ label: 'Шаблоны', icon: 'cer:stamp', value: props.page.templates?.length ? String(props.page.templates.length) : undefined, opens: true, onSelect: openTemplates })
+      primary.push({ label: 'Шаблоны записей', icon: 'cer:stamp', value: props.page.templates?.length ? String(props.page.templates.length) : undefined, opens: true, onSelect: openTemplates })
     }
   }
   if (primary.length) groups.push(primary)
@@ -142,6 +144,7 @@ const items = computed<MenuItem[][]>(() => {
   }
   if (own) {
     config.push({ label: 'Переместить в секцию', icon: 'i-lucide-folder-input', value: section.value?.name ?? 'Мои страницы', opens: true, onSelect: () => moving.value = true })
+    config.push({ label: 'Сохранить как шаблон', icon: 'i-lucide-bookmark-plus', opens: true, onSelect: () => savingTemplate.value = true })
     // AI routing hint: shown only when an AI model key is configured
     if (journal.hasModel() && !onlyCollects(props.page)) {
       config.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', opens: true, onSelect: () => describing.value = true })
@@ -187,6 +190,12 @@ const items = computed<MenuItem[][]>(() => {
 
   <SectionSheet
     v-model:open="moving"
+    :page="page"
+  />
+
+  <SaveTemplateSheet
+    v-if="savingTemplate"
+    v-model:open="savingTemplate"
     :page="page"
   />
 

@@ -9,6 +9,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useHomeField } from '~/composables/useSide'
 import { pathOf, usePeek } from '~/composables/usePeek'
 import { useFind } from '~/composables/useFind'
+import { useTemplateGallery } from '~/composables/useTemplateGallery'
 import { useViewport } from '~/composables/useViewport'
 import { useOpenedTracking } from '~/composables/useOpened'
 import { FOCUS_PROXY_ID } from '~/composables/useCreatePage'
@@ -26,10 +27,12 @@ const FindOverlay = defineAsyncComponent(() => import('../overlay/FindOverlay.vu
 const PagePicker = defineAsyncComponent(() => import('../overlay/PagePicker.vue'))
 const ConfirmDialog = defineAsyncComponent(() => import('../overlay/ConfirmDialog.vue'))
 const PropSheets = defineAsyncComponent(() => import('../page/PropSheets.vue'))
+const TemplatesGallery = defineAsyncComponent(() => import('../overlay/TemplatesGallery.vue'))
 
 const { isDesktop } = useScreen()
 const peek = usePeek()
 const find = useFind()
+const gallery = useTemplateGallery()
 const route = useRoute()
 const router = useRouter()
 useBackHistory()
@@ -56,7 +59,7 @@ useOpenedTracking()
 
 const later = useLater()
 onMounted(later.loadWhenIdle)
-watch(() => !!(find.isOpen.value || ui.picker || ui.confirming), (asked) => {
+watch(() => !!(find.isOpen.value || gallery.isOpen.value || ui.picker || ui.confirming), (asked) => {
   if (asked) void later.load()
 }, { immediate: true })
 
@@ -112,6 +115,7 @@ watch(() => peek.target.value, (t) => {
     <PagePicker />
     <ConfirmDialog />
     <PropSheets />
+    <TemplatesGallery />
   </template>
   <input
     :id="FOCUS_PROXY_ID"
