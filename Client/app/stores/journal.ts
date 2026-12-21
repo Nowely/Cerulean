@@ -101,11 +101,11 @@ export const useJournalStore = defineStore('journal', () => {
    */
   function write(text: string, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean, links?: Id[], column?: BoardOption }): Filed {
     const at = Date.now()
-    // The active column is a view default, independent of automatic department assignment.
+    // The active column is an explicit view choice and takes precedence over automatic department guesses.
     const initialValues = (d: LineDraft) => {
       const values = departmentValues(data.pages[d.pageId]!, d.text, d.values)
       const column = opts.column
-      if (column?.pageId !== d.pageId || column.propId in d.values || column.propId in values) return values
+      if (column?.pageId !== d.pageId || column.propId in d.values) return values
       return { ...values, [column.propId]: column.optionId }
     }
     const ids = drafts.map(d => data.addRecord({

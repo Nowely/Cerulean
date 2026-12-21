@@ -35,11 +35,12 @@ onBeforeUnmount(() => {
 
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
 const repeatText = computed(() => formatRepeat(props.rec.due?.repeat))
+const repeatOnly = computed(() => props.variant === 'line' && props.day && !late.value && !props.rec.due?.time && !!props.rec.due?.repeat)
 const text = computed(() => {
   const due = props.rec.due
   if (!due) return props.variant === 'table' ? 'Выбрать дату' : 'Добавить срок'
   if (props.variant === 'table') return late.value ? `было ${formatDue(due, now.value)}` : formatDueLong(due, now.value).split(' · ')[0]!
-  if (props.day && !late.value) return due.time ?? formatDue(due, now.value)
+  if (props.day && !late.value) return due.time ?? (due.repeat ? '' : formatDue(due, now.value))
   return late.value ? `было ${formatDue(due, now.value)}` : formatDue(due, now.value)
 })
 /** «· через 7 месяцев» or recurrence cadence after the date on the record page */
@@ -71,7 +72,7 @@ defineExpose({ show: () => open.value = true })
     v-if="variant === 'card'"
     name="i-lucide-calendar"
     class="size-4 shrink-0"
-  /><span>{{ rec.due ? text : 'Без срока' }}</span><UIcon
+  /><span v-if="!rec.due || text">{{ rec.due ? text : 'Без срока' }}</span><UIcon
     v-if="rec.due?.repeat"
     name="i-lucide-repeat"
     class="size-3 shrink-0 opacity-75"
@@ -93,25 +94,25 @@ defineExpose({ show: () => open.value = true })
         class="group/due inline-flex min-w-0 cursor-pointer items-center text-left"
         :class="[
           late ? 'text-warn' : rec.due ? (variant === 'table' ? 'text-highlighted' : 'text-accent-ink') : 'text-toned',
-          variant === 'card' ? '-mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : 'gap-1',
-          variant === 'table' ? '-ml-2 min-h-8 max-w-full rounded-item px-2 text-record transition-colors hover:bg-hover active:bg-pressed' : '',
+          variant === 'card' ? 'hit-y-44 relative -mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : 'gap-1',
+          variant === 'table' ? 'hit-y-44 relative -ml-2 min-h-8 max-w-full rounded-item px-2 text-record transition-colors hover:bg-hover active:bg-pressed' : '',
           rec.due && variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-meta font-medium hover:bg-hover active:bg-pressed' : '',
           calendar ? 'hit-44 h-6.5 w-11 justify-center rounded-chip active:bg-pressed lg:w-9 lg:hover:bg-hover' : '',
           calendar && !open ? 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100' : ''
         ]"
-        :aria-label="rec.due ? `Срок: ${text}${repeatText ? `, ${repeatText}` : ''}. Изменить` : calendar ? `Добавить срок: ${rec.text}` : text"
+        :aria-label="rec.due ? `Срок: ${text || repeatText}${text && repeatText ? `, ${repeatText}` : ''}. Изменить` : calendar ? `Добавить срок: ${rec.text}` : text"
         :aria-expanded="!!open"
         @click="deferred && (open = true)"
       >
         <UIcon
-          v-if="variant !== 'table'"
+          v-if="variant !== 'table' && !repeatOnly"
           :name="calendar || variant === 'card' ? 'i-lucide-calendar' : 'i-lucide-clock-3'"
           class="shrink-0"
           :class="calendar || variant === 'card' ? 'size-4' : 'size-3'"
         />
         <!-- On a narrow phone the date stays whole and «через 6 дней» gives way -->
         <span
-          v-if="!calendar"
+          v-if="!calendar && text"
           :class="variant === 'card' ? '' : after ? 'shrink-0' : 'truncate'"
         >{{ text }}</span>
         <UIcon

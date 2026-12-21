@@ -7,6 +7,7 @@ import CaptureChips from '../common/CaptureChips.vue'
 
 defineProps<{
   screenDay: string | null
+  boardStage?: string | null
   detectedDept: string | null
   captured: CapturedChip[]
   template: RecTemplate | null
@@ -35,6 +36,17 @@ const emit = defineEmits<{
           class="size-3.5 shrink-0 text-dimmed"
         />
         <span>На {{ screenDay }}</span>
+      </span>
+      <span
+        v-if="boardStage"
+        class="inline-flex items-center gap-1 text-toned"
+        data-tray-stage
+      >
+        <UIcon
+          name="i-lucide-columns-3"
+          class="size-3.5 shrink-0 text-dimmed"
+        />
+        <span>В «{{ boardStage }}»</span>
       </span>
       <span
         v-if="detectedDept"

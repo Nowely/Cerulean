@@ -32,14 +32,14 @@ export default defineComponent({
     function copyCode(path: string, raw: string, e: MouseEvent) {
       e.preventDefault()
       e.stopPropagation()
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(raw).catch(() => {})
-      }
-      copiedPath.value = path
-      clearTimeout(copyTimer)
-      copyTimer = setTimeout(() => {
-        if (copiedPath.value === path) copiedPath.value = null
-      }, 1500)
+      if (!raw || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return
+      void navigator.clipboard.writeText(raw).then(() => {
+        copiedPath.value = path
+        clearTimeout(copyTimer)
+        copyTimer = setTimeout(() => {
+          if (copiedPath.value === path) copiedPath.value = null
+        }, 1500)
+      }).catch(() => {})
     }
 
     const text = (n: BodyNode): VNodeChild => {
@@ -97,7 +97,7 @@ export default defineComponent({
                 size: 'sm',
                 hit: 'none',
                 static: !props.editable,
-                class: props.editable ? 'hit-44 relative' : undefined,
+                class: props.editable ? 'relative' : undefined,
                 label: checked ? 'Снять отметку' : 'Отметить пункт',
                 onToggle: () => emit('toggleTask', path)
               })

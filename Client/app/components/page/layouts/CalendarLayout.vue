@@ -11,7 +11,10 @@ import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useStockSessions } from '~/composables/useStockSessions'
 import { useDataStore } from '~/stores/data'
 import { filterRecords, sortRecords } from '~/domain/views'
+import { collects } from '~/domain/collect'
 import { addDays, addMonths, dayKey, isOverdue, keyToDate, monthGrid, MONTHS_NOM } from '~/domain/dates'
+import { capitalize } from '~/domain/text'
+import { swallowNextClick } from '~/utils/swallowClick'
 import RecordRow from '../../record/RecordRow.vue'
 import AddRow from '../../common/AddRow.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
@@ -30,43 +33,62 @@ const month = computed(() => picked.value.slice(0, 7))
 let anchorDay = keyToDate(picked.value).getDate()
 /** Folded to the selected week (a phone gives the day's list the screen) */
 const week = ref(false)
-/** Desktop day popover: opens when clicking «+N» or «+» on a calendar cell */
+/** Desktop day popover: opens when clicking «+N», «+», or an already-selected cell */
 const daySheet = ref<string | null>(null)
 const daySheetAnchor = ref<HTMLElement | null>(null)
 const daySheetOpen = computed({
   get: () => !!daySheet.value,
   set: (v: boolean) => {
-    if (!v) daySheet.value = null
+    if (!v) {
+      daySheet.value = null
+      daySheetAnchor.value = null
+    }
   }
+})
+watch([() => props.page.id, () => props.view.id, () => props.searching, isDesktop], () => {
+  daySheet.value = null
+  daySheetAnchor.value = null
 })
 
 // The composer of this page writes on the selected day while the calendar is on screen
 const aim = useCalendarDay()
-watch(picked, (date) => {
-  if (!props.readonly) aim.value = { pageId: props.page.id, date }
+watch([picked, () => props.page.id, () => props.readonly], ([date, pageId, ro]) => {
+  if (ro) {
+    if (aim.value?.pageId === pageId) aim.value = null
+    return
+  }
+  aim.value = { pageId, date }
 }, { immediate: true })
 onBeforeUnmount(() => {
   if (aim.value?.pageId === props.page.id) aim.value = null
 })
 
-const { stockOpen, stockRecords, liveRecords } = useStockSessions(props)
+const collecting = computed(() => collects(props.view))
+const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions(props)
 // Calendar rows can show the field that labels groups in the list.
 const rowView = computed(() => props.view.groupBy ? { ...props.view, groupBy: null } : props.view)
-const list = computed(() => {
+const sorted = computed(() => {
   const filtered = filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page)
-  return liveRecords(sortRecords(filtered, 'due'))
+  return sortRecords(filtered, 'due')
 })
+const list = computed(() => stockSessions.value.size ? liveRecords(sorted.value) : sorted.value)
 const byDay = computed(() => {
   const m = new Map<string, Rec[]>()
-  for (const r of list.value) {
+  for (const r of sorted.value) {
     if (!r.due) continue
     const rows = m.get(r.due.date) ?? []
     rows.push(r)
     m.set(r.due.date, rows)
   }
+  if (stockSessions.value.size) {
+    for (const [date, rows] of m) m.set(date, liveRecords(rows))
+  }
   return m
 })
-const undated = computed(() => list.value.filter(r => !r.due))
+const undated = computed(() => {
+  const rows = sorted.value.filter(r => !r.due)
+  return stockSessions.value.size ? liveRecords(rows) : rows
+})
 
 const folded = computed(() => week.value && !isDesktop.value)
 const days = computed(() => {
@@ -74,6 +96,10 @@ const days = computed(() => {
   const monday = addDays(picked.value, -((keyToDate(picked.value).getDay() + 6) % 7))
   return Array.from({ length: 7 }, (_, i) => addDays(monday, i))
 })
+const visibleDays = computed(() => new Set(days.value))
+const offRangeOverdue = computed(() =>
+  list.value.filter(r => !r.done && isOverdue(r.due, now.value) && !visibleDays.value.has(r.due!.date))
+)
 const title = computed(() => {
   const d = keyToDate(picked.value)
   return `${MONTHS_NOM[d.getMonth()]} ${d.getFullYear()}`
@@ -92,6 +118,34 @@ function openDaySheet(d: string, event: Event) {
   daySheetAnchor.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   daySheet.value = d
 }
+function onDesktopCellClick(d: string, event: Event) {
+  if (picked.value === d && ((byDay.value.get(d)?.length ?? 0) > 0 || (!props.readonly && props.canAdd))) {
+    openDaySheet(d, event)
+    return
+  }
+  pick(d)
+}
+
+// Horizontal swipe on mobile calendar card pages prev/next month or week
+let swipeStart: { id: number, x: number, y: number } | null = null
+function onGridDown(e: PointerEvent) {
+  if (e.pointerType !== 'touch') return
+  swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY }
+}
+function onGridUp(e: PointerEvent) {
+  if (!swipeStart || e.pointerId !== swipeStart.id) return
+  const dx = e.clientX - swipeStart.x
+  const dy = e.clientY - swipeStart.y
+  swipeStart = null
+  if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    swallowNextClick(240)
+    step(dx < 0 ? 1 : -1)
+  }
+}
+function onGridCancel() {
+  swipeStart = null
+}
+
 /** One dot a day: warn while something on it is overdue, as «было вчера» says everywhere else */
 const late = (d: string) => (byDay.value.get(d) ?? []).some(r => !r.done && isOverdue(r.due, now.value))
 // Search spans the whole calendar without touching the composer's chosen day or month anchor.
@@ -100,11 +154,11 @@ const rowsByDay = computed<[string, Rec[]][]>(() => {
   if (isDesktop.value) return []
   return [[picked.value, byDay.value.get(picked.value) ?? []]]
 })
-const dateLabel = (d: string) => keyToDate(d).toLocaleDateString('ru-RU', {
+const dateLabel = (d: string) => capitalize(keyToDate(d).toLocaleDateString('ru-RU', {
   day: 'numeric', month: 'long', weekday: 'long', year: props.searching ? 'numeric' : undefined
-})
+}))
 const daySheetRecords = computed(() => daySheet.value ? (byDay.value.get(daySheet.value) ?? []) : [])
-const daySheetTitle = computed(() => daySheet.value ? keyToDate(daySheet.value).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' }) : '')
+const daySheetTitle = computed(() => daySheet.value ? capitalize(keyToDate(daySheet.value).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' })) : '')
 const dayLabel = (d: string) => {
   const n = byDay.value.get(d)?.length ?? 0
   return `${keyToDate(d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}${d === today.value ? ', сегодня' : ''}${n ? `, записей: ${n}` : ''}`
@@ -117,19 +171,21 @@ const dayLabel = (d: string) => {
       v-if="!searching"
       class="flex items-center gap-0.5 pr-2 pb-1 pl-4 lg:px-0 lg:pb-2"
     >
-      <h3 class="flex-1 text-record font-medium text-highlighted lg:font-semibold">
+      <h3 class="min-w-0 flex-1 truncate text-record font-medium text-highlighted lg:font-semibold">
         {{ title }}
       </h3>
       <UButton
         icon="i-lucide-chevron-left"
         variant="ghost"
         square
+        class="hit-44 relative"
         :aria-label="folded ? 'Предыдущая неделя' : 'Предыдущий месяц'"
         @click="step(-1)"
       />
       <UButton
         variant="ghost"
-        class="text-sm font-normal text-accent-ink"
+        class="hit-44 relative text-sm"
+        :class="picked === today ? 'font-normal text-toned' : 'font-medium text-accent-ink'"
         @click="pick(today)"
       >
         Сегодня
@@ -138,14 +194,38 @@ const dayLabel = (d: string) => {
         icon="i-lucide-chevron-right"
         variant="ghost"
         square
+        class="hit-44 relative"
         :aria-label="folded ? 'Следующая неделя' : 'Следующий месяц'"
         @click="step(1)"
       />
     </div>
 
-    <!-- Phone: one crisp surface card without inner lines; the selected day filled, today ringed, a dot under days with records -->
+    <div
+      v-if="!searching && offRangeOverdue.length"
+      class="px-4 pb-1.5 lg:px-0 lg:pb-2"
+    >
+      <button
+        type="button"
+        class="hit-y-44 relative inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-chip bg-warn-soft px-2.5 text-xs font-medium text-warn-ink transition-opacity hover:opacity-90 active:opacity-80"
+        data-calendar-overdue-jump
+        @click="pick(offRangeOverdue[0]!.due!.date)"
+      >
+        <UIcon
+          name="i-lucide-alert-circle"
+          class="size-3.5 shrink-0"
+        />
+        <span>Просрочено · {{ offRangeOverdue.length }}</span>
+      </button>
+    </div>
+
+    <!-- Phone: one crisp surface card without inner lines; swipe left/right to page month/week -->
     <template v-if="!searching && !isDesktop">
-      <div class="mx-4 mt-1 grid grid-cols-7 rounded-2xl border border-line bg-card px-1.5 py-1.5 tabular-nums">
+      <div
+        class="mx-4 mt-1 grid grid-cols-7 touch-pan-y rounded-2xl border border-line bg-card px-1.5 py-1.5 tabular-nums"
+        @pointerdown="onGridDown"
+        @pointerup="onGridUp"
+        @pointercancel="onGridCancel"
+      >
         <span
           v-for="w in WEEK"
           :key="w"
@@ -155,7 +235,7 @@ const dayLabel = (d: string) => {
           v-for="d in days"
           :key="d"
           type="button"
-          class="relative flex h-10.5 cursor-pointer flex-col items-center justify-center pb-1.5"
+          class="relative flex h-11 cursor-pointer flex-col items-center justify-center pb-1.5"
           :aria-label="dayLabel(d)"
           :aria-pressed="picked === d"
           @click="pick(d)"
@@ -206,6 +286,7 @@ const dayLabel = (d: string) => {
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
         :leaving="r.id in data.leaving"
+        :show-origin="collecting && r.pageId !== page.id"
         day
         @stock-open="stockOpen"
         @due-open="stockOpen"
@@ -238,7 +319,7 @@ const dayLabel = (d: string) => {
         role="gridcell"
         class="group/day flex min-h-26 flex-col items-stretch gap-1 p-1.5 text-left transition-colors hover:bg-hover/60"
         :class="d.slice(0, 7) !== month ? 'bg-side text-dimmed' : 'bg-canvas'"
-        @click="pick(d)"
+        @click="onDesktopCellClick(d, $event)"
       >
         <div class="flex items-center justify-between gap-1">
           <button
@@ -251,14 +332,14 @@ const dayLabel = (d: string) => {
                 : d.slice(0, 7) !== month ? 'text-dimmed hover:bg-hover' : 'text-highlighted hover:bg-hover'"
             :aria-label="dayLabel(d)"
             :aria-pressed="picked === d"
-            @click.stop="pick(d)"
+            @click.stop="onDesktopCellClick(d, $event)"
           >
             {{ keyToDate(d).getDate() }}
           </button>
           <button
             v-if="!readonly && canAdd"
             type="button"
-            class="flex size-5.5 cursor-pointer items-center justify-center rounded-item text-dimmed opacity-0 transition-opacity hover:bg-hover hover:text-highlighted focus-visible:opacity-100 group-hover/day:opacity-100"
+            class="flex size-5.5 cursor-pointer items-center justify-center rounded-item text-dimmed opacity-0 transition-opacity hover:bg-hover hover:text-highlighted focus-visible:opacity-100 group-hover/day:opacity-100 [@media(pointer:coarse)]:opacity-100"
             :aria-label="`Добавить на ${dayLabel(d)}`"
             @click.stop="openDaySheet(d, $event)"
           >
@@ -272,14 +353,24 @@ const dayLabel = (d: string) => {
           v-for="r in (byDay.get(d) ?? []).slice(0, 3)"
           :key="r.id"
           type="button"
-          class="line-clamp-2 w-full cursor-pointer rounded-opt px-1.5 py-0.5 text-left text-xs leading-tight transition-colors hover:opacity-85"
+          class="flex w-full cursor-pointer items-start gap-1 rounded-opt px-1.5 py-0.5 text-left text-xs leading-tight transition-colors hover:opacity-85"
           :class="[
             !r.done && isOverdue(r.due, now) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-highlighted',
             { 'line-through opacity-60': r.done }
           ]"
           @click.stop="emit('open', r)"
         >
-          {{ r.text }}
+          <span
+            v-if="r.due?.time"
+            class="shrink-0 font-medium opacity-75 tabular-nums"
+          >{{ r.due.time }}</span>
+          <span class="line-clamp-2 min-w-0 flex-1">{{ r.text }}</span>
+          <UIcon
+            v-if="r.due?.repeat"
+            name="i-lucide-repeat"
+            class="mt-0.5 size-3 shrink-0 opacity-70"
+            aria-hidden="true"
+          />
         </button>
         <button
           v-if="(byDay.get(d)?.length ?? 0) > 3"
@@ -300,8 +391,10 @@ const dayLabel = (d: string) => {
       :anchor="daySheetAnchor"
       width="w-88"
       align="start"
+      :keep-open="stockSessions.size > 0"
+      nestable
     >
-      <div class="flex max-h-96 flex-col overflow-y-auto pb-1">
+      <div class="raised flex max-h-96 flex-col overflow-y-auto pb-1">
         <RecordRow
           v-for="r in daySheetRecords"
           :key="r.id"
@@ -311,9 +404,11 @@ const dayLabel = (d: string) => {
           :readonly="readonly"
           :purchase="!readonly && (!view.from || view.from === 'self')"
           :leaving="r.id in data.leaving"
+          :show-origin="collecting && r.pageId !== page.id"
           day
           @stock-open="stockOpen"
-          @open="daySheet = null; emit('open', r)"
+          @due-open="stockOpen"
+          @open="daySheet = null; daySheetAnchor = null; emit('open', r)"
         />
         <p
           v-if="!daySheetRecords.length"
@@ -344,7 +439,10 @@ const dayLabel = (d: string) => {
         :readonly="readonly"
         :purchase="!readonly && (!view.from || view.from === 'self')"
         :leaving="r.id in data.leaving"
+        :show-origin="collecting && r.pageId !== page.id"
+        show-due-picker
         @stock-open="stockOpen"
+        @due-open="stockOpen"
         @open="emit('open', r)"
       />
     </template>

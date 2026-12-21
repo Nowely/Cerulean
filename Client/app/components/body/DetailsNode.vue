@@ -46,6 +46,7 @@ function toggle(e: MouseEvent) {
       :aria-expanded="open"
       :aria-label="open ? 'Свернуть блок' : 'Развернуть блок'"
       @mousedown.prevent
+      @pointerdown.prevent.stop
       @click="toggle"
     >
       <UIcon

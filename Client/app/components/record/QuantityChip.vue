@@ -18,6 +18,8 @@ const props = defineProps<{
   readonly?: boolean
   startEmpty?: boolean
   autoFocus?: boolean
+  hideEmpty?: boolean
+  flush?: boolean
 }>()
 const emit = defineEmits<{ 'open-change': [id: Id, open: boolean], 'escape-close': [] }>()
 
@@ -32,7 +34,7 @@ const text = computed(() => {
   const unit = typeof rawValue.value === 'number' && props.prop?.unit
   return unit ? `${rawText.value} ${unit}` : rawText.value
 })
-const canStartEmpty = computed(() => !props.readonly && !current.value.done && !current.value.parentId && (!!props.prop || !!props.stock))
+const canStartEmpty = computed(() => !props.hideEmpty && !props.readonly && !current.value.done && !current.value.parentId && (!!props.prop || !!props.stock))
 
 const open = ref(false)
 const editOpen = ref(false)
@@ -173,7 +175,8 @@ onBeforeUnmount(() => {
   <span
     v-if="text || canStartEmpty"
     v-bind="$attrs"
-    class="mt-2 inline-flex shrink-0 items-center gap-0.5 tabular-nums lg:mt-1.75"
+    class="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
+    :class="flush ? '' : 'mt-2 lg:mt-1.75'"
     @click.stop
     @pointerdown.stop
     @keydown.stop

@@ -232,7 +232,7 @@ const choiceCounts = computed(() => {
           </button>
         </div>
         <div
-          class="mx-2 my-1 border-t border-default"
+          class="mx-2 my-1 border-t border-line"
           role="separator"
         />
       </template>
@@ -421,7 +421,7 @@ const choiceCounts = computed(() => {
       </div>
       <template v-if="isSorted">
         <div
-          class="mx-2 my-1 border-t border-default"
+          class="mx-2 my-1 border-t border-line"
           role="separator"
         />
         <button

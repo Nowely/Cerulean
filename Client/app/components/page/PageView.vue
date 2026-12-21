@@ -884,8 +884,11 @@ function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed) {
       pageId: to.id, text: d.text, due: d.due ?? seed?.due ?? null, values, order: order++, addedAt: now,
       ...(seed?.stockUnits && { stockUnits: seed.stockUnits })
     }, 'inline')
-    if (seed?.values && layout.value === 'list' && !listGroups(to, [added], view.value, now).some(g => g.records.length)) {
-      notify('Запись добавлена, но скрыта фильтром')
+    if ((seed?.values || seed?.due) && (layout.value === 'list' || layout.value === 'board' || layout.value === 'calendar')) {
+      const visible = layout.value === 'list'
+        ? listGroups(to, [added], view.value, now).some(g => g.records.length)
+        : filterRecords([added], view.value, undefined, now, to).length > 0
+      if (!visible) notify('Запись добавлена, но скрыта фильтром')
     }
   }
 }

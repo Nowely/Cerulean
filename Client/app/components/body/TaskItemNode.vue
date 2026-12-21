@@ -24,13 +24,13 @@ function toggle() {
       class="body-task-check"
       contenteditable="false"
       @mousedown.prevent
-      @pointerdown.stop
+      @pointerdown.prevent.stop
     >
       <CheckBox
         :checked="checked"
         size="sm"
         hit="none"
-        class="hit-44 relative"
+        class="relative"
         :label="checked ? 'Снять отметку' : 'Отметить пункт'"
         @toggle="toggle"
       />

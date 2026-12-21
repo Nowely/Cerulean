@@ -159,9 +159,16 @@ const collectView = computed(() => {
 })
 /** The page's calendar has a day selected: a record with no date of its own gets it (v22, G6) */
 const calendar = useCalendarDay()
+const boardStageAim = useBoardStage()
+const activeBoardStage = computed(() => {
+  if (desktopHome.value || props.mode !== 'page' || pickedLive.value) return null
+  const b = boardStageAim.value
+  return b && b.pageId === props.pageId ? b : null
+})
 const day = computed(() => {
   const c = calendar.value
   if (c && props.mode === 'page' && c.pageId === props.pageId && !pickedLive.value) return c.date
+  if (activeBoardStage.value?.dueDate) return activeBoardStage.value.dueDate
   if (collectView.value) return firstDay(collectView.value, now.value)
   return null
 })
@@ -322,7 +329,15 @@ const detectedDept = computed(() => {
   if (!target || !d) return null
   const prop = departmentProp(target)
   if (!prop) return null
+  if (activeBoardStage.value?.pageId === target.id && activeBoardStage.value.propId === prop.id && activeBoardStage.value.optionId) return null
   return optionOf(prop, d.values[prop.id])?.name ?? null
+})
+/** Active mobile Board select column when writing on that board */
+const boardStageLabel = computed(() => {
+  if (list.value) return null
+  const b = activeBoardStage.value
+  if (!b?.propId || !b.optionId || !b.label) return null
+  return chipPage.value === b.pageId ? b.label : null
 })
 /** Calendar or collecting-view day when no explicit due date is set */
 const screenDay = computed(() => {
@@ -335,7 +350,7 @@ const inputActive = computed(() => open.value || pop.value !== null || addMenu.v
 const expanded = computed(() => inputActive.value || !!list.value || !!(noteOpen.value || note.value.trim()))
 /** Adaptive interior metadata footer: appears only during active input when useful context is present */
 const showAiHint = computed(() => modelOn.value && chipAuto.value && hasWords.value && !due.value && !detectedDept.value && !captured.value.length && !template.value)
-const showTray = computed(() => inputActive.value && !list.value && !!(detectedDept.value || captured.value.length || template.value || screenDay.value || showAiHint.value))
+const showTray = computed(() => inputActive.value && !list.value && !!(detectedDept.value || boardStageLabel.value || captured.value.length || template.value || screenDay.value || showAiHint.value))
 
 const anyRecord = computed(() => data.liveRecords.some(r => !r.seed))
 const hasWords = computed(() => !!title.value.trim())
@@ -1265,6 +1280,7 @@ function titleKey(e: KeyboardEvent) {
         <ComposerTray
           v-if="showTray"
           :screen-day="screenDay"
+          :board-stage="boardStageLabel"
           :detected-dept="detectedDept"
           :captured="captured"
           :template="template"
@@ -1287,7 +1303,7 @@ function titleKey(e: KeyboardEvent) {
       @closed="focusTitle"
     >
       <DatePicker
-        :date="due?.date ?? (mode === 'today' ? dayKey(now) : null)"
+        :date="due?.date ?? day ?? (mode === 'today' ? dayKey(now) : null)"
         :time="due?.time"
         :repeat="due?.repeat"
         :clear-label="clearLabel"

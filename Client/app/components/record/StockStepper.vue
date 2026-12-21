@@ -10,7 +10,7 @@ import QuantityChip from './QuantityChip.vue'
 import CounterSteps from './CounterSteps.vue'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, startEmpty?: boolean, autoFocus?: boolean }>()
+const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, startEmpty?: boolean, autoFocus?: boolean, hideEmpty?: boolean, flush?: boolean }>()
 const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean], 'escape-close': [] }>()
 const data = useDataStore()
 const notify = useNotify()
@@ -54,9 +54,9 @@ function openEditor(direct = false) {
   editorOpen.value = true
 }
 
-// Closing the exact stock editor finishes the edit cleanly (both on cancel and save).
+// Direct-to-editor sessions (startEmpty) and emptied stock finish immediately; an already-open stepper stays open.
 watch(editorOpen, (editing, was) => {
-  if (was && !editing) close()
+  if (was && !editing && (openedViaEditor.value || !text.value)) close()
 })
 
 function step(direction: -1 | 1) {
@@ -85,17 +85,19 @@ onBeforeUnmount(() => close())
   <QuantityChip
     v-if="!text && !startEmpty"
     v-bind="$attrs"
-    class="mb-1 lg:mb-0"
+    :class="flush ? '' : 'mb-1 lg:mb-0'"
     :page="page"
     :rec="rec"
     :stock="stock"
     :readonly="readonly"
+    :hide-empty="hideEmpty"
+    :flush="flush"
     @open-change="(id, open) => emit('open-change', id, open)"
   />
   <span
     v-else-if="text && readonly"
     v-bind="$attrs"
-    class="inline-flex h-7 shrink-0 items-center rounded-item px-2 text-13 font-medium text-toned tabular-nums"
+    class="inline-flex h-7.5 shrink-0 items-center rounded-item px-2 text-13 font-medium text-toned tabular-nums"
   >{{ text }}</span>
   <span
     v-else-if="text"
@@ -122,7 +124,7 @@ onBeforeUnmount(() => close())
       v-else
       ref="triggerBtn"
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+      class="hit-44 relative inline-flex h-7.5 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
       :aria-label="`${amountName} ${text}: ${rec.text}`"
       :aria-expanded="false"
       @click="show"

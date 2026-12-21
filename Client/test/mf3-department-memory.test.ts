@@ -146,6 +146,26 @@ describe('mf3 department memory', () => {
     expect(shop.departmentMemory?.[prop.id]?.кофе).toBe(other)
   })
 
+  it('lets an explicit active Board column override automatic department memory while respecting explicit draft values', () => {
+    const { data, shop, prop, rec, other, grocery, change } = setup()
+    data.setSettings({ apiKey: 'sk-test-board-col' })
+    const journal = useJournalStore()
+    change(rec.id, other)
+    const emptyDraft = [{ pageId: shop.id, text: 'Кофе молотый', due: null, values: {}, note: '', by: 'page' as const }]
+    const fromBoard = journal.write('Кофе молотый', emptyDraft, {
+      here: () => true,
+      column: { pageId: shop.id, propId: prop.id, optionId: grocery }
+    })
+    expect(data.records[fromBoard.ids[0]!]!.values[prop.id]).toBe(grocery)
+
+    const explicitDraft = [{ pageId: shop.id, text: 'Кофе в зёрнах', due: null, values: { [prop.id]: other }, note: '', by: 'page' as const }]
+    const explicit = journal.write('Кофе в зёрнах', explicitDraft, {
+      here: () => true,
+      column: { pageId: shop.id, propId: prop.id, optionId: grocery }
+    })
+    expect(data.records[explicit.ids[0]!]!.values[prop.id]).toBe(other)
+  })
+
   it('applies the final title at write/refile when AI is connected and leaves a bought record unchanged', () => {
     const { data, shop, prop, rec, other, grocery, change } = setup()
     data.setSettings({ apiKey: 'sk-test-dept' })

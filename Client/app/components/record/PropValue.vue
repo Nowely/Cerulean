@@ -186,7 +186,7 @@ defineExpose({
     <template #trigger>
       <button
         type="button"
-        class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed"
+        class="hit-y-44 relative flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed"
         :aria-label="`${prop.name}: ${text || 'Выбрать'}`"
         :class="[
           text ? 'text-highlighted' : 'text-toned',
@@ -230,7 +230,7 @@ defineExpose({
     <template #trigger>
       <button
         type="button"
-        class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed"
+        class="hit-y-44 relative flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed"
         :aria-label="`${prop.name}: ${text || 'Добавить'}`"
         :class="[
           text ? 'text-highlighted' : 'text-toned',
@@ -291,7 +291,7 @@ defineExpose({
       :href="href"
       target="_blank"
       rel="noopener noreferrer"
-      class="inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-item px-2 text-accent-ink underline decoration-accent/40 underline-offset-2 transition-colors hover:bg-hover active:bg-pressed"
+      class="hit-y-44 relative inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-item px-2 text-accent-ink underline decoration-accent/40 underline-offset-2 transition-colors hover:bg-hover active:bg-pressed"
       :aria-label="`${prop.name}: ${shortUrl(value)}`"
     >
       <span class="truncate">{{ shortUrl(value) }}</span>
@@ -303,7 +303,7 @@ defineExpose({
     <button
       v-else
       type="button"
-      class="flex min-h-8 min-w-0 cursor-pointer items-center truncate rounded-item px-2 text-left text-highlighted hover:bg-hover active:bg-pressed"
+      class="hit-y-44 relative flex min-h-8 min-w-0 cursor-pointer items-center truncate rounded-item px-2 text-left text-highlighted hover:bg-hover active:bg-pressed"
       :disabled="readonly"
       @click="edit"
     >
@@ -342,7 +342,7 @@ defineExpose({
   <button
     v-else
     type="button"
-    class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
+    class="hit-y-44 relative flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
     :class="[
       text ? 'text-highlighted' : 'text-toned',
       table ? '-ml-2 min-h-8 px-2' : '-mx-0.5 min-h-7 px-0.5'

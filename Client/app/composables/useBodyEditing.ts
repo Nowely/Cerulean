@@ -44,12 +44,14 @@ export interface SlashMenu {
 export interface BodyActions {
   done: () => void
   undo: () => void
-  toggle: (kind: BodyKind) => void
+  toggle: (kind: BodyKind | 'hr') => void
   mark: (mark: 'bold' | 'italic') => void
   /** The caret face types «@»; the selection face makes the selected words the query */
   mention: () => void
   /** Puts a chip in place of «@» and the query (or of the selection) */
   pickMention: (t: MentionTarget) => void
+  /** Exits «@» mention suggestions or seeded selection without inserting */
+  cancelMention: () => void
   /** «Ссылка»: the address field; Enter or «Готово» applies it */
   link: () => void
   applyLink: (href: string) => void

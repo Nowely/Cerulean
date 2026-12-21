@@ -13,6 +13,7 @@ import { docText } from '~/domain/body'
 import { distillOffline } from '~/domain/distill'
 import { askDistill } from '~/domain/model'
 import { formatDue } from '~/domain/dates'
+import { readDate } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import CheckBox from '../common/CheckBox.vue'
@@ -28,6 +29,7 @@ const props = defineProps<{
   target: { kind: 'record', recId: Id, pageId: Id } | { kind: 'page', pageId: Id }
   doc: BodyDoc | null
 }>()
+const emit = defineEmits<{ closed: [] }>()
 const open = defineModel<boolean>('open', { default: false })
 
 const data = useDataStore()
@@ -39,12 +41,23 @@ const online = useOnline()
 
 const rows = ref<ItemRow[]>([])
 const loading = ref(false)
+const applying = ref(false)
 const usedAi = ref(false)
 let controller: AbortController | null = null
 
 const isRecord = computed(() => props.target.kind === 'record')
 const title = computed(() => isRecord.value ? 'Разложить на подпункты' : 'Разложить на записи')
 const canAi = computed(() => journal.hasModel() && online.value)
+
+function validTime(raw?: string | null): string | undefined {
+  if (!raw) return undefined
+  const m = raw.trim().match(/^(\d{1,2}):(\d{2})$/)
+  if (!m) return undefined
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h < 0 || h > 23 || min < 0 || min > 59) return undefined
+  return `${h}:${m[2]}`
+}
 
 function loadOffline() {
   usedAi.value = false
@@ -67,7 +80,7 @@ watch(open, (v) => {
 onBeforeUnmount(() => controller?.abort())
 
 async function refineWithAi() {
-  if (!canAi.value || loading.value) return
+  if (!canAi.value || loading.value || applying.value) return
   const raw = docText(props.doc, data.nameOf).trim()
   if (!raw) return
   controller?.abort()
@@ -79,8 +92,8 @@ async function refineWithAi() {
     if (mine.signal.aborted) return
     if (items.length) {
       rows.value = items.map((it, i) => {
-        const date = it.date && /^\d{4}-\d{2}-\d{2}$/.test(it.date) ? it.date : null
-        const time = it.time && /^\d{1,2}:\d{2}$/.test(it.time) ? it.time.replace(/^0(\d)/, '$1') : undefined
+        const date = it.date ? readDate(it.date) : null
+        const time = validTime(it.time)
         return {
           key: `ai-${i}`,
           text: it.text,
@@ -106,22 +119,28 @@ async function refineWithAi() {
 const picked = computed(() => rows.value.filter(r => r.checked && r.text.trim()))
 
 async function apply() {
+  if (applying.value) return
   const list = picked.value
   if (!list.length) {
     open.value = false
     return
   }
-  const { pageId } = props.target
-  const parentId = props.target.kind === 'record' ? props.target.recId : null
-  const created = data.addGeneratedRows(pageId, parentId, list.map(item => ({ text: item.text.trim(), due: item.due })))
-  const previous = ui.notice
-  open.value = false
-  await data.flush()
-  if ((ui.notice && ui.notice !== previous) || data.hasUnsavedRecords(created)) return
-  const label = parentId
-    ? `Добавлено подпунктов: ${created.length}`
-    : `Добавлено: ${count(created.length, RECORD_FORMS)}`
-  notify(label, { label: 'Отменить', run: () => data.purgeRecords(created) }, 8000)
+  applying.value = true
+  try {
+    const { pageId } = props.target
+    const parentId = props.target.kind === 'record' ? props.target.recId : null
+    const created = data.addGeneratedRows(pageId, parentId, list.map(item => ({ text: item.text.trim(), due: item.due })))
+    const previous = ui.notice
+    await data.flush()
+    if ((ui.notice && ui.notice !== previous) || data.hasUnsavedRecords(created)) return
+    open.value = false
+    const label = parentId
+      ? `Добавлено подпунктов: ${created.length}`
+      : `Добавлено: ${count(created.length, RECORD_FORMS)}`
+    notify(label, { label: 'Отменить', run: () => data.purgeRecords(created) }, 8000)
+  } finally {
+    applying.value = false
+  }
 }
 </script>
 
@@ -131,6 +150,7 @@ async function apply() {
     :title="title"
     width="w-105"
     dialog
+    @closed="emit('closed')"
   >
     <div
       class="flex flex-col gap-3 px-2 pb-2"
@@ -141,8 +161,8 @@ async function apply() {
         <button
           v-if="canAi"
           type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-item px-2 py-0.5 text-xs font-medium text-accent-ink transition-colors hover:bg-hover disabled:opacity-50"
-          :disabled="loading"
+          class="hit-y-44 relative inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-item px-2 py-0.5 text-xs font-medium text-accent-ink transition-colors hover:bg-hover disabled:opacity-50"
+          :disabled="loading || applying"
           @click="refineWithAi"
         >
           <UIcon
@@ -194,6 +214,7 @@ async function apply() {
       <div class="flex items-center justify-end gap-2 border-t border-line pt-2.5">
         <UButton
           variant="ghost"
+          :disabled="applying"
           @click="open = false"
         >
           Отмена
@@ -201,7 +222,7 @@ async function apply() {
         <UButton
           color="primary"
           variant="solid"
-          :disabled="!picked.length || loading"
+          :disabled="!picked.length || loading || applying"
           data-distill-apply
           @click="apply"
         >

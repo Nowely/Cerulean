@@ -440,7 +440,7 @@ function turnOffStocks() {
 
     <!-- 2. View structure (set occasionally) -->
     <div
-      class="mx-2 my-1 border-t border-default"
+      class="mx-2 my-1 border-t border-line"
       role="separator"
     />
     <div class="flex flex-col">
@@ -529,7 +529,7 @@ function turnOffStocks() {
     <!-- 3. One-time page capabilities (user pages only) -->
     <template v-if="page.kind === 'page'">
       <div
-        class="mx-2 my-1 border-t border-default"
+        class="mx-2 my-1 border-t border-line"
         role="separator"
       />
       <button
@@ -555,7 +555,7 @@ function turnOffStocks() {
     <!-- 4. Destructive view action (multi-view only) -->
     <template v-if="multiView">
       <div
-        class="mx-2 my-1 border-t border-default"
+        class="mx-2 my-1 border-t border-line"
         role="separator"
       />
       <button
@@ -882,7 +882,7 @@ function turnOffStocks() {
     </div>
 
     <div
-      class="mx-2 my-1 border-t border-default"
+      class="mx-2 my-1 border-t border-line"
       role="separator"
     />
 
@@ -977,7 +977,7 @@ function turnOffStocks() {
     </div>
     <template v-if="from === 'pick'">
       <div
-        class="mx-2 my-1.5 border-t border-default"
+        class="mx-2 my-1.5 border-t border-line"
         role="separator"
       />
       <div class="px-2.5 pb-1 text-xs font-medium text-dimmed">

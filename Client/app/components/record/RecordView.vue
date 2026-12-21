@@ -186,6 +186,14 @@ function addSub(text: string) {
   data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text }, 'inline')
 }
 
+const bodyField = useTemplateRef<InstanceType<typeof BodyField>>('bodyField')
+function onCanvasClick(e: MouseEvent) {
+  if (!full.value) return
+  if (window.getSelection()?.toString()) return
+  if ((e.target as Element | null)?.closest('.ProseMirror, button, a, input, [contenteditable]')) return
+  bodyField.value?.focus('end')
+}
+
 function openSub(r: Rec) {
   if (full.value) void router.push(`/r/${r.id}`)
   else peek.peek({ kind: 'record', id: r.id })
@@ -286,7 +294,7 @@ function openPlace() {
           <div class="flex min-w-0 flex-1 items-center">
             <button
               type="button"
-              class="-ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-0.5 text-left text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
+              class="hit-y-44 relative -ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-0.5 text-left text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
               @click="openPlace"
             >
               <span class="truncate">{{ parent.text }}</span>
@@ -311,7 +319,7 @@ function openPlace() {
             <template #trigger>
               <button
                 type="button"
-                class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
+                class="hit-y-44 relative -ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
                 :aria-label="`Свойство «${p.name}»`"
                 :aria-expanded="labelMenuKey === p.key"
                 data-prop-label
@@ -359,7 +367,7 @@ function openPlace() {
                 />
               </button>
               <template v-if="p.prop && !isStockProperty(page, p.prop.id)">
-                <div class="mx-3 my-1 border-t border-default" />
+                <div class="mx-3 my-1 border-t border-line" />
                 <button
                   type="button"
                   class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
@@ -415,7 +423,7 @@ function openPlace() {
               <template #trigger>
                 <button
                   type="button"
-                  class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
+                  class="hit-y-44 relative -ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
                   aria-label="Свойство «Подпункты»"
                   :aria-expanded="labelMenuKey === SUBITEMS_KEY"
                   data-subitems-label
@@ -447,7 +455,7 @@ function openPlace() {
                   />
                 </button>
                 <template v-if="page.kind === 'page' && !subs.length">
-                  <div class="mx-3 my-1 border-t border-default" />
+                  <div class="mx-3 my-1 border-t border-line" />
                   <button
                     type="button"
                     class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
@@ -476,7 +484,7 @@ function openPlace() {
               <button
                 v-if="subs.length"
                 type="button"
-                class="-ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
+                class="hit-y-44 relative -ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
                 :aria-expanded="subsOpen"
                 data-subitems-toggle
                 @click="subsOpen = !subsOpen"
@@ -504,7 +512,7 @@ function openPlace() {
               <button
                 v-else-if="canAddSub"
                 type="button"
-                class="-ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:text-sm"
+                class="hit-y-44 relative -ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:text-sm"
                 data-subitems-add
                 @click="startAddSub"
               >
@@ -596,10 +604,13 @@ function openPlace() {
     <!-- Document canvas: separated cleanly from properties by a subtle hairline -->
     <div
       class="relative isolate mt-2 border-t border-line pt-2.5 pb-1 lg:mt-3.5 lg:pt-3.5"
-      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': full }]"
+      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-24 pb-8': full }]"
+      :data-body-keep="full ? '' : undefined"
+      @click="onCanvasClick"
     >
       <BodyField
         :key="rec.id"
+        ref="bodyField"
         :owner="{ kind: 'record', id: rec.id }"
         :doc="bodyOf(rec)"
         placeholder="Нажмите, чтобы написать заметку…"

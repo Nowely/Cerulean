@@ -250,4 +250,22 @@ describe('data.placeRecord Board enhancements', () => {
     move.undo()
     expect(data.records[r1.id]!.due).toEqual({ date: '2026-12-13', time: '09:00' })
   })
+
+  it('retains open edit snapshots in useStockSessions even when parent drops the record from filtered input', async () => {
+    const { useStockSessions } = await import('~/composables/useStockSessions')
+    const { data, page, view, r1, r2 } = await setupBoard()
+    data.updateRecord(r1.id, { due: { date: '2026-12-13' } })
+    const sessions = useStockSessions({ page: page(), view: view() })
+    sessions.stockOpen(r1.id, true)
+    // Simulate a live date change that drops r1 from a parent pre-filtered list (e.g. collecting Calendar)
+    data.updateRecord(r1.id, { due: { date: '2026-12-20' } })
+    const frozen = sessions.stockRecords([data.records[r2.id]!])
+    expect(frozen.map(r => r.id)).toEqual([r2.id, r1.id])
+    expect(frozen.find(r => r.id === r1.id)!.due).toEqual({ date: '2026-12-13' })
+    expect(sessions.liveRecords(frozen).find(r => r.id === r1.id)!.due).toEqual({ date: '2026-12-20' })
+    // Deleting the record drops it immediately even while the session is open
+    data.removeRecords([r1.id])
+    expect(sessions.stockRecords([data.records[r2.id]!]).map(r => r.id)).toEqual([r2.id])
+    sessions.stockOpen(r1.id, false)
+  })
 })

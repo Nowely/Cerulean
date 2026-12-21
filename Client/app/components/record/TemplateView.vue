@@ -174,7 +174,7 @@ async function move(i: number, by: -1 | 1, text: string) {
             <template #trigger>
               <button
                 type="button"
-                class="-ml-1.5 inline-flex h-7 cursor-pointer items-center rounded-item px-1.5 text-record transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
+                class="hit-y-44 relative -ml-1.5 inline-flex h-7 cursor-pointer items-center rounded-item px-1.5 text-record transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
                 :class="values[p.id] ? 'text-highlighted' : 'text-dimmed'"
               >
                 {{ dateLabel(p) }}
@@ -210,7 +210,7 @@ async function move(i: number, by: -1 | 1, text: string) {
       </div>
     </div>
 
-    <div class="mx-4 mt-3.5 border-t border-default/60 lg:mx-0 lg:mt-4" />
+    <div class="mx-4 mt-3.5 border-t border-line lg:mx-0 lg:mt-4" />
 
     <div class="body-target relative isolate mx-4 mt-3 mb-1.5 lg:mx-0 lg:mt-4">
       <BodyField

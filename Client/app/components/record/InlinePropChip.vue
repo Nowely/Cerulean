@@ -5,7 +5,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 
 import type { Id, Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
-import { formatDue, isOverdue } from '~/domain/dates'
+import { formatDue, formatRepeat, isOverdue } from '~/domain/dates'
 import { formatRecordProp, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
@@ -25,6 +25,7 @@ const props = defineProps<{
   readonly?: boolean
   startEmpty?: boolean
   autoFocus?: boolean
+  hideEmpty?: boolean
 }>()
 const emit = defineEmits<{ 'open-change': [id: Id, open: boolean], 'escape-close': [] }>()
 
@@ -44,7 +45,7 @@ const text = computed(() => {
     if (!due) return ''
     if (late.value) return `было ${formatDue(due, now.value)}`
     if (!props.day) return formatDue(due, now.value)
-    return due.time ?? ''
+    return due.time ?? (due.repeat ? formatRepeat(due.repeat) : '')
   }
   if (!props.prop) return ''
   if (system.value) return formatRecordProp(props.prop, current.value, now.value)
@@ -55,7 +56,7 @@ const text = computed(() => {
   return formatRecordProp(props.prop, current.value, now.value)
 })
 const counter = computed(() => props.prop?.type === 'number' && isCounter(props.page, props.prop))
-const canStartEmptyNumber = computed(() => counter.value && !props.readonly && !current.value.done && !current.value.parentId)
+const canStartEmptyNumber = computed(() => !props.hideEmpty && counter.value && !props.readonly && !current.value.done && !current.value.parentId)
 const showChip = computed(() => !!text.value || canStartEmptyNumber.value || (isCheckbox.value && (!props.readonly || checked.value)))
 
 const choosing = ref(false)

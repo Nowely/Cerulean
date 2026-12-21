@@ -2,11 +2,13 @@
 import { ref, shallowRef, type Component } from 'vue'
 import type { Rec } from '~/domain/types'
 import { bodyOf, docText } from '~/domain/body'
+import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { loadEditor } from '../../body/load'
 
 const props = defineProps<{ rec: Rec, readonly?: boolean }>()
 const emit = defineEmits<{ open: [] }>()
+const data = useDataStore()
 const editor = shallowRef<Component>()
 const editing = ref(false)
 const notify = useNotify()
@@ -52,6 +54,6 @@ function onFocus(focused: boolean) {
     :aria-label="readonly ? `Заметка: открыть «${rec.text}»` : `Заметка: изменить «${rec.text}»`"
     @click="edit"
   >
-    {{ docText(bodyOf(rec)).replace(/\n/g, ' ') }}
+    {{ docText(bodyOf(rec), data.nameOf).replace(/\n/g, ' ') }}
   </button>
 </template>

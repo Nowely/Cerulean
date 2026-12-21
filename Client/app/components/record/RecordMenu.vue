@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // «⋯» of a record page: it starts with «Переименовать», which puts the title in focus. «Связать» is here, not on the
 // page (main flow, item 13): the links picker opens at this «⋯»
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRouter } from '#imports'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
@@ -25,6 +25,10 @@ const place = computed(() => data.placeOf(props.rec).title)
 
 const linking = ref(false)
 const distilling = ref(false)
+const distillMounted = ref(false)
+watch(distilling, (v) => {
+  if (v) distillMounted.value = true
+})
 const anchor = ref<HTMLElement | null>(null)
 /** The menu has closed and given focus back to its «⋯»: the picker stands there */
 function link() {
@@ -92,9 +96,10 @@ const items = computed<MenuItem[][]>(() => {
     :anchor="anchor"
   />
   <DistillSheet
-    v-if="distilling"
+    v-if="distillMounted"
     v-model:open="distilling"
     :target="{ kind: 'record', recId: rec.id, pageId: rec.pageId }"
     :doc="bodyOf(rec)"
+    @closed="distillMounted = false"
   />
 </template>

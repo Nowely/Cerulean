@@ -42,7 +42,11 @@ const props = withDefaults(defineProps<{
    * edge in dark
    */
   windowed?: boolean
-}>(), { subtitle: undefined, width: undefined, align: 'end', side: undefined, anchor: undefined, back: undefined, windowed: false })
+  /** Keep desktop popover open while a nested editor/dialog is active */
+  keepOpen?: boolean
+  /** Allow nested teleported dialogs/menus inside a desktop popover without dismissing it */
+  nestable?: boolean
+}>(), { subtitle: undefined, width: undefined, align: 'end', side: undefined, anchor: undefined, back: undefined, windowed: false, keepOpen: false, nestable: false })
 // `closed`: the overlay is gone and focus is back, so the next one can open (a sheet that leads to another)
 const emit = defineEmits<{ closed: [] }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -81,9 +85,24 @@ watch(open, (on) => {
   padding.value = room > 12 ? { top: 12, right: 12, bottom: room, left: 12 } : 12
 }, { immediate: true })
 function onEscape(e: KeyboardEvent) {
+  if (props.keepOpen) {
+    e.preventDefault()
+    return
+  }
   if (!props.back) return
   e.preventDefault()
   props.back()
+}
+function keepPopoverOutside(e: Event) {
+  if (props.keepOpen) {
+    e.preventDefault()
+    return
+  }
+  if (!props.nestable) return
+  const target = (e as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent?.target ?? e.target
+  if (target instanceof Element && target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-reka-popper-content-wrapper]')) {
+    e.preventDefault()
+  }
 }
 /** While a notice shows at a sheet's foot, the scroll area ends above it with a 24pt fade (v24 fixes, 17) */
 const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
@@ -161,7 +180,7 @@ watch([() => props.title, () => props.back], () => {
     v-else-if="isDesktop && later.ready.value"
     v-model:open="open"
     :reference="reference"
-    :content="{ side, align, 'sideOffset': 6, 'collisionPadding': padding, 'aria-label': title, 'onCloseAutoFocus': () => emit('closed'), 'onEscapeKeyDown': onEscape }"
+    :content="{ side, align, 'sideOffset': 6, 'collisionPadding': padding, 'aria-label': title, 'onCloseAutoFocus': () => emit('closed'), 'onEscapeKeyDown': onEscape, 'onPointerDownOutside': keepPopoverOutside, 'onFocusOutside': keepPopoverOutside }"
   >
     <slot name="trigger" />
     <template #content>

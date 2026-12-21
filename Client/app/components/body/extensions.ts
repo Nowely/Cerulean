@@ -13,6 +13,8 @@ import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import type { MentionTarget } from '~/domain/body'
+import { safeHref } from '~/domain/props'
+import { fold } from '~/domain/text'
 import type { SlashItem } from '~/composables/useBodyEditing'
 import MentionNode from './MentionNode.vue'
 import CalloutNode from './CalloutNode.vue'
@@ -183,7 +185,7 @@ function findDepth($pos: TextSelection['$from'], name: string): number {
   return -1
 }
 
-/** Double-Enter on an empty trailing paragraph inside a wrapper (callout / detailsContent) exits cleanly below it */
+/** Double-Enter on an empty trailing direct-child paragraph inside a wrapper (callout / detailsContent / blockquote) exits cleanly below it */
 function exitOnEmptyTrailingEnter(editor: Editor, containerName: string, exitOuterName?: string): boolean {
   const { state } = editor
   const { selection } = state
@@ -191,7 +193,7 @@ function exitOnEmptyTrailingEnter(editor: Editor, containerName: string, exitOut
   const { $from } = selection
   if ($from.parent.type.name !== 'paragraph' || $from.parent.content.size > 0) return false
   const containerDepth = findDepth($from, containerName)
-  if (containerDepth < 1) return false
+  if (containerDepth < 1 || $from.depth !== containerDepth + 1) return false
   const container = $from.node(containerDepth)
   if (container.childCount <= 1 || $from.index(containerDepth) !== container.childCount - 1) return false
   const outerDepth = exitOuterName ? findDepth($from, exitOuterName) : containerDepth
@@ -242,7 +244,7 @@ const Callout = Node.create({
         const { selection } = editor.state
         if (!selection.empty || selection.$from.parentOffset !== 0) return false
         const d = findDepth(selection.$from, 'callout')
-        if (d < 1 || selection.$from.index(d) !== 0) return false
+        if (d < 1 || selection.$from.depth !== d + 1 || selection.$from.index(d) !== 0) return false
         return editor.commands.lift(this.name)
       }
     }
@@ -305,7 +307,12 @@ const DetailsSummary = Node.create({
         if (detailsDepth < 1) return false
         if (selection.$from.node(detailsDepth).attrs.open !== false) return false
         const after = selection.$from.after(detailsDepth)
-        if (after >= state.doc.content.size) return true
+        if (after >= state.doc.content.size) {
+          const tr = state.tr.insert(after, state.schema.nodes.paragraph!.create())
+          tr.setSelection(TextSelection.create(tr.doc, after + 1))
+          editor.view.dispatch(tr.scrollIntoView())
+          return true
+        }
         editor.view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(after), 1)).scrollIntoView())
         return true
       },
@@ -318,7 +325,12 @@ const DetailsSummary = Node.create({
         if (detailsDepth < 1) return false
         if (selection.$from.node(detailsDepth).attrs.open !== false) return false
         const after = selection.$from.after(detailsDepth)
-        if (after >= state.doc.content.size) return true
+        if (after >= state.doc.content.size) {
+          const tr = state.tr.insert(after, state.schema.nodes.paragraph!.create())
+          tr.setSelection(TextSelection.create(tr.doc, after + 1))
+          editor.view.dispatch(tr.scrollIntoView())
+          return true
+        }
         editor.view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(after), 1)).scrollIntoView())
         return true
       }
@@ -345,7 +357,7 @@ const DetailsContent = Node.create({
         const { selection } = state
         if (!selection.empty || selection.$from.parentOffset !== 0) return false
         const contentDepth = findDepth(selection.$from, 'detailsContent')
-        if (contentDepth < 1) return false
+        if (contentDepth < 1 || selection.$from.depth !== contentDepth + 1) return false
         if (selection.$from.parent.type.name !== 'paragraph' || selection.$from.index(contentDepth) !== 0) return false
         const detailsDepth = findDepth(selection.$from, 'details')
         if (detailsDepth < 1) return false
@@ -380,7 +392,9 @@ const Details = Node.create({
     return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'details', 'class': 'body-toggle' }), 0]
   },
   addNodeView() {
-    return VueNodeViewRenderer(DetailsNode)
+    return VueNodeViewRenderer(DetailsNode, {
+      stopEvent: ({ event }) => (event.target as Element | null)?.closest?.('.body-toggle-btn') != null
+    })
   },
   addCommands() {
     return {
@@ -389,6 +403,9 @@ const Details = Node.create({
         if (findDepth($from, 'details') >= 1) return false
         if (!$from.parent.isTextblock || $from.parent.type.spec.code) return false
         const detailsType = state.schema.nodes.details!
+        const parent = $from.node($from.depth - 1)
+        const index = $from.index($from.depth - 1)
+        if (!parent.canReplaceWith(index, index + 1, detailsType)) return false
         const summaryType = state.schema.nodes.detailsSummary!
         const contentType = state.schema.nodes.detailsContent!
         const paraType = state.schema.nodes.paragraph!
@@ -441,6 +458,9 @@ const Details = Node.create({
         if ($start.parent.type.name !== 'paragraph' || $start.parentOffset !== 0) return null
         if ($start.parent.type.spec.code || findDepth($start, 'details') >= 1) return null
         const detailsType = state.schema.nodes.details!
+        const parent = $start.node($start.depth - 1)
+        const index = $start.index($start.depth - 1)
+        if (!parent.canReplaceWith(index, index + 1, detailsType)) return null
         const summaryType = state.schema.nodes.detailsSummary!
         const contentType = state.schema.nodes.detailsContent!
         const paraType = state.schema.nodes.paragraph!
@@ -526,7 +546,9 @@ const TaskItem = Node.create({
     return ['li', mergeAttributes(HTMLAttributes, { 'class': 'body-task-item', 'data-type': 'taskItem' }), 0]
   },
   addNodeView() {
-    return VueNodeViewRenderer(TaskItemNode)
+    return VueNodeViewRenderer(TaskItemNode, {
+      stopEvent: ({ event }) => (event.target as Element | null)?.closest?.('.body-task-check') != null
+    })
   },
   addKeyboardShortcuts() {
     return {
@@ -598,25 +620,26 @@ function createCodeBlockViewPlugin() {
           dom.appendChild(btn)
           dom.appendChild(pre)
 
-          const onMouseDown = (e: MouseEvent) => {
+          const onDown = (e: Event) => {
             e.preventDefault()
           }
           const onClick = (e: MouseEvent) => {
             e.preventDefault()
             e.stopPropagation()
             const text = current.textContent
-            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-              void navigator.clipboard.writeText(text).catch(() => {})
-            }
-            btn.textContent = 'Скопировано'
-            btn.setAttribute('data-copied', 'true')
-            clearTimeout(resetTimer)
-            resetTimer = setTimeout(() => {
-              btn.textContent = 'Копировать'
-              btn.removeAttribute('data-copied')
-            }, 1500)
+            if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return
+            void navigator.clipboard.writeText(text).then(() => {
+              btn.textContent = 'Скопировано'
+              btn.setAttribute('data-copied', 'true')
+              clearTimeout(resetTimer)
+              resetTimer = setTimeout(() => {
+                btn.textContent = 'Копировать'
+                btn.removeAttribute('data-copied')
+              }, 1500)
+            }).catch(() => {})
           }
-          btn.addEventListener('mousedown', onMouseDown)
+          btn.addEventListener('mousedown', onDown)
+          btn.addEventListener('pointerdown', onDown)
           btn.addEventListener('click', onClick)
 
           return {
@@ -635,7 +658,8 @@ function createCodeBlockViewPlugin() {
             },
             destroy() {
               clearTimeout(resetTimer)
-              btn.removeEventListener('mousedown', onMouseDown)
+              btn.removeEventListener('mousedown', onDown)
+              btn.removeEventListener('pointerdown', onDown)
               btn.removeEventListener('click', onClick)
             }
           }
@@ -671,6 +695,7 @@ export function bodyExtensions(hooks: BodyHooks) {
         'Escape': () => hooks.onEscape(),
         'Mod-k': () => hooks.onModK(),
         'Mod-z': () => hooks.onUndo(),
+        'Enter': ({ editor }) => exitOnEmptyTrailingEnter(editor, 'blockquote'),
         'Shift-Enter': ({ editor }) => {
           if (editor.isActive('codeBlock')) return editor.commands.newlineInCode()
           return false
@@ -703,11 +728,11 @@ export function bodyExtensions(hooks: BodyHooks) {
           return $from.parent.type.name === 'paragraph' && $from.parent.textContent === state.doc.textBetween(range.from, range.to)
         },
         items: ({ query }) => {
-          const q = query.trim().toLowerCase()
+          const q = fold(query.trim())
           if (!q) return SLASH_ITEMS
           return SLASH_ITEMS.filter(i =>
-            i.label.toLowerCase().split(' ').some(w => w.startsWith(q))
-            || i.aliases?.some(a => a.toLowerCase().startsWith(q))
+            fold(i.label).split(' ').some(w => w.startsWith(q))
+            || i.aliases?.some(a => fold(a).startsWith(q))
           )
         },
         command: ({ editor, range, props }) => hooks.pickSlash(editor, range, props),
@@ -767,13 +792,13 @@ export function bodyExtensions(hooks: BodyHooks) {
       hardBreak: false,
       trailingNode: false,
       dropcursor: false,
-      gapcursor: false,
       heading: { levels: [2] },
       link: {
         autolink: true,
         openOnClick: false,
         linkOnPaste: true,
         defaultProtocol: 'https',
+        isAllowedUri: url => Boolean(safeHref(url)),
         HTMLAttributes: { target: '_blank', rel: 'noopener noreferrer nofollow', class: null }
       }
     }),
@@ -781,12 +806,12 @@ export function bodyExtensions(hooks: BodyHooks) {
       placeholder: ({ node }) => node.type.name === 'detailsSummary' ? 'Заголовок блока' : hooks.placeholder,
       includeChildren: true
     }),
+    TaskList,
+    TaskItem,
     Callout,
     DetailsSummary,
     DetailsContent,
     Details,
-    TaskList,
-    TaskItem,
     CodeBlockView,
     HeadingRule,
     Keys,
