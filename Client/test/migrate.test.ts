@@ -317,6 +317,7 @@ describe('startup data migration and view visibility', () => {
           summary: { propId: 'f-rel', op: 'sum' },
           shown: ['due', 'f-rel', 'f-gone'],
           hiddenCols: ['f-num', 'f-gone'],
+          emptyCounters: ['f-num', 'f-gone'],
           selectFilters: { 'f-gone': ['o-1'] },
           filter: [
             { field: 'done', op: 'is', value: false },
@@ -351,6 +352,7 @@ describe('startup data migration and view visibility', () => {
     expect(v.summary).toBeNull()
     expect(v.shown).toEqual(['due', 'f-rel'])
     expect(v.hiddenCols).toEqual(['f-num'])
+    expect(v.emptyCounters).toEqual(['f-num'])
     // Stale filter / selectFilters stay intact by design so filters never silently broaden
     expect(v.selectFilters).toEqual({ 'f-gone': ['o-1'] })
     expect(v.filter).toEqual([

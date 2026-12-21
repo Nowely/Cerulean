@@ -96,7 +96,7 @@ export function undoProps(ids: Id[], before: PropertyState, after: PropertyState
         view.sortDir = old.sortDir
       } else complete = false
     }
-    for (const key of ['filter', 'shown', 'hiddenCols', 'groupBy', 'summary'] as const) {
+    for (const key of ['filter', 'shown', 'emptyCounters', 'hiddenCols', 'groupBy', 'summary'] as const) {
       if (same(old[key], saved[key]) || same(old[key], v[key])) continue
       if (same(v[key], saved[key])) Object.assign(view, { [key]: old[key] })
       else complete = false

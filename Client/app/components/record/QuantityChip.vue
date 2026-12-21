@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // Tap a quantity to step it, then tap the value to edit it or switch to tracked stock.
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { readNumberInput, stepCounterValue, stepNumberValue } from '~/domain/props'
 import { formatQuantity, formatTextQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import StockEditor from './StockEditor.vue'
+import CounterSteps from './CounterSteps.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
@@ -15,7 +16,7 @@ const props = defineProps<{
   prop?: PropDef
   stock?: StockConfig
   readonly?: boolean
-  forceCounter?: boolean
+  startEmpty?: boolean
 }>()
 const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
 
@@ -31,7 +32,6 @@ const text = computed(() => {
   return unit ? `${rawText.value} ${unit}` : rawText.value
 })
 const canStartEmpty = computed(() => !props.readonly && !current.value.done && !current.value.parentId && (!!props.prop || !!props.stock))
-const persistent = computed(() => props.forceCounter && !!props.prop && canStartEmpty.value)
 
 const open = ref(false)
 const editOpen = ref(false)
@@ -47,18 +47,9 @@ const numberDraft = computed(() => {
 })
 const invalidDraft = computed(() => props.prop?.type === 'number' && numberDraft.value === undefined)
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
-let timer: ReturnType<typeof setTimeout> | undefined
 
 function closeStepper() {
-  clearTimeout(timer)
-  timer = undefined
   open.value = false
-}
-
-function touch() {
-  if (!open.value || editOpen.value || stockOpen.value) return
-  clearTimeout(timer)
-  timer = setTimeout(closeStepper, 3000)
 }
 
 function write(next: string | number | null) {
@@ -72,7 +63,6 @@ function write(next: string | number | null) {
 
 function step(direction: -1 | 1) {
   if (props.readonly || !props.prop) return
-  touch()
   const next = stepCounterValue(props.page, props.prop, rawValue.value, direction)
   if (next === null) return void openEditor()
   write(next)
@@ -88,15 +78,12 @@ function startCount() {
     }
     if (!text.value) write(props.prop.type === 'number' ? 1 : '1')
     open.value = true
-    touch()
   } else if (props.stock) {
     stockOpen.value = true
   }
 }
 
 async function openEditor() {
-  clearTimeout(timer)
-  timer = undefined
   draft.value = props.prop?.type === 'number' ? text.value : rawText.value
   editOpen.value = true
   await nextTick()
@@ -151,13 +138,16 @@ watch([editorOpen, () => props.rec.id], ([active, id]) => {
     emit('open-change', id, true)
   }
 })
-watch([() => props.page.id, () => props.rec.id, persistent, () => props.readonly], closeStepper)
+watch([() => props.page.id, () => props.rec.id, () => props.startEmpty, () => props.readonly], closeStepper)
 onBeforeUnmount(() => {
   closeStepper()
   if (reportedId) {
     emit('open-change', reportedId, false)
     reportedId = null
   }
+})
+onMounted(() => {
+  if (props.startEmpty) open.value = true
 })
 </script>
 
@@ -167,55 +157,38 @@ onBeforeUnmount(() => {
     v-bind="$attrs"
     class="mt-2 inline-flex shrink-0 items-center gap-0.5 tabular-nums lg:mt-1.75"
     @click.stop
-    @pointerdown.stop="touch"
+    @pointerdown.stop
     @keydown.stop
   >
     <template v-if="readonly">
       <span
         v-if="text"
-        class="inline-flex h-7 items-center rounded-item bg-card px-2 text-13 text-toned"
+        class="inline-flex h-7 items-center rounded-item px-2 text-13 text-toned"
         :class="{ 'line-through': rec.done }"
         data-row-qty
       >{{ text }}</span>
     </template>
 
-    <template v-else-if="persistent || (open && text)">
-      <button
-        type="button"
-        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-        :aria-label="`Меньше: ${rec.text}`"
-        @click="step(-1)"
-      >
-        −
-      </button>
-      <button
-        type="button"
-        class="flex h-7 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-        :aria-label="`Изменить количество: ${rec.text}`"
-        @click="openEditor"
-      >
-        <span
-          v-if="!persistent"
-          class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
-          :title="prop?.name"
-        >{{ prop?.name }}</span>
-        <span data-row-qty>{{ text || '—' }}</span>
-      </button>
-      <button
-        type="button"
-        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-        :aria-label="`Больше: ${rec.text}`"
-        @click="step(1)"
-      >
-        +
-      </button>
-    </template>
+    <CounterSteps
+      v-else-if="open"
+      :name="prop?.name"
+      :decrease="`Меньше: ${rec.text}`"
+      :edit="`Изменить количество: ${rec.text}`"
+      :increase="`Больше: ${rec.text}`"
+      :editing="editOpen || stockOpen"
+      :empty="!text"
+      @step="step"
+      @edit="openEditor"
+      @close="closeStepper"
+    >
+      <span data-row-qty>{{ text || '—' }}</span>
+    </CounterSteps>
 
     <button
       v-else-if="text"
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item bg-card px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-      :class="{ 'line-through opacity-75': rec.done }"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 text-toned transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+      :class="{ 'line-through opacity-75': rec.done, 'bg-pressed': editOpen || stockOpen }"
       :aria-label="`Количество ${text}: ${rec.text}`"
       :aria-expanded="false"
       data-row-qty
@@ -224,7 +197,6 @@ onBeforeUnmount(() => {
       {{ text }}
     </button>
 
-    <!-- Quiet 1-tap starter on top-level uncounted items of shopping/stock pages -->
     <button
       v-else
       type="button"

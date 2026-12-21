@@ -249,6 +249,7 @@ function clonePageSchema(source: Page): {
       ...(v.summary ? { summary: { ...v.summary, propId: mapField(v.summary.propId) } } : {}),
       shown: v.shown.map(k => (k === 'due' || k === 'note') ? k : mapField(k)),
       ...(selectFilters ? { selectFilters } : { selectFilters: undefined }),
+      ...(v.emptyCounters ? { emptyCounters: v.emptyCounters.map(mapField) } : {}),
       ...(v.hiddenCols ? { hiddenCols: v.hiddenCols.map(mapField) } : {}),
       ...(v.folded ? { folded: [...v.folded] } : {}),
       ...(v.dues ? { dues: [...v.dues] } : {}),

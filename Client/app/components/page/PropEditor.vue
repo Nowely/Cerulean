@@ -2,19 +2,19 @@
 // «Свойство»: 1-tap type catalog when creating (quick-creating system & checkbox fields immediately),
 // clean type switcher, record-card visibility («Всегда / Если заполнено / Скрывать»), unit, and inline options.
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
-import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType } from '~/domain/types'
+import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { canCount, canCreate, DISPLAY_MODES, dueDisplayOf, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
+import { canCount, canCreate, DISPLAY_MODES, dueDisplayOf, isListCounter, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import ColorSwatches from '../common/ColorSwatches.vue'
 import SegmentedControl from '../common/SegmentedControl.vue'
 import PropTypePicker from './PropTypePicker.vue'
 
-const props = defineProps<{ page: Page, propId: Id | null, type?: PropType }>()
+const props = defineProps<{ page: Page, propId: Id | null, type?: PropType, view?: ViewDef }>()
 const emit = defineEmits<{ back: [], created: [prop: PropDef] }>()
 /** «Удалить «Отдел»?» takes the sheet's place; the header hides «Готово» meanwhile */
 const confirming = defineModel<boolean>('confirming', { default: false })
@@ -58,6 +58,30 @@ const format = computed({
     const counter = mode === 'counter'
     if (saved.value) data.updateProp(props.page.id, saved.value.id, { counter })
     else draft.counter = counter
+  }
+})
+// Only the view settings entry point supplies a view. Record-card visibility stays page-wide.
+const listCounter = computed(() => {
+  const { page, view } = props
+  const p = saved.value
+  if (!p || view?.layout !== 'list' || (view.from && view.from !== 'self') || view.filter.some(r => r.field === 'done' && r.value === true)) return
+  return isListCounter(page, p) ? p.id : undefined
+})
+const listDisplay = computed<PropDisplay>({
+  get() {
+    const id = listCounter.value
+    if (!id || !props.view?.shown.includes(id)) return 'never'
+    return props.view.emptyCounters?.includes(id) ? 'always' : 'nonEmpty'
+  },
+  set(mode) {
+    const id = listCounter.value
+    const { view } = props
+    if (!id || !view || mode === listDisplay.value) return
+    const shown = mode === 'never' ? view.shown.filter(k => k !== id) : [...view.shown]
+    if (mode !== 'never' && !shown.includes(id)) shown.push(id)
+    const emptyCounters = (view.emptyCounters ?? []).filter(k => k !== id)
+    if (mode === 'always') emptyCounters.push(id)
+    data.updateView(props.page.id, view.id, { shown, emptyCounters })
   }
 })
 const options = computed(() => kind.value === 'select' ? (saved.value ? saved.value.options ?? [] : draft.options) : [])
@@ -531,27 +555,37 @@ defineExpose({ tidy })
       </p>
     </template>
 
-    <p class="px-1 pt-3.5 pb-1 text-cap text-toned">
-      На карточке записи
-    </p>
-    <div
-      class="grid grid-cols-3 gap-1 rounded-item bg-trk p-1"
-      role="radiogroup"
-      aria-label="Показ на карточке записи"
+    <template
+      v-for="target in listCounter ? ['list', 'card'] : ['card']"
+      :key="target"
     >
-      <button
-        v-for="m in DISPLAY_MODES"
-        :key="m.value"
-        type="button"
-        role="radio"
-        :aria-checked="displayMode === m.value"
-        class="flex min-h-8 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium transition-colors"
-        :class="displayMode === m.value ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
-        @click="setDisplay(m.value)"
+      <p class="px-1 pt-3.5 pb-1 text-cap text-toned">
+        {{ target === 'list' ? 'В этом списке' : 'На карточке записи' }}
+      </p>
+      <div
+        class="grid grid-cols-3 gap-1 rounded-item bg-trk p-1"
+        role="radiogroup"
+        :aria-label="target === 'list' ? 'В этом списке' : 'Показ на карточке записи'"
       >
-        {{ m.label }}
-      </button>
-    </div>
+        <button
+          v-for="m in DISPLAY_MODES"
+          :key="m.value"
+          type="button"
+          role="radio"
+          :aria-checked="(target === 'list' ? listDisplay : displayMode) === m.value"
+          class="flex min-h-8 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium text-toned transition-colors hover:text-highlighted aria-checked:bg-seg-on aria-checked:text-highlighted aria-checked:shadow-seg"
+          @click="target === 'list' ? listDisplay = m.value : setDisplay(m.value)"
+        >
+          {{ target === 'list' && m.value === 'always' ? 'С плюсом' : m.label }}
+        </button>
+      </div>
+      <p
+        v-if="target === 'list'"
+        class="px-1 pt-1.5 text-xs text-toned"
+      >
+        «+» виден, пока в строке нет заполненных счётчиков.
+      </p>
+    </template>
 
     <button
       v-if="saved && !stockProperty"

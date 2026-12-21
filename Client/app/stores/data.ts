@@ -1762,6 +1762,7 @@ export const useDataStore = defineStore('data', () => {
           ...v,
           ...(selectFilters ? { selectFilters } : {}),
           ...(hiddenCols ? { hiddenCols } : {}),
+          ...(v.emptyCounters ? { emptyCounters: v.emptyCounters.filter(k => !ids.includes(k)) } : {}),
           ...(dropSort ? { sortProp: undefined, sortDir: undefined } : {}),
           ...(dropSummary ? { summary: null } : {}),
           shown: v.shown.filter(k => !ids.includes(k)),

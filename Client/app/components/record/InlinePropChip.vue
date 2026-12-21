@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Inline editable property pill rendered directly on list rows (due date, select option, number counter, date, text).
 // At rest it stays quiet Notion metadata; one tap edits right in place without navigating away from the list.
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
@@ -13,6 +13,7 @@ import CheckBox from '../common/CheckBox.vue'
 import DueButton from './DueButton.vue'
 import DatePicker from './DatePicker.vue'
 import OptionPicker from './OptionPicker.vue'
+import CounterSteps from './CounterSteps.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
@@ -22,7 +23,7 @@ const props = defineProps<{
   due?: boolean
   day?: boolean
   readonly?: boolean
-  forceCounter?: boolean
+  startEmpty?: boolean
 }>()
 const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
 
@@ -54,7 +55,6 @@ const text = computed(() => {
 })
 const counter = computed(() => props.prop?.type === 'number' && isCounter(props.page, props.prop))
 const canStartEmptyNumber = computed(() => counter.value && !props.readonly && !current.value.done && !current.value.parentId)
-const persistent = computed(() => props.forceCounter && canStartEmptyNumber.value)
 const showChip = computed(() => !!text.value || canStartEmptyNumber.value || (isCheckbox.value && (!props.readonly || checked.value)))
 
 const choosing = ref(false)
@@ -62,7 +62,6 @@ const stepOpen = ref(false)
 const editOpen = ref(false)
 const draft = ref('')
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
-let timer: ReturnType<typeof setTimeout> | undefined
 
 function setValue(v: string | number | boolean | null) {
   if (!props.prop) return
@@ -84,36 +83,25 @@ function choose(v: string | null) {
 }
 
 function closeStep() {
-  clearTimeout(timer)
-  timer = undefined
   stepOpen.value = false
-}
-
-function touch() {
-  if (!stepOpen.value || editOpen.value) return
-  clearTimeout(timer)
-  timer = setTimeout(closeStep, 3000)
 }
 
 function startNumber() {
   if (props.readonly || !counter.value) return
-  if (value.value == null || value.value === '') setValue(1)
-  else if (!Number.isFinite(value.value)) return void openNumberEdit()
+  if (!hasValue(value.value)) {
+    setValue(1)
+  } else if (!Number.isFinite(value.value)) return void openNumberEdit()
   stepOpen.value = true
-  touch()
 }
 
 function stepNumber(direction: -1 | 1) {
   if (props.readonly || !counter.value) return
-  touch()
   const next = stepNumberValue(value.value, direction)
   if (next === null) return void openNumberEdit()
   setValue(next)
 }
 
 async function openNumberEdit() {
-  clearTimeout(timer)
-  timer = undefined
   draft.value = value.value == null ? '' : String(value.value).replace('.', ',')
   editOpen.value = true
   await nextTick()
@@ -150,13 +138,16 @@ watch([editorOpen, () => props.rec.id], ([open, id]) => {
     emit('open-change', id, true)
   }
 })
-watch([() => props.page.id, () => props.rec.id, persistent, counter, () => props.readonly], closeStep)
+watch([() => props.page.id, () => props.rec.id, () => props.startEmpty, counter, () => props.readonly], closeStep)
 onBeforeUnmount(() => {
   closeStep()
   if (reportedId) {
     emit('open-change', reportedId, false)
     reportedId = null
   }
+})
+onMounted(() => {
+  if (props.startEmpty) stepOpen.value = true
 })
 </script>
 
@@ -166,7 +157,7 @@ onBeforeUnmount(() => {
     v-bind="$attrs"
     class="inline-flex shrink-0 items-center gap-0.5"
     @click.stop
-    @pointerdown.stop="touch"
+    @pointerdown.stop
   >
     <!-- Built-in Due date: reuses DueButton directly in place, respecting calendar day-only mode -->
     <template v-if="due">
@@ -284,42 +275,26 @@ onBeforeUnmount(() => {
         v-if="readonly"
         class="tabular-nums"
       >{{ text }}</span>
-      <template v-else-if="persistent || (stepOpen && text)">
-        <button
-          type="button"
-          class="hit-44 relative flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-          :aria-label="`Уменьшить «${prop.name}»: ${rec.text}`"
-          @click="stepNumber(-1)"
-        >
-          −
-        </button>
-        <button
-          type="button"
-          class="flex h-7.5 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium text-highlighted tabular-nums transition-colors hover:bg-hover active:bg-pressed"
-          :aria-label="`Изменить «${prop.name}»: ${rec.text}`"
-          data-counter-open
-          @click="openNumberEdit"
-        >
-          <span
-            v-if="!persistent"
-            class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
-            :title="prop.name"
-          >{{ prop.name }}</span>
-          <span>{{ text || '—' }}</span>
-        </button>
-        <button
-          type="button"
-          class="hit-44 relative flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-          :aria-label="`Увеличить «${prop.name}»: ${rec.text}`"
-          @click="stepNumber(1)"
-        >
-          +
-        </button>
-      </template>
+      <CounterSteps
+        v-else-if="stepOpen"
+        class="text-highlighted"
+        :name="prop.name"
+        :decrease="`Уменьшить «${prop.name}»: ${rec.text}`"
+        :edit="`Изменить «${prop.name}»: ${rec.text}`"
+        :increase="`Увеличить «${prop.name}»: ${rec.text}`"
+        :editing="editOpen"
+        :empty="!text"
+        @step="stepNumber"
+        @edit="openNumberEdit"
+        @close="closeStep"
+      >
+        <span>{{ text || '—' }}</span>
+      </CounterSteps>
       <button
         v-else-if="text"
         type="button"
-        class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item bg-card px-2 text-13 text-toned tabular-nums transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-2 text-13 text-toned tabular-nums transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+        :class="{ 'bg-pressed': editOpen }"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
         @click="counter ? startNumber() : openNumberEdit()"

@@ -55,7 +55,7 @@ export interface PropDef {
   options?: PropOption[]
   /** A «Выбор» changed to another type keeps its options here, so going back keeps their ids and colours */
   stash?: PropOption[]
-  /** For a number: the number property it is compared with («Осталось» below «Норма» shows «мало») */
+  /** For a number: the property providing its stock target */
   normProp?: Id
   /** Unit shown after a number («шт», «л») */
   unit?: string
@@ -103,6 +103,8 @@ export interface ViewDef {
   summary?: { propId: Id, op: 'sum' | 'avg' } | null
   /** «Справа в строке»: what a row shows on its right */
   shown: (Id | 'due' | 'note')[]
+  /** List counters that show a plus when empty. Only applies to visible fields. */
+  emptyCounters?: Id[]
   /** Group captions folded in this view (group keys), kept per page and view */
   folded?: string[]
   /** The name was typed: it no longer follows the type («Список», «Доска 2») */

@@ -39,7 +39,6 @@ const props = defineProps<{
   page: Page
   view: ViewDef
   records: Rec[]
-  counterId?: Id | null
   preview?: CapturePreview
   canAdd?: boolean
   /** Completed records folded quietly at the bottom of an open checkbox list view */
@@ -145,6 +144,7 @@ const visibleGroups = computed(() => {
   const foldedRecords = new Set(data.settings.folded)
   return shown.value.filter(g => !props.matches || g.records.length).map(g => ({
     ...g,
+    addable: canAddHere.value && !!(g.stock || pillOf(g)),
     rows: props.matches
       ? matchedRows(g.records, props.matches)
       : folded.value.has(g.key) ? [] : listTree(g.records, data.subitemsOf, foldedRecords)
@@ -415,20 +415,23 @@ function clearDone(ids?: Id[]) {
       >
         <span
           v-if="matches"
-          class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
-          :class="g.tone === 'warn' ? 'text-warn' : 'text-toned'"
+          class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-13 leading-5 font-medium tracking-normal lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
+          :class="g.tone === 'warn' ? 'text-warn' : g.stock ? 'text-highlighted' : 'text-toned'"
         >{{ g.label }}</span>
         <button
           v-else
           type="button"
-          class="hit-44 relative flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1 px-4 pt-2 pb-0.5 text-left text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
-          :class="g.tone === 'warn' ? 'text-warn' : drag.joining.value === g.key && !pillOf(g) ? 'text-accent-ink' : 'text-toned hover:text-highlighted'"
+          class="flex min-w-0 cursor-pointer items-center gap-1 pl-4 text-left text-cap leading-5 lg:min-h-9 lg:pl-0"
+          :class="[
+            g.addable ? 'min-h-11 after:absolute after:inset-0' : 'hit-44 min-h-8 flex-1 pt-2 pr-4 pb-0.5 lg:pt-3 lg:pr-0 lg:pb-1',
+            g.tone === 'warn' ? 'text-warn' : drag.joining.value === g.key && !pillOf(g) ? 'text-accent-ink' : 'text-toned hover:text-highlighted'
+          ]"
           :aria-expanded="!folded.has(g.key)"
           @click="toggleFold(g.key)"
         >
           <UIcon
             name="i-lucide-chevron-down"
-            class="size-3 shrink-0 text-dimmed transition-transform duration-150"
+            class="size-3.5 shrink-0 text-dimmed transition-transform duration-150"
             :class="folded.has(g.key) ? '-rotate-90' : ''"
           />
           <!-- As a drop target the pill keeps its colours and takes the accent ring -->
@@ -441,16 +444,13 @@ function clearDone(ids?: Id[]) {
           />
           <span
             v-else
-            class="truncate"
+            class="truncate text-13 tracking-normal"
+            :class="{ 'text-highlighted': g.stock && drag.joining.value !== g.key }"
           >{{ g.label }}</span>
-          <span class="font-normal text-dimmed tabular-nums">{{ groupSizes.get(g.key) }}</span>
-          <span
-            v-if="g.stock && folded.has(g.key) && g.replenishCount"
-            class="shrink-0 font-normal tabular-nums"
-          >· Пополнить {{ g.replenishCount }}</span>
+          <span class="shrink-0 font-normal text-dimmed tabular-nums">{{ groupSizes.get(g.key) }}</span>
         </button>
         <SectionAdd
-          v-if="canAddHere && (g.stock || pillOf(g))"
+          v-if="g.addable"
           :page="page"
           :view="view"
           :group="g"
@@ -458,6 +458,10 @@ function clearDone(ids?: Id[]) {
           @add="(text, skipped, seed) => add(g, text, skipped, seed)"
           @editing="emit('editing', $event)"
         />
+        <span
+          v-if="g.stock && folded.has(g.key) && g.replenishCount"
+          class="pointer-events-none ml-auto shrink-0 pr-4 text-cap font-normal text-toned tabular-nums lg:pr-0"
+        >Пополнить {{ g.replenishCount }}</span>
       </h3>
       <Transition
         name="mf3-fold"
@@ -488,7 +492,6 @@ function clearDone(ids?: Id[]) {
               :page="page"
               :view="view"
               :in-stock-section="g.stock"
-              :counter-id="!readonly && !selecting && !row.depth ? counterId : undefined"
               :readonly="readonly"
               :selectable="!readonly"
               :selecting="selecting"
