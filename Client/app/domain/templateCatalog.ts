@@ -15,6 +15,7 @@ import type {
   ViewDef
 } from './types'
 import { addDays, dayKey } from './dates'
+import { mentionIds } from './body'
 import { newPage, newRecord } from './factory'
 import { uid } from './ids'
 import { pageColor } from './look'
@@ -123,7 +124,7 @@ export const BUILTIN_TEMPLATES: BuiltinTemplateMeta[] = [
 ]
 
 /** Visible views shown as tabs on a page (hides the canonical folded Done archive when open views exist). */
-export function visibleTemplateViews(page: Pick<Page, 'views' | 'hasDone' | 'stocks'>): ViewDef[] {
+function visibleTemplateViews(page: Pick<Page, 'views' | 'hasDone' | 'stocks'>): ViewDef[] {
   const open = page.views.filter(v => !isPlainDoneView(page, v))
   return open.length ? open : page.views
 }
@@ -249,7 +250,7 @@ function clonePageSchema(source: Page): {
       ...(v.summary ? { summary: { ...v.summary, propId: mapField(v.summary.propId) } } : {}),
       shown: v.shown.map(k => (k === 'due' || k === 'note') ? k : mapField(k)),
       ...(selectFilters ? { selectFilters } : { selectFilters: undefined }),
-      ...(v.emptyCounters ? { emptyCounters: v.emptyCounters.map(mapField) } : {}),
+      ...(v.emptyCounters?.length ? { emptyCounters: v.emptyCounters.map(mapField) } : { emptyCounters: undefined }),
       ...(v.hiddenCols ? { hiddenCols: v.hiddenCols.map(mapField) } : {}),
       ...(v.folded ? { folded: [...v.folded] } : {}),
       ...(v.dues ? { dues: [...v.dues] } : {}),
@@ -294,6 +295,19 @@ function clonePageSchema(source: Page): {
   return { props, propOrder, quantityPropId, views, stocks, templates, tables }
 }
 
+function remapStockMap<T>(
+  map: Record<Id, T> | undefined,
+  tables: RemapTables
+): Record<Id, T> | undefined {
+  if (!map) return undefined
+  const entries = Object.entries(map)
+    .flatMap(([oldPropId, value]) => {
+      const next = tables.props.get(oldPropId)
+      return next ? [[next, value] as const] : []
+    })
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+
 /** Captures a live user page as a self-contained reusable page template (`kind: 'template'`). */
 export function snapshotPageAsTemplate(
   source: Page,
@@ -319,11 +333,15 @@ export function snapshotPageAsTemplate(
           .map(s => s.text)
         const body = copyDoc(r.body)
         const values = remapValues(r.values, source.props, schema.tables)
+        const stockUnits = remapStockMap(r.stockUnits, schema.tables)
+        const stockBuy = remapStockMap(r.stockBuy, schema.tables)
         return {
           text: r.text,
           ...(r.note ? { note: r.note } : {}),
           ...(body ? { body } : {}),
           ...(Object.keys(values).length ? { values } : {}),
+          ...(stockUnits ? { stockUnits } : {}),
+          ...(stockBuy ? { stockBuy } : {}),
           ...(subs.length ? { subs } : {})
         }
       })
@@ -378,15 +396,20 @@ export function instantiatePageTemplate(
   const starters = tpl.starterRecords ?? []
   starters.forEach((item, index) => {
     const values = remapValues(item.values, tpl.props, schema.tables)
+    const stockUnits = remapStockMap(item.stockUnits, schema.tables)
+    const stockBuy = remapStockMap(item.stockBuy, schema.tables)
+    const body = copyDoc(item.body)
     const root = newRecord({
       pageId: targetPageId,
       text: item.text,
       order: index,
       addedAt: baseAdded - index,
       note: item.note ?? '',
-      body: copyDoc(item.body),
-      mentions: [],
-      values
+      body,
+      mentions: body ? mentionIds(body) : [],
+      values,
+      ...(stockUnits ? { stockUnits } : {}),
+      ...(stockBuy ? { stockBuy } : {})
     }, now)
     records.push(root)
     if (item.subs?.length) {
@@ -403,27 +426,29 @@ export function instantiatePageTemplate(
     }
   })
 
+  const pageBody = copyDoc(tpl.body)
   const patch: Partial<Page> = {
     title: opts.title?.trim() ? opts.title.trim() : tpl.title,
     glyph: tpl.glyph,
     autoGlyph: false,
     color: pageColor(tpl),
     hasDone: tpl.hasDone,
-    ...(hasSubitems ? { hasSubitems: true } : { hasSubitems: undefined }),
-    ...(tpl.subitemsDisplay ? { subitemsDisplay: tpl.subitemsDisplay } : {}),
-    ...(tpl.dueDisplay ? { dueDisplay: tpl.dueDisplay } : {}),
+    hasSubitems: hasSubitems ? true : undefined,
+    subitemsDisplay: tpl.subitemsDisplay,
+    dueDisplay: tpl.dueDisplay,
     description: tpl.description,
-    body: copyDoc(tpl.body),
-    mentions: [],
+    body: pageBody,
+    mentions: pageBody ? mentionIds(pageBody) : [],
     props: schema.props,
     quantityPropId: schema.quantityPropId,
-    ...(schema.propOrder ? { propOrder: schema.propOrder } : { propOrder: undefined }),
+    propOrder: schema.propOrder,
     views: schema.views,
     stocks: schema.stocks,
     noun: [...tpl.noun] as Page['noun'],
-    ...(tpl.titles ? { titles: true } : {}),
-    ...(tpl.template ? { template: tpl.template } : { template: undefined }),
-    ...(schema.templates.length ? { templates: schema.templates } : { templates: undefined }),
+    titles: tpl.titles ? true : undefined,
+    departmentMemory: undefined,
+    template: tpl.template,
+    templates: schema.templates.length ? schema.templates : undefined,
     seenAt: now
   }
 

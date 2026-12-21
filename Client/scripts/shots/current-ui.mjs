@@ -156,6 +156,26 @@ export default ({ MOBILE, DESKTOP, open, openPage, settle, data }) => {
       await p.locator('[data-inbox-triage-btn]').click()
       await p.locator('[data-inbox-triage]').waitFor()
       await settle(p, 300)
+    } },
+    { name: 'CurrentMobileTemplates', device: MOBILE, run: async (p) => {
+      await open(p, '/')
+      await ready(p)
+      await p.getByRole('button', { name: 'Меню Главной' }).click()
+      await p.locator('[data-home-menu]').getByRole('menuitem', { name: 'Шаблоны' }).click()
+      const gallery = p.locator('[data-templates-gallery]')
+      await gallery.waitFor()
+      await gallery.locator('[data-template-item="builtin:projects"]').click()
+      await settle(p, 350)
+    } },
+    { name: 'CurrentDesktopTemplates', device: DESKTOP, run: async (p) => {
+      await open(p, '/')
+      await ready(p)
+      await p.getByRole('button', { name: 'Меню Главной' }).click()
+      await p.locator('[data-home-menu]').getByRole('menuitem', { name: 'Шаблоны' }).click()
+      const gallery = p.locator('[data-templates-gallery]')
+      await gallery.waitFor()
+      await gallery.locator('[data-template-item="builtin:projects"]').click()
+      await settle(p, 350)
     } }
   ]
 }

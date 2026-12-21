@@ -48,6 +48,11 @@ const describing = ref(false)
 const moving = ref(false)
 const distilling = ref(false)
 const savingTemplate = ref(false)
+const saveTemplateUsed = ref(false)
+function openSaveTemplate() {
+  saveTemplateUsed.value = true
+  savingTemplate.value = true
+}
 
 async function copy() {
   const now = Date.now()
@@ -144,7 +149,7 @@ const items = computed<MenuItem[][]>(() => {
   }
   if (own) {
     config.push({ label: 'Переместить в секцию', icon: 'i-lucide-folder-input', value: section.value?.name ?? 'Мои страницы', opens: true, onSelect: () => moving.value = true })
-    config.push({ label: 'Сохранить как шаблон', icon: 'i-lucide-bookmark-plus', opens: true, onSelect: () => savingTemplate.value = true })
+    config.push({ label: 'Сохранить как шаблон', icon: 'i-lucide-bookmark-plus', opens: true, onSelect: openSaveTemplate })
     // AI routing hint: shown only when an AI model key is configured
     if (journal.hasModel() && !onlyCollects(props.page)) {
       config.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', opens: true, onSelect: () => describing.value = true })
@@ -194,7 +199,7 @@ const items = computed<MenuItem[][]>(() => {
   />
 
   <SaveTemplateSheet
-    v-if="savingTemplate"
+    v-if="saveTemplateUsed"
     v-model:open="savingTemplate"
     :page="page"
   />

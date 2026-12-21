@@ -349,4 +349,35 @@ describe('useAppUpdate', () => {
     await expect(resetAppCache()).resolves.toBe(true)
     expect(resetSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('reloads via fallback when Обновить is tapped during a stalled background switch', async () => {
+    const reload = vi.fn()
+    const { switchWorker, hooks, registration } = installUpdate(reload)
+    // Start a background switch (untouched tab + waiting worker) whose controllerchange never arrives
+    hooks.onRegisteredSW!('', registration)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(switchWorker).toHaveBeenCalledOnce()
+
+    // User taps «Обновить» during the 5 s background lock window: must arm the 2.5 s fallback and reload
+    await applyUpdate()
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('ignores automatic focus checks before SW registration settles and avoids spurious first-visit errors', async () => {
+    const { hooks } = installUpdate(vi.fn())
+    const getRegistration = vi.fn(async () => undefined)
+    Object.assign(navigator.serviceWorker, { getRegistration })
+
+    // Focus fires before onRegisteredSW finishes
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getRegistration).not.toHaveBeenCalled()
+    expect(updateResult.value).toBe('idle')
+
+    // First installation (no active or waiting worker) clears any prior error to idle
+    updateResult.value = 'error'
+    hooks.onRegisteredSW!('', { active: null, waiting: null, update: vi.fn() } as unknown as ServiceWorkerRegistration)
+    expect(updateResult.value).toBe('idle')
+  })
 })

@@ -93,16 +93,38 @@ export default defineNuxtPlugin(() => {
   }
 
   let registration: ServiceWorkerRegistration | undefined
+  /** Automatic focus/online/interval checks wait until initial SW registration settles to avoid spurious first-visit errors. */
+  let registered = false
   /** The person has tapped or typed since the app opened or last came to the front */
   let touched = false
   let switching = false
   /** «Обновить» was tapped: keep the field's words before switching. */
   let forced = false
+  let forcedTimer: ReturnType<typeof setTimeout> | undefined
+
+  function clearForcedTimer() {
+    if (forcedTimer !== undefined) {
+      clearTimeout(forcedTimer)
+      forcedTimer = undefined
+    }
+  }
+
+  function armForcedFallback() {
+    if (forcedTimer !== undefined) return
+    // Fallback if controllerchange was already consumed or suppressed by browser state
+    forcedTimer = setTimeout(() => {
+      forcedTimer = undefined
+      if (!forced) return
+      reloadWanted = true
+      void reloadIfFree()
+    }, 2500)
+  }
 
   const { updateServiceWorker } = useRegisterSW({
     immediate: true,
     onRegisteredSW(_url, r) {
       registration = r
+      registered = true
       if (r?.waiting) {
         waiting()
         if (safe()) void apply()
@@ -110,8 +132,10 @@ export default defineNuxtPlugin(() => {
       }
       // A first installation has no previous worker to replace.
       if (r?.active) check()
+      else if (updateResult.value === 'error') updateResult.value = 'idle'
     },
     onRegisterError() {
+      registered = true
       if (!updateWaiting.value) updateResult.value = navigator.onLine ? 'error' : 'offline'
     },
     onNeedRefresh() {
@@ -129,7 +153,17 @@ export default defineNuxtPlugin(() => {
   const safe = () => updateWaiting.value && !updateBusy() && (hidden() || !touched)
 
   async function apply() {
-    if (switching) return
+    if (switching) {
+      // User tapped «Обновить» while a background switch was already waiting for controllerchange.
+      if (forced) {
+        if (!await data.canReload() || !canTransfer(true)) {
+          forced = false
+          return
+        }
+        armForcedFallback()
+      }
+      return
+    }
     switching = true
     if (!await data.canReload() || !(forced ? canTransfer(true) : safe())) {
       switching = forced = false
@@ -138,27 +172,31 @@ export default defineNuxtPlugin(() => {
     try {
       await updateServiceWorker(true)
     } catch {
+      clearForcedTimer()
       switching = forced = false
       return
     }
     if (forced) {
-      // Fallback if controllerchange was already consumed or suppressed by browser state
-      setTimeout(() => {
-        if (!forced) return
-        reloadWanted = true
-        void reloadIfFree()
-      }, 2500)
+      armForcedFallback()
     } else {
       // Release lock if background worker switch never fires controllerchange
       setTimeout(() => {
-        if (!reloadWanted && !forced) switching = false
+        if (forced) {
+          reloadWanted = true
+          void reloadIfFree()
+        } else if (!reloadWanted) {
+          switching = false
+        }
       }, 5000)
     }
   }
 
   async function reloadIfFree() {
     if (!reloadWanted) return
-    if (!await reload(forced)) switching = forced = false
+    if (!await reload(forced)) {
+      clearForcedTimer()
+      switching = forced = false
+    }
   }
   setUpdateApply(async () => {
     // Nothing waiting in a worker (the dev hook): a plain reload
@@ -202,6 +240,7 @@ export default defineNuxtPlugin(() => {
       if (safe()) void apply()
       return
     }
+    if (!registered) return
     void checkForUpdate()
   }
 

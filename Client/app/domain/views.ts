@@ -73,10 +73,10 @@ function matchesDue(rec: Rec, chip: DueChip, now: number): boolean {
 }
 
 /**
- * The «Фильтр» chips of a view (v24), the same on its own records and on what it collects: a record passes when it
- * matches any picked «Срок» chip (none picked is «Любой»), and with «Ждут уточнения» only when tagged «уточнить»
+ * The «Фильтр» chips of a view, the same on its own records and on what it collects: a record passes when it
+ * matches any picked «Срок» chip (none picked is «Любой») and any active choice-property filter.
  */
-export function matchesChips(rec: Rec, view: ViewDef, now: number): boolean {
+function matchesChips(rec: Rec, view: ViewDef, now: number): boolean {
   const dues = view.dues ?? []
   if (dues.length && !dues.some(c => matchesDue(rec, c, now))) return false
   if (Object.entries(view.selectFilters ?? {}).some(([field, options]) => options.length > 0 && !options.some(id => rec.values[field] === id))) return false

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Tap a quantity to step it, then tap the value to edit it or switch to tracked stock.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { readNumberInput, stepCounterValue, stepNumberValue } from '~/domain/props'
@@ -17,8 +17,9 @@ const props = defineProps<{
   stock?: StockConfig
   readonly?: boolean
   startEmpty?: boolean
+  autoFocus?: boolean
 }>()
-const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
+const emit = defineEmits<{ 'open-change': [id: Id, open: boolean], 'escape-close': [] }>()
 
 const data = useDataStore()
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
@@ -35,7 +36,10 @@ const canStartEmpty = computed(() => !props.readonly && !current.value.done && !
 
 const open = ref(false)
 const editOpen = ref(false)
+const editMounted = ref(false)
 const stockOpen = ref(false)
+const stockMounted = ref(false)
+const openedByKeyboard = ref(false)
 const draft = ref('')
 const numberDraft = computed(() => {
   const clean = draft.value.trim()
@@ -47,9 +51,15 @@ const numberDraft = computed(() => {
 })
 const invalidDraft = computed(() => props.prop?.type === 'number' && numberDraft.value === undefined)
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
+const triggerBtn = useTemplateRef<HTMLButtonElement>('triggerBtn')
 
-function closeStepper() {
+function closeStepper(reason?: 'outside' | 'escape' | 'timeout' | 'back') {
   open.value = false
+  openedByKeyboard.value = false
+  if (reason === 'escape') {
+    if (text.value) void nextTick(() => triggerBtn.value?.focus({ preventScroll: true }))
+    else emit('escape-close')
+  }
 }
 
 function write(next: string | number | null) {
@@ -68,7 +78,7 @@ function step(direction: -1 | 1) {
   write(next)
 }
 
-function startCount() {
+function startCount(event?: MouseEvent) {
   if (props.readonly) return
   if (props.prop) {
     // Both free-form shopping text and malformed legacy numbers need an explicit edit.
@@ -77,14 +87,17 @@ function startCount() {
       return
     }
     if (!text.value) write(props.prop.type === 'number' ? 1 : '1')
+    openedByKeyboard.value = event?.detail === 0
     open.value = true
   } else if (props.stock) {
+    stockMounted.value = true
     stockOpen.value = true
   }
 }
 
 async function openEditor() {
   draft.value = props.prop?.type === 'number' ? text.value : rawText.value
+  editMounted.value = true
   editOpen.value = true
   await nextTick()
   draftInput.value?.focus()
@@ -115,6 +128,7 @@ function stepDraft(direction: -1 | 1) {
 function openStockBridge() {
   editOpen.value = false
   closeStepper()
+  stockMounted.value = true
   stockOpen.value = true
 }
 
@@ -138,16 +152,20 @@ watch([editorOpen, () => props.rec.id], ([active, id]) => {
     emit('open-change', id, true)
   }
 })
-watch([() => props.page.id, () => props.rec.id, () => props.startEmpty, () => props.readonly], closeStepper)
+watch(editOpen, (editing, was) => {
+  if (was && !editing) closeStepper()
+})
+watch(() => props.startEmpty, (start, was) => {
+  if (start) open.value = true
+  else if (was && !text.value) closeStepper()
+}, { immediate: true })
+watch([() => props.page.id, () => props.rec.id, () => props.readonly], () => closeStepper())
 onBeforeUnmount(() => {
   closeStepper()
   if (reportedId) {
     emit('open-change', reportedId, false)
     reportedId = null
   }
-})
-onMounted(() => {
-  if (props.startEmpty) open.value = true
 })
 </script>
 
@@ -171,21 +189,23 @@ onMounted(() => {
 
     <CounterSteps
       v-else-if="open"
+      :value="text || '—'"
       :name="prop?.name"
       :decrease="`Меньше: ${rec.text}`"
       :edit="`Изменить количество: ${rec.text}`"
       :increase="`Больше: ${rec.text}`"
       :editing="editOpen || stockOpen"
       :empty="!text"
+      :auto-focus="openedByKeyboard || autoFocus"
+      qty-attr
       @step="step"
       @edit="openEditor"
       @close="closeStepper"
-    >
-      <span data-row-qty>{{ text || '—' }}</span>
-    </CounterSteps>
+    />
 
     <button
       v-else-if="text"
+      ref="triggerBtn"
       type="button"
       class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 text-toned transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
       :class="{ 'line-through opacity-75': rec.done, 'bg-pressed': editOpen || stockOpen }"
@@ -210,12 +230,12 @@ onMounted(() => {
   </span>
 
   <AdaptiveOverlay
-    v-if="prop && (text || editOpen)"
+    v-if="prop && editMounted"
     v-model:open="editOpen"
     :title="prop.name"
     :subtitle="rec.text"
     dialog
-    @closed="closeStepper"
+    @closed="editMounted = false; closeStepper()"
   >
     <form
       class="flex flex-col gap-3 px-2 pt-1 pb-3"
@@ -224,7 +244,7 @@ onMounted(() => {
       <div class="flex items-center gap-1.5">
         <button
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:size-10"
           aria-label="Уменьшить"
           :disabled="invalidDraft"
           @click="stepDraft(-1)"
@@ -237,11 +257,11 @@ onMounted(() => {
           type="text"
           :placeholder="formatQuantity(2, prop.unit)"
           :aria-invalid="invalidDraft"
-          class="h-10 min-w-0 flex-1 rounded-item bg-default px-3 text-center text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
+          class="h-11 min-w-0 flex-1 rounded-item bg-default px-3 text-center text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent lg:h-10"
         >
         <button
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:size-10"
           aria-label="Увеличить"
           :disabled="invalidDraft"
           @click="stepDraft(1)"
@@ -299,12 +319,13 @@ onMounted(() => {
   </AdaptiveOverlay>
 
   <StockEditor
-    v-if="stock && stockOpen"
+    v-if="stock && stockMounted"
     v-model:open="stockOpen"
     :page="page"
     :rec="current"
     :stock="stock"
     :prefill-amount="prefill.amount"
     :prefill-unit="prefill.unit"
+    @closed="stockMounted = false"
   />
 </template>

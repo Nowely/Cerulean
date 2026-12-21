@@ -1,7 +1,7 @@
-// The page picker's list (one for «Ещё…», «Переместить», «Не туда» and the composer chip). Without a query: Авто's
-// guesses, «Открыто недавно», then every section with the pages not shown yet, «Системные» last. Every page shows
-// once (v22, U8, B31): the page the records are on keeps its place in its section, never among the guesses or the
-// recent, so it is marked once. With a query: «Найдено».
+// The page picker's list (for «Переместить» and choosing a target page). Without a query: «Открыто недавно»,
+// then every section with the pages not shown yet, «Системные» last. Every page shows once (v22, U8, B31):
+// the page the records are on keeps its place in its section, never among the recent, so it is marked once.
+// With a query: «Найдено».
 import type { Id, Page, Section, ViewDef } from './types'
 import { fold } from './text'
 import { onlyCollects } from './collect'
@@ -9,7 +9,7 @@ import { onlyCollects } from './collect'
 export interface PickGroup {
   label: string
   pages: Page[]
-  /** Rows name their section on the right (mixed groups: guesses, recent, found) */
+  /** Rows name their section on the right (mixed groups: recent, found) */
   where: boolean
 }
 
@@ -19,15 +19,10 @@ export interface PickerInput {
   /** User sections, in their order */
   sections: Section[]
   query?: string
-  /** «Похоже на»: Авто's guesses, best first */
-  guesses?: Id[]
-  /** Pages a top row stands for already («Эта страница»): left out of the list without a query */
-  skip?: Id[]
   /** The page the records are on: shown once, in its section */
   current?: Id
 }
 
-const GUESSES = 3
 const RECENT = 3
 
 /**
@@ -50,18 +45,13 @@ export function pickerGroups(o: PickerInput): PickGroup[] {
     const found = pages.filter(p => fold(p.title).includes(query))
     return found.length ? [{ label: 'Найдено', pages: found, where: true }] : []
   }
-  const shown = new Set<Id>(o.skip ?? [])
+  const shown = new Set<Id>()
   const take = (list: Page[]) => {
     for (const p of list) shown.add(p.id)
     return list
   }
   const free = (p: Page) => !shown.has(p.id) && p.id !== o.current
-  const byId = new Map(pages.map(p => [p.id, p]))
   const out: PickGroup[] = []
-
-  const guesses = take((o.guesses ?? []).map(id => byId.get(id)).filter((p): p is Page => !!p && p.kind === 'page' && free(p))
-    .filter((p, i, a) => a.indexOf(p) === i).slice(0, GUESSES))
-  if (guesses.length) out.push({ label: 'Похоже на', pages: guesses, where: true })
 
   const opened = take(pages.filter(p => p.kind === 'page' && free(p)).sort((a, b) => b.openedAt - a.openedAt).slice(0, RECENT))
   if (opened.length) out.push({ label: 'Открыто недавно', pages: opened, where: true })

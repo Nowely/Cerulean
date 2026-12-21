@@ -64,7 +64,7 @@ const format = computed({
 const listCounter = computed(() => {
   const { page, view } = props
   const p = saved.value
-  if (!p || view?.layout !== 'list' || (view.from && view.from !== 'self') || view.filter.some(r => r.field === 'done' && r.value === true)) return
+  if (!p || view?.layout !== 'list' || (view.from && view.from !== 'self') || view.stock?.mode === 'stock' || view.filter.some(r => r.field === 'done' && r.value === true)) return
   return isListCounter(page, p) ? p.id : undefined
 })
 const listDisplay = computed<PropDisplay>({
@@ -79,9 +79,9 @@ const listDisplay = computed<PropDisplay>({
     if (!id || !view || mode === listDisplay.value) return
     const shown = mode === 'never' ? view.shown.filter(k => k !== id) : [...view.shown]
     if (mode !== 'never' && !shown.includes(id)) shown.push(id)
-    const emptyCounters = (view.emptyCounters ?? []).filter(k => k !== id)
-    if (mode === 'always') emptyCounters.push(id)
-    data.updateView(props.page.id, view.id, { shown, emptyCounters })
+    const nextEmpty = (view.emptyCounters ?? []).filter(k => k !== id)
+    if (mode === 'always') nextEmpty.push(id)
+    data.updateView(props.page.id, view.id, { shown, emptyCounters: nextEmpty.length ? nextEmpty : undefined })
   }
 })
 const options = computed(() => kind.value === 'select' ? (saved.value ? saved.value.options ?? [] : draft.options) : [])

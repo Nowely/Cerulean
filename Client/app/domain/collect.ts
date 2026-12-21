@@ -1,5 +1,5 @@
 // Views that collect records (v24, И10, И4): «Откуда записи» takes a view's rows from every page or from the chosen
-// ones, through the view's «Фильтр» (Срок chips, Сделано, «Ждут уточнения»; `matchesChips` in views.ts, which a page's
+// ones, through the view's «Фильтр» (Срок chips, Сделано, and choice filters in views.ts, which a page's
 // own records go through too). A collecting page is an ordinary page; Сегодня stays the fixed case (B4) and has none of it.
 import type { DueChip, Id, Page, Rec, ViewDef, ViewSource } from './types'
 import { dayKey, formatDue, isOverdue, weekday } from './dates'
@@ -63,8 +63,8 @@ export function collectLead(_page: Page, view: ViewDef, rows: number, pages = vi
 }
 
 /**
- * The «Фильтр» select in words: the picked Срок chips in their order, the «Сделано» choice in lower case, then «ждут
- * уточнения» («Просрочено · На неделе · не сделано»); with nothing picked «Не сделано» («Не куплено» on Покупки)
+ * The «Фильтр» select in words: the picked Срок chips in their order and the «Сделано» choice in lower case
+ * («Просрочено · На неделе · не сделано»); with nothing picked «Не сделано» («Не куплено» on Покупки).
  */
 export function filterWords(page: Page, view: ViewDef): string {
   const shop = page.template === 'shop'

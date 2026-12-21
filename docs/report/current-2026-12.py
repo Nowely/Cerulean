@@ -1,4 +1,4 @@
-"""Builds WebP light+dark sprites for the Dec 2026 UI (PR #21–#27) and updates docs/ui-current-state.html."""
+"""Builds WebP light+dark sprites for the Dec 2026 UI (PR #21–#37) and updates docs/ui-current-state.html."""
 import html
 import re
 import sys
@@ -12,31 +12,38 @@ report = root / 'docs/ui-current-state.html'
 
 STATES = [
     ('CurrentMobileHome', 'Главная · телефон', False, 'Чистая поверхность без плашек у значков, 14 px плотность строк, прямой доступ к Настройкам в шапке и однострочный композер без лишнего хрома в покое.'),
-    ('CurrentMobileShop', 'Покупки · плоский список и счётчики', False, 'Плоский предсказуемый список без нежданной группировки, единый CheckBox, 1-тап счётчики «−/+», быстрый старт «+1» и сворачиваемая секция «Куплено».'),
+    ('CurrentMobileShop', 'Покупки · плоский список и единый InlineStepper', False, 'Плоский предсказуемый список без нежданной группировки, единый CheckBox, унифицированный InlineStepper с вертикальной зоной касания 44 px и сворачиваемая секция «Куплено».'),
+    ('CurrentMobileTemplates', 'Галерея «Шаблоны» · живое превью на телефоне', False, 'Единая галерея из 8 встроенных и пользовательских шаблонов страниц с переключаемыми видами и живым превью на токенах темы.'),
     ('CurrentMobilePageSettings', 'Настройки страницы · хаб по актуальности', False, 'Компактный drill-down хаб без скролла: срез данных (фильтр, группировка, поля) сверху, макет и параметры страницы глубже — на 15 px / 14 px ритме.'),
     ('CurrentMobileDatePicker', 'Срок и повтор · DatePicker', False, 'Единый компактный пикер: 1-тап пресеты, календарная сетка месяца, выбор времени ЧЧ:ММ и нативные пилюли повтора (Due.repeat).'),
-    ('CurrentMobileRecord', 'Карточка записи · свойства и rich-блоки', False, 'Двухколоночная таблица свойств (системное «Создано», единый CheckBox) и заметка с выноской, сворачиваемым блоком и блоком кода с копированием.'),
+    ('CurrentMobileRecord', 'Карточка записи · свойства и rich-блоки', False, 'Двухколоночная таблица свойств (системное «Создано», единый CheckBox, InlineStepper) и заметка с выноской, сворачиваемым блоком и блоком кода с копированием.'),
     ('CurrentMobileSyncShare', 'Синхронизация S3 · QR и пароль AES-256', False, 'Перенос подключения на другое устройство: локальный QR-код, компактная строка и #sync=-ссылка с опциональным шифрованием PBKDF2-SHA256 + AES-256-GCM (вымышленный тестовый ключ).'),
     ('CurrentDesktopToday', 'Сегодня · просроченные и 1-тап сроки', True, 'Кликабельные сроки прямо в строках, пакетный перенос «Перенести на сегодня» с откатом 8 с и сворачиваемое «Выполнено сегодня».'),
-    ('CurrentDesktopTableSummary', 'Таблица · сортировка и «Итого»', True, 'Настоящая таблица со свойствами и единым CheckBox, меню сортировки/скрытия на каждом столбце, строка «+ Новая запись» и опциональная строка итогов.'),
+    ('CurrentDesktopTemplates', 'Галерея «Шаблоны» · десктопное модальное окно', True, 'Двухколоночная Notion-галерея: левый рельс «Мои шаблоны» + встроенные шаблоны и живое интерактивное превью видов справа.'),
+    ('CurrentDesktopTableSummary', 'Таблица · сортировка, InlineStepper и «Итого»', True, 'Настоящая таблица со свойствами, единым CheckBox и инлайн-счётчиком без скачков ширины, меню столбцов, строкой «+ Новая запись» и итогом.'),
     ('CurrentDesktopBoard', 'Доска · Kanban DnD и все типы свойств', True, 'Перетаскивание карточек между колонками с нулевым прыжком высоты, инлайн-редактирование всех 8 типов свойств и «+ Новая запись» внутри колонок.'),
     ('CurrentDesktopCalendar', 'Календарь · поповер «+N ещё»', True, 'Семантическая сетка месяца, кликабельный индикатор «+2 ещё» с полным списком дня и быстрым добавлением записи на выбранный день.'),
-    ('CurrentDesktopInboxTriage', 'Входящие · пакетный разбор «Разобрать»', True, 'Явный пакетный разбор Входящих по правилам/истории или одним запросом BYOK ИИ с единым CheckBox, предпросмотром и одним откатом 8 с.')
+    ('CurrentDesktopInboxTriage', 'Входящие · пакетный разбор «Разобрать»', True, 'Явный пакетный разбор Входящих с выровненными по 752 px шапкой, строками и нижней панелью подтверждения, превью и одним откатом 8 с.')
 ]
 
 CHECKS = [
-    ('ag-1..6', 'Поверхности, композер и контекст (PR #21)', 'Чистые темы, активный контекст над карточкой, меню Главной, десктопный follow (ag-1-home-surfaces-light перепроверен на PR #27).', 'pass'),
-    ('np-1..13', 'Гибкие страницы, свойства и таблица (PR #22–#23)', 'Единая настройка, сворачиваемое «Сделано», счётчики, системные свойства, OptionPicker, таблица.', 'pass'),
-    ('cbn-*', 'DatePicker/повтор, Kanban DnD, rich-блоки, поиск, @Hub и триаж (PR #24–#26)', 'Покрыты юнит-тестами и целевыми Playwright-проверками (cbn-board-props перепроверен на PR #27).', 'pass'),
-    ('s3-17-share', 'Перенос синхронизации S3: QR, #sync= и AES-256-GCM (PR #27)', 'Сквозная проверка двух устройств (s3-17-share): QR SVG, PBKDF2+AES-GCM, немедленная очистка #sync=, отказ неверного пароля, расшифровка и синк; плюс независимый декодер QR + синдромы RS в sync-share.test.ts.', 'pass'),
-    ('unit + build', 'Статический гейт, тесты и прод-сборка (PR #27)', 'pnpm lint (0 ошибок), pnpm typecheck (0 ошибок), pnpm test (488/488 тестов в 43 файлах), pnpm build (client + PWA SW). Исторические design/mockups/ и до-PR#21 shot-скрипты переведены в архив / вычищены.', 'pass')
+    ('ag-1..8', 'Поверхности, композер и автоскрытие шапки (PR #21, #28)', 'Чистые темы, единый контекст, автоскрытие мобильной шапки при скролле и сквозной скролл горизонтальных лент.', 'pass'),
+    ('np-*', 'Гибкие страницы, свойства, CounterSteps + InlineStepper и таблица (PR #22–#37)', 'Единая настройка, сворачиваемое «Сделано», один степпер за раз и нейтральные запасы (#36), общий примитив InlineStepper во всех 5 местах с hit-y-44, системные свойства и таблица (np-5-counter-and-stock, np-group-counters, np-counter-fields, repeat-recent перепроверены).', 'pass'),
+    ('cbn-*', 'DatePicker/повтор, Kanban DnD, rich-блоки, поиск, триаж и шаблоны (PR #24–#37)', 'Единая галерея «Шаблоны» с живым превью, пользовательские шаблоны страниц (FORMAT = 1) и атомарная запись страницы со стартовыми записями.', 'pass'),
+    ('s3 + pwa', 'Синхронизация S3 (QR/AES-256-GCM) и PWA-обновления (PR #26–#37)', 'Перенос подключения через QR/#sync=/AES-GCM, ограниченные 12-секундным бюджетом проверки обновлений и защита от блокировки форсированного обновления.', 'pass'),
+    ('unit + invariants', 'Статический гейт, инварианты и модульный store (PR #33–#37)', 'pnpm lint (0 ошибок), pnpm typecheck (0 ошибок), pnpm test (879/879 тестов в 54 файлах), включая test/invariants.test.ts (чистый domain/, единая граница db/ в stores/data.ts + 4 подмодуля без db-импортов).', 'pass')
 ]
 
 
 def make_sprite(name: str, desktop: bool) -> tuple[str, int, int]:
     w = 1440 if desktop else 780
+    out_file = f'{name}.webp'
+    out_path = frame_dir / out_file
     srcs = [shots_dir / f'{name}-{theme}.png' for theme in ('light', 'dark')]
     if not all(p.is_file() for p in srcs):
+        if out_path.is_file():
+            with Image.open(out_path) as existing:
+                return out_file, existing.width, existing.height // 2
         raise FileNotFoundError(f'Missing light/dark pair for {name} in {shots_dir}')
     ims = []
     for src in srcs:
@@ -49,8 +56,7 @@ def make_sprite(name: str, desktop: bool) -> tuple[str, int, int]:
     for i, im in enumerate(ims):
         sheet.paste(im if im.height == h else im.resize((w, h), Image.LANCZOS), (0, h * i))
     frame_dir.mkdir(parents=True, exist_ok=True)
-    out_file = f'{name}.webp'
-    sheet.save(frame_dir / out_file, 'WEBP', quality=80, method=6)
+    sheet.save(out_path, 'WEBP', quality=80, method=6)
     return out_file, w, h
 
 
@@ -62,7 +68,7 @@ def build_section() -> str:
         cards.append(
             f'      <article id="cur-{name}" class="card {cls}" data-tag="better" data-dev="{cls}">'
             f'<header><h3>{html.escape(title)}</h3><span class="tag better">Актуально</span></header>'
-            f'<figure><figcaption>Приложение · 13 декабря 2026</figcaption>'
+            f'<figure><figcaption>Приложение · 21 декабря 2026</figcaption>'
             f'<span class="sp" style="aspect-ratio: {w} / {h}"><img src="ui-current-20261213/{out_file}" alt="{html.escape(title)}" loading="lazy" width="{w}" height="{h * 2}"></span></figure>'
             f'<p>{html.escape(note)}</p></article>'
         )
@@ -78,8 +84,8 @@ def build_section() -> str:
         '<!-- current-2026-12:start -->',
         '<section class="block" id="current-2026-12">',
         '  <div class="wrap">',
-        '    <h2>Актуальное состояние · 13 декабря 2026 (PR #21–#27)</h2>',
-        '    <p class="lead">Живые кадры актуального клиента (светлая и тёмная темы переключаются в панели выше): Notion-минимализм, 14 px мобильная плотность, хаб «Настройки страницы», единые примитивы (CheckBox, ScreenHeader, ColorSwatches, FindHitRow), rich-блоки заметок, Kanban DnD, мультивыбор, анти-кеш PWA-обновления, мигратор v4 и перенос синхронизации S3 через QR / #sync= / AES-256-GCM. Ниже сохранён исторический архив v21–v24 и итерации 3.</p>',
+        '    <h2>Актуальное состояние · 21 декабря 2026 (PR #21–#37)</h2>',
+        '    <p class="lead">Живые кадры актуального клиента (светлая и тёмная темы переключаются в панели выше): единая галерея «Шаблоны» с живым превью и пользовательскими шаблонами страниц, унифицированный InlineStepper во всех счётчиках, выровненный пакетный разбор Входящих, хаб «Настройки страницы», rich-блоки заметок, Kanban DnD, перенос S3-синхронизации (QR / #sync= / AES-256-GCM) и модульная архитектура данных. Ниже сохранён исторический архив v21–v24 и итерации 3.</p>',
         '    <div class="checks"><table><thead><tr><th scope="col">Набор</th><th scope="col">Область</th><th scope="col">Итог</th><th scope="col">Подтверждение</th></tr></thead><tbody>',
         *rows,
         '    </tbody></table></div>',
@@ -111,7 +117,7 @@ def main():
         updated = text.replace(anchor, block + '\n\n' + anchor, 1)
     updated = re.sub(
         r'<p class="eyebrow">Cerulean · клиент · [^<]+</p>',
-        '<p class="eyebrow">Cerulean · клиент · обновлено 13 декабря 2026 (PR #27)</p>',
+        '<p class="eyebrow">Cerulean · клиент · обновлено 21 декабря 2026 (PR #37)</p>',
         updated,
         count=1
     )

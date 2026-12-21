@@ -14,6 +14,7 @@ import StockEditor from './StockEditor.vue'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
 import CheckBox from '../common/CheckBox.vue'
+import InlineStepper from '../common/InlineStepper.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -327,30 +328,15 @@ defineExpose({
     v-else-if="canStep"
     class="flex min-h-8 flex-wrap items-center gap-1 tabular-nums"
   >
-    <button
-      type="button"
-      class="hit-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-      :aria-label="`Уменьшить «${prop!.name}»`"
-      @click="step(-1)"
-    >
-      −
-    </button>
-    <button
-      type="button"
-      class="hit-44 relative flex min-h-7.5 min-w-0 cursor-pointer items-center gap-1.5 rounded-item px-2 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-15"
-      :aria-label="`${prop?.name}: ${display || 'Добавить'}`"
-      @click="edit"
-    >
-      {{ display || 'Добавить' }}
-    </button>
-    <button
-      type="button"
-      class="hit-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-      :aria-label="`Увеличить «${prop!.name}»`"
-      @click="step(1)"
-    >
-      +
-    </button>
+    <InlineStepper
+      variant="card"
+      :value="display || 'Добавить'"
+      :minus-label="`Уменьшить «${prop!.name}»`"
+      :edit-label="`${prop?.name}: ${display || 'Добавить'}`"
+      :plus-label="`Увеличить «${prop!.name}»`"
+      @step="step"
+      @edit="edit"
+    />
   </div>
 
   <button

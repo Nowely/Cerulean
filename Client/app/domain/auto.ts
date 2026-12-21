@@ -1,14 +1,11 @@
 // Авто: where a line goes and what records it becomes. The stores run it; this file only decides.
 import type { Due, Id, Page, Rec } from './types'
 import type { ModelItem, ModelResult } from './model'
-import { cleanRecordText } from './parse'
 import { dayKey } from './dates'
-import { capitalize } from './text'
+import { capitalize, cleanRecordText } from './text'
 import { applyDepartment, departmentProp } from './departmentMemory'
 import { isNorm, isStockProperty, isSystemPropType, quantityProp, readCheckbox, readDate, readNumber, safeHref } from './props'
 import { extractCapture, type CaptureResult } from './capture'
-
-export { isListPage } from './props'
 
 /**
  * Who chose where a record goes: Авто (the chip is tinted with the place it chose), the person by hand, or the page

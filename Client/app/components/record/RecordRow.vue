@@ -21,7 +21,7 @@ import { useToggleDone } from '~/composables/useToggleDone'
 import { usePlaces } from '~/composables/usePlaces'
 import { isOverdue } from '~/domain/dates'
 import { nb } from '~/domain/text'
-import { emptyListCounters, hasValue, isCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
+import { emptyListCounters, hasValue, isCounter, isListCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
 import { asListed } from '~/domain/views'
@@ -140,25 +140,50 @@ const qtyProp = computed(() => {
 })
 const canStart = computed(() => !props.readonly && !props.selecting && !props.rec.done && !props.rec.parentId)
 const starting = ref<Id>()
+const startingKeyboard = ref(false)
+const counterStart = useTemplateRef<InstanceType<typeof CounterStart>>('counterStart')
 const emptyFields = computed(() => canStart.value && props.view?.emptyCounters?.length
   ? emptyListCounters(props.page, props.view, props.rec)
   : [])
-function startCounter(id: Id) {
+function startCounter(id: Id, keyboard = false) {
   // A menu choice may arrive after a sync changed the available fields.
-  if (emptyFields.value.some(p => p.id === id)) starting.value = id
+  if (emptyFields.value.some(p => p.id === id)) {
+    starting.value = id
+    startingKeyboard.value = keyboard
+  }
 }
 function showEmpty(id: Id) {
   return starting.value === id && emptyFields.value.some(p => p.id === id)
 }
 function counterOpen(propId: Id | undefined, id: Id, open: boolean, source: 'inline' | 'stock') {
-  if (!open && starting.value === propId) starting.value = undefined
+  if (!open && (!propId || starting.value === propId)) {
+    starting.value = undefined
+    startingKeyboard.value = false
+  }
   if (source === 'inline') emit('due-open', id, open)
   else emit('stock-open', id, open)
 }
+function restoreStarterFocus() {
+  void nextTick(() => counterStart.value?.focus())
+}
 watch([() => props.rec.id, () => props.view?.id, canStart], () => {
   starting.value = undefined
+  startingKeyboard.value = false
 })
-const showQuantity = computed(() => !!qtyProp.value && (hasValue(props.rec.values[qtyProp.value.id]) || showEmpty(qtyProp.value.id)))
+watch([() => props.page.props, () => props.view?.shown, () => props.page.stocks], () => {
+  if (!starting.value) return
+  const prop = props.page.props.find(p => p.id === starting.value)
+  if (!prop || !props.view?.shown.includes(prop.id) || !isListCounter(props.page, prop)) {
+    starting.value = undefined
+    startingKeyboard.value = false
+  }
+})
+const hasQtyValue = computed(() => {
+  if (!qtyProp.value) return false
+  const value = props.rec.values[qtyProp.value.id]
+  return typeof value === 'string' ? value.trim().length > 0 : hasValue(value)
+})
+const showQuantity = computed(() => !!qtyProp.value && (hasQtyValue.value || showEmpty(qtyProp.value.id)))
 const starters = computed(() => canStart.value && props.view?.layout !== 'list')
 const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
@@ -519,7 +544,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             :rec="rec"
             :prop="qtyProp"
             :readonly="readonly || selecting"
-            @open-change="(id, open) => emit('stock-open', id, open)"
+            @open-change="(id, open) => counterOpen(qtyProp?.id ?? starting, id, open, 'stock')"
           />
 
           <!-- On a phone, 26px controls plus 18px between lines keep the 44px hit areas apart. -->
@@ -559,7 +584,9 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :day="day"
               :readonly="readonly || selecting"
               :start-empty="starting === r.key"
+              :auto-focus="starting === r.key && startingKeyboard"
               @open-change="(id, open) => counterOpen(r.key, id, open, 'inline')"
+              @escape-close="restoreStarterFocus"
             />
             <DueButton
               v-if="inboxDue"
@@ -571,6 +598,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
 
         <CounterStart
           v-if="!starting && emptyFields.length"
+          ref="counterStart"
           class="mt-2 ml-1.5 self-start lg:mt-1.75"
           :fields="emptyFields"
           :title="rec.text"
@@ -586,8 +614,10 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :prop="qtyProp"
           :stock="primaryStock"
           :start-empty="!!qtyProp && starting === qtyProp.id"
+          :auto-focus="!!qtyProp && starting === qtyProp.id && startingKeyboard"
           :readonly="readonly || selecting"
-          @open-change="(id, open) => counterOpen(qtyProp?.id, id, open, 'stock')"
+          @open-change="(id, open) => counterOpen(qtyProp?.id ?? starting, id, open, 'stock')"
+          @escape-close="restoreStarterFocus"
         />
 
         <StockStepper
@@ -598,8 +628,10 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :rec="rec"
           :stock="config"
           :start-empty="starting === config.amountProp"
+          :auto-focus="starting === config.amountProp && startingKeyboard"
           :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
           @open-change="(id, open) => counterOpen(config.amountProp, id, open, 'stock')"
+          @escape-close="restoreStarterFocus"
         />
 
         <!-- Older pages without an explicit stock configuration keep their existing stepper. -->

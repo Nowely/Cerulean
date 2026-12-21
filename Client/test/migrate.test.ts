@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { Storage } from '~/db/idb'
 import { parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { DEFAULT_SETTINGS, newPage, newRecord } from '~/domain/factory'
-import { doneViewOf, isPlainDoneView, MIGRATIONS, migrateDataset, migratePage, migrateRecord, MIGRATION_VERSION, showsInlineDone, visiblePageViews, type MigrationStep } from '~/domain/migrate'
+import { isPlainDoneView } from '~/domain/archive'
+import { doneViewOf, MIGRATIONS, migrateDataset, migratePage, migrateRecord, MIGRATION_VERSION, showsInlineDone, visiblePageViews, type MigrationStep } from '~/domain/migrate'
 import { formatRecordProp, quantityProp, TYPE_CATALOG } from '~/domain/props'
 import { formatQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import { enableStock } from '~/domain/stock'
@@ -324,6 +325,10 @@ describe('startup data migration and view visibility', () => {
             { field: 'f-gone', op: 'notEmpty' }
           ],
           folded: ['group-a']
+        }),
+        listView('Пустой', {
+          id: 'v-empty-counters',
+          emptyCounters: []
         })
       ]
     }, now)
@@ -353,6 +358,7 @@ describe('startup data migration and view visibility', () => {
     expect(v.shown).toEqual(['due', 'f-rel'])
     expect(v.hiddenCols).toEqual(['f-num'])
     expect(v.emptyCounters).toEqual(['f-num'])
+    expect(p.views[1]!.emptyCounters).toBeUndefined()
     // Stale filter / selectFilters stay intact by design so filters never silently broaden
     expect(v.selectFilters).toEqual({ 'f-gone': ['o-1'] })
     expect(v.filter).toEqual([

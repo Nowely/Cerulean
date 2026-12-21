@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Page, Rec, StockConfig } from '~/domain/types'
 import { stockSection, stockView } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
@@ -10,39 +10,53 @@ import QuantityChip from './QuantityChip.vue'
 import CounterSteps from './CounterSteps.vue'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, startEmpty?: boolean }>()
-const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean] }>()
+const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, startEmpty?: boolean, autoFocus?: boolean }>()
+const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean], 'escape-close': [] }>()
 const data = useDataStore()
 const notify = useNotify()
 const open = ref(false)
 const editorOpen = ref(false)
+const editorMounted = ref(false)
+const openedByKeyboard = ref(false)
+const openedViaEditor = ref(false)
+const triggerBtn = useTemplateRef<HTMLButtonElement>('triggerBtn')
 let session: { pageId: string, recId: string, stock: StockConfig } | undefined
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const page = computed(() => data.pages[props.page.id] ?? props.page)
 const text = computed(() => stepperText(current.value, page.value, props.stock))
 const amountName = computed(() => page.value.props.find(p => p.id === props.stock.amountProp)?.name)
 
-function close() {
+function close(reason?: 'outside' | 'escape' | 'timeout' | 'back') {
   if (open.value && session) emit('open-change', session.recId, false)
   open.value = false
+  editorOpen.value = false
+  openedViaEditor.value = false
+  openedByKeyboard.value = false
   session = undefined
+  if (reason === 'escape') {
+    if (text.value) void nextTick(() => triggerBtn.value?.focus({ preventScroll: true }))
+    else emit('escape-close')
+  }
 }
 
-function show() {
+function show(event?: MouseEvent) {
   if (session) return
   session = { pageId: props.page.id, recId: props.rec.id, stock: { ...props.stock } }
+  openedByKeyboard.value = event?.detail === 0
   open.value = true
   emit('open-change', session.recId, true)
 }
 
-function openEditor() {
+function openEditor(direct = false) {
+  openedViaEditor.value = direct
+  editorMounted.value = true
   show()
   editorOpen.value = true
 }
 
-// Creating stock opens the editor directly, without mounting an inline stepper.
-watch(editorOpen, (editing) => {
-  if (!editing && !text.value) close()
+// Closing the exact stock editor finishes the edit cleanly (both on cancel and save).
+watch(editorOpen, (editing, was) => {
+  if (was && !editing) close()
 })
 
 function step(direction: -1 | 1) {
@@ -59,16 +73,18 @@ function step(direction: -1 | 1) {
   }
 }
 
-watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly, props.startEmpty], close, { flush: 'sync' })
-onBeforeUnmount(close)
-onMounted(() => {
-  if (props.startEmpty) openEditor()
-})
+watch(() => props.startEmpty, (start, was) => {
+  if (start) openEditor(true)
+  else if (was && !text.value) close()
+}, { immediate: true })
+watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly], () => close(), { flush: 'sync' })
+onBeforeUnmount(() => close())
 </script>
 
 <template>
   <QuantityChip
     v-if="!text && !startEmpty"
+    v-bind="$attrs"
     class="mb-1 lg:mb-0"
     :page="page"
     :rec="rec"
@@ -90,20 +106,21 @@ onMounted(() => {
     @keydown.stop
   >
     <CounterSteps
-      v-if="open"
+      v-if="open && !openedViaEditor"
+      :value="text"
       :name="amountName"
       :decrease="`Уменьшить остаток: ${rec.text}`"
       :edit="`Настроить остаток и норму: ${rec.text}`"
       :increase="`Увеличить остаток: ${rec.text}`"
       :editing="editorOpen"
+      :auto-focus="openedByKeyboard || autoFocus"
       @step="step"
-      @edit="openEditor"
+      @edit="openEditor(false)"
       @close="close"
-    >
-      <span>{{ text }}</span>
-    </CounterSteps>
+    />
     <button
       v-else
+      ref="triggerBtn"
       type="button"
       class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
       :aria-label="`${amountName} ${text}: ${rec.text}`"
@@ -114,10 +131,11 @@ onMounted(() => {
     </button>
   </span>
   <StockEditor
-    v-if="editorOpen"
+    v-if="editorMounted"
     v-model:open="editorOpen"
     :page="page"
     :rec="current"
     :stock="stock"
+    @closed="editorMounted = false"
   />
 </template>

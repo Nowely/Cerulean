@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import type { Id, PropDef } from '~/domain/types'
 import ActionMenu from '../overlay/ActionMenu.vue'
 
 const props = defineProps<{ fields: PropDef[], title: string }>()
-const emit = defineEmits<{ choose: [id: Id] }>()
+const emit = defineEmits<{ choose: [id: Id, keyboard: boolean] }>()
+const menuOpen = ref(false)
+const trigger = useTemplateRef<HTMLButtonElement>('trigger')
 const single = computed(() => props.fields.length === 1 ? props.fields[0] : undefined)
 const label = computed(() => {
   const field = single.value
@@ -14,8 +16,12 @@ const label = computed(() => {
 const items = computed(() => [props.fields.map(field => ({
   label: field.name,
   icon: field.normProp ? 'i-lucide-package' : 'i-lucide-hash',
-  onSelect: () => emit('choose', field.id)
+  onSelect: () => emit('choose', field.id, false)
 }))])
+
+defineExpose({
+  focus: () => trigger.value?.focus({ preventScroll: true })
+})
 </script>
 
 <template>
@@ -25,22 +31,43 @@ const items = computed(() => [props.fields.map(field => ({
     @click.stop
     @keydown.stop
   >
-    <component
-      :is="single ? 'span' : ActionMenu"
-      v-bind="single ? {} : { items, label, title }"
+    <button
+      v-if="single && !menuOpen"
+      ref="trigger"
+      type="button"
+      class="hit-y-44 relative inline-flex size-7 cursor-pointer items-center justify-center rounded-item text-dimmed hover:bg-hover hover:text-toned active:bg-pressed"
+      :aria-label="label"
+      data-row-count-start
+      @click="event => emit('choose', single!.id, event.detail === 0)"
     >
-      <button
-        type="button"
-        class="hit-44 inline-flex size-7 cursor-pointer items-center justify-center rounded-item text-dimmed hover:bg-hover hover:text-toned active:bg-pressed"
-        :aria-label="label"
-        data-row-count-start
-        @click="single && emit('choose', single.id)"
-      >
-        <UIcon
-          name="i-lucide-plus"
-          class="size-3.5"
-        />
-      </button>
-    </component>
+      <UIcon
+        name="i-lucide-plus"
+        class="size-3.5"
+      />
+    </button>
+    <ActionMenu
+      v-else
+      v-model:open="menuOpen"
+      :items="items"
+      :label="label"
+      :title="title"
+    >
+      <template #default="{ open }">
+        <button
+          ref="trigger"
+          type="button"
+          class="hit-y-44 relative inline-flex size-7 cursor-pointer items-center justify-center rounded-item text-dimmed hover:bg-hover hover:text-toned active:bg-pressed"
+          :aria-label="label"
+          aria-haspopup="menu"
+          :aria-expanded="open"
+          data-row-count-start
+        >
+          <UIcon
+            name="i-lucide-plus"
+            class="size-3.5"
+          />
+        </button>
+      </template>
+    </ActionMenu>
   </span>
 </template>

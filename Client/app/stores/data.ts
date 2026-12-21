@@ -1,7 +1,7 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, toRaw } from 'vue'
-import { isSystemPageKind, type BodyDoc, type Due, type Entry, type Id, type Page, type PageColor, type PropDef, type PropDisplay, type PropOption, type PropType, type Rec, type RecTemplate, type Section, type Settings, type StockConfig, type ViewDef } from '~/domain/types'
+import { isSystemPageKind, type BodyDoc, type Due, type Entry, type Id, type Page, type Rec, type Section, type Settings, type StockConfig } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
 import { bodyOf, isEmptyDoc, mentionIds, mentionReason, remapMentions, unmention, type BodyOwner } from '~/domain/body'
@@ -16,20 +16,18 @@ import { DEFAULT_SETTINGS, newPage, newRecord, newSection } from '~/domain/facto
 import { demo, firstRun, recentPages, type Dataset } from '~/domain/seed'
 import { learnWord } from '~/domain/rules'
 import { planMove } from '~/domain/move'
-import { undoProps, type PropertyState } from '~/domain/propUndo'
-import { addLeaving, doneIn, dropOrder, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
+import { addLeaving, doneIn, leavingWithStock, topOrder, withoutLeaving, type Leaving } from '~/domain/views'
 import { purchaseStock } from '~/domain/stock'
-import { buildQuickStart } from '~/domain/quickStart'
-import { applyTemplate } from '~/domain/templates'
-import { instantiatePageTemplate, snapshotPageAsTemplate, type BuiltinTemplateKey } from '~/domain/templateCatalog'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
-import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList, quantityProp } from '~/domain/props'
 import { uid } from '~/domain/ids'
-import { copyDoc, findTemplate } from '~/domain/recordTemplates'
 import { retitle } from '~/domain/mention'
 import { homeOrder } from '~/domain/homeOrder'
 import { choosable } from '~/domain/picker'
 import { departmentProp, departmentStem } from '~/domain/departmentMemory'
+import { allChildren, descendantsOf, into, LOCAL_SETTINGS, madeOnDesk, purchaseFields, quickStartFolds, refill, same, tick, undoPurchase, type Purchase, type Tick } from './data/helpers'
+import { createPropertyActions } from './data/properties'
+import { createPlacementActions } from './data/placement'
+import { createTemplateActions } from './data/templates'
 
 const TRASH_DAYS = 30
 
@@ -54,43 +52,6 @@ export interface Related {
   quote?: string
 }
 
-/** Fields that can change in another tab without anything to show on the record's page (the sync stamp among them) */
-const QUIET_FIELDS = new Set(['openedAt', 'order', 'updatedAt'])
-
-/** Same plain data, whatever the key order (a stored copy and Object.assign order keys differently) */
-function same(a: unknown, b: unknown, top = false): boolean {
-  if (a === b) return true
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
-  const x = a as Record<string, unknown>
-  const y = b as Record<string, unknown>
-  let count = 0
-  for (const k of Object.keys(x)) {
-    if (x[k] === undefined || (top && QUIET_FIELDS.has(k))) continue
-    if (!same(x[k], y[k])) return false
-    count++
-  }
-  for (const k of Object.keys(y)) {
-    if (y[k] !== undefined && !(top && QUIET_FIELDS.has(k))) count--
-  }
-  return count === 0
-}
-
-/** Another tab's version goes into the object already on screen, so whatever holds that object keeps it */
-function refill<T extends object>(here: T, value: T) {
-  for (const k of Object.keys(here)) if (!(k in value)) delete (here as Record<string, unknown>)[k]
-  Object.assign(here, value)
-}
-
-function into<T extends { id: Id }>(map: Record<Id, T>, id: Id, value: T | undefined) {
-  const here = map[id]
-  if (!value) delete map[id]
-  else if (here) refill(here, value)
-  else map[id] = value
-}
-
-/** Settings that follow the person to other devices (sync): every one but the connection and the keeping fields */
-const LOCAL_SETTINGS = new Set<string>(['provider', 'apiKey', 'baseUrl', 'modelId', 'keyState', 'copiedAt', 'copyHiddenAt', 'startedAt', 'persistAsked'])
-
 /** When settings and learned words last changed here (sync compares them as one thing each) */
 interface Stamps {
   settings: number
@@ -99,14 +60,6 @@ interface Stamps {
 
 /** How long a ticked row stays in its list before it leaves (Josh 28 Oct, 12) */
 export const LEAVE_MS = 1500
-
-/** Only fold the sample branches at creation. Reopening respects the user’s choice. */
-function quickStartFolds(records: Rec[]): string[] {
-  return [...new Set(records.flatMap(r => r.parentId ? ['record:' + r.parentId] : []))]
-}
-
-/** On a computer «Быстрый старт» points to the list on the right. */
-const madeOnDesk = () => typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 56.25rem)').matches
 
 export const useDataStore = defineStore('data', () => {
   const pages = ref<Record<Id, Page>>({})
@@ -389,24 +342,29 @@ export const useDataStore = defineStore('data', () => {
       return
     }
     const start = seq
-    const [savedPages, savedRecs] = await Promise.all([
-      pageIds.length ? db.getMany('pages', pageIds) : [],
-      recIds.length ? db.getMany('records', recIds) : []
-    ])
-    if (datasetId !== dataset || replacing) return
-    pageIds.forEach((id, i) => {
-      if ((touched.get(`pages:${id}`) ?? 0) <= start && !edits.has(`pages:${id}`)) {
-        const p = savedPages[i]
-        into(pages.value, id, p ? migratePage(p).page : undefined)
-      }
-    })
-    recIds.forEach((id, i) => {
-      if ((touched.get(`records:${id}`) ?? 0) <= start && !edits.has(`records:${id}`)) {
-        const r = savedRecs[i]
-        delete waiting.value[id]
-        into(records.value, id, r ? migrateRecord(r).rec : undefined)
-      }
-    })
+    const endScope = beginTouchScope(start)
+    try {
+      const [savedPages, savedRecs] = await Promise.all([
+        pageIds.length ? db.getMany('pages', pageIds) : [],
+        recIds.length ? db.getMany('records', recIds) : []
+      ])
+      if (datasetId !== dataset || replacing) return
+      pageIds.forEach((id, i) => {
+        if ((touched.get(`pages:${id}`) ?? 0) <= start && !edits.has(`pages:${id}`)) {
+          const p = savedPages[i]
+          into(pages.value, id, p ? migratePage(p).page : undefined)
+        }
+      })
+      recIds.forEach((id, i) => {
+        if ((touched.get(`records:${id}`) ?? 0) <= start && !edits.has(`records:${id}`)) {
+          const r = savedRecs[i]
+          delete waiting.value[id]
+          into(records.value, id, r ? migrateRecord(r).rec : undefined)
+        }
+      })
+    } finally {
+      endScope()
+    }
   }
 
   async function restoreRecovery() {
@@ -417,6 +375,7 @@ export const useDataStore = defineStore('data', () => {
     const key = `${kind}:${value.id}`
     const dataset = datasetId
     const start = seq
+    const endScope = beginTouchScope(start)
     const current = () => !replacing && datasetId === dataset && (touched.get(key) ?? 0) <= start && copies.current(copy)
     const publish: (() => void)[] = []
     retrying = true
@@ -471,6 +430,7 @@ export const useDataStore = defineStore('data', () => {
       return false
     } finally {
       retrying = false
+      endScope()
     }
   }
 
@@ -542,11 +502,33 @@ export const useDataStore = defineStore('data', () => {
   // Both an explicit retry and further edits must compare against the last committed version.
   async function writeEdits(db: Storage, keys: string[]) {
     const dataset = datasetId
+    // Retry pages before records and parent records before subitems so create-destination checks see newly staged parents.
+    const depthOfRec = (id: Id) => {
+      let depth = 0
+      const seen = new Set<Id>([id])
+      let p = records.value[id]?.parentId ?? null
+      while (p && !seen.has(p)) {
+        seen.add(p)
+        depth++
+        p = records.value[p]?.parentId ?? null
+      }
+      return depth
+    }
+    const ordered = [...keys].sort((a, b) => {
+      const ea = edits.get(a)
+      const eb = edits.get(b)
+      if (ea?.kind !== eb?.kind) return ea?.kind === 'pages' ? -1 : 1
+      if (ea?.kind === 'records' && eb?.kind === 'records') return depthOfRec(ea.id) - depthOfRec(eb.id)
+      return 0
+    })
     try {
       const saved = await db.batch(async (writer, getMeta, getAll) => {
         if (await getMeta('datasetId') !== dataset) return null
         const written: [string, Edit, number, Map<Id, Id>?][] = []
-        for (const key of keys) {
+        const stagedPages = new Map<Id, Page>()
+        const stagedRecords = new Map<Id, Rec>()
+        let deleted: Gone | undefined
+        for (const key of ordered) {
           const edit = edits.get(key)
           if (!edit || edit.conflict || edit.path) continue
           const { kind, id } = edit
@@ -554,13 +536,21 @@ export const useDataStore = defineStore('data', () => {
           if (edits.get(key) !== edit) continue
           let value = (kind === 'pages' ? pages.value : records.value)[id]
           if (!value) continue
-          if (edit.create ? !!stored : (!stored || stampOf(stored) !== edit.base)) {
+          if (edit.create) {
+            deleted ??= await getMeta('gone') as Gone | undefined
+            if (edits.get(key) !== edit) continue
+            if (stored || deleted?.[kind][id]) {
+              if (stored) take(kind, id, stored)
+              else remember(key, { ...edit, conflict: true })
+              continue
+            }
+          } else if (!stored || stampOf(stored) !== edit.base) {
             take(kind, id, stored)
             continue
           }
           let remapped: Map<Id, Id> | undefined
           if (kind === 'records') {
-            const row = plain(value as Rec)
+            let row = plain(value as Rec)
             const replaced = await committedSwitch(systemPagesOf(row), getMeta, getAll)
             if (edits.get(key) !== edit) continue
             if (!replaced) {
@@ -568,11 +558,23 @@ export const useDataStore = defineStore('data', () => {
               continue
             }
             if (replaced.size) {
-              value = remapRecord(row, replaced)
+              row = remapRecord(row, replaced)
+              value = row
               remapped = replaced
+            }
+            if (edit.create) {
+              const host = stagedPages.get(row.pageId) ?? (await getAll('pages', row.pageId))[0]
+              const parent = row.parentId ? (stagedRecords.get(row.parentId) ?? (await getAll('records', row.parentId))[0]) : undefined
+              if (edits.get(key) !== edit) continue
+              if (!hasDestination(row, host, parent)) {
+                remember(key, { ...edit, conflict: true })
+                continue
+              }
             }
           }
           writer.putMany(kind, [value])
+          if (kind === 'pages') stagedPages.set(id, plain(value as Page))
+          else stagedRecords.set(id, plain(value as Rec))
           written.push([key, edit, stampOf(value), remapped])
         }
         return written
@@ -647,89 +649,94 @@ export const useDataStore = defineStore('data', () => {
 
   async function writeNewRecord(db: Storage, rec: Rec, path = recordPath(rec), retry = false) {
     const start = seq
-    const { dataset, host, group, parents } = path
-    const publish: (() => void)[] = []
-    const kept: Retained = { pages: 0, records: 0, sections: 0, words: 0, edits: [] }
-    let child = plain(rec)
-    let remapped: Map<Id, Id> | undefined
-    await db.batch(async (writer, getMeta, getAll) => {
-      const [id, [initialSavedPage], rows, [savedSection], [existing]] = await Promise.all([
-        getMeta('datasetId'), getAll('pages', child.pageId),
-        Promise.all([...parents.keys()].map(key => getAll('records', key))),
-        host?.sectionId ? getAll('sections', host.sectionId) : [],
-        retry ? getAll('records', child.id) : []
-      ])
-      if (existing || id !== dataset) throw new DestinationConflict('Data replaced before creation')
-      let savedPage = initialSavedPage
-      if (!savedPage && host && host.kind !== 'page') {
-        const system = systemPagesOf(child)
-        system.set(child.pageId, host.kind)
-        const replaced = await committedSwitch(system, getMeta, getAll)
-        const nextPageId = replaced?.get(child.pageId)
-        if (replaced && nextPageId) {
-          child = remapRecord(child, replaced)
-          remapped = replaced
-          ;[savedPage] = await getAll('pages', nextPageId)
+    const endScope = beginTouchScope(start)
+    try {
+      const { dataset, host, group, parents } = path
+      const publish: (() => void)[] = []
+      const kept: Retained = { pages: 0, records: 0, sections: 0, words: 0, edits: [] }
+      let child = plain(rec)
+      let remapped: Map<Id, Id> | undefined
+      await db.batch(async (writer, getMeta, getAll) => {
+        const [id, [initialSavedPage], rows, [savedSection], [existing]] = await Promise.all([
+          getMeta('datasetId'), getAll('pages', child.pageId),
+          Promise.all([...parents.keys()].map(key => getAll('records', key))),
+          host?.sectionId ? getAll('sections', host.sectionId) : [],
+          retry ? getAll('records', child.id) : []
+        ])
+        if (existing || id !== dataset) throw new DestinationConflict('Data replaced before creation')
+        let savedPage = initialSavedPage
+        if (!savedPage && host && host.kind !== 'page') {
+          const system = systemPagesOf(child)
+          system.set(child.pageId, host.kind)
+          const replaced = await committedSwitch(system, getMeta, getAll)
+          const nextPageId = replaced?.get(child.pageId)
+          if (replaced && nextPageId) {
+            child = remapRecord(child, replaced)
+            remapped = replaced
+            ;[savedPage] = await getAll('pages', nextPageId)
+          }
         }
-      }
-      const missing: { kind: 'pages' | 'records' | 'sections', value: Page | Rec | Section }[] = []
-      const current = savedPage ?? host
-      if (!current || current.deletedAt) throw new DestinationConflict('Missing destination')
-      if (!savedPage) missing.push({ kind: 'pages', value: current })
-      if (current.sectionId && current.sectionId === host?.sectionId && !savedSection) {
-        if (!group) throw new DestinationConflict('Missing section')
-        missing.push({ kind: 'sections', value: group })
-      }
-      // A surviving parent already has its own path, possibly moved since the snapshot.
-      const restored = [child]
-      let ancestor = child.parentId
-      for (const [saved] of rows) {
-        if (saved) {
-          if (saved.deletedAt || saved.pageId !== child.pageId) throw new DestinationConflict('Parent removed or moved')
-          ancestor = null
-          break
+        const missing: { kind: 'pages' | 'records' | 'sections', value: Page | Rec | Section }[] = []
+        const current = savedPage ?? host
+        if (!current || current.deletedAt) throw new DestinationConflict('Missing destination')
+        if (!savedPage) missing.push({ kind: 'pages', value: current })
+        if (current.sectionId && current.sectionId === host?.sectionId && !savedSection) {
+          if (!group) throw new DestinationConflict('Missing section')
+          missing.push({ kind: 'sections', value: group })
         }
-        const value = parents.get(ancestor!)!
-        missing.push({ kind: 'records', value })
-        restored.push(value)
-        ancestor = value.parentId
-      }
-      if (ancestor) throw new DestinationConflict('Missing parent')
-      const schema = savedPage && host && savedPage.updatedAt !== host.updatedAt && neededSchema(savedPage, host, restored)
-      if (missing.length || schema) {
-        kept.destination = (rows[0]?.[0] ?? restored[1])?.text || current.title
-        const marks = (await getMeta('importUndo') as UndoMarks | undefined) ?? {}
-        const deleted = missing.length ? await getMeta('gone') as Gone | undefined : undefined
-        for (const { kind, value } of missing) {
-          const key = `${kind}:${value.id}`
-          const mark = marks[key]
-          if (!mark || mark[0] !== value.updatedAt || mark[1] !== deleted?.[kind][value.id]) throw new DestinationConflict('Destination was removed')
-          see(mark[1])
-          // Stamping the original would invalidate its undo marker if this transaction later fails.
-          saveMany(kind, [{ ...value }], { writer, publish, start })
-          kept[kind]++
-          delete marks[key]
+        // A surviving parent already has its own path, possibly moved since the snapshot.
+        const restored = [child]
+        let ancestor = child.parentId
+        for (const [saved] of rows) {
+          if (saved) {
+            if (saved.deletedAt || saved.pageId !== child.pageId) throw new DestinationConflict('Parent removed or moved')
+            ancestor = null
+            break
+          }
+          const value = parents.get(ancestor!)!
+          missing.push({ kind: 'records', value })
+          restored.push(value)
+          ancestor = value.parentId
         }
-        // A later manual change to the page ends recovery, even if an old tab still has the choice.
-        const mark = marks[`schema:${child.pageId}`]
-        if (savedPage && schema && mark && mark[0] === host.updatedAt && mark[1] === schema.updatedAt) {
-          see(mark[1])
-          saveMany('pages', [schema], { writer, publish, start })
-          mark[1] = schema.updatedAt!
-          kept.edits.push(pageEdit(savedPage, schema))
-        } else if (retry && schema) throw new DestinationConflict('Page properties changed')
-        if (publish.length) writer.setMeta('importUndo', marks)
+        if (ancestor) throw new DestinationConflict('Missing parent')
+        const schema = savedPage && host && savedPage.updatedAt !== host.updatedAt && neededSchema(savedPage, host, restored)
+        if (missing.length || schema) {
+          kept.destination = (rows[0]?.[0] ?? restored[1])?.text || current.title
+          const marks = (await getMeta('importUndo') as UndoMarks | undefined) ?? {}
+          const deleted = missing.length ? await getMeta('gone') as Gone | undefined : undefined
+          for (const { kind, value } of missing) {
+            const key = `${kind}:${value.id}`
+            const mark = marks[key]
+            if (!mark || mark[0] !== value.updatedAt || mark[1] !== deleted?.[kind][value.id]) throw new DestinationConflict('Destination was removed')
+            see(mark[1])
+            // Stamping the original would invalidate its undo marker if this transaction later fails.
+            saveMany(kind, [{ ...value }], { writer, publish, start })
+            kept[kind]++
+            delete marks[key]
+          }
+          // A later manual change to the page ends recovery, even if an old tab still has the choice.
+          const mark = marks[`schema:${child.pageId}`]
+          if (savedPage && schema && mark && mark[0] === host.updatedAt && mark[1] === schema.updatedAt) {
+            see(mark[1])
+            saveMany('pages', [schema], { writer, publish, start })
+            mark[1] = schema.updatedAt!
+            kept.edits.push(pageEdit(savedPage, schema))
+          } else if (retry && schema) throw new DestinationConflict('Page properties changed')
+          if (publish.length) writer.setMeta('importUndo', marks)
+        }
+        writer.putMany('records', [child])
+      }, undefined, { kinds: ['records'], ids: [child.id] })
+      if (remapped?.size && datasetId === dataset) {
+        const live = records.value[child.id]
+        if (live) Object.assign(live, remapRecord(plain(live), remapped))
       }
-      writer.putMany('records', [child])
-    }, undefined, { kinds: ['records'], ids: [child.id] })
-    if (remapped?.size && datasetId === dataset) {
-      const live = records.value[child.id]
-      if (live) Object.assign(live, remapRecord(plain(live), remapped))
-    }
-    if (publish.length && datasetId === dataset) {
-      for (const update of publish) update()
-      restoredImport.value = kept
-      changed()
+      if (publish.length && datasetId === dataset) {
+        for (const update of publish) update()
+        restoredImport.value = kept
+        changed()
+      }
+    } finally {
+      endScope()
     }
   }
 
@@ -760,9 +767,11 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
+  type SystemEditEntry = { pages: Map<Id, Page['kind']>, fields: (keyof Rec)[] }
+
   function saveMany(
     kind: Kind, values: (Page | Rec | Section | Entry)[], mode: Save | Publication = 'edit',
-    systemEdit?: { pages: Map<Id, Page['kind']>, fields: (keyof Rec)[] }
+    systemEdit?: SystemEditEntry | Map<Id, SystemEditEntry>
   ) {
     const db = storage.value
     // A plain put would bypass the checks for refused edits and inline additions.
@@ -774,7 +783,7 @@ export const useDataStore = defineStore('data', () => {
         const edit = edits.get(key)
         if (!edit) return true
         row.updatedAt = stamp()
-        touched.set(key, ++seq)
+        touch(key, ++seq)
         remember(key, edit)
         if (!edit.path && !edit.conflict) retry.push(key)
         return false
@@ -811,6 +820,11 @@ export const useDataStore = defineStore('data', () => {
         }
       })
     }
+    const systemEdits = systemEdit instanceof Map
+      ? (systemEdit.size ? systemEdit : undefined)
+      : systemEdit && values.length === 1
+        ? new Map([[values[0]!.id, systemEdit]])
+        : undefined
     if (db && (mode === 'visit' || mode === 'enableSubitems')) {
       // Neither a visit nor automatically enabling subitems can revive or overwrite a stale page.
       const { id, seenAt, openedAt, updatedAt } = values[0] as Page
@@ -836,7 +850,7 @@ export const useDataStore = defineStore('data', () => {
       return
     } else if (db && kind === 'records' && mode === 'inline') {
       const row = values[0] as Rec
-      touched.set(`records:${row.id}`, ++seq)
+      touch(`records:${row.id}`, ++seq)
       void writeInline(db, row)
       return
     } else if (db && kind === 'records' && mode === 'create' && values.length === 1) {
@@ -844,27 +858,43 @@ export const useDataStore = defineStore('data', () => {
       creating.set(rec.id, null)
       const done = () => creating.delete(rec.id)
       void writeNewRecord(db, rec).then(done, done)
-    } else if (db && kind === 'records' && (systemEdit || ids.some(id => creating.has(id)))) {
+    } else if (db && kind === 'records' && (systemEdits || ids.some(id => creating.has(id)))) {
       // Filling a template or linking words can queue more writes before the initial put settles.
       const pending = ids.filter(id => creating.has(id))
       const copy = plain(values as Rec[])
       const dataset = datasetId
       seq++
-      for (const id of ids) touched.set(`${kind}:${id}`, seq)
+      for (const id of ids) touch(`${kind}:${id}`, seq)
       void db.batch(async (writer, getMeta, getAll) => {
         if (await getMeta('datasetId') !== dataset) throw new Error('Data replaced before edit')
         for (const id of pending) if (!(await getAll('records', id)).length) throw new Error('Creation was refused')
         let replaced: Map<Id, Id> | undefined
-        if (systemEdit) {
-          const switched = await committedSwitch(systemEdit.pages, getMeta, getAll)
+        if (systemEdits) {
+          const allSystem = new Map<Id, Page['kind']>()
+          for (const spec of systemEdits.values()) {
+            for (const [pageId, pageKind] of spec.pages) allSystem.set(pageId, pageKind)
+          }
+          const switched = await committedSwitch(allSystem, getMeta, getAll)
           if (!switched) return { ok: false as const }
           if (switched.size) {
-            const row = copy[0]!
-            const [saved] = await getAll('records', row.id)
-            if (!saved || (saved.deletedAt && row.deletedAt !== null) || stampOf(saved) !== bases[0]) return { ok: false as const, saved }
-            if (saved.pageId !== (switched.get(row.pageId) ?? row.pageId)) return { ok: false as const, saved }
-            const fields = Object.fromEntries(systemEdit.fields.map(k => [k, row[k]]))
-            copy[0] = remapRecord({ ...saved, ...fields, updatedAt: row.updatedAt }, switched)
+            const conflicts: [Id, Rec | null][] = []
+            for (let i = 0; i < copy.length; i++) {
+              const row = copy[i]!
+              const spec = systemEdits.get(row.id)
+              if (!spec || ![...spec.pages.keys()].some(pid => switched.has(pid))) continue
+              const [saved] = await getAll('records', row.id)
+              if (!saved || (saved.deletedAt && row.deletedAt !== null) || stampOf(saved) !== bases[i]) {
+                conflicts.push([row.id, saved ?? null])
+                continue
+              }
+              if (saved.pageId !== (switched.get(row.pageId) ?? row.pageId)) {
+                conflicts.push([row.id, saved])
+                continue
+              }
+              const fields = Object.fromEntries(spec.fields.map(k => [k, row[k]]))
+              copy[i] = remapRecord({ ...saved, ...fields, updatedAt: row.updatedAt }, switched)
+            }
+            if (conflicts.length) return { ok: false as const, conflicts }
             replaced = switched
           }
         }
@@ -874,21 +904,81 @@ export const useDataStore = defineStore('data', () => {
         const written = ok && !!res?.ok
         settled(written, res?.ok === false)
         if (written) {
-          if (res?.replaced?.size) {
-            const row = records.value[copy[0]!.id]
-            if (row) Object.assign(row, remapRecord(plain(row), res.replaced))
+          if (res?.replaced?.size && systemEdits) {
+            for (const id of systemEdits.keys()) {
+              const row = records.value[id]
+              if (row) Object.assign(row, remapRecord(plain(row), res.replaced))
+            }
           }
           sync?.post({ [kind]: ids })
           if (mode !== 'visit') changed()
-        } else if (res?.ok === false && res.saved !== undefined) {
-          const id = copy[0]!.id
-          if (id === holding.value || id in waiting.value) waiting.value[id] = res.saved
+        } else if (res?.ok === false && res.conflicts?.length) {
+          for (const [id, saved] of res.conflicts) {
+            if (id === holding.value || id in waiting.value) waiting.value[id] = saved
+          }
         }
       }).catch(() => {})
       return
     } else void db?.putMany(kind, values, settled)
     tell(kind, ids)
     if (mode !== 'visit') changed()
+  }
+
+  /** Atomically writes a page and its starter records in one IDB transaction, tracking every item on refusal (even a 1-record template). */
+  function savePageWithRecords(page: Page, created: Rec[], pageMode: 'create' | 'edit') {
+    if (!created.length) {
+      save('pages', page, pageMode)
+      return
+    }
+    const db = storage.value
+    const pageKey = `pages:${page.id}`
+    const existingEdit = pageMode === 'edit' ? edits.get(pageKey) : undefined
+    const pageBase = stampOf(page)
+    const recBases = created.map(stampOf)
+    page.updatedAt = stamp()
+    for (const r of created) {
+      r.updatedAt = stamp()
+      delete waiting.value[r.id]
+    }
+    const recIds = created.map(r => r.id)
+    const settled = (ok: boolean, conflict = false) => {
+      if (ok) {
+        forget(pageKey)
+        for (const id of recIds) forget(`records:${id}`)
+      } else {
+        if (pages.value[page.id]) {
+          if (existingEdit) remember(pageKey, conflict ? { ...existingEdit, conflict: true } : existingEdit)
+          else if (!edits.has(pageKey)) remember(pageKey, { kind: 'pages', id: page.id, base: pageBase, conflict, ...(pageMode === 'create' ? { create: true } : {}) })
+        }
+        recIds.forEach((id, i) => {
+          const key = `records:${id}`
+          if (records.value[id] && !edits.has(key)) {
+            remember(key, { kind: 'records', id, base: recBases[i]!, conflict, create: true })
+          }
+        })
+      }
+    }
+    if (db) {
+      const dataset = datasetId
+      const pageCopy = plain(page)
+      const recCopies = plain(created)
+      void db.batch(async (writer, getMeta, getAll) => {
+        if (await getMeta('datasetId') !== dataset) return 'stale' as const
+        if (existingEdit) {
+          if (existingEdit.conflict) return 'conflict' as const
+          const [stored] = await getAll('pages', page.id)
+          if (existingEdit.create ? !!stored : (!stored || stampOf(stored) !== existingEdit.base)) return 'conflict' as const
+        }
+        writer.putMany('pages', [pageCopy])
+        writer.putMany('records', recCopies)
+        return 'ok' as const
+      }, undefined, { kinds: ['pages', 'records'], ids: [page.id, ...recIds] }, (ok, res) => {
+        settled(ok && res === 'ok', res === 'conflict')
+      }).catch(() => {})
+    }
+    tell('pages', [page.id])
+    tell('records', recIds)
+    changed()
   }
 
   /** Gone for good: a tombstone remembers when, for the bucket */
@@ -962,9 +1052,39 @@ export const useDataStore = defineStore('data', () => {
 
   let sync: TabSync | null = null
   let outgoing: Change | null = null
+  let outgoingSeen: Partial<Record<Kind | 'meta', Set<Id>>> | null = null
   /** Counts this tab's writes; a read for another tab that started before a write here yields to it */
   let seq = 0
   const touched = new Map<string, number>()
+  const TOUCHED_LIMIT = 1024
+  const activeTouchStarts = new Map<symbol, number>()
+
+  function pruneTouched() {
+    if (!activeTouchStarts.size) {
+      if (touched.size) touched.clear()
+      return
+    }
+    if (touched.size <= TOUCHED_LIMIT) return
+    let minStart = Infinity
+    for (const s of activeTouchStarts.values()) if (s < minStart) minStart = s
+    for (const [k, v] of touched) {
+      if (v <= minStart) touched.delete(k)
+    }
+  }
+
+  function beginTouchScope(start = seq): () => void {
+    const token = Symbol('touch')
+    activeTouchStarts.set(token, start)
+    return () => {
+      activeTouchStarts.delete(token)
+      pruneTouched()
+    }
+  }
+
+  function touch(key: string, at: number) {
+    if (activeTouchStarts.size) touched.set(key, at)
+    if (touched.size > TOUCHED_LIMIT) pruneTouched()
+  }
 
   /** Who wants to know of the person's changes in this tab (sync runs 2 s after one) */
   const listeners = new Set<() => void>()
@@ -976,19 +1096,27 @@ export const useDataStore = defineStore('data', () => {
 
   function tell(kind: Kind | 'meta', ids: Id[], remote = false) {
     seq++
-    for (const id of ids) touched.set(`${kind}:${id}`, seq)
+    for (const id of ids) touch(`${kind}:${id}`, seq)
     if (!sync) return
     if (!outgoing) {
       const change: Change = outgoing = remote ? { remote: true } : {}
+      outgoingSeen = {}
       // One message per task, sent when the writes made in it are stored
       queueMicrotask(() => {
         outgoing = null
+        outgoingSeen = null
         void storage.value?.flush().then(() => sync?.post(change))
       })
     } else if (!remote) {
       delete outgoing.remote
     }
-    outgoing[kind] = [...(outgoing[kind] ?? []), ...ids]
+    const list = outgoing[kind] ?? (outgoing[kind] = [])
+    const seen = outgoingSeen![kind] ?? (outgoingSeen![kind] = new Set())
+    for (const id of ids) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      list.push(id)
+    }
   }
 
   function routePage(id: Id) {
@@ -1048,52 +1176,57 @@ export const useDataStore = defineStore('data', () => {
       if (!change.remote) changed()
       return
     }
-    const mine = (kind: Kind | 'meta', id: Id) => (touched.get(`${kind}:${id}`) ?? 0) > start
-    let applied = false
-    for (const kind of KINDS) {
-      const ids = change[kind]
-      if (!ids?.length) continue
-      // An unfamiliar Inbox can be independent or one half of a switch. Check the
-      // old ID in the same read, without applying changes outside the notification.
-      const readIds = kind === 'pages' && (ids.some(id => !pages.value[id]) || change.meta?.includes('cloud'))
-        ? [...ids, ...livePages.value.filter(p => isSystemPageKind(p.kind) && !ids.includes(p.id)).map(p => p.id)]
-        : ids
-      const values = await db.getMany(kind, readIds)
-      const nextPages = kind === 'pages' && ids.some((id, i) => switchesPage(id, values[i] as Page | undefined))
-        ? { ...pages.value }
-        : undefined
-      const wait = nextPages && new Set<Id>()
-      if (wait) {
-        // A delayed message can contain only half a switch. Never delete and reinsert
-        // the old page: equal-order independent Inboxes would change places.
-        const incoming = values as (Page | undefined)[]
-        for (const before of livePages.value) {
-          if (!isSystemPageKind(before.kind)) continue
-          const index = readIds.indexOf(before.id)
-          if (index < 0 || incoming[index]) continue
-          const after = replacement(before, incoming, change.system?.[before.id], !!change.meta?.includes('cloud'))
-          if (index < ids.length && after && !mine(kind, before.id) && !mine(kind, after.id)) continue
-          wait.add(before.id)
-          for (const p of incoming) if (p?.kind === before.kind && !pages.value[p.id]) wait.add(p.id)
+    const endScope = beginTouchScope(start)
+    try {
+      const mine = (kind: Kind | 'meta', id: Id) => (touched.get(`${kind}:${id}`) ?? 0) > start
+      let applied = false
+      for (const kind of KINDS) {
+        const ids = change[kind]
+        if (!ids?.length) continue
+        // An unfamiliar Inbox can be independent or one half of a switch. Check the
+        // old ID in the same read, without applying changes outside the notification.
+        const readIds = kind === 'pages' && (ids.some(id => !pages.value[id]) || change.meta?.includes('cloud'))
+          ? [...ids, ...livePages.value.filter(p => isSystemPageKind(p.kind) && !ids.includes(p.id)).map(p => p.id)]
+          : ids
+        const values = await db.getMany(kind, readIds)
+        const nextPages = kind === 'pages' && ids.some((id, i) => switchesPage(id, values[i] as Page | undefined))
+          ? { ...pages.value }
+          : undefined
+        const wait = nextPages && new Set<Id>()
+        if (wait) {
+          // A delayed message can contain only half a switch. Never delete and reinsert
+          // the old page: equal-order independent Inboxes would change places.
+          const incoming = values as (Page | undefined)[]
+          for (const before of livePages.value) {
+            if (!isSystemPageKind(before.kind)) continue
+            const index = readIds.indexOf(before.id)
+            if (index < 0 || incoming[index]) continue
+            const after = replacement(before, incoming, change.system?.[before.id], !!change.meta?.includes('cloud'))
+            if (index < ids.length && after && !mine(kind, before.id) && !mine(kind, after.id)) continue
+            wait.add(before.id)
+            for (const p of incoming) if (p?.kind === before.kind && !pages.value[p.id]) wait.add(p.id)
+          }
         }
+        ids.forEach((id, i) => {
+          if (!mine(kind, id)) {
+            if (!wait?.has(id)) take(kind, id, values[i], nextPages)
+            applied = true
+          }
+        })
+        if (nextPages) publishPages(nextPages, change.system)
       }
-      ids.forEach((id, i) => {
-        if (!mine(kind, id)) {
-          if (!wait?.has(id)) take(kind, id, values[i], nextPages)
-          applied = true
-        }
-      })
-      if (nextPages) publishPages(nextPages, change.system)
+      const keys = change.meta
+      if (keys?.length) {
+        const values = await db.getMeta(keys)
+        readMeta(new Map(keys.flatMap((k, i) => mine('meta', k) ? [] : [[k, values[i]] as const])))
+        applied = true
+      }
+      refreshRecovery()
+      // Non-leader tab edits wake the leader tab's cloud sync without re-triggering on S3 pulls
+      if (applied && !change.remote) changed()
+    } finally {
+      endScope()
     }
-    const keys = change.meta
-    if (keys?.length) {
-      const values = await db.getMeta(keys)
-      readMeta(new Map(keys.flatMap((k, i) => mine('meta', k) ? [] : [[k, values[i]] as const])))
-      applied = true
-    }
-    refreshRecovery()
-    // Non-leader tab edits wake the leader tab's cloud sync without re-triggering on S3 pulls
-    if (applied && !change.remote) changed()
   }
 
   function take(kind: Kind, id: Id, value: Page | Rec | Section | Entry | undefined, pageMap = pages.value) {
@@ -1101,7 +1234,8 @@ export const useDataStore = defineStore('data', () => {
     const key = `${kind}:${id}`
     const edit = edits.get(key)
     if (edit) {
-      if (!value || stampOf(value) !== edit.base) {
+      const conflict = edit.create ? !!value : (!value || stampOf(value) !== edit.base)
+      if (conflict) {
         if (copies.hasOwn(key)) remember(key, { ...edit, conflict: true })
         else edits.set(key, { ...edit, conflict: true })
         // A refused edit can keep its pending refresh even after the card closes.
@@ -1214,7 +1348,14 @@ export const useDataStore = defineStore('data', () => {
       }
       copies = new RecoveryCopies(name, datasetId)
       if (datasetId) copies.pruneOtherDatasets()
-      pendingCopies.value = copies.load()
+      pendingCopies.value = copies.load().filter((copy) => {
+        const stored = copy.kind === 'pages' ? pages.value[copy.value.id] : records.value[copy.value.id]
+        if (stored && same(copy.value, stored, true)) {
+          copies.discard(copy)
+          return false
+        }
+        return true
+      })
       sync = new TabSync(name, change => void receive(change))
       void readPersisted()
     } catch (e) {
@@ -1259,6 +1400,28 @@ export const useDataStore = defineStore('data', () => {
     if (Object.keys(patch).some(k => !LOCAL_SETTINGS.has(k))) touchSettings()
   }
 
+  /** Best-effort backup timestamp: updates copiedAt only if IndexedDB accepts it without raising a write failure. */
+  async function markCopied(at = Date.now()) {
+    const db = storage.value
+    if (!db) {
+      settings.value = { ...settings.value, copiedAt: at }
+      return true
+    }
+    const dataset = datasetId
+    const start = seq
+    const endScope = beginTouchScope(start)
+    try {
+      const next = { ...settings.value, copiedAt: at }
+      const ok = await db.trySetMeta('settings', next)
+      if (!ok || datasetId !== dataset || replacing || (touched.get('meta:settings') ?? 0) > start) return false
+      settings.value = { ...settings.value, copiedAt: at }
+      tell('meta', ['settings'])
+      return true
+    } finally {
+      endScope()
+    }
+  }
+
   /** A setting that follows the person changed (the theme lives outside the store: `stores/cloud.ts` calls this) */
   function touchSettings() {
     stamps.value = { ...stamps.value, settings: stamp() }
@@ -1291,154 +1454,6 @@ export const useDataStore = defineStore('data', () => {
     return pages.value[page.id]!
   }
 
-  /** Populates a page with the interactive 3-view «Быстрый старт» showcase */
-  function applyQuickStart(id: Id): Page | null {
-    const page = pages.value[id]
-    if (!page || page.deletedAt || page.kind !== 'page') return null
-    const was = page.title
-    const shopPage = livePages.value.find(p => p.id !== id && (p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки'))
-    const todoPage = livePages.value.find(p => p.id !== id && (p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи'))
-    const now = Date.now()
-    const built = buildQuickStart(id, {
-      now,
-      desk: madeOnDesk(),
-      seed: false,
-      title: page.title.trim() ? page.title : 'Быстрый старт',
-      shopPage,
-      todoPage
-    })
-    // Backdate newly applied Quick Start rows past the 5 s fresh window so they never flash as "just added"
-    for (const r of built.records) r.addedAt = Math.min(r.addedAt, now) - 10_000
-    Object.assign(page, built.patch, { autoGlyph: false, seenAt: now })
-    for (const r of built.records) records.value[r.id] = r
-    save('pages', page)
-    saveMany('records', built.records, 'create')
-    setSettings({ folded: [...settings.value.folded, ...quickStartFolds(built.records)] })
-    if (page.title !== was) follow(id, was, page.title)
-    return page
-  }
-
-  /** Saves an existing user page as a reusable gallery template (`kind: 'template'`). */
-  function savePageAsTemplate(
-    pageId: Id,
-    opts: { title?: string, hint?: string, includeRecords?: boolean } = {}
-  ): Page | null {
-    const source = pages.value[pageId]
-    if (!source || source.deletedAt || source.kind !== 'page') return null
-    const tpl = snapshotPageAsTemplate(source, recordsOf(pageId), subitemsOf, {
-      title: opts.title ?? source.title,
-      hint: opts.hint,
-      includeRecords: opts.includeRecords
-    })
-    pages.value[tpl.id] = tpl
-    save('pages', tpl, 'create')
-    return pages.value[tpl.id]!
-  }
-
-  /** Renames or updates the gallery description of a user page template. */
-  function updatePageTemplate(id: Id, patch: { title?: string, templateHint?: string }): Page | null {
-    const tpl = pages.value[id]
-    if (!tpl || tpl.deletedAt || tpl.kind !== 'template') return null
-    const next: Partial<Page> = {}
-    if (patch.title !== undefined) {
-      const trimmed = patch.title.trim()
-      if (!trimmed) return null
-      next.title = trimmed
-    }
-    if (patch.templateHint !== undefined) {
-      const trimmed = patch.templateHint.trim()
-      next.templateHint = trimmed || undefined
-    }
-    Object.assign(tpl, next)
-    save('pages', tpl, 'edit')
-    return tpl
-  }
-
-  /** Soft-deletes a user page template (excluded from Trash UI; syncs tombstones via S3 and supports undo). */
-  function removePageTemplate(id: Id): { undo: () => void } | null {
-    const tpl = pages.value[id]
-    if (!tpl || tpl.deletedAt || tpl.kind !== 'template') return null
-    tpl.deletedAt = Date.now()
-    save('pages', tpl, 'edit')
-    return {
-      undo: () => {
-        const cur = pages.value[id]
-        if (!cur || !cur.deletedAt || cur.kind !== 'template') return
-        cur.deletedAt = null
-        save('pages', cur, 'edit')
-      }
-    }
-  }
-
-  /** Creates a new page or populates an existing blank page from any built-in or user template. */
-  function createFromPageTemplate(
-    source: { builtin: BuiltinTemplateKey } | { templateId: Id },
-    opts: { targetPageId?: Id, sectionId?: Id | null } = {}
-  ): Page | null {
-    const now = Date.now()
-    if ('builtin' in source) {
-      if (source.builtin === 'quick-start') {
-        if (opts.targetPageId) return applyQuickStart(opts.targetPageId)
-        const base = makePage({ sectionId: opts.sectionId ?? null }, livePages.value)
-        const shopPage = livePages.value.find(p => p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки')
-        const todoPage = livePages.value.find(p => p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи')
-        const built = buildQuickStart(base.id, {
-          now,
-          desk: madeOnDesk(),
-          seed: false,
-          title: 'Быстрый старт',
-          shopPage,
-          todoPage
-        })
-        for (const r of built.records) r.addedAt = Math.min(r.addedAt, now) - 10_000
-        const page: Page = { ...base, ...built.patch, autoGlyph: false, seenAt: now }
-        pages.value[page.id] = page
-        for (const r of built.records) records.value[r.id] = r
-        save('pages', page, 'create')
-        saveMany('records', built.records, 'create')
-        setSettings({ folded: [...settings.value.folded, ...quickStartFolds(built.records)] })
-        return pages.value[page.id]!
-      }
-      if (opts.targetPageId) {
-        const target = pages.value[opts.targetPageId]
-        if (!target || target.deletedAt || target.kind !== 'page') return null
-        const was = target.title
-        Object.assign(target, applyTemplate(target, source.builtin), { autoGlyph: false, seenAt: now })
-        save('pages', target, 'edit')
-        if (target.title !== was) follow(target.id, was, target.title)
-        return target
-      }
-      const base = makePage({ sectionId: opts.sectionId ?? null }, livePages.value)
-      const page: Page = { ...base, ...applyTemplate(base, source.builtin), autoGlyph: false, seenAt: now }
-      pages.value[page.id] = page
-      save('pages', page, 'create')
-      return pages.value[page.id]!
-    }
-
-    const tpl = pages.value[source.templateId]
-    if (!tpl || tpl.deletedAt || tpl.kind !== 'template') return null
-    if (opts.targetPageId) {
-      const target = pages.value[opts.targetPageId]
-      if (!target || target.deletedAt || target.kind !== 'page') return null
-      const was = target.title
-      const { patch, records: created } = instantiatePageTemplate(tpl, target.id, { title: target.title, now })
-      Object.assign(target, patch)
-      for (const r of created) records.value[r.id] = r
-      save('pages', target, 'edit')
-      if (created.length) saveMany('records', created, 'create')
-      if (target.title !== was) follow(target.id, was, target.title)
-      return target
-    }
-    const base = makePage({ sectionId: opts.sectionId ?? null }, livePages.value)
-    const { patch, records: created } = instantiatePageTemplate(tpl, base.id, { now })
-    const page: Page = { ...base, ...patch }
-    pages.value[page.id] = page
-    for (const r of created) records.value[r.id] = r
-    save('pages', page, 'create')
-    if (created.length) saveMany('records', created, 'create')
-    return pages.value[page.id]!
-  }
-
   /** Opening a page is not a change to sync: it rides along with the page's next change */
   const QUIET_PAGE = new Set(['seenAt', 'openedAt'])
 
@@ -1451,45 +1466,6 @@ export const useDataStore = defineStore('data', () => {
     if (visit && edits.has(`pages:${id}`)) return
     save('pages', page, visit ? 'visit' : 'edit')
     if (page.title !== was) follow(id, was, page.title)
-  }
-
-  /** Move relative to a page in the destination; only the two affected lists get positions. */
-  function placeHomePage(id: Id, sectionId: Id | null, before: Id | null) {
-    const page = pages.value[id]
-    if (!page || page.deletedAt || page.kind !== 'page' || (sectionId !== null && !sections.value[sectionId])) return null
-    const from = page.sectionId
-    const source = homePages(from)
-    const target = from === sectionId ? source : homePages(sectionId)
-    const dest = target.filter(p => p.id !== id)
-    const index = before === null ? dest.length : dest.findIndex(p => p.id === before)
-    if (index < 0) return null
-    dest.splice(index, 0, page)
-    if (from === sectionId && source.every((p, i) => p.id === dest[i]?.id)) return null
-    const affected = (from === sectionId ? dest : [...source.filter(p => p.id !== id), ...dest]).filter(p => p.kind === 'page')
-    const old = affected.map(p => ({ id: p.id, sectionId: p.sectionId, homeOrder: p.homeOrder ? { ...p.homeOrder } : undefined }))
-    const write = (list: Page[], section: Id | null) => list.forEach((p, position) => {
-      if (p.kind !== 'page') return
-      if (p.sectionId === section && p.homeOrder?.sectionId === section && p.homeOrder.position === position && p.homeOrder.importGroup === undefined) return
-      updatePage(p.id, { sectionId: section, homeOrder: { sectionId: section, position } })
-    })
-    if (from !== sectionId) write(source.filter(p => p.id !== id), from)
-    write(dest, sectionId)
-    const written = new Map(affected.map(p => [p.id, { sectionId: p.sectionId, homeOrder: p.homeOrder ? { ...p.homeOrder } : undefined }]))
-    return {
-      from,
-      undo: () => {
-        for (const previous of old) {
-          const current = pages.value[previous.id]
-          const after = written.get(previous.id)!
-          if (previous.sectionId === after.sectionId && previous.homeOrder?.sectionId === after.homeOrder?.sectionId
-            && previous.homeOrder?.position === after.homeOrder?.position && previous.homeOrder?.importGroup === after.homeOrder?.importGroup) continue
-          if (!current || current.deletedAt || current.sectionId !== after.sectionId
-            || current.homeOrder?.sectionId !== after.homeOrder?.sectionId || current.homeOrder?.position !== after.homeOrder?.position
-            || current.homeOrder?.importGroup !== after.homeOrder?.importGroup) continue
-          updatePage(previous.id, { sectionId: previous.sectionId, homeOrder: previous.homeOrder })
-        }
-      }
-    }
   }
 
   function removePage(id: Id) {
@@ -1521,257 +1497,6 @@ export const useDataStore = defineStore('data', () => {
       const rec = records.value[target.id]
       if (rec) updateRecord(rec.id, { favorite: rec.favorite === null ? next : null })
     }
-  }
-
-  // properties: one ordered list with Срок and Заметка (domain/props.ts). Renaming, colours, order and adding are
-  // light and apply at once; what loses values (an option, a type change, the property) returns an undo that
-  // brings back the property, its options and values that have not changed since
-
-  /** Every record of a page, in Корзина too, so a value comes back with a record restored later */
-  const allOf = (pageId: Id) => Object.values(records.value).filter(r => r.pageId === pageId)
-
-  /** How many records show a value of a property (or of one of its options) */
-  function propUsage(pageId: Id, propIds: Id[], optionId?: Id): number {
-    return liveRecords.value.filter(r => r.pageId === pageId && propIds.some(id => optionId ? r.values[id] === optionId : hasValue(r.values[id]))).length
-  }
-
-  /** Keep only the projected fields for undo, including unchanged cells like an explicit false. */
-  function propertyUndo(pageId: Id, propIds: Id[], before: PropertyState, after: PropertyState) {
-    return prepareRecordChange([...before.values.keys()], (rows, hosts) =>
-      undoProps(propIds, before, after, hosts[pageId], rows, editable, same), { pageId, action: 'undo' })
-  }
-
-  /** Change the schema and every affected cell together. */
-  async function changeProps(page: Page, propIds: Id[], patch: PropertyState['page'],
-    affects: (row: Rec) => boolean, converted?: Map<Id, Rec['values'][string]>) {
-    const pageId = page.id
-    const expected = plain(page)
-    const recordsHere = allOf(pageId)
-    const affected = new Map(recordsHere.filter(affects).map(r => [r.id, plain(r)]))
-    const { props, views, propOrder, templates, quantityPropId } = expected
-    const before: PropertyState = { page: { props, views, propOrder, templates, quantityPropId }, values: new Map() }
-    if (quantityPropId && !quantityProp({ ...expected, ...patch })) patch.quantityPropId = undefined
-    for (const r of recordsHere) {
-      before.values.set(r.id, Object.fromEntries(propIds.filter(id => id in r.values).map(id => [id, r.values[id]!])))
-    }
-    const after: PropertyState = { page: plain({ ...before.page, ...patch }), values: new Map(before.values) }
-    const commit = prepareRecordChange([...affected.keys()], (rows, hosts) => {
-      const saved = hosts[pageId]
-      const current = Object.values(rows).filter(r => r.pageId === pageId && affects(r))
-      // A visit can change the timestamps. Keep them and the latest record ordering from disk.
-      if (!saved || saved.deletedAt || !same(saved, { ...expected, seenAt: saved.seenAt, openedAt: saved.openedAt })
-        || current.length !== affected.size || current.some(r => !editable(r) || !same(r, affected.get(r.id), true))) {
-        const ids = new Set([...affected.keys(), ...current.map(r => r.id)])
-        refreshSelection(ids, new Set([pageId]), rows, hosts)
-        return { updates: [], complete: false }
-      }
-      const updates = current.map((row) => {
-        const values = { ...row.values }
-        for (const id of propIds) delete values[id]
-        const next = converted?.get(row.id)
-        const cells = hasValue(next) ? { [propIds[0]!]: next } : {}
-        after.values.set(row.id, cells)
-        return { ...row, values: Object.assign(values, cells) }
-      })
-      return { page: { ...saved, ...patch }, updates, complete: true }
-    }, { pageId, action: 'edit' })
-    if (!await commit()) return null
-    return propertyUndo(pageId, propIds, before, after)
-  }
-
-  /** A new property goes after the page's own ones, before Срок and Заметка */
-  function addProp(pageId: Id, init: Omit<PropDef, 'id'>): PropDef | null {
-    const page = pages.value[pageId]
-    if (!page) return null
-    if (isSystemPropType(init.type) && page.props.some(p => p.type === init.type)) return null
-    const prop: PropDef = { ...init, id: uid('f') }
-    const next = { ...page, props: [...page.props, prop] }
-    updatePage(pageId, { props: next.props, propOrder: propKeys(next) })
-    return prop
-  }
-
-  /** Light edits: the name, the options (names, colours, order, a new empty one) */
-  function updateProp(pageId: Id, propId: Id, patch: Partial<Omit<PropDef, 'id'>>) {
-    const page = pages.value[pageId]
-    if (!page) return
-    const prop = page.props.find(p => p.id === propId)
-    if (prop && isStockProperty(page, propId) && 'type' in patch && patch.type !== prop.type) {
-      const { type: _type, ...safe } = patch
-      if (!Object.keys(safe).length) return
-      patch = safe
-    }
-    const props = page.props.map(p => p.id === propId ? { ...p, ...patch } : p)
-    // Pin an older page's counter before its original name disappears.
-    const pin = patch.name !== undefined && patch.name !== prop?.name && quantityProp(page)?.id === propId
-    if (pin || page.quantityPropId === propId) {
-      const quantityPropId = quantityProp({ ...page, props, quantityPropId: propId })?.id
-      updatePage(pageId, { props, quantityPropId })
-    } else updatePage(pageId, { props })
-  }
-
-  function setPropDisplay(pageId: Id, key: Id, display: PropDisplay) {
-    if (key === 'due') updatePage(pageId, { dueDisplay: display })
-    else updateProp(pageId, key, { display })
-  }
-
-  /** Reorders «Свойства», Срок and Заметка included; `to` is the place in the list as it shows (without «Норма») */
-  function moveProp(pageId: Id, key: Id, to: number) {
-    const page = pages.value[pageId]
-    if (!page) return
-    const listed = propList(page).map(p => p.key).filter(k => k !== key)
-    listed.splice(Math.max(0, Math.min(to, listed.length)), 0, key)
-    const order = orderFromListed(page, listed)
-    // The page's own list follows, so groups and Доска columns read the same order
-    const props = [...page.props].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
-    updatePage(pageId, { props, propOrder: order })
-  }
-
-  /** Creates a new option on a select property (reusing an existing case-insensitive match) for inline pickers. */
-  function addPropOption(pageId: Id, propId: Id, rawName: string, color?: PageColor): PropOption | null {
-    const page = pages.value[pageId]
-    const prop = page?.props.find(p => p.id === propId && p.type === 'select')
-    const clean = rawName.trim()
-    if (!page || !prop || !clean) return null
-    const existing = (prop.options ?? []).find(o => o.name.trim().toLowerCase() === clean.toLowerCase())
-    if (existing) return existing
-    const list = prop.options ?? []
-    const option: PropOption = { id: uid('o'), name: clean, color: color ?? nextColor(list) }
-    updateProp(pageId, propId, { options: [...list, option] })
-    return option
-  }
-
-  /** Toggles completion checkboxes on a page cleanly without trapping done records invisible. */
-  function setPageHasDone(pageId: Id, hasDone: boolean) {
-    const page = pages.value[pageId]
-    if (!page || page.kind !== 'page' || page.hasDone === hasDone) return
-    if (hasDone) {
-      // Add default open filter to the primary unfiltered list view so completed items fold into «Сделано»
-      const views = page.views.map((v, i) => (i === 0 && v.layout === 'list' && !v.filter.length)
-        ? { ...v, filter: [{ field: 'done' as const, op: 'is' as const, value: false }] }
-        : v)
-      updatePage(pageId, { hasDone: true, views })
-    } else {
-      // Remove done filters so previously ticked records stay visible when checkboxes are switched off
-      const views = page.views.map(v => ({ ...v, filter: v.filter.filter(f => f.field !== 'done') }))
-      updatePage(pageId, { hasDone: false, views })
-    }
-  }
-
-  /** Patches one view on a page through a single clean write path. */
-  function updateView(pageId: Id, viewId: Id, patch: Partial<ViewDef>) {
-    const page = pages.value[pageId]
-    if (!page) return
-    updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, ...patch } : v) })
-  }
-
-  /** Deleting an option: records and templates that had it lose the value */
-  async function removeOption(pageId: Id, propId: Id, optionId: Id) {
-    const page = pages.value[pageId]
-    const prop = page?.props.find(p => p.id === propId)
-    if (!page || !prop?.options?.some(o => o.id === optionId)) return null
-    const count = propUsage(pageId, [propId], optionId)
-    const templates = page.templates?.map((t) => {
-      if (!t.values || t.values[propId] !== optionId) return t
-      const { [propId]: _old, ...rest } = t.values
-      return { ...t, values: Object.keys(rest).length ? rest : undefined }
-    })
-    const undo = await changeProps(page, [propId], {
-      props: page.props.map(p => p.id === propId ? { ...p, options: (p.options ?? []).filter(o => o.id !== optionId) } : p),
-      ...(templates ? { templates } : {}),
-      views: page.views.map((v) => {
-        const selected = v.selectFilters?.[propId]
-        const selectFilters = selected?.includes(optionId) ? { ...v.selectFilters } : v.selectFilters
-        if (selected?.includes(optionId) && selectFilters) {
-          const remaining = selected.filter(id => id !== optionId)
-          if (remaining.length) selectFilters[propId] = remaining
-          else delete selectFilters[propId]
-        }
-        const filter = v.filter.filter(f => !(f.field === propId && f.op === 'is' && f.value === optionId))
-        return { ...v, ...(selectFilters ? { selectFilters } : {}), filter }
-      })
-    }, r => r.values[propId] === optionId)
-    return undo && { count, undo }
-  }
-
-  /** A type change converts what it can; a grouping by a property that is no longer «Выбор» falls back to «Без групп» */
-  async function retypeProp(pageId: Id, propId: Id, type: PropType) {
-    const page = pages.value[pageId]
-    const prop = page?.props.find(p => p.id === propId)
-    if (!page || !prop || prop.type === type || isStockProperty(page, propId)) return null
-    if (isSystemPropType(type) && page.props.some(p => p.id !== propId && p.type === type)) return null
-    const entries = allOf(pageId).map(r => [r.id, r.values[propId] ?? null] as [Id, Rec['values'][string]])
-    const tplPrefix = '__tpl:'
-    const tplEntries = (page.templates ?? [])
-      .filter(t => t.values && propId in t.values)
-      .map(t => [`${tplPrefix}${t.id}`, t.values![propId] ?? null] as [Id, Rec['values'][string]])
-    const out = convertValues(prop, type, [...entries, ...tplEntries], Date.now(), () => uid('o'))
-    const templates = page.templates?.map((t) => {
-      if (!t.values || !(propId in t.values)) return t
-      const converted = isSystemPropType(type) ? null : out.values.get(`${tplPrefix}${t.id}`)
-      const { [propId]: _old, ...rest } = t.values
-      const nextValues = hasValue(converted) ? { ...rest, [propId]: converted! } : rest
-      return { ...t, values: Object.keys(nextValues).length ? nextValues : undefined }
-    })
-    const filtersRemoved = type === 'select' ? 0 : page.views.filter(v => (v.selectFilters?.[propId]?.length ?? 0) > 0).length
-    const live = new Set(liveRecords.value.map(r => r.id))
-    const undo = await changeProps(page, [propId], {
-      props: page.props.map(p => p.id === propId ? out.prop : p),
-      ...(templates ? { templates } : {}),
-      // A filter on one value no longer matches anything; «пусто» and «не пусто» still mean the same
-      views: page.views.map((v) => {
-        const selectFilters = v.selectFilters && { ...v.selectFilters }
-        if (type !== 'select' && selectFilters) delete selectFilters[propId]
-        const dropSummary = v.summary?.propId === propId && type !== 'number'
-        return {
-          ...v,
-          ...(selectFilters ? { selectFilters } : {}),
-          ...(dropSummary ? { summary: null } : {}),
-          filter: v.filter.filter(f => f.field !== propId || f.op === 'empty' || f.op === 'notEmpty'),
-          groupBy: v.groupBy === propId && type !== 'select' ? null : v.groupBy
-        }
-      })
-    }, r => hasValue(r.values[propId]), out.values)
-    return undo && { dropped: out.dropped.filter(id => live.has(id)).length, filtersRemoved, undo }
-  }
-
-  /** A property leaves with every value it had (a number takes its «Норма» along) and with its place in the views */
-  async function removeProp(pageId: Id, propId: Id) {
-    const page = pages.value[pageId]
-    const prop = page?.props.find(p => p.id === propId)
-    if (!page || !prop) return null
-    const ids = [propId, ...(prop.normProp ? [prop.normProp] : [])]
-    if (ids.some(id => isStockProperty(page, id))) return null
-    const count = propUsage(pageId, ids)
-    const templates = page.templates?.map((t) => {
-      if (!t.values || !ids.some(id => id in t.values!)) return t
-      const rest = { ...t.values }
-      for (const id of ids) delete rest[id]
-      return { ...t, values: Object.keys(rest).length ? rest : undefined }
-    })
-    const undo = await changeProps(page, ids, {
-      props: page.props.filter(p => !ids.includes(p.id)),
-      propOrder: page.propOrder?.filter(k => !ids.includes(k)),
-      ...(templates ? { templates } : {}),
-      views: page.views.map((v) => {
-        const selectFilters = v.selectFilters && { ...v.selectFilters }
-        if (selectFilters) for (const id of ids) delete selectFilters[id]
-        const hiddenCols = v.hiddenCols?.filter(k => !ids.includes(k))
-        const dropSort = v.sortProp && ids.includes(v.sortProp)
-        const dropSummary = v.summary && ids.includes(v.summary.propId)
-        return {
-          ...v,
-          ...(selectFilters ? { selectFilters } : {}),
-          ...(hiddenCols ? { hiddenCols } : {}),
-          ...(v.emptyCounters ? { emptyCounters: v.emptyCounters.filter(k => !ids.includes(k)) } : {}),
-          ...(dropSort ? { sortProp: undefined, sortDir: undefined } : {}),
-          ...(dropSummary ? { summary: null } : {}),
-          shown: v.shown.filter(k => !ids.includes(k)),
-          filter: v.filter.filter(f => !ids.includes(f.field)),
-          groupBy: v.groupBy === propId ? null : v.groupBy
-        }
-      })
-    }, r => ids.some(id => id in r.values))
-    return undo && { count, undo }
   }
 
   // records
@@ -1823,6 +1548,48 @@ export const useDataStore = defineStore('data', () => {
     if (rec.text !== was) follow(id, was, rec.text)
   }
 
+  /** Applies patches to multiple records in a single IDB write, cascading pageId moves without double-writing descendants. */
+  function updateRecords(patches: Map<Id, Partial<Rec>>) {
+    if (!patches.size) return
+    const updated: Rec[] = []
+    const systemEdits = new Map<Id, SystemEditEntry>()
+    const extraChildren: Rec[] = []
+    const renamed: [Id, string, string][] = []
+    const touchedIds = new Set<Id>()
+
+    for (const [id, patch] of patches) {
+      const rec = records.value[id]
+      if (!rec) continue
+      const was = rec.text
+      const oldPage = rec.pageId
+      Object.assign(rec, patch)
+      updated.push(rec)
+      touchedIds.add(id)
+      const system = systemPagesOf(rec)
+      if (oldPage === rec.pageId && system.size) {
+        systemEdits.set(id, { pages: system, fields: Object.keys(patch) as (keyof Rec)[] })
+      }
+      if (rec.text !== was) renamed.push([id, was, rec.text])
+    }
+    if (!updated.length) return
+
+    for (const [id, patch] of patches) {
+      if (patch.pageId === undefined) continue
+      const rec = records.value[id]
+      if (!rec) continue
+      for (const child of descendants([id]).slice(1)) {
+        if (touchedIds.has(child.id) || child.pageId === rec.pageId) continue
+        child.pageId = rec.pageId
+        touchedIds.add(child.id)
+        extraChildren.push(child)
+      }
+    }
+
+    const all = extraChildren.length ? [...updated, ...extraChildren] : updated
+    saveMany('records', all, 'edit', systemEdits.size ? systemEdits : undefined)
+    for (const [id, was, next] of renamed) follow(id, was, next)
+  }
+
   /** Only explicit manual choices call this; undo is guarded against later page edits. */
   function teachDepartment(id: Id, propId: Id, before: Rec['values'][string] | undefined, after: Rec['values'][string] | undefined) {
     const rec = records.value[id]
@@ -1848,195 +1615,17 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
-  /** Unlike byParent, include trash. Build once when inspecting multiple branches. */
-  function allChildren(source: Record<Id, Rec>) {
-    const children = new Map<Id, Rec[]>()
-    for (const rec of Object.values(source)) {
-      if (!rec.parentId) continue
-      const list = children.get(rec.parentId) ?? []
-      list.push(rec)
-      children.set(rec.parentId, list)
-    }
-    return children
-  }
-
   // Selection previews and the action share the same index, including children in trash.
   const childrenByParent = computed(() => allChildren(records.value))
 
   /** Walk all descendants, including trash, independently of object insertion order. */
   function descendants(ids: Id[], source = records.value, children = source === records.value ? childrenByParent.value : allChildren(source)): Rec[] {
-    const seen = new Set<Id>()
-    const result: Rec[] = []
-    const queue = [...ids]
-    for (let i = 0; i < queue.length; i++) {
-      const id = queue[i]!
-      if (seen.has(id)) continue
-      seen.add(id)
-      const rec = source[id]
-      if (!rec) continue
-      result.push(rec)
-      for (const child of children.get(id) ?? []) queue.push(child.id)
-    }
-    return result
+    return descendantsOf(ids, source, children)
   }
 
   function recordScope(ids: Id[]) {
     const rows = descendants(ids)
     return { total: rows.length, trashed: rows.filter(r => r.deletedAt).length }
-  }
-
-  /** Uses cached `byParent` index (O(subtree) instead of O(all records)) so ListLayout renders stay O(rows). */
-  function canPlaceSubtree(id: Id, parentId: Id | null) {
-    const rec = records.value[id]
-    const parent = parentId ? records.value[parentId] : null
-    if (!rec || rec.deletedAt || (parentId && (!parent || parent.deletedAt || parent.pageId !== rec.pageId))) return false
-    let depth = 0
-    const ancestors = new Set<Id>()
-    for (let at = parent; at; at = at.parentId ? records.value[at.parentId] : undefined) {
-      if (ancestors.has(at.id) || at.deletedAt || at.pageId !== rec.pageId) return false
-      ancestors.add(at.id)
-      depth++
-      if (at.parentId && !records.value[at.parentId]) return false
-    }
-    const map = byParent.value
-    let maxSub = 0
-    const seen = new Set<Id>([id])
-    const queue: [Id, number][] = [[id, 0]]
-    for (let i = 0; i < queue.length; i++) {
-      const [cur, d] = queue[i]!
-      if (d > maxSub) maxSub = d
-      for (const child of map.get(cur) ?? []) {
-        if (child.id === parentId) return false
-        if (seen.has(child.id)) continue
-        seen.add(child.id)
-        queue.push([child.id, d + 1])
-      }
-    }
-    return depth + maxSub <= 2
-  }
-
-  /** Change a subtree's parent and position without creating cycles or a fourth list level. */
-  function placeSubtree(id: Id, parentId: Id | null, index: number) {
-    const rec = records.value[id]
-    if (!rec || !canPlaceSubtree(id, parentId)) return null
-    const siblings = (parentId ? subitemsOf(parentId) : recordsOf(rec.pageId))
-      .filter(r => r.id !== id).sort((a, b) => a.order - b.order)
-    const at = Math.max(0, Math.min(index, siblings.length))
-    const before = siblings[at - 1]
-    const after = siblings[at]
-    const order = before && after ? (before.order + after.order) / 2 : before ? before.order + 1 : after ? after.order - 1 : 0
-    const previous = { parentId: rec.parentId, order: rec.order }
-    updateRecord(id, { parentId, order })
-    return {
-      undo: () => {
-        if (canPlaceSubtree(id, previous.parentId)) updateRecord(id, previous)
-      }
-    }
-  }
-
-  /** Apply the other visible rows' positions only after validating the drop. Check all of them before undo. */
-  function applyDropOrder(pageId: Id, viewId: Id, moved: Id, { positions, previousSort }: ReturnType<typeof dropOrder>) {
-    const changes: { id: Id, parentId: Id | null, before: number, after: number }[] = []
-    for (const [id, after] of positions) {
-      const other = records.value[id]
-      if (!other || id === moved || other.order === after) continue
-      changes.push({ id, parentId: other.parentId, before: other.order, after })
-      updateRecord(id, { order: after })
-    }
-    if (previousSort) updateView(pageId, viewId, { sort: 'manual', sortProp: undefined, sortDir: undefined })
-
-    function conflict() {
-      return changes.some((change) => {
-        const other = records.value[change.id]
-        return !other || !!other.deletedAt || other.pageId !== pageId || other.parentId !== change.parentId || other.order !== change.after
-      })
-    }
-    function restore() {
-      for (const change of changes) updateRecord(change.id, { order: change.before })
-      if (!previousSort) return true
-      const page = pages.value[pageId]
-      if (!page || (previousSort.sortProp && !page.props.some(p => p.id === previousSort.sortProp))) return false
-      const current = page.views.find(v => v.id === viewId)
-      if (current?.sort === 'manual' && !current.sortProp && !current.sortDir) {
-        updateView(pageId, viewId, previousSort)
-        return true
-      }
-      return current?.sort === previousSort.sort && current.sortProp === previousSort.sortProp && current.sortDir === previousSort.sortDir
-    }
-    return { conflict, restore }
-  }
-
-  /** A tree drop in a view: parent, group and manual order are one undoable action. */
-  function placeTreeRecord(pageId: Id, viewId: Id, groups: Group[], id: Id, parentId: Id | null, groupKey: string, index: number, now: number) {
-    const page = pages.value[pageId]
-    const view = page?.views.find(v => v.id === viewId)
-    const rec = records.value[id]
-    const targetGroup = groups.find(g => g.key === groupKey)
-    if (!page || !view || !rec || rec.pageId !== pageId || !targetGroup || !canPlaceSubtree(id, parentId)) return { ok: false as const, reason: 'invalid' as const }
-    function rootOf(r: Rec): Rec | undefined {
-      const seen = new Set<Id>()
-      let current = r
-      while (current.parentId) {
-        if (seen.has(current.id)) return
-        seen.add(current.id)
-        const parent = records.value[current.parentId]
-        if (!parent || parent.deletedAt || parent.pageId !== pageId) return
-        current = parent
-      }
-      return current
-    }
-    const originalRoot = rootOf(rec)
-    const sourceGroup = originalRoot && groups.find(g => g.records.some(r => r.id === originalRoot.id))
-    const targetRoot = parentId ? rootOf(records.value[parentId]!) : undefined
-    if (!sourceGroup || (parentId && (!targetRoot || !targetGroup.records.some(r => r.id === targetRoot.id)))) return { ok: false as const, reason: 'invalid' as const }
-    if (view.groupBy === 'due' && groupRecords([rec], 'due', page, now)[0]?.key !== groupKey) return { ok: false as const, reason: 'due-group' as const }
-    const prop = page.props.find(p => p.id === view.groupBy && p.type === 'select')
-    if (sourceGroup.key !== groupKey && !prop && view.groupBy !== 'due') return { ok: false as const, reason: 'invalid' as const }
-    const plan = dropOrder(view, groups, index)
-    const orderOf = (r: Rec) => plan.positions.get(r.id) ?? r.order
-    const siblings = (parentId ? subitemsOf(parentId) : targetGroup.records).filter(r => r.id !== id)
-    const at = Math.max(0, Math.min(index, siblings.length))
-    const before = siblings[at - 1]
-    const after = siblings[at]
-    // Child lists are always manual; visible roots take their current sorted order when the view becomes manual.
-    const beforeOrder = before && (parentId ? before.order : orderOf(before))
-    const afterOrder = after && (parentId ? after.order : orderOf(after))
-    let order = 0
-    if (beforeOrder !== undefined && afterOrder !== undefined) order = beforeOrder + (afterOrder - beforeOrder) / 2
-    else if (beforeOrder !== undefined) order = beforeOrder + 1
-    else if (afterOrder !== undefined) order = afterOrder - 1
-    if (!Number.isFinite(order) || (beforeOrder !== undefined && order <= beforeOrder) || (afterOrder !== undefined && order >= afterOrder)) return { ok: false as const, reason: 'order-conflict' as const }
-    const old = { parentId: rec.parentId, order: rec.order, hasGroup: !!prop && Object.hasOwn(rec.values, prop.id), group: prop ? rec.values[prop.id] : undefined }
-    const oldOption = prop?.options?.some(option => option.id === old.group) ?? false
-    const nextGroup = prop && (parentId === null || sourceGroup.key !== groupKey) ? (groupKey === 'none' ? null : groupKey) : undefined
-    const changeGroup = !!prop && nextGroup !== undefined && (!old.hasGroup || old.group !== nextGroup)
-    const ordering = applyDropOrder(pageId, viewId, id, plan)
-    updateRecord(id, { parentId, order, ...(changeGroup && prop ? { values: { ...rec.values, [prop.id]: nextGroup! } } : {}) })
-    const undoDepartment = changeGroup && prop ? teachDepartment(id, prop.id, old.group, nextGroup) : undefined
-    const departmentVersion = changeGroup && prop && departmentProp(page)?.id === prop.id ? { stamp: page.updatedAt } : undefined
-    let undone = false
-    const undo = () => {
-      if (undone) return 'restored' as const
-      const current = records.value[id]
-      if (!pages.value[pageId] || pages.value[pageId]?.deletedAt || !current || current.deletedAt || current.pageId !== pageId || current.parentId !== parentId || current.order !== order || !canPlaceSubtree(id, old.parentId)) return 'conflict' as const
-      if (ordering.conflict()) return 'conflict' as const
-      undone = true
-      let partial = false
-      let values: Rec['values'] | undefined
-      const currentProp = prop && pages.value[pageId]?.props.find(p => p.id === prop.id && p.type === 'select')
-      const optionKept = !oldOption || !!currentProp?.options?.some(option => option.id === old.group)
-      const departmentUnchanged = !departmentVersion || pages.value[pageId]?.updatedAt === departmentVersion.stamp
-      if (changeGroup && currentProp && optionKept && departmentUnchanged && current.values[currentProp.id] === nextGroup) {
-        values = { ...current.values }
-        if (old.hasGroup) values[currentProp.id] = old.group!
-        else delete values[currentProp.id]
-      } else if (changeGroup) partial = true
-      updateRecord(id, { parentId: old.parentId, order: old.order, ...(values ? { values } : {}) })
-      if (values) undoDepartment?.()
-      if (!ordering.restore()) partial = true
-      return partial ? 'partial' as const : 'restored' as const
-    }
-    return { ok: true as const, undo, manual: Boolean(plan.previousSort), into: sourceGroup.key !== groupKey ? targetGroup : null }
   }
 
   /**
@@ -2156,71 +1745,76 @@ export const useDataStore = defineStore('data', () => {
         return complete ?? restoreRoute(updates, route && entries.value.find(e => e.id === route.after.id))
       }
       const start = seq
-      const current = () => seq === start && datasetId === dataset && !replacing
-      const publish: (() => void)[] = []
-      const skipped = new Map<Id, Rec | undefined>()
-      const complete = await db.batch(async (writer, getMeta, getAll) => {
-        if (await getMeta('datasetId') !== dataset || datasetId !== dataset) return false
-        const rows = scope === 'move' || propPage ? await getAll('records') : (await Promise.all(ids.map(id => getAll('records', id)))).flat()
-        const byId = Object.fromEntries(rows.map(r => [r.id, r]))
-        if (scope === 'delete') {
-          const parents = new Set(rows.flatMap(r => r.parentId && !byId[r.parentId] ? [r.parentId] : []))
-          for (const [r] of await Promise.all([...parents].map(id => getAll('records', id)))) if (r) byId[r.id] = r
-        }
-        // A moved record needs its destination page when the person refreshes the open card.
-        const moved = editingProps && ids.some(id => byId[id] && byId[id]!.pageId !== propPage)
-        const hosts = scope === 'fields'
-          ? (await Promise.all([...new Set(rows.map(r => r.pageId))].map(id => getAll('pages', id)))).flat()
-          : await getAll('pages', moved ? undefined : propPage)
-        const deleted = scope === 'move' ? await getMeta('gone') as Gone | undefined : undefined
-        const entry = route && (await getAll('entries', route.after.id))[0]
-        // A stale edit asks for a fresh choice. Keep the retry action for an interrupted undo.
-        if (editingProps && (!current() || unsaved.value)) return false
-        if (!current()) throw new Error('Data changed during undo')
-        if (propPage && unsaved.value) throw new Error('Unsaved property changes')
-        const batch = { writer, publish, start }
-        const pagesById = Object.fromEntries(hosts.map(p => [p.id, p]))
-        const { updates, dropId, page, complete } = change(byId, pagesById)
-        if (editingProps && !page) return false
-        if (page) {
-          see(page.updatedAt)
-          saveMany('pages', [page], { ...batch, localPage: true })
-        } else if (propPage && !same(pages.value[propPage], pagesById[propPage])) {
-          publish.push(() => {
-            if ((touched.get(`pages:${propPage}`) ?? 0) <= start) take('pages', propPage, pagesById[propPage])
-          })
-        }
-        for (const id of ids) {
-          if (!propPage || !same(records.value[id], byId[id])) skipped.set(id, byId[id])
-        }
-        // A peer may have added a row that was not in the original selection.
-        if (propPage && !page) for (const row of rows) {
-          if (row.pageId === propPage && !same(records.value[row.id], row)) skipped.set(row.id, row)
-        }
-        for (const row of updates) {
-          skipped.delete(row.id)
-          see(row.updatedAt)
-        }
-        saveMany('records', updates, {
-          writer, publish, start,
-          // Show a local change on the open card before its old page disappears.
-          // A real peer edit still waits for «Обновить».
-          publishHeld(row) {
-            if (editable(byId[row.id])) refill(records.value[row.id]!, row)
+      const endScope = beginTouchScope(start)
+      try {
+        const current = () => seq === start && datasetId === dataset && !replacing
+        const publish: (() => void)[] = []
+        const skipped = new Map<Id, Rec | undefined>()
+        const complete = await db.batch(async (writer, getMeta, getAll) => {
+          if (await getMeta('datasetId') !== dataset || datasetId !== dataset) return false
+          const rows = scope === 'move' || propPage ? await getAll('records') : (await Promise.all(ids.map(id => getAll('records', id)))).flat()
+          const byId = Object.fromEntries(rows.map(r => [r.id, r]))
+          if (scope === 'delete') {
+            const parents = new Set(rows.flatMap(r => r.parentId && !byId[r.parentId] ? [r.parentId] : []))
+            for (const [r] of await Promise.all([...parents].map(id => getAll('records', id)))) if (r) byId[r.id] = r
           }
-        })
-        if (dropId) dropMovePage(dropId, batch, deleted)
-        return complete ?? restoreRoute(updates, entry, batch)
-      }, current, { kinds: ['records'], ids })
-      if (datasetId !== dataset) return false
-      // Bring a conflicting peer edit onto the screen even if its tab message is delayed.
-      for (const [id, row] of skipped) {
-        const key = `records:${id}`
-        if (!(id in waiting.value) && !edits.has(key) && (touched.get(key) ?? 0) <= start) take('records', id, row)
+          // A moved record needs its destination page when the person refreshes the open card.
+          const moved = editingProps && ids.some(id => byId[id] && byId[id]!.pageId !== propPage)
+          const hosts = scope === 'fields'
+            ? (await Promise.all([...new Set(rows.map(r => r.pageId))].map(id => getAll('pages', id)))).flat()
+            : await getAll('pages', moved ? undefined : propPage)
+          const deleted = scope === 'move' ? await getMeta('gone') as Gone | undefined : undefined
+          const entry = route && (await getAll('entries', route.after.id))[0]
+          // A stale edit asks for a fresh choice. Keep the retry action for an interrupted undo.
+          if (editingProps && (!current() || unsaved.value)) return false
+          if (!current()) throw new Error('Data changed during undo')
+          if (propPage && unsaved.value) throw new Error('Unsaved property changes')
+          const batch = { writer, publish, start }
+          const pagesById = Object.fromEntries(hosts.map(p => [p.id, p]))
+          const { updates, dropId, page, complete } = change(byId, pagesById)
+          if (editingProps && !page) return false
+          if (page) {
+            see(page.updatedAt)
+            saveMany('pages', [page], { ...batch, localPage: true })
+          } else if (propPage && !same(pages.value[propPage], pagesById[propPage])) {
+            publish.push(() => {
+              if ((touched.get(`pages:${propPage}`) ?? 0) <= start) take('pages', propPage, pagesById[propPage])
+            })
+          }
+          for (const id of ids) {
+            if (!propPage || !same(records.value[id], byId[id])) skipped.set(id, byId[id])
+          }
+          // A peer may have added a row that was not in the original selection.
+          if (propPage && !page) for (const row of rows) {
+            if (row.pageId === propPage && !same(records.value[row.id], row)) skipped.set(row.id, row)
+          }
+          for (const row of updates) {
+            skipped.delete(row.id)
+            see(row.updatedAt)
+          }
+          saveMany('records', updates, {
+            writer, publish, start,
+            // Show a local change on the open card before its old page disappears.
+            // A real peer edit still waits for «Обновить».
+            publishHeld(row) {
+              if (editable(byId[row.id])) refill(records.value[row.id]!, row)
+            }
+          })
+          if (dropId) dropMovePage(dropId, batch, deleted)
+          return complete ?? restoreRoute(updates, entry, batch)
+        }, current, { kinds: ['records'], ids })
+        if (datasetId !== dataset) return false
+        // Bring a conflicting peer edit onto the screen even if its tab message is delayed.
+        for (const [id, row] of skipped) {
+          const key = `records:${id}`
+          if (!(id in waiting.value) && !edits.has(key) && (touched.get(key) ?? 0) <= start) take('records', id, row)
+        }
+        for (const update of publish) update()
+        if (publish.length) changed()
+        return complete
+      } finally {
+        endScope()
       }
-      for (const update of publish) update()
-      if (publish.length) changed()
-      return complete
     }
   }
 
@@ -2247,43 +1841,6 @@ export const useDataStore = defineStore('data', () => {
       && (holding.value !== r.id || same(records.value[r.id], r, true))
   }
 
-  type Tick = Pick<Rec, 'done' | 'doneAt' | 'tickedAt'>
-  function tick({ done, doneAt, tickedAt }: Tick): Tick {
-    return { done, doneAt, tickedAt }
-  }
-
-  function purchaseFields(r: Rec) {
-    return { ...tick(r), pageId: r.pageId, values: { ...r.values }, stockBuy: r.stockBuy && { ...r.stockBuy } }
-  }
-
-  type Purchase = ReturnType<typeof purchaseFields>
-  function undoPurchase(rec: Rec, before: Purchase, after: Purchase, amountProp: Id) {
-    const changed = (key: 'done' | 'doneAt' | 'tickedAt') => !Object.is(before[key], after[key])
-    const amountChanged = !Object.is(before.values[amountProp], after.values[amountProp]) || (amountProp in before.values) !== (amountProp in after.values)
-    const buyChanged = (amountProp in (before.stockBuy ?? {})) !== (amountProp in (after.stockBuy ?? {}))
-      || !Object.is(before.stockBuy?.[amountProp], after.stockBuy?.[amountProp])
-    if ((['done', 'doneAt', 'tickedAt'] as const).some(key => changed(key) && !Object.is(rec[key], after[key]))
-      || (amountChanged && (!Object.is(rec.values[amountProp], after.values[amountProp]) || (amountProp in rec.values) !== (amountProp in after.values)))
-      || (buyChanged && (!Object.is(rec.stockBuy?.[amountProp], after.stockBuy?.[amountProp]) || (amountProp in (rec.stockBuy ?? {})) !== (amountProp in (after.stockBuy ?? {}))))) return
-    const patch: Partial<Rec> = {}
-    if (changed('done')) patch.done = before.done
-    if (changed('doneAt')) patch.doneAt = before.doneAt
-    if (changed('tickedAt')) patch.tickedAt = before.tickedAt
-    if (amountChanged) {
-      const values = { ...rec.values }
-      if (amountProp in before.values) values[amountProp] = before.values[amountProp]!
-      else delete values[amountProp]
-      patch.values = values
-    }
-    if (buyChanged) {
-      const stockBuy = { ...rec.stockBuy }
-      if (before.stockBuy && amountProp in before.stockBuy) stockBuy[amountProp] = before.stockBuy[amountProp]!
-      else delete stockBuy[amountProp]
-      patch.stockBuy = !before.stockBuy && !Object.keys(stockBuy).length ? undefined : stockBuy
-    }
-    return patch
-  }
-
   type UndoField = (r: Rec) => Partial<Rec> | undefined
 
   function undoFields(changes: Map<Id, UndoField>) {
@@ -2307,14 +1864,22 @@ export const useDataStore = defineStore('data', () => {
   }
 
   function bulkSetDue(targets: Rec[], due: Due | null) {
-    return undoFields(new Map(targets.map((r) => {
+    const patches = new Map<Id, Partial<Rec>>()
+    const changes = new Map<Id, UndoField>()
+    for (const r of targets) {
       const next = due && !due.time && !due.repeat ? { ...r.due, date: due.date } : due
-      return [r.id, changeDue(r, next)]
-    })))
+      const before = plain(r.due)
+      const after = plain(next)
+      patches.set(r.id, { due: plain(next) })
+      changes.set(r.id, current => same(current.due, after) ? { due: before } : undefined)
+    }
+    updateRecords(patches)
+    return undoFields(changes)
   }
 
   function bulkToggleDone(targets: Rec[], markDone: boolean, stock?: StockConfig) {
     const ts = Date.now()
+    const patches = new Map<Id, Partial<Rec>>()
     const changes = new Map<Id, UndoField>()
     for (const r of targets) {
       if (markDone && !r.parentId && stock && typeof r.values[stock.amountProp] === 'number') {
@@ -2323,19 +1888,24 @@ export const useDataStore = defineStore('data', () => {
         const before = purchaseFields(r)
         const after = purchaseFields(next)
         const { amountProp } = stock
-        updateRecord(r.id, { ...tick(next), values: next.values, stockBuy: next.stockBuy })
+        patches.set(r.id, { ...tick(next), values: next.values, stockBuy: next.stockBuy })
         changes.set(r.id, current => current.pageId === before.pageId && !current.parentId
           ? undoPurchase(current, before, after, amountProp)
           : undefined)
       } else if (markDone && r.due?.repeat) {
-        changes.set(r.id, changeDue(r, { ...r.due, date: nextRepeatDate(r.due, ts) }))
+        const next = { ...r.due, date: nextRepeatDate(r.due, ts) }
+        const before = plain(r.due)
+        const after = plain(next)
+        patches.set(r.id, { due: plain(next) })
+        changes.set(r.id, current => same(current.due, after) ? { due: before } : undefined)
       } else {
         const before = tick(r)
         const after = markDone ? { done: true, doneAt: ts, tickedAt: ts } : { done: false, doneAt: undefined, tickedAt: undefined }
-        updateRecord(r.id, after)
+        patches.set(r.id, after)
         changes.set(r.id, current => same(tick(current), after) ? before : undefined)
       }
     }
+    updateRecords(patches)
     return { applied: changes.size, undo: undoFields(changes) }
   }
 
@@ -2570,65 +2140,70 @@ export const useDataStore = defineStore('data', () => {
         return completed(change)
       }
 
-      const publish: (() => void)[] = []
-      const result = await db.batch(async (writer, getMeta, getAll) => {
-        const [id, pagesOnDisk, recordsOnDisk, learnedOnDisk, times, lines, deleted] = await Promise.all([
-          getMeta('datasetId'), getAll('pages'), getAll('records'), getMeta('learned'), getMeta('stamps'),
-          quick ? getAll('entries') : [], made ? getMeta('gone') : undefined
-        ])
-        if (id !== dataset) return 'replaced' as const
-        if (!live()) return 'stale' as const
-        const hosts = Object.fromEntries(pagesOnDisk.map(p => [p.id, p]))
-        const rows = Object.fromEntries(recordsOnDisk.map(r => [r.id, r]))
-        lines.sort((a, b) => a.at - b.at)
-        const issue = checkTargets(pages.value) ?? checkTargets(hosts)
-        if (issue || !matches(rows, hosts, lines)) {
-          // A delayed tab message must not leave the next picker with the same stale selection.
-          const affected = new Set([...expected.keys(), ...descendants(roots, rows).map(r => r.id), ...(entry?.recordIds ?? [])])
-          refreshSelection(affected, new Set([...from, ...targets.keys()]), rows, hosts)
-          if (quick) {
-            if (entry) take('entries', entry.id, lines.find(e => e.id === entry.id))
-            const latest = clarification(lines, quick)
-            if (latest && latest.id !== entry?.id) take('entries', latest.id, latest)
+      const endScope = beginTouchScope(start)
+      try {
+        const publish: (() => void)[] = []
+        const result = await db.batch(async (writer, getMeta, getAll) => {
+          const [id, pagesOnDisk, recordsOnDisk, learnedOnDisk, times, lines, deleted] = await Promise.all([
+            getMeta('datasetId'), getAll('pages'), getAll('records'), getMeta('learned'), getMeta('stamps'),
+            quick ? getAll('entries') : [], made ? getMeta('gone') : undefined
+          ])
+          if (id !== dataset) return 'replaced' as const
+          if (!live()) return 'stale' as const
+          const hosts = Object.fromEntries(pagesOnDisk.map(p => [p.id, p]))
+          const rows = Object.fromEntries(recordsOnDisk.map(r => [r.id, r]))
+          lines.sort((a, b) => a.at - b.at)
+          const issue = checkTargets(pages.value) ?? checkTargets(hosts)
+          if (issue || !matches(rows, hosts, lines)) {
+            // A delayed tab message must not leave the next picker with the same stale selection.
+            const affected = new Set([...expected.keys(), ...descendants(roots, rows).map(r => r.id), ...(entry?.recordIds ?? [])])
+            refreshSelection(affected, new Set([...from, ...targets.keys()]), rows, hosts)
+            if (quick) {
+              if (entry) take('entries', entry.id, lines.find(e => e.id === entry.id))
+              const latest = clarification(lines, quick)
+              if (latest && latest.id !== entry?.id) take('entries', latest.id, latest)
+            }
+            return issue ?? 'stale' as const
           }
-          return issue ?? 'stale' as const
-        }
 
-        const batch: Publication = {
-          writer, publish, start,
-          publishHeld(row) {
-            if (editable(rows[row.id])) refill(records.value[row.id]!, row)
+          const batch: Publication = {
+            writer, publish, start,
+            publishHeld(row) {
+              if (editable(rows[row.id])) refill(records.value[row.id]!, row)
+            }
           }
-        }
-        const words = (learnedOnDisk as Learned | undefined) ?? {}
-        const change = changes(rows, hosts, words)
-        if (typeof change === 'string') return change
-        const { create, page, updates, route, dropId } = change
-        if (create) saveMany('pages', [page], batch)
-        else if (single?.byTitle && !same(pages.value[page.id], page)) {
-          publish.push(() => {
-            if ((touched.get(`pages:${page.id}`) ?? 0) <= start) take('pages', page.id, page)
-          })
-        }
-        saveMany('records', updates, batch)
-        if (route) saveMany('entries', [route.after], batch)
-        if (dropId) dropMovePage(dropId, batch, deleted as Gone | undefined)
-        if (change.words !== words) {
-          const saved = { settings: 0, learned: 0, ...times as Partial<Stamps> }
-          see(saved.learned)
-          const meta = new Map<string, unknown>([['learned', change.words], ['stamps', { ...saved, learned: stamp() }]])
-          for (const [key, value] of meta) writer.setMeta(key, value)
-          publish.push(() => {
-            readMeta(meta)
-            tell('meta', [...meta.keys()])
-          })
-        }
-        return completed(change)
-      }, current, { kinds: ['records'], ids: [...expected.keys()] })
-      if (datasetId !== dataset) return 'replaced' as const
-      for (const update of publish) update()
-      if (publish.length) changed()
-      return result
+          const words = (learnedOnDisk as Learned | undefined) ?? {}
+          const change = changes(rows, hosts, words)
+          if (typeof change === 'string') return change
+          const { create, page, updates, route, dropId } = change
+          if (create) saveMany('pages', [page], batch)
+          else if (single?.byTitle && !same(pages.value[page.id], page)) {
+            publish.push(() => {
+              if ((touched.get(`pages:${page.id}`) ?? 0) <= start) take('pages', page.id, page)
+            })
+          }
+          saveMany('records', updates, batch)
+          if (route) saveMany('entries', [route.after], batch)
+          if (dropId) dropMovePage(dropId, batch, deleted as Gone | undefined)
+          if (change.words !== words) {
+            const saved = { settings: 0, learned: 0, ...times as Partial<Stamps> }
+            see(saved.learned)
+            const meta = new Map<string, unknown>([['learned', change.words], ['stamps', { ...saved, learned: stamp() }]])
+            for (const [key, value] of meta) writer.setMeta(key, value)
+            publish.push(() => {
+              readMeta(meta)
+              tell('meta', [...meta.keys()])
+            })
+          }
+          return completed(change)
+        }, current, { kinds: ['records'], ids: [...expected.keys()] })
+        if (datasetId !== dataset) return 'replaced' as const
+        for (const update of publish) update()
+        if (publish.length) changed()
+        return result
+      } finally {
+        endScope()
+      }
     }
 
     return { total: recordsAtOpen.length, trashed: recordsAtOpen.filter(r => r.deletedAt).length, run }
@@ -2689,7 +2264,7 @@ export const useDataStore = defineStore('data', () => {
     const used = new Set(Object.values(records.value).map(r => r.deletedAt).filter((at): at is number => !!at))
     while (used.has(now)) now++
     const removed = descendants(ids).filter(r => !r.deletedAt).map(r => r.id)
-    for (const id of removed) updateRecord(id, { deletedAt: now })
+    updateRecords(new Map(removed.map(id => [id, { deletedAt: now }])))
     return prepareRecordChange(removed, (rows, hosts) => {
       const restore = new Set(removed.filter(id => editable(rows[id]) && rows[id]?.deletedAt === now))
       const fallback = Object.values(hosts).find(p => p.kind === 'inbox' && !p.deletedAt)
@@ -2733,113 +2308,26 @@ export const useDataStore = defineStore('data', () => {
       return true
     }).sort((a, b) => depthOf(a) - depthOf(b))
 
+    const patches = new Map<Id, Partial<Rec>>()
     for (const id of roots) {
       const rec = records.value[id]
-      if (!rec) continue
+      if (!rec || patches.has(id)) continue
       const at = rec.deletedAt
       if (!at) continue
       const host = pages.value[rec.pageId]
       const targetPageId = host && !host.deletedAt ? rec.pageId : inbox.value.id
       const rehomed = targetPageId !== rec.pageId
-      const parentAlive = !!rec.parentId && !!records.value[rec.parentId] && !records.value[rec.parentId]?.deletedAt && !rehomed
+      const parentRec = rec.parentId ? records.value[rec.parentId] : undefined
+      const parentAlive = !!parentRec && (!parentRec.deletedAt || patches.has(parentRec.id)) && !rehomed
       for (const child of descendants([id])) {
-        if (child.deletedAt !== at) continue
+        if (child.deletedAt !== at || patches.has(child.id)) continue
         const patch: Partial<Rec> = { deletedAt: null }
         if (rehomed) patch.pageId = targetPageId
         if (child.id === id && rec.parentId && !parentAlive) patch.parentId = null
-        updateRecord(child.id, patch)
+        patches.set(child.id, patch)
       }
     }
-  }
-
-  /**
-   * Drag and Alt+↑/↓ (v22, Josh #3): puts a record at `index` of a group as `groups` show it. A view sorted by a
-   * property turns «Вручную» first, the rows keeping the order they had on screen; a drop into another group of
-   * a «Выбор» property sets that value. Returns the group it joined (null within its own), whether the sort
-   * changed, and how to take it all back; null when it cannot go there. A null index only requests a column.
-   */
-  function placeRecord(
-    pageId: Id,
-    viewId: Id,
-    groups: Group[],
-    recId: Id,
-    to: string,
-    index: number | null,
-    opts?: { propId?: Id, due?: Due | null, allowDueMove?: boolean }
-  ) {
-    const page = pages.value[pageId]
-    const view = page?.views.find(v => v.id === viewId)
-    const rec = records.value[recId]
-    if (!page || !view || !rec) return null
-    const propId = opts?.propId ?? (view.groupBy && view.groupBy !== 'due' ? view.groupBy : undefined)
-    const prop = propId ? page.props.find(p => p.id === propId && p.type === 'select') : undefined
-    const allowDueMove = Boolean(opts?.allowDueMove && opts.due !== undefined)
-    const plan = dropOrder(view, groups, index)
-
-    // Equal-order tie protection: if target column has equal orders among neighbours in manual mode, normalize it cleanly
-    const targetGroup = groups.find(g => g.key === to)
-    if (!plan.previousSort && plan.index !== null && targetGroup) {
-      const others = targetGroup.records.filter(r => r.id !== recId)
-      const hasTie = others.some((r, i) => i > 0 && others[i - 1]!.order >= r.order)
-      if (hasTie) {
-        const base = others.reduce((m, r) => Math.min(m, r.order), 0)
-        others.forEach((r, i) => plan.positions.set(r.id, base + i * 2))
-      }
-    }
-
-    const orders = (r: Rec) => plan.positions.get(r.id) ?? r.order
-    const place = dropPlace(groups, prop, rec, to, plan.index, orders, allowDueMove)
-    if (!place) return null
-    const dueChanged = Boolean(place.into && allowDueMove)
-    const nextDue = dueChanged ? opts!.due! : rec.due
-    const old = {
-      parentId: rec.parentId,
-      order: rec.order,
-      hasGroup: !!prop && Object.hasOwn(rec.values, prop.id),
-      group: prop ? rec.values[prop.id] : undefined,
-      due: rec.due
-    }
-    const oldOption = prop?.options?.some(option => option.id === old.group) ?? false
-    const nextGroup = place.into && prop ? place.values[prop.id] : undefined
-    const ordering = applyDropOrder(pageId, viewId, recId, plan)
-    updateRecord(recId, {
-      order: place.order,
-      values: place.values,
-      ...(dueChanged ? { due: nextDue } : {})
-    })
-    const undoDepartment = place.into && prop ? teachDepartment(recId, prop.id, old.group, nextGroup) : undefined
-    const departmentVersion = place.into && prop && departmentProp(page)?.id === prop.id ? { stamp: page.updatedAt } : undefined
-    let undone = false
-    const undo = () => {
-      if (undone) return 'restored' as const
-      const current = records.value[recId]
-      if (!pages.value[pageId] || pages.value[pageId]?.deletedAt || !current || current.deletedAt || current.pageId !== pageId || current.parentId !== old.parentId || current.order !== place.order) return 'conflict' as const
-      if (ordering.conflict()) return 'conflict' as const
-      undone = true
-      let partial = false
-      let values: Rec['values'] | undefined
-      let restoreDue = false
-      const currentProp = prop && pages.value[pageId]?.props.find(p => p.id === prop.id && p.type === 'select')
-      const optionKept = !oldOption || !!currentProp?.options?.some(option => option.id === old.group)
-      const departmentUnchanged = !departmentVersion || pages.value[pageId]?.updatedAt === departmentVersion.stamp
-      if (dueChanged) {
-        if (JSON.stringify(current.due) === JSON.stringify(nextDue)) restoreDue = true
-        else partial = true
-      } else if (place.into && currentProp && optionKept && departmentUnchanged && current.values[currentProp.id] === nextGroup) {
-        values = { ...current.values }
-        if (old.hasGroup) values[currentProp.id] = old.group!
-        else delete values[currentProp.id]
-      } else if (place.into) partial = true
-      updateRecord(recId, {
-        order: old.order,
-        ...(values ? { values } : {}),
-        ...(restoreDue ? { due: old.due } : {})
-      })
-      if (values) undoDepartment?.()
-      if (!ordering.restore()) partial = true
-      return partial ? 'partial' as const : 'restored' as const
-    }
-    return { into: place.into, manual: Boolean(plan.previousSort), undo }
+    updateRecords(patches)
   }
 
   /** «Очистить купленное» (v22, N9): the ticked records a view shows go to Корзина at once, and «Отменить» brings them back */
@@ -2876,8 +2364,10 @@ export const useDataStore = defineStore('data', () => {
   function preparePurge(item: typeof trash.value[number] | 'all') {
     const dataset = datasetId
     function scope(hosts: Record<Id, Page>, rows: Record<Id, Rec>) {
-      const removed = Object.values(hosts).filter(p => p.deletedAt && (item === 'all'
-        || (item.kind === 'page' && p.id === item.page.id && p.deletedAt === item.at)))
+      const removed = Object.values(hosts).filter(p => p.deletedAt && (
+        (item === 'all' && p.kind !== 'template')
+        || (item !== 'all' && item.kind === 'page' && p.id === item.page.id && p.deletedAt === item.at)
+      ))
       const pageIds = new Set(removed.map(p => p.id))
       const roots = Object.values(rows).filter(r => pageIds.has(r.pageId) || (r.deletedAt && (item === 'all'
         || (item.kind === 'record' && r.id === item.rec.id && r.deletedAt === item.at
@@ -2929,112 +2419,6 @@ export const useDataStore = defineStore('data', () => {
     const recordsDue = Object.values(storedRecords.value).filter(r => r.deletedAt && r.deletedAt < limit)
     purgeRecords(recordsDue.map(r => r.id), writer)
     return pagesDue.length > 0 || recordsDue.length > 0
-  }
-
-  // record templates (v24, И9, И7): kept on their page, never records
-
-  /** A template and the page it belongs to */
-  function templateOf(id: Id) {
-    return findTemplate(livePages.value, id)
-  }
-
-  /** The page's templates, with `tpl` put in or taken out at its place */
-  function placeTemplate(pageId: Id, tpl: RecTemplate, at: number | null) {
-    const list = (pages.value[pageId]?.templates ?? []).filter(t => t.id !== tpl.id)
-    if (at !== null) list.splice(Math.min(at, list.length), 0, tpl)
-    updatePage(pageId, { templates: list })
-  }
-
-  /**
-   * «Сделать шаблоном»: the record's body and its subitems, unticked, become a template of its page named after it; a
-   * template of that name is updated instead. The record stays as it is. `undo` takes exactly that back
-   */
-  function makeTemplate(recId: Id): { tpl: RecTemplate, page: Page, updated: boolean, undo: () => void } | null {
-    const rec = records.value[recId]
-    const page = rec && pages.value[rec.pageId]
-    if (!rec || !page) return null
-    const list = page.templates ?? []
-    const at = list.findIndex(t => t.name === rec.text)
-    const had = list[at]
-    const values: Rec['values'] = {}
-    for (const p of page.props) {
-      if (isSystemPropType(p.type) || isStockProperty(page, p.id)) continue
-      const v = rec.values[p.id]
-      if (v !== null && v !== undefined && v !== '' && v !== false) values[p.id] = v
-    }
-    const tpl: RecTemplate = {
-      id: had?.id ?? uid('t'),
-      name: rec.text,
-      body: copyDoc(bodyOf(rec)),
-      subs: subitemsOf(rec.id).map(s => s.text),
-      ...(Object.keys(values).length ? { values } : {})
-    }
-    placeTemplate(page.id, tpl, had ? at : list.length)
-    return { tpl, page, updated: !!had, undo: () => placeTemplate(page.id, had ?? tpl, had ? at : null) }
-  }
-
-  function updateTemplate(id: Id, patch: Partial<Omit<RecTemplate, 'id'>>) {
-    const found = templateOf(id)
-    if (!found) return
-    updatePage(found.page.id, { templates: found.page.templates!.map(t => t.id === id ? { ...t, ...patch } : t) })
-  }
-
-  /** «Удалить шаблон» (medium): it goes at once and `undo` puts it back in its place; records made by it stay */
-  function removeTemplate(id: Id): { tpl: RecTemplate, page: Page, undo: () => void } | null {
-    const found = templateOf(id)
-    if (!found) return null
-    const at = found.page.templates!.findIndex(t => t.id === id)
-    placeTemplate(found.page.id, found.tpl, null)
-    return { ...found, undo: () => placeTemplate(found.page.id, found.tpl, at) }
-  }
-
-  /** Creates a blank record template directly on a page so templates do not require creating a record first. */
-  function createTemplate(pageId: Id, name = 'Новый шаблон'): RecTemplate | null {
-    const page = pages.value[pageId]
-    if (!page || page.deletedAt || page.kind !== 'page') return null
-    const list = page.templates ?? []
-    const tpl: RecTemplate = { id: uid('t'), name: name.trim() || 'Новый шаблон', body: null, subs: [] }
-    placeTemplate(page.id, tpl, list.length)
-    return tpl
-  }
-
-  /** A record made by a template (v24, item 6) gets a copy of its body, subitems (unticked), and saved property values */
-  function fillFromTemplate(recId: Id, tplId: Id) {
-    const found = templateOf(tplId)
-    const rec = records.value[recId]
-    if (!found || !rec) return []
-    const host = pages.value[rec.pageId]
-    if (found.tpl.values && Object.keys(found.tpl.values).length && host) {
-      const valid: Rec['values'] = {}
-      for (const [propId, v] of Object.entries(found.tpl.values)) {
-        const prop = host.props.find(p => p.id === propId)
-        if (!prop || isSystemPropType(prop.type) || isStockProperty(host, prop.id) || !hasValue(v)) continue
-        if (prop.type === 'select' && (typeof v !== 'string' || !prop.options?.some(o => o.id === v))) continue
-        if (prop.type === 'number' && typeof v !== 'number') continue
-        if (prop.type === 'checkbox' && typeof v !== 'boolean') continue
-        if ((prop.type === 'text' || prop.type === 'date') && typeof v !== 'string') continue
-        valid[propId] = v
-      }
-      if (Object.keys(valid).length) updateRecord(rec.id, { values: { ...valid, ...rec.values } })
-    }
-    const body = copyDoc(found.tpl.body)
-    if (body) {
-      // The composer has already filed the note. Keep its blocks above the template's.
-      const note = bodyOf(rec)
-      if (note?.content) body.content = [...note.content, ...body.content ?? []]
-      setBody({ kind: 'record', id: rec.id }, body)
-    }
-    return addGeneratedRows(rec.pageId, rec.id, found.tpl.subs.map(text => ({ text, due: null })), rec.via)
-  }
-
-  /** 1-tap Notion template instantiation: creates a record immediately with the template's name, properties, body, and subitems. */
-  function createFromRecordTemplate(pageId: Id, tplId: Id): Rec | null {
-    const page = pages.value[pageId]
-    const tpl = page?.templates?.find(t => t.id === tplId)
-    if (!page || page.deletedAt || !tpl) return null
-    const rec = addRecord({ pageId: page.id, text: tpl.name || 'Новая запись', via: 'manual' }, 'inline')
-    fillFromTemplate(rec.id, tpl.id)
-    return records.value[rec.id] ?? rec
   }
 
   // sections
@@ -3205,8 +2589,43 @@ export const useDataStore = defineStore('data', () => {
     if (kept) changed()
   }
 
+  const UNDO_MARKS_TTL_MS = 24 * 60 * 60_000
+  const UNDO_MARKS_CAP = 256
+
+  function pruneUndoMarks(marks: UndoMarks, here: ImportData, goneMap: Gone, changedPages: Map<Id, number>): UndoMarks {
+    const cutoff = Date.now() - UNDO_MARKS_TTL_MS
+    const pagesById = new Map(here.pages.map(p => [p.id, p]))
+    const kept: [string, [number, number]][] = []
+    for (const [key, pair] of Object.entries(marks)) {
+      const [, afterUndo] = pair
+      if (!Number.isFinite(afterUndo) || afterUndo < cutoff) continue
+      const sep = key.indexOf(':')
+      if (sep <= 0) continue
+      const prefix = key.slice(0, sep)
+      const id = key.slice(sep + 1)
+      if (prefix === 'schema') {
+        const currentStamp = changedPages.get(id) ?? pagesById.get(id)?.updatedAt
+        if (currentStamp !== afterUndo) continue
+      } else if (prefix === 'records' || prefix === 'pages' || prefix === 'sections') {
+        if (goneMap[prefix][id] !== afterUndo) continue
+      } else {
+        continue
+      }
+      kept.push([key, pair])
+    }
+    if (kept.length > UNDO_MARKS_CAP) {
+      kept.sort((a, b) => b[1][1] - a[1][1])
+      kept.length = UNDO_MARKS_CAP
+    }
+    return Object.fromEntries(kept)
+  }
+
   /** Read the merge base under the write lock: a peer may have committed before its notification arrives. */
-  async function datasetBatch<T>(expected: string | undefined, apply: (here: ImportData, batch: Staged) => { result: T, learned: Learned }) {
+  async function datasetBatch<T>(
+    expected: string | undefined,
+    apply: (here: ImportData, batch: Staged) => { result: T, learned: Learned },
+    opts: { readMarks?: boolean } = {}
+  ) {
     if (!storage.value || storageError.value) throw new Error('Storage unavailable')
     const start = seq
     const current = () => !replacing && datasetId === expected && seq === start
@@ -3214,7 +2633,8 @@ export const useDataStore = defineStore('data', () => {
     const result = await storage.value.batch(async (writer, getMeta, getAll) => {
       const [id, pages, records, sections, words, deleted, times, marks] = await Promise.all([
         getMeta('datasetId'), getAll('pages'), getAll('records'), getAll('sections'),
-        getMeta('learned'), getMeta('gone'), getMeta('stamps'), getMeta('importUndo')
+        getMeta('learned'), getMeta('gone'), getMeta('stamps'),
+        opts.readMarks ? getMeta('importUndo') : Promise.resolve(undefined)
       ])
       if (!current() || id !== expected || unsaved.value) throw new Error('Data changed during transaction')
       const here = { pages, records, sections, learned: (words as Learned | undefined) ?? {} }
@@ -3271,10 +2691,16 @@ export const useDataStore = defineStore('data', () => {
         for (const id of ids) batch.marks[`${kind}:${id}`] = [added.versions.get(id)!, batch.gone[kind][id]!]
       }
       saveMany('pages', undo.changed, batch)
-      for (const page of undo.changed) batch.marks[`schema:${page.id}`] = [added.versions.get(page.id)!, page.updatedAt!]
-      if (batch.meta.has('gone') || undo.changed.length) batch.writer.setMeta('importUndo', batch.marks)
+      const changedPages = new Map<Id, number>()
+      for (const page of undo.changed) {
+        batch.marks[`schema:${page.id}`] = [added.versions.get(page.id)!, page.updatedAt!]
+        changedPages.set(page.id, page.updatedAt!)
+      }
+      if (batch.meta.has('gone') || undo.changed.length) {
+        batch.writer.setMeta('importUndo', pruneUndoMarks(batch.marks, here, batch.gone, changedPages))
+      }
       return { result: undo.kept, learned: undo.learned }
-    })
+    }, { readMarks: true })
   }
 
   /** «Удалить всё»: back to the first run, the key goes too, and sync's key with it; the bucket is left as it is */
@@ -3322,6 +2748,7 @@ export const useDataStore = defineStore('data', () => {
   async function syncIfCurrent(expected: CloudMeta, write: (writer: SyncWriter, latest: number) => void) {
     let change: Change | null = null
     let end = seq
+    const endScope = beginTouchScope(end)
     try {
       const applied = await mergeBatch(saved => cloud.value === expected && same(saved, expected), (writer, latest) => {
         try {
@@ -3338,6 +2765,8 @@ export const useDataStore = defineStore('data', () => {
       // Reload only the aborted writes. Anything the person changed since the pull wins.
       if (change) await receive(change, end)
       throw e
+    } finally {
+      endScope()
     }
   }
 
@@ -3547,13 +2976,63 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
+  const {
+    propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, setPageHasDone, updateView, removeOption, retypeProp, removeProp
+  } = createPropertyActions({
+    pages,
+    records,
+    liveRecords,
+    updatePage,
+    editable,
+    refreshSelection,
+    prepareRecordChange: (ids, change, scope) => prepareRecordChange(ids, change, scope)
+  })
+
+  const {
+    placeHomePage, canPlaceSubtree, placeSubtree, placeTreeRecord, placeRecord
+  } = createPlacementActions({
+    pages,
+    records,
+    sections,
+    byParent,
+    homePages,
+    recordsOf,
+    subitemsOf,
+    updatePage,
+    updateView,
+    updateRecord,
+    teachDepartment
+  })
+
+  const {
+    applyQuickStart, savePageAsTemplate, updatePageTemplate, removePageTemplate, createFromPageTemplate,
+    templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate
+  } = createTemplateActions({
+    pages,
+    records,
+    settings,
+    livePages,
+    recordsOf,
+    subitemsOf,
+    makePage,
+    savePage: (page, mode) => save('pages', page, mode),
+    savePageWithRecords,
+    updatePage,
+    updateRecord,
+    addRecord,
+    addGeneratedRows,
+    setSettings,
+    follow,
+    setBody: (owner, doc) => setBody(owner, doc)
+  })
+
   return {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
     unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, discardConflictedEdits, canReload,
     noBackup, recovery, restoreRecovery, discardRecovery,
     livePages, pageTemplates, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
-    init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
+    init, setSettings, markCopied, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, applyQuickStart, savePageAsTemplate, updatePageTemplate, removePageTemplate, createFromPageTemplate, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, removeOption, retypeProp, removeProp,
     addRecord, addGeneratedRows, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, preparePurge,

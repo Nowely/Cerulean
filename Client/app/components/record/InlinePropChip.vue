@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Inline editable property pill rendered directly on list rows (due date, select option, number counter, date, text).
 // At rest it stays quiet Notion metadata; one tap edits right in place without navigating away from the list.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
@@ -24,8 +24,9 @@ const props = defineProps<{
   day?: boolean
   readonly?: boolean
   startEmpty?: boolean
+  autoFocus?: boolean
 }>()
-const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
+const emit = defineEmits<{ 'open-change': [id: Id, open: boolean], 'escape-close': [] }>()
 
 const data = useDataStore()
 const now = useNow()
@@ -60,8 +61,11 @@ const showChip = computed(() => !!text.value || canStartEmptyNumber.value || (is
 const choosing = ref(false)
 const stepOpen = ref(false)
 const editOpen = ref(false)
+const editMounted = ref(false)
+const openedByKeyboard = ref(false)
 const draft = ref('')
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
+const triggerBtn = useTemplateRef<HTMLButtonElement>('triggerBtn')
 
 function setValue(v: string | number | boolean | null) {
   if (!props.prop) return
@@ -82,15 +86,21 @@ function choose(v: string | null) {
   choosing.value = false
 }
 
-function closeStep() {
+function closeStep(reason?: 'outside' | 'escape' | 'timeout' | 'back') {
   stepOpen.value = false
+  openedByKeyboard.value = false
+  if (reason === 'escape') {
+    if (text.value) void nextTick(() => triggerBtn.value?.focus({ preventScroll: true }))
+    else emit('escape-close')
+  }
 }
 
-function startNumber() {
+function startNumber(event?: MouseEvent) {
   if (props.readonly || !counter.value) return
   if (!hasValue(value.value)) {
     setValue(1)
   } else if (!Number.isFinite(value.value)) return void openNumberEdit()
+  openedByKeyboard.value = event?.detail === 0
   stepOpen.value = true
 }
 
@@ -103,6 +113,7 @@ function stepNumber(direction: -1 | 1) {
 
 async function openNumberEdit() {
   draft.value = value.value == null ? '' : String(value.value).replace('.', ',')
+  editMounted.value = true
   editOpen.value = true
   await nextTick()
   draftInput.value?.focus()
@@ -110,6 +121,7 @@ async function openNumberEdit() {
 
 async function openTextEdit() {
   draft.value = value.value == null ? '' : String(value.value)
+  editMounted.value = true
   editOpen.value = true
   await nextTick()
   draftInput.value?.focus()
@@ -138,16 +150,20 @@ watch([editorOpen, () => props.rec.id], ([open, id]) => {
     emit('open-change', id, true)
   }
 })
-watch([() => props.page.id, () => props.rec.id, () => props.startEmpty, counter, () => props.readonly], closeStep)
+watch(editOpen, (editing, was) => {
+  if (was && !editing) closeStep()
+})
+watch(() => props.startEmpty, (start, was) => {
+  if (start) stepOpen.value = true
+  else if (was && !text.value) closeStep()
+}, { immediate: true })
+watch([() => props.page.id, () => props.rec.id, counter, () => props.readonly], () => closeStep())
 onBeforeUnmount(() => {
   closeStep()
   if (reportedId) {
     emit('open-change', reportedId, false)
     reportedId = null
   }
-})
-onMounted(() => {
-  if (props.startEmpty) stepOpen.value = true
 })
 </script>
 
@@ -277,27 +293,27 @@ onMounted(() => {
       >{{ text }}</span>
       <CounterSteps
         v-else-if="stepOpen"
-        class="text-highlighted"
+        :value="text || '—'"
         :name="prop.name"
         :decrease="`Уменьшить «${prop.name}»: ${rec.text}`"
         :edit="`Изменить «${prop.name}»: ${rec.text}`"
         :increase="`Увеличить «${prop.name}»: ${rec.text}`"
         :editing="editOpen"
         :empty="!text"
+        :auto-focus="openedByKeyboard || autoFocus"
         @step="stepNumber"
         @edit="openNumberEdit"
         @close="closeStep"
-      >
-        <span>{{ text || '—' }}</span>
-      </CounterSteps>
+      />
       <button
         v-else-if="text"
+        ref="triggerBtn"
         type="button"
         class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-2 text-13 text-toned tabular-nums transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
         :class="{ 'bg-pressed': editOpen }"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
-        @click="counter ? startNumber() : openNumberEdit()"
+        @click="event => counter ? startNumber(event) : openNumberEdit()"
       >
         {{ text }}
       </button>
@@ -364,12 +380,12 @@ onMounted(() => {
 
   <!-- Shared compact editor dialog for exact number, text, or URL editing -->
   <AdaptiveOverlay
-    v-if="prop && (prop.type === 'number' || prop.type === 'text' || prop.type === 'url') && editOpen"
+    v-if="prop && (prop.type === 'number' || prop.type === 'text' || prop.type === 'url') && editMounted"
     v-model:open="editOpen"
     :title="prop.name"
     :subtitle="rec.text"
     dialog
-    @closed="closeStep"
+    @closed="editMounted = false; closeStep()"
   >
     <!-- A bare host is valid here, as in the other editors. safeHref controls which values become links. -->
     <form

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useInlineCapture, type CapturePreview } from '~/composables/useInlineCapture'
+import { useBackLayer } from '~/composables/useBackLayer'
+import { useScreen } from '~/composables/useScreen'
 import { optionColor } from '~/domain/props'
 import { stockSection } from '~/domain/stock'
 import type { Id, Page, PropOption, Rec, StockConfig, ViewDef } from '~/domain/types'
@@ -26,6 +28,7 @@ const emit = defineEmits<{
 }>()
 
 const data = useDataStore()
+const { isDesktop } = useScreen()
 const open = ref(false)
 const text = ref('')
 const input = useTemplateRef<HTMLInputElement>('input')
@@ -38,6 +41,15 @@ const option = computed(() => groupProp.value?.options?.find(o => o.id === optio
 const label = computed(() => props.group?.stock ? 'Добавить запас' : props.group ? `Добавить в «${props.group.label}»` : 'Добавить в группу')
 const title = computed(() => props.group?.stock ? 'Новый запас' : option.value ? `Добавить в «${option.value.name}»` : label.value)
 const session = ref<{ pageId: Id, viewId: Id, groupBy: ViewDef['groupBy'], stock?: StockConfig }>()
+
+useBackLayer(
+  () => !isDesktop.value && open.value && !props.group && Boolean(optionId.value),
+  () => {
+    optionId.value = undefined
+    error.value = ''
+  },
+  2
+)
 
 watch(open, (on) => {
   emit('editing', on)

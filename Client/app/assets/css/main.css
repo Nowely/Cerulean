@@ -448,6 +448,18 @@
   }
 }
 
+/* Vertical-only 44pt touch target for adjacent inline buttons (e.g. − / value / + steppers) with 0px horizontal overlap */
+@utility hit-y-44 {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block: min(0px, calc((100% - 44px) / 2));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,

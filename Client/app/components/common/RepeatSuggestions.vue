@@ -23,13 +23,31 @@ const rows = computed(() => (all.value ? props.matches : props.matches.slice(0, 
 
 <template>
   <div
-    class="flex max-h-[min(16rem,calc(var(--vvh,100dvh)*0.45))] flex-col overflow-y-auto overscroll-contain px-1.5 pb-1"
+    class="flex max-h-[min(16rem,calc(var(--vvh,100dvh)*0.45))] flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-1.5 pt-1 pb-1"
     data-repeat-suggestions
     role="group"
     aria-label="Добавить снова"
     @pointerdown.prevent
     @mousedown.prevent
   >
+    <div class="flex h-10 shrink-0 items-center gap-1.5 pl-2 text-13 font-medium text-toned">
+      <UIcon
+        name="i-lucide-history"
+        class="size-4 text-accent-ink"
+      />
+      Добавить снова
+      <button
+        type="button"
+        class="hit-44 relative ml-auto flex size-9 cursor-pointer items-center justify-center rounded-item hover:bg-hover active:bg-pressed"
+        aria-label="Скрыть подсказки"
+        @click="emit('dismiss')"
+      >
+        <UIcon
+          name="i-lucide-x"
+          class="size-4"
+        />
+      </button>
+    </div>
     <button
       v-for="row in rows"
       :key="row.id"
@@ -66,23 +84,5 @@ const rows = computed(() => (all.value ? props.matches : props.matches.slice(0, 
     >
       {{ all ? 'Свернуть' : `Все совпадения · ${matches.length}` }}
     </button>
-    <div class="order-first flex h-11 shrink-0 items-center gap-1.5 pl-2 text-13 font-medium text-toned">
-      <UIcon
-        name="i-lucide-history"
-        class="size-4 text-accent-ink"
-      />
-      Добавить снова
-      <button
-        type="button"
-        class="ml-auto flex size-11 cursor-pointer items-center justify-center rounded-chip hover:bg-hover active:bg-pressed"
-        aria-label="Скрыть подсказки"
-        @click="emit('dismiss')"
-      >
-        <UIcon
-          name="i-lucide-x"
-          class="size-4"
-        />
-      </button>
-    </div>
   </div>
 </template>

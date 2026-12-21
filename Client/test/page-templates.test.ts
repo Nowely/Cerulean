@@ -270,4 +270,87 @@ describe('User page templates: save, instantiate, isolate, sync, and recover', (
     expect(after.pages[tpl.id]?.kind).toBe('template')
     expect(after.pages[tpl.id]?.starterRecords).toHaveLength(1)
   })
+
+  it('atomically refuses and retries 1-record template instantiation without silent record loss', async () => {
+    const { data, dbName } = await fresh()
+    const src = data.createPage({ title: 'Один пункт' })
+    data.addRecord({ pageId: src.id, text: 'Единственная запись' })
+    const tpl = data.savePageAsTemplate(src.id, { title: 'Шаблон с 1 записью', includeRecords: true })!
+    await data.flush()
+
+    // Refuse the entire atomic batch when creating from a 1-record template
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const origPut = IDBObjectStore.prototype.put
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.name === 'records' && value?.text === 'Единственная запись') throw new DOMException('Full', 'QuotaExceededError')
+      return origPut.call(this, value, key)
+    })
+
+    const created = data.createFromPageTemplate({ templateId: tpl.id })!
+    const createdRec = data.recordsOf(created.id)[0]!
+    expect(createdRec.text).toBe('Единственная запись')
+    expect(await data.canReload()).toBe(false)
+    expect(data.hasUnsavedRecords([createdRec.id])).toBe(true)
+    const mid = await reload(dbName)
+    expect(mid.pages[created.id]).toBeUndefined()
+    expect(mid.records[createdRec.id]).toBeUndefined()
+
+    // Retry commits both the page and its single starter record cleanly
+    spy.mockRestore()
+    await data.retryEdits()
+    expect(await data.canReload()).toBe(true)
+    const after = await reload(dbName)
+    expect(after.pages[created.id]?.title).toBe('Шаблон с 1 записью')
+    expect(after.recordsOf(created.id).map(r => r.text)).toEqual(['Единственная запись'])
+  })
+
+  it('preserves stockUnits/stockBuy and body mentions on template round-trip, resets stale target fields, and keeps templates out of Trash purge-all', async () => {
+    const { data } = await fresh()
+    const targetLink = data.createPage({ title: 'Регламент' })
+    const src = data.createPage({ title: 'Склад' })
+    const stocked = enableStock(data.pages[src.id]!, { amount: 'Осталось', norm: 'Норма', buy: 'Купить', stock: 'Запасы' })
+    data.updatePage(src.id, { props: stocked.props, views: stocked.views, stocks: stocked.stocks })
+    const amountId = stocked.stocks![0]!.amountProp
+    const normId = stocked.stocks![0]!.normProp
+    const mentionDoc: BodyDoc = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'mention', attrs: { id: targetLink.id, label: 'Регламент' } }] }]
+    }
+    data.setBody({ kind: 'page', id: src.id }, mentionDoc)
+    const item = data.addRecord({
+      pageId: src.id,
+      text: 'Кофе',
+      values: { [amountId]: 1, [normId]: 3 },
+      stockUnits: { [amountId]: 'пач' },
+      stockBuy: { [amountId]: true }
+    })
+    data.setBody({ kind: 'record', id: item.id }, mentionDoc)
+
+    const tpl = data.savePageAsTemplate(src.id, { title: 'Склад шаблон', includeRecords: true })!
+    const dest = data.createPage({ title: '' })
+    data.updatePage(dest.id, { hasSubitems: true, subitemsDisplay: 'always', dueDisplay: 'always', titles: true })
+    const applied = data.createFromPageTemplate({ templateId: tpl.id }, { targetPageId: dest.id })!
+    const destAmount = applied.stocks![0]!.amountProp
+    const destRec = data.recordsOf(applied.id)[0]!
+    expect(applied.mentions).toEqual([targetLink.id])
+    expect(destRec.mentions).toEqual([targetLink.id])
+    expect(destRec.stockUnits).toEqual({ [destAmount]: 'пач' })
+    expect(destRec.stockBuy).toEqual({ [destAmount]: true })
+    expect(applied.hasSubitems).toBeUndefined()
+    expect(applied.subitemsDisplay).toBeUndefined()
+    expect(applied.dueDisplay).toBeUndefined()
+    expect(applied.titles).toBeUndefined()
+
+    // Emptying Trash must not purge soft-deleted page templates
+    const trashedPage = data.createPage({ title: 'В корзину' })
+    data.removePage(trashedPage.id)
+    const removedTpl = data.removePageTemplate(tpl.id)!
+    await data.flush()
+    const purgeAll = data.preparePurge('all')
+    expect(await purgeAll()).toBe(true)
+    expect(data.pages[trashedPage.id]).toBeUndefined()
+    expect(data.pages[tpl.id]?.kind).toBe('template')
+    removedTpl.undo()
+    expect(data.pageTemplates.some(t => t.id === tpl.id)).toBe(true)
+  })
 })

@@ -32,6 +32,7 @@ import { departmentProp } from '~/domain/departmentMemory'
 import { emptySide, fileOf, mergeSides, parseFile } from '~/domain/bucket'
 import { mergeSnapshot, parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { applyTemplate, listView } from '~/domain/templates'
+import { disableStock, enableStock } from '~/domain/stock'
 import { newPage, newRecord } from '~/domain/factory'
 import { useDataStore } from '~/stores/data'
 
@@ -351,6 +352,55 @@ describe('Counter format', () => {
     expect(emptyListCounters(page, view, { ...rec, done: true })).toEqual([])
     expect(emptyListCounters(page, view, { ...rec, parentId: 'parent' })).toEqual([])
     expect(emptyListCounters(page, { ...view, layout: 'board' }, rec)).toEqual([])
+    expect(emptyListCounters(page, { ...view, from: 'all' }, rec)).toEqual([])
+    // Non-finite numbers and whitespace-only text quantities do not count as filled
+    view.shown = ['w', 'q', 'stock']
+    expect(choices({ w: Number.NaN, stock: Number.POSITIVE_INFINITY, q: '   ' })).toEqual([weight, stock])
+  })
+
+  it('scrubs and normalizes view.emptyCounters across updateView, updateProp, retypeProp, removeProp, and disableStock', async () => {
+    const data = useDataStore(createPinia())
+    const page = data.createPage({
+      title: 'Инвентарь',
+      props: [{ id: 'takes', name: 'Дубли', type: 'number' }]
+    })
+    const viewId = page.views[0]!.id
+    data.updateView(page.id, viewId, { shown: ['takes'], emptyCounters: ['takes'] })
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toEqual(['takes'])
+
+    // updateView normalizes empty array to undefined
+    data.updateView(page.id, viewId, { emptyCounters: [] })
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toBeUndefined()
+
+    // updateProp({ counter: false }) clears emptyCounters so switching back does not resurrect «С плюсом»
+    data.updateView(page.id, viewId, { emptyCounters: ['takes'] })
+    data.updateProp(page.id, 'takes', { counter: false })
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toBeUndefined()
+    data.updateProp(page.id, 'takes', { counter: true })
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toBeUndefined()
+
+    // retypeProp to non-counter scrubs emptyCounters and undo restores it cleanly
+    data.updateView(page.id, viewId, { emptyCounters: ['takes'] })
+    const retyped = await data.retypeProp(page.id, 'takes', 'select')
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toBeUndefined()
+    expect(await retyped!.undo()).toBe(true)
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toEqual(['takes'])
+
+    // disableStock scrubs removed stock amountProp from emptyCounters across all views
+    const withStock = enableStock(data.pages[page.id]!, { amount: 'Осталось', norm: 'Норма', buy: 'Купить', stock: 'Запасы' })
+    const stockAmt = withStock.stocks![0]!.amountProp
+    const withEmpty = {
+      ...withStock,
+      views: withStock.views.map(v => ({
+        ...v,
+        emptyCounters: v.id === viewId ? ['takes', stockAmt] : [stockAmt]
+      }))
+    }
+    const disabled = disableStock(withEmpty)
+    expect(disabled.views.find(v => v.id === viewId)?.emptyCounters).toEqual(['takes'])
+    for (const v of disabled.views.filter(x => x.id !== viewId)) {
+      expect(v.emptyCounters).toBeUndefined()
+    }
   })
 
   it('steps empty and filled counters without appending display units or replacing malformed values', () => {
@@ -457,7 +507,7 @@ describe('Quantity role', () => {
     expect(quantityProp(page)?.id).toBe(qty.id)
     data.updateView(page.id, page.views[0]!.id, { emptyCounters: [qty.id] })
     const removed = await data.removeProp(page.id, qty.id)
-    expect(page.views[0]!.emptyCounters).not.toContain(qty.id)
+    expect(page.views[0]!.emptyCounters).toBeUndefined()
     expect(page.quantityPropId).toBeUndefined()
     expect(await removed!.undo()).toBe(true)
     expect(page.views[0]!.emptyCounters).toEqual([qty.id])

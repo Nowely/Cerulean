@@ -9,6 +9,7 @@ import { stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
 import CheckBox from '../../common/CheckBox.vue'
+import InlineStepper from '../../common/InlineStepper.vue'
 import OptionPicker from '../../record/OptionPicker.vue'
 import PropValue from '../../record/PropValue.vue'
 import StockEditor from '../../record/StockEditor.vue'
@@ -80,7 +81,7 @@ function save() {
 
 <template>
   <div
-    class="group/cell flex h-[39px] min-w-0 items-center overflow-hidden px-2.5 lg:h-[43px] lg:px-3"
+    class="group/cell flex h-[39px] min-w-0 items-center overflow-x-clip px-2.5 lg:h-[43px] lg:px-3"
     :class="{ 'whitespace-nowrap': column.key === 'due' || prop?.type === 'date' || system }"
   >
     <PropValue
@@ -201,35 +202,16 @@ function save() {
         />
       </button>
     </div>
-    <div
+    <InlineStepper
       v-else-if="prop?.type === 'number' && !readonly && isCounter(page, prop)"
-      class="flex h-10 w-full min-w-0 items-center gap-1 lg:h-11"
-    >
-      <button
-        type="button"
-        class="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted hover:bg-btn-pressed group-hover/cell:flex group-focus-within/cell:flex dark:border-line2"
-        :aria-label="`Уменьшить «${column.name}»: ${rec.text}`"
-        @click.stop="stepNumber(-1)"
-      >
-        −
-      </button>
-      <button
-        type="button"
-        class="h-10 min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted tabular-nums lg:h-11"
-        :aria-label="`${column.name}: ${text || 'Добавить'} — ${rec.text}`"
-        @click="edit"
-      >
-        {{ text }}
-      </button>
-      <button
-        type="button"
-        class="hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted hover:bg-btn-pressed group-hover/cell:flex group-focus-within/cell:flex dark:border-line2"
-        :aria-label="`Увеличить «${column.name}»: ${rec.text}`"
-        @click.stop="stepNumber(1)"
-      >
-        +
-      </button>
-    </div>
+      variant="cell"
+      :value="text"
+      :minus-label="`Уменьшить «${column.name}»: ${rec.text}`"
+      :edit-label="`${column.name}: ${text || 'Добавить'} — ${rec.text}`"
+      :plus-label="`Увеличить «${column.name}»: ${rec.text}`"
+      @step="stepNumber"
+      @edit="edit"
+    />
     <button
       v-else
       type="button"

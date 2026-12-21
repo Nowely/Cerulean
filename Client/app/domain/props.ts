@@ -131,17 +131,23 @@ export function isListCounter(page: Page, prop: PropDef): boolean {
   return isCounter(page, prop) || (prop.type === 'number' && !!page.stocks?.some(s => s.amountProp === prop.id && s.normProp === prop.normProp))
 }
 
+function hasFilledCounterValue(value: Rec['values'][string] | undefined): boolean {
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (typeof value === 'string') return value.trim().length > 0
+  return hasValue(value)
+}
+
 /** A row offers one starter only if none of its visible counters already has a value. */
 export function emptyListCounters(page: Page, view: ViewDef, rec: Rec): PropDef[] {
-  if (view.layout !== 'list' || !view.emptyCounters?.length || rec.done || rec.parentId) return []
+  if (view.layout !== 'list' || (view.from && view.from !== 'self') || !view.emptyCounters?.length || rec.done || rec.parentId) return []
   const choices: PropDef[] = []
   for (const prop of page.props) {
     if (!view.shown.includes(prop.id)) continue
     const value = rec.values[prop.id]
     // Older pages can display a stock amount without an explicit stock configuration.
-    if (prop.normProp && typeof value === 'number') return []
+    if (prop.normProp && typeof value === 'number' && Number.isFinite(value)) return []
     if (!isListCounter(page, prop)) continue
-    if (hasValue(value)) return []
+    if (hasFilledCounterValue(value)) return []
     if (view.emptyCounters.includes(prop.id)) choices.push(prop)
   }
   return choices

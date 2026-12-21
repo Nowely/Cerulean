@@ -190,9 +190,9 @@ function width(col: ListedProp): number {
   if (col.type === 'created' || col.type === 'updated') return 148
   if (col.type === 'checkbox') return 108
   if (col.prop?.normProp) return 120
-  if (col.key === quantityId.value) return 124
+  if (col.key === quantityId.value) return 144
   if (col.type === 'select') return 156
-  if (col.type === 'number') return 112
+  if (col.type === 'number') return 136
   return 184
 }
 </script>

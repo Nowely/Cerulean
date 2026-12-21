@@ -143,7 +143,7 @@ export const WEEK_STARTER: Template = {
 export const STARTERS: Template[] = [...TEMPLATES, WEEK_STARTER]
 
 /** Built-in gallery template: Projects (Board + List + Table + folded Done, Status & Priority & Created, subitems). */
-export const PROJECTS_TEMPLATE: Template = {
+const PROJECTS_TEMPLATE: Template = {
   key: 'projects',
   name: 'Проекты',
   glyph: 'work',
@@ -200,7 +200,7 @@ export const PROJECTS_TEMPLATE: Template = {
 }
 
 /** Built-in gallery template: Expenses (Table with sum footer + grouped List by Category, no done checkboxes). */
-export const EXPENSES_TEMPLATE: Template = {
+const EXPENSES_TEMPLATE: Template = {
   key: 'expenses',
   name: 'Расходы',
   glyph: 'money',
@@ -246,7 +246,7 @@ export const EXPENSES_TEMPLATE: Template = {
 
 const ALL_TEMPLATES: Template[] = [...STARTERS, PROJECTS_TEMPLATE, EXPENSES_TEMPLATE]
 
-export function templateByKey(key: TemplateKey): Template {
+function templateByKey(key: TemplateKey): Template {
   return ALL_TEMPLATES.find(t => t.key === key)!
 }
 
@@ -262,7 +262,13 @@ export function applyTemplate(page: Page, key: TemplateKey): Partial<Page> {
     // A page that only collects has no «Что сюда класть»: nothing is filed there by words
     description: key === 'week' ? '' : page.description.trim() ? page.description : t.description,
     hasDone: t.hasDone,
-    ...(t.hasSubitems ? { hasSubitems: true } : {}),
+    hasSubitems: t.hasSubitems ? true : undefined,
+    subitemsDisplay: undefined,
+    dueDisplay: undefined,
+    titles: undefined,
+    departmentMemory: undefined,
+    templates: undefined,
+    propOrder: undefined,
     noun: t.noun,
     props,
     quantityPropId: quantityProp({ props })?.id,

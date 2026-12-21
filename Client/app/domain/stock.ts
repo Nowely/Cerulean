@@ -278,9 +278,16 @@ export function disableStock(page: Page, target?: StockConfig): Page {
     const matchesRemoved = v.stock && removed.some(s => s.amountProp === v.stock!.amountProp && s.normProp === v.stock!.normProp)
     const nextFilter = v.filter.filter(r => !(removedAmountIds.has(r.field) && isStockRule(page, v, r)))
     const nextShown = matchesRemoved ? v.shown.filter(k => !removedAmountIds.has(k)) : v.shown
-    if (!matchesRemoved && nextFilter.length === v.filter.length) return v
+    const nextEmpty = v.emptyCounters?.filter(k => !removedAmountIds.has(k))
+    const emptyChanged = v.emptyCounters !== undefined && (nextEmpty!.length !== v.emptyCounters.length || !nextEmpty!.length)
+    if (!matchesRemoved && nextFilter.length === v.filter.length && !emptyChanged) return v
     const { stock: _s, ...rest } = v
-    return { ...rest, filter: nextFilter, shown: nextShown }
+    return {
+      ...rest,
+      filter: nextFilter,
+      shown: nextShown,
+      ...(emptyChanged ? { emptyCounters: nextEmpty!.length ? nextEmpty : undefined } : {})
+    }
   })
   const kept = cleaned.filter(v => !removedStockViewIds.has(v.id))
   const hasWorking = kept.some(v => !v.filter.some(r => r.field === 'done' && r.value === true))

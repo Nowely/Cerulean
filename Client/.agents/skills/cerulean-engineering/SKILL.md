@@ -22,7 +22,7 @@ Use this skill alongside `cerulean-craft` whenever designing, implementing, or r
 - Isolate backwards-compatible fallbacks inside `domain/migrate.ts` or documented legacy readers. A name fallback must never hijack or override an explicitly assigned ID.
 
 ## 3. Complete State Machines (No Dead-End States)
-Every blocking, error, conflict, or temporary tool state (`conflict`, `unsaved`, `switching`, `storageError`, `InboxTriage`, `CounterTool`, `RecentDone`, `RepeatSuggestions`) must define all four transitions before shipping:
+Every blocking, error, conflict, or temporary tool state (`conflict`, `unsaved`, `switching`, `storageError`, `InboxTriage`, `CounterSteps`, `CounterStart`, `RecentDone`, `RepeatSuggestions`) must define all four transitions before shipping:
 1. **Escape hatch:** a user-reachable discard, cancel, or retry action so no unretryable conflict or storage failure can permanently deadlock sync, reload, import, or navigation.
 2. **Platform exit:** phone Back (`useBackLayer`) and desktop `Esc` (`AppShell.vue`) for every overlay or temporary page mode.
 3. **Failure & unmount cleanup:** reset busy/switching flags in `finally`, stop dynamic watchers/listeners on `onUnmounted`, clear partial `storage` handles if `init()` fails, and drop stale recovery or draft entries when their target no longer exists.

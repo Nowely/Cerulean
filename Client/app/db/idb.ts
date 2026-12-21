@@ -114,6 +114,18 @@ export class Storage {
     return this.run(() => this.db.put('meta', data, key), { kinds: ['meta'], ids: [key] })
   }
 
+  /** Best-effort metadata write queued in order without triggering the global write-failure handler. */
+  trySetMeta(key: string, value: unknown): Promise<boolean> {
+    const data = plain(value)
+    let ok = false
+    const next = this.queue.then(async () => {
+      await this.db.put('meta', data, key)
+      ok = true
+    })
+    this.queue = next.catch(() => {})
+    return next.then(() => ok, () => false)
+  }
+
   /** Reads items back by id (what another tab wrote); undefined for those that are gone */
   getMany<K extends Kind>(kind: K, ids: string[]): Promise<(Schema[K]['value'] | undefined)[]> {
     const tx = this.db.transaction(kind)

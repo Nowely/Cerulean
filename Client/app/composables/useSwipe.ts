@@ -130,5 +130,5 @@ export function useSwipe(el: Ref<HTMLElement | null>, width: number | Ref<number
     if (isOpen()) open.value = null
   })
 
-  return { offset, dragging, onStart, onMove, onEnd, cancel, close, swallowClick, isOpen: () => open.value === id && offset.value !== 0, openId: open, id }
+  return { offset, dragging, onStart, onMove, onEnd, cancel, close, swallowClick }
 }

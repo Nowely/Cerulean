@@ -9,8 +9,6 @@ import { defaultViews, LAYOUT_NAMES, readPage } from './templates'
 import { clearMissingStockViews } from './stock'
 import { isPlainDoneView } from './archive'
 
-export { isPlainDoneView } from './archive'
-
 /** Current local schema baseline (v4 = PR #23–#24: system props, Due.repeat, universal views, local view folds). */
 export const MIGRATION_VERSION = 4
 
@@ -96,7 +94,7 @@ function scrubViewRefs(view: ViewDef, propIds: Set<Id>, numIds: Set<Id>): { view
   }
 
   // Empty counter controls always belong to local properties, even if a different source temporarily hides them.
-  if (next.emptyCounters !== undefined && (!Array.isArray(next.emptyCounters) || next.emptyCounters.some(id => !propIds.has(id)))) {
+  if (next.emptyCounters !== undefined && (!Array.isArray(next.emptyCounters) || !next.emptyCounters.length || next.emptyCounters.some(id => !propIds.has(id)))) {
     const kept = Array.isArray(next.emptyCounters) ? next.emptyCounters.filter(id => propIds.has(id)) : []
     next = { ...next, emptyCounters: kept.length ? kept : undefined }
     changed = true

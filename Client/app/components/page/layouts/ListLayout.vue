@@ -24,8 +24,7 @@ import { useViewFolded } from '~/composables/useViewFolded'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
 import { asListed, computeViewSummary, groupRecords, limitGroups, listGroups, type Group } from '~/domain/views'
 import { needsRefill, stockSection } from '~/domain/stock'
-import { optionOf, pageHasSubitems } from '~/domain/props'
-import { isListPage } from '~/domain/auto'
+import { isListPage, optionOf, pageHasSubitems } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import { canPlaceListRoot, listTree, matchedRows, type TreeMatches } from './listTree'
 import RecentDone from './RecentDone.vue'
@@ -352,6 +351,11 @@ const showDoneRows = computed(() => !!props.matches || doneOpen.value)
 const doneCount = computed(() => props.repeatSource?.records.length ?? inlineDone.value.length)
 const showAllDone = ref(false)
 const picking = ref(false)
+const childEditing = ref(false)
+function setChildEditing(v: boolean) {
+  childEditing.value = v
+}
+watch(() => childEditing.value || picking.value, v => emit('editing', v))
 // The desktop add line submits on blur. Keep its draft while using the archive below it.
 function keepDraft(event: MouseEvent) {
   if (props.repeatSource && isDesktop.value && root.value?.querySelector('[data-add-line] input:focus')) event.preventDefault()
@@ -456,7 +460,7 @@ function clearDone(ids?: Id[]) {
           :group="g"
           :preview="preview"
           @add="(text, skipped, seed) => add(g, text, skipped, seed)"
-          @editing="emit('editing', $event)"
+          @editing="setChildEditing"
         />
         <span
           v-if="g.stock && folded.has(g.key) && g.replenishCount"
@@ -562,7 +566,7 @@ function clearDone(ids?: Id[]) {
       :options="emptyOptions"
       :preview="preview"
       @add="(text, skipped, seed) => add(undefined, text, skipped, seed)"
-      @editing="emit('editing', $event)"
+      @editing="setChildEditing"
     />
     <slot name="after-active" />
     <ListGroup
