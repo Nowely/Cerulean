@@ -104,7 +104,7 @@ function save() {
         type="button"
         :aria-label="label"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned hover:bg-hover hover:text-highlighted active:bg-pressed"
-        :class="group ? 'hit-44 relative size-11 lg:size-8' : 'mx-1.5 min-h-11 gap-2 px-2.5 text-sm lg:mx-0'"
+        :class="group ? 'hit-44 relative size-11 lg:ml-1 lg:size-9' : 'mx-1.5 min-h-11 gap-2 px-2.5 text-sm lg:mx-0'"
       >
         <UIcon
           name="i-lucide-plus"

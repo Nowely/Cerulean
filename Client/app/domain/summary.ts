@@ -2,7 +2,7 @@
 // завтра 10:00 позвонить маме», and how many are open; elsewhere «6 купить · хлеб, молоко, сыр +3» and a badge
 import type { Due, Page, Rec } from './types'
 import { addDays, dayKey, daysBetween, formatDueBrief, keyToDate } from './dates'
-import { count, lowerFirst, plural, RECORD_FORMS } from './text'
+import { count, lowerFirst, RECORD_FORMS } from './text'
 import { asListed, filterRecords, sortRecords, type Leaving } from './views'
 import { collectLead, collected, firstCollects } from './collect'
 import { bodyOf, docText } from './body'
@@ -28,7 +28,6 @@ export interface Badge {
 }
 
 const DEAL: [string, string, string] = ['дело', 'дела', 'дел']
-const ENDING: [string, string, string] = ['заканчивается', 'заканчиваются', 'заканчиваются']
 
 const open = (records: Rec[]) => records.filter(r => !r.done)
 
@@ -85,7 +84,7 @@ export function recordSummary(subitems: Rec[], now: number): Summary {
   return { lead: `${done} из ${subitems.length}`, names: `дальше ${lowerFirst(next.text)}${when}`, more: 0 }
 }
 
-/** The line under a page title: «6 записей · 2 заканчиваются», «3 записи · 1 просрочено» */
+/** The line under a page title: «6 записей · 2 ниже нормы», «3 записи · 1 просрочено» */
 export function pageSubline(page: Page, records: Rec[], now: number, today: Rec[] = []): string {
   if (page.kind === 'today') {
     const due = dueToday(today, now)
@@ -105,7 +104,7 @@ export function pageSubline(page: Page, records: Rec[], now: number, today: Rec[
   const late = overdue(records, now).length
   return [
     count(shown.length, RECORD_FORMS),
-    low ? `${low} ${plural(low, ENDING)}` : '',
+    low ? `${low} ниже нормы` : '',
     late ? `${late} просрочено` : ''
   ].filter(Boolean).join(' · ')
 }

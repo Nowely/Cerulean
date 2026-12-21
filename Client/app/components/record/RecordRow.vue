@@ -211,7 +211,7 @@ const stock = computed(() => {
   const value = props.rec.values[prop.id]
   if (typeof value !== 'number') return null
   const norm = props.rec.values[prop.normProp!]
-  return { prop, value, norm: typeof norm === 'number' ? norm : null, low: typeof norm === 'number' && value < norm }
+  return { prop, value, norm: typeof norm === 'number' ? norm : null }
 })
 const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => {
   const prop = props.page.props.find(p => p.id === s.amountProp)
@@ -506,15 +506,9 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               data-row-note
             >{{ noteLine }}</span>
             <span
-              v-if="stock && (stock.low || stock.norm !== null)"
-              class="flex items-center gap-1 text-13 text-toned"
-            >
-              <UIcon
-                v-if="stock.low"
-                name="i-lucide-arrow-down"
-                class="size-3.5"
-              />{{ [stock.low ? 'мало' : '', stock.norm !== null ? `норма ${stock.norm}` : ''].filter(Boolean).join(' · ') }}
-            </span>
+              v-if="stock && stock.norm !== null"
+              class="text-13 text-toned"
+            >норма {{ stock.norm }}</span>
           </button>
 
           <!-- Keep the stock slot and let the selected quantity wrap below the title on narrow rows. -->

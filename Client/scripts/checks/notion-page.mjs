@@ -66,6 +66,18 @@ async function selectStockTab(p, name) {
   if (await tab.getAttribute('aria-selected') !== 'true') await tab.click()
 }
 
+async function checkSectionAdd(add) {
+  const box = await add.boundingBox()
+  const toggle = add.locator('xpath=ancestor::h3[1]').locator('button[aria-expanded]').first()
+  const label = await toggle.evaluate((el) => {
+    const rect = el.lastElementChild.getBoundingClientRect()
+    return { right: rect.right, center: rect.top + rect.height / 2 }
+  })
+  const gap = box.x + box.width / 2 - label.right
+  expect(gap >= 16 && gap <= 28 && Math.abs(box.y + box.height / 2 - label.center) < 3,
+    `section plus offset from caption: ${gap}px`)
+}
+
 // Repeat the same inventory cycle on the demo record. Only a tick in «Купить» is a purchase.
 async function stockCycle(p, id, surface) {
   const pageId = await store(p, async (data, { id, surface }) => {
@@ -96,11 +108,22 @@ async function stockCycle(p, id, surface) {
       expect(await row.getByText(text, { exact: true }).isVisible() === visible, `${surface}: expected ${text} visible=${visible}`)
     }
   }
+  let firstTone
+  async function checkTone(control) {
+    await control.waitFor()
+    const tone = await control.evaluate((el) => {
+      const css = getComputedStyle(el)
+      return [css.color, css.backgroundColor].join()
+    })
+    firstTone ??= tone
+    expect(tone === firstTone, `${surface}: crossing the norm changed stock colour`)
+  }
   async function inventory(amount) {
     if (surface === 'record') {
       await store(p, data => data.flush())
       await open(p, `/r/${id}`, false)
-      await button(`Осталось: ${amount} из 3 кг`).waitFor()
+      await checkTone(button(`Осталось: ${amount} из 3 кг`))
+      expect(!await p.getByText('мало', { exact: true }).count(), 'counter labelled a valid amount as low')
       return
     }
     await selectStockTab(p, 'Запасы')
@@ -109,8 +132,9 @@ async function stockCycle(p, id, surface) {
     if (surface === 'list') await p.locator(`[data-tree-row="${id}"]`).waitFor()
     const row = surface === 'calendar' || surface === 'list' ? rowOf(p, 'Яблоки') : null
     const height = row && (await row.boundingBox()).height
-    if (surface === 'table') await button(`Осталось: ${amount}/3 кг — Яблоки`).waitFor()
-    else await button(`Осталось ${amount}/3 кг: Яблоки`).click()
+    const control = button(surface === 'table' ? `Осталось: ${amount}/3 кг — Яблоки` : `Осталось ${amount}/3 кг: Яблоки`)
+    await checkTone(control)
+    if (surface !== 'table') await control.click()
     await checkRowFields(true)
     if (row) expect((await row.boundingBox()).height === height, `${surface}: stock controls moved the next row`)
     expect(!await purchase.count(), `${surface}: inventory has a completion checkbox`)
@@ -1012,6 +1036,7 @@ export default [
     const form = p.locator('[data-section-form]')
     const name = form.getByLabel('Название')
     const submit = form.getByRole('button', { name: 'Добавить', exact: true })
+    await checkSectionAdd(add)
     await add.tap()
     await name.fill('Проба')
     await form.getByRole('button', { name: 'Отмена' }).tap()
@@ -1035,6 +1060,12 @@ export default [
     await section.getByText('0/1', { exact: true }).waitFor()
     expect((await rows.allInnerTexts()).join() === 'Гуашь,Акрил', 'new low stock did not move above full stock')
     expect(!await rowOf(p, 'Акрил').getByRole('checkbox').count(), 'full stock has a completion action')
+    const beforeFold = await add.boundingBox()
+    await section.locator('h3 button[aria-expanded="true"]').tap()
+    await section.getByText('Пополнить 1', { exact: true }).waitFor()
+    expect((await add.boundingBox()).x === beforeFold.x, 'folding moved the section add button')
+    await section.locator('h3 button[aria-expanded="false"]').tap()
+    await rows.first().waitFor()
 
     await p.getByRole('button', { name: 'Действия со страницей' }).tap()
     await p.getByText('Выбрать записи', { exact: true }).tap()
@@ -1088,6 +1119,8 @@ export default [
       await form.waitFor({ state: 'detached' })
       await p.locator(`section[aria-label="${group}"] [data-row-text]`, { hasText: text }).waitFor()
     }
+    await checkSectionAdd(button('Добавить в «День»'))
+    await checkSectionAdd(button('Добавить запас'))
     await button('Добавить в «День»').click()
     await add('Берег', 'День')
     await button('Добавить в группу').click()

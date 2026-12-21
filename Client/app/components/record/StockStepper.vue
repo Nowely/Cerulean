@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Page, Rec, StockConfig } from '~/domain/types'
-import { stockLow, stockSection, stockView } from '~/domain/stock'
+import { stockSection, stockView } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { stepperPatch, stepperText } from './stock-stepper'
@@ -21,7 +21,6 @@ const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const page = computed(() => data.pages[props.page.id] ?? props.page)
 const text = computed(() => stepperText(current.value, page.value, props.stock))
 const amountName = computed(() => page.value.props.find(p => p.id === props.stock.amountProp)?.name)
-const low = computed(() => stockLow(current.value, props.stock))
 
 function close() {
   if (open.value && session) emit('open-change', session.recId, false)
@@ -56,7 +55,7 @@ function step(direction: -1 | 1) {
   if (result.becameLow) {
     const currentPage = data.pages[session.pageId]
     const buy = currentPage && stockView(currentPage, session.stock, 'buy')
-    notify(buy && currentPage && !stockSection(currentPage, buy) ? `${rec.text} теперь в «${buy.name}»` : `${rec.text}: запас заканчивается`)
+    if (buy && currentPage && !stockSection(currentPage, buy)) notify(`${rec.text} теперь в «${buy.name}»`)
   }
 }
 
@@ -80,14 +79,12 @@ onMounted(() => {
   <span
     v-else-if="text && readonly"
     v-bind="$attrs"
-    class="inline-flex h-7 shrink-0 items-center rounded-item px-2 text-13 font-medium tabular-nums"
-    :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
+    class="inline-flex h-7 shrink-0 items-center rounded-item bg-card px-2 text-13 font-medium text-toned tabular-nums"
   >{{ text }}</span>
   <span
     v-else-if="text"
     v-bind="$attrs"
-    class="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
-    :class="low ? 'text-warn-ink' : 'text-toned'"
+    class="inline-flex shrink-0 items-center gap-0.5 text-toned tabular-nums"
     @click.stop
     @pointerdown.stop
     @keydown.stop
@@ -108,8 +105,7 @@ onMounted(() => {
     <button
       v-else
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
-      :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item bg-card px-2 text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
       :aria-label="`${amountName} ${text}: ${rec.text}`"
       :aria-expanded="false"
       @click="show"

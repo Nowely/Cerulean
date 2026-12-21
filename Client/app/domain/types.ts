@@ -55,7 +55,7 @@ export interface PropDef {
   options?: PropOption[]
   /** A «Выбор» changed to another type keeps its options here, so going back keeps their ids and colours */
   stash?: PropOption[]
-  /** For a number: the number property it is compared with («Осталось» below «Норма» shows «мало») */
+  /** For a number: the property providing its stock target */
   normProp?: Id
   /** Unit shown after a number («шт», «л») */
   unit?: string

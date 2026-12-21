@@ -531,6 +531,10 @@ Source: Josh's UX/architecture audit and 3 explicit approvals (13 Dec 2026: merg
 
 - **2026-12-21 · Edit one counter at a time.** Remove «Счётчики» from the page bar. In each list, visible counters default to «Если заполнено». Choose «С плюсом» under «В этом списке» for a specific property. Show one quiet plus only on editable top-level rows with no filled visible counter or stock amount. Zero counts as filled. When several fields opt in, the plus offers a choice. «Скрывать» uses the existing visibility switch. Keep record-card visibility, other views and the property format independent. A plus opens an empty counter or the stock editor without writing a value. A click outside closes the active stepper and still reaches its target. Preserve the existing idle timeout, exact editor and stable row position while editing.
 
+- **2026-12-21 · Keep section actions beside their labels.** Put the plus immediately after the section name and count for stock and choice groups. Keep the chevron on the left. The plus still adds to the chosen group without toggling it.
+
+- **2026-12-21 · Use neutral stock values.** A quantity below the target does not by itself warrant a warning. Keep the same colours across amounts in lists, boards, calendars, tables and records. Omit «мало» and «запас заканчивается». Keep the target, replenishment order, purchase actions and the notice when an item appears in a separate buying view. Conditional styling is deferred.
+
 ## Not built on purpose
 
 - Ideas 3 (desktop Главная as a desk) and 5 (date swipe) from v21. Source: Josh, 20 Oct 19:09.
