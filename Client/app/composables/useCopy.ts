@@ -1,6 +1,5 @@
 // «Сохранить копию»: everything in this browser as a file. The browser's own download is the only feedback.
 import { useDataStore } from '~/stores/data'
-import { toJSON, toMarkdown } from '~/domain/export'
 import { dayKey } from '~/domain/dates'
 import type { Page, Rec } from '~/domain/types'
 
@@ -19,7 +18,8 @@ export function useCopy() {
   }
 
   /** JSON can be loaded back («Загрузить копию»); Markdown is for reading */
-  function saveCopy(format: CopyFormat = 'json', opts: { record?: boolean } = {}) {
+  async function saveCopy(format: CopyFormat = 'json', opts: { record?: boolean } = {}) {
+    const { toJSON, toMarkdown } = await import('~/domain/export')
     const stamp = dayKey(Date.now())
     if (format === 'json') {
       download(`cerulean-${stamp}.json`, toJSON(data.snapshot()), 'application/json')

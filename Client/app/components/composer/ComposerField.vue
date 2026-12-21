@@ -3,12 +3,12 @@
 // paint) this is the plain field it always was, and what was typed there carries over with the caret and the focus. The
 // plain field stays until the editor has the focus, so no key typed during the change is lost. The field grows with the
 // text up to five lines; the placeholder never wraps it (16px, so iOS does not zoom on focus).
-import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch, type Component } from 'vue'
+import { computed, markRaw, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch, type Component } from 'vue'
 import type { Id } from '~/domain/types'
 import type { MentionTarget } from '~/domain/body'
 import type { FieldMention } from '~/domain/mention'
 
-defineProps<{
+const props = defineProps<{
   label: string
   placeholder: string
   /** The field's own padding */
@@ -44,14 +44,23 @@ const area = useTemplateRef<HTMLTextAreaElement>('area')
 /** The editor is in and has taken over from the plain field */
 const ready = ref(false)
 let alive = true
+let requested = false
 let takeOverFrame = 0
 let areaComposing = false
 
-onMounted(() => {
+function ensureEditor() {
+  if (requested || !alive) return
+  requested = true
   void loadEditor().then((c) => {
     if (alive) Editor.value = c
-  }).catch(() => {})
-})
+  }).catch(() => {
+    requested = false
+  })
+}
+watch(() => Boolean(props.marks?.length) || links.value.length > 0 || text.value.includes('@'), (need) => {
+  if (need) ensureEditor()
+}, { immediate: true })
+
 // The editor mounts unseen under the plain field and takes the focus (caret at the end) before the plain field goes
 let tries = 0
 function takeOver() {
@@ -82,6 +91,10 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(takeOverFrame)
 })
 
+function onAreaFocus() {
+  emit('focus', true)
+  ensureEditor()
+}
 function onAreaCompositionEnd() {
   areaComposing = false
   takeOver()
@@ -102,7 +115,11 @@ defineExpose({
   mention: computed(() => editor()?.mention ?? null),
   pick: (t: MentionTarget | { id: Id, name: string }) => editor()?.pick(t),
   exitMention: () => editor()?.exitMention(),
-  focus: () => editor() ? editor()!.focus() : area.value?.focus(),
+  focus: () => {
+    ensureEditor()
+    if (editor()) editor()!.focus()
+    else area.value?.focus()
+  },
   blur: () => editor() ? editor()!.blur() : area.value?.blur(),
   el: () => editor()?.el() ?? area.value ?? undefined
 })
@@ -148,11 +165,13 @@ defineExpose({
         autocomplete="off"
         autocapitalize="sentences"
         :placeholder="placeholder"
+        :aria-placeholder="placeholder"
         :aria-label="label"
         class="no-scrollbar col-start-1 row-start-1 max-h-32 min-w-0 resize-none overflow-y-auto bg-transparent text-highlighted outline-none placeholder:truncate placeholder:text-dimmed"
         :class="[fieldClass, textClass ?? 'text-input leading-5.5']"
         @keydown="onKey"
-        @focus="emit('focus', true)"
+        @pointerdown="ensureEditor"
+        @focus="onAreaFocus"
         @blur="emit('focus', false)"
         @compositionstart="areaComposing = true"
         @compositionend="onAreaCompositionEnd"

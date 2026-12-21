@@ -9,6 +9,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useHomeField } from '~/composables/useSide'
 import { pathOf, usePeek } from '~/composables/usePeek'
 import { useFind } from '~/composables/useFind'
+import { usePropSheets } from '~/composables/usePropSheets'
 import { useTemplateGallery } from '~/composables/useTemplateGallery'
 import { useViewport } from '~/composables/useViewport'
 import { useOpenedTracking } from '~/composables/useOpened'
@@ -19,10 +20,10 @@ import { useNotify } from '~/composables/useNotify'
 import { useUiStore } from '~/stores/ui'
 import { useDataStore } from '~/stores/data'
 import { retainedText } from '~/domain/importUndo'
-import SideColumn from './SideColumn.vue'
 
-// Only the screen itself is in the first download; the overlays come with the menus and sheets (useLater), after the
-// first paint.
+// Desktop-only sidebar stays out of mobile initial boot; global overlays mount on first open so idle boot
+// never fetches or instantiates unused search, picker, confirm, property, or template chunks.
+const SideColumn = defineAsyncComponent(() => import('./SideColumn.vue'))
 const FindOverlay = defineAsyncComponent(() => import('../overlay/FindOverlay.vue'))
 const PagePicker = defineAsyncComponent(() => import('../overlay/PagePicker.vue'))
 const ConfirmDialog = defineAsyncComponent(() => import('../overlay/ConfirmDialog.vue'))
@@ -32,6 +33,7 @@ const TemplatesGallery = defineAsyncComponent(() => import('../overlay/Templates
 const { isDesktop } = useScreen()
 const peek = usePeek()
 const find = useFind()
+const propSheets = usePropSheets()
 const gallery = useTemplateGallery()
 const route = useRoute()
 const router = useRouter()
@@ -59,8 +61,29 @@ useOpenedTracking()
 
 const later = useLater()
 onMounted(later.loadWhenIdle)
-watch(() => !!(find.isOpen.value || gallery.isOpen.value || ui.picker || ui.confirming), (asked) => {
-  if (asked) void later.load()
+
+const findUsed = ref(false)
+const pickerUsed = ref(false)
+const confirmUsed = ref(false)
+const propSheetsUsed = ref(false)
+const galleryUsed = ref(false)
+watch(() => find.isOpen.value, (on) => {
+  if (on) findUsed.value = true
+}, { immediate: true })
+watch(() => Boolean(ui.picker), (on) => {
+  if (on) pickerUsed.value = true
+}, { immediate: true })
+watch(() => Boolean(ui.confirming), (on) => {
+  if (on) confirmUsed.value = true
+}, { immediate: true })
+watch(() => Boolean(propSheets.sheet.value), (on) => {
+  if (on) {
+    propSheetsUsed.value = true
+    void later.load()
+  }
+}, { immediate: true })
+watch(() => gallery.isOpen.value, (on) => {
+  if (on) galleryUsed.value = true
 }, { immediate: true })
 
 defineShortcuts({
@@ -110,13 +133,11 @@ watch(() => peek.target.value, (t) => {
       <slot />
     </main>
   </div>
-  <template v-if="later.ready.value">
-    <FindOverlay />
-    <PagePicker />
-    <ConfirmDialog />
-    <PropSheets />
-    <TemplatesGallery />
-  </template>
+  <FindOverlay v-if="findUsed" />
+  <PagePicker v-if="pickerUsed" />
+  <ConfirmDialog v-if="confirmUsed" />
+  <PropSheets v-if="propSheetsUsed" />
+  <TemplatesGallery v-if="galleryUsed" />
   <input
     :id="FOCUS_PROXY_ID"
     class="pointer-events-none fixed top-0 left-0 size-px text-base opacity-0"

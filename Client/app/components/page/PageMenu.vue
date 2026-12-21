@@ -9,7 +9,6 @@ import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { usePropSheets } from '~/composables/usePropSheets'
-import { toMarkdown } from '~/domain/export'
 import { bodyOf, docText, firstWords } from '~/domain/body'
 import { FOCUS_PROXY_ID } from '~/composables/useCreatePage'
 import { propList } from '~/domain/props'
@@ -70,6 +69,7 @@ function openDistill() {
 }
 
 async function copy() {
+  const { toMarkdown } = await import('~/domain/export')
   const now = Date.now()
   const list = props.page.kind === 'today'
     ? dueToday(data.liveRecords, now)

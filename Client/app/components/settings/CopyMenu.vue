@@ -15,8 +15,8 @@ const open = defineModel<boolean>('open', { default: false })
 const { saveCopy } = useCopy()
 
 const items: MenuItem[][] = [[
-  { label: 'JSON', icon: 'i-lucide-download', hint: 'Всё, чтобы потом загрузить обратно', onSelect: () => saveCopy('json') },
-  { label: 'Markdown', icon: 'i-lucide-download', hint: 'Страницы и записи текстом, чтобы читать', onSelect: () => saveCopy('md') }
+  { label: 'JSON', icon: 'i-lucide-download', hint: 'Всё, чтобы потом загрузить обратно', onSelect: () => void saveCopy('json') },
+  { label: 'Markdown', icon: 'i-lucide-download', hint: 'Страницы и записи текстом, чтобы читать', onSelect: () => void saveCopy('md') }
 ]]
 </script>
 

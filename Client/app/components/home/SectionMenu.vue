@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // Section header «⋯» menu: rename, inline move up/down (retiring the separate SectionOrder modal), add new section, delete.
-import { computed, ref } from 'vue'
-import { UPopover } from '#components'
+import { computed, nextTick, ref } from 'vue'
+import { LazyUPopover } from '#components'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { useSide } from '~/composables/useSide'
+import { useLater } from '~/composables/useLater'
 import type { Section } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
@@ -16,10 +17,19 @@ const data = useDataStore()
 const ui = useUiStore()
 const notify = useNotify()
 const side = useSide()
+const later = useLater()
 const open = ref(false)
+const used = ref(false)
 useBackLayer(() => !side && open.value, () => {
   open.value = false
 })
+
+async function openNow() {
+  used.value = true
+  if (!later.ready.value) await later.load()
+  await nextTick()
+  open.value = true
+}
 
 const index = computed(() => props.section ? data.sectionList.findIndex(s => s.id === props.section!.id) : -1)
 const canMoveUp = computed(() => index.value > 0)
@@ -62,7 +72,8 @@ function closed(event: Event) {
 </script>
 
 <template>
-  <UPopover
+  <LazyUPopover
+    v-if="used && later.ready.value"
     v-model:open="open"
     :content="{ side: 'bottom', align: 'end', alignOffset: 36, sideOffset: 2, collisionPadding: 8, onCloseAutoFocus: closed }"
     :ui="{ content: 'w-60 rounded-card border border-line bg-elev shadow-float dark:border-line2' }"
@@ -116,5 +127,20 @@ function closed(event: Event) {
         </template>
       </div>
     </template>
-  </UPopover>
+  </LazyUPopover>
+  <button
+    v-else
+    type="button"
+    class="hit-y-44 relative flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:text-highlighted active:bg-pressed lg:w-8"
+    :class="side ? 'hover:bg-side-hover' : 'hover:bg-hover'"
+    :aria-label="`Действия с секцией «${name}»`"
+    :title="`Действия с секцией «${name}»`"
+    :aria-expanded="open"
+    @click="openNow"
+  >
+    <UIcon
+      name="i-lucide-ellipsis"
+      class="size-4.25"
+    />
+  </button>
 </template>

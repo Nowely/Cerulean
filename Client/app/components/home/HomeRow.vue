@@ -5,22 +5,26 @@
 // a send says where it went. «Компактный»: a plain 44px list, glyph and name.
 // The row's right end belongs to the page «⋯» (hover and keyboard focus on desktop); on a phone a long press opens it.
 // On a computer the open card and hovered card use different surfaces; a fresh record accents the glyph without a plate.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from '#imports'
+import { LazyUTooltip } from '#components'
 import type { Page, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useSide } from '~/composables/useSide'
+import { useLater } from '~/composables/useLater'
 import { useOpenCard } from '~/composables/useRightPage'
 import { cardLine, type CardLine } from '~/domain/summary'
 import { firstCollects, onlyCollects } from '~/domain/collect'
+import { Bare } from '../record/useRecordRowModel'
 import DotsButton from '../common/DotsButton.vue'
 import PageMenu from '../page/PageMenu.vue'
-import SectionSheet from '../page/SectionSheet.vue'
 import HomeRowContent from './HomeRowContent.vue'
-import HomeHoldMenu from './HomeHoldMenu.vue'
+
+const SectionSheet = defineAsyncComponent(() => import('../page/SectionSheet.vue'))
+const HomeHoldMenu = defineAsyncComponent(() => import('./HomeHoldMenu.vue'))
 
 const props = defineProps<{
   page?: Page
@@ -45,6 +49,7 @@ const today = useToday()
 const router = useRouter()
 const { isDesktop } = useScreen()
 const side = useSide()
+const later = useLater()
 const openCard = useOpenCard()
 /** The page or favourite record open on the right is marked, and stays so under the pointer */
 const selected = computed(() => side && openCard.value === (props.page?.id ?? props.rec?.id))
@@ -272,7 +277,8 @@ onBeforeUnmount(() => {
           class="hover:bg-pressed"
         />
       </PageMenu>
-      <UTooltip
+      <component
+        :is="later.ready.value ? LazyUTooltip : Bare"
         v-if="canTarget"
         :text="`Записать в «${name}»`"
       >
@@ -294,7 +300,7 @@ onBeforeUnmount(() => {
             class="size-4"
           />
         </button>
-      </UTooltip>
+      </component>
     </div>
     <HomeHoldMenu
       v-if="page && holdOpen && holdRect"

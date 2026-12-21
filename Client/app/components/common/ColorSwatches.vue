@@ -1,7 +1,10 @@
 <script setup lang="ts">
 // Single colour-swatch selector shared by GlyphPicker, PropEditor, and OptionPicker.
 // Keeps the active ring token valid (`var(--elev)` or `var(--surface)`) so no copy can break dark/light focus rings.
+import { LazyUTooltip } from '#components'
 import { COLOR_NAMES, PAGE_COLORS, type PageColor } from '~/domain/types'
+import { useLater } from '~/composables/useLater'
+import { Bare } from '../record/useRecordRowModel'
 
 const props = withDefaults(defineProps<{
   modelValue: PageColor | null
@@ -22,6 +25,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{ 'update:modelValue': [value: PageColor | null] }>()
+const later = useLater()
 
 const swatchColor = (c: PageColor | null) => c ? `var(--c-${c})` : 'var(--muted)'
 const swatchLabel = (c: PageColor | null) => c ? COLOR_NAMES[c] : 'Без цвета'
@@ -49,7 +53,8 @@ function dotStyle(c: PageColor | null) {
       v-for="c in choices"
       :key="c ?? 'none'"
     >
-      <UTooltip
+      <component
+        :is="later.ready.value ? LazyUTooltip : Bare"
         v-if="tooltips"
         :text="swatchLabel(c)"
       >
@@ -67,7 +72,7 @@ function dotStyle(c: PageColor | null) {
             :style="dotStyle(c)"
           />
         </button>
-      </UTooltip>
+      </component>
       <button
         v-else
         type="button"

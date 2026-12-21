@@ -11,17 +11,20 @@
 // Настройки with the sync sheet.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from '#imports'
+import { LazyUTooltip } from '#components'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
 import { useFind } from '~/composables/useFind'
 import { useNow } from '~/composables/useNow'
 import { useSide } from '~/composables/useSide'
+import { useLater } from '~/composables/useLater'
 import { useCreatePage } from '~/composables/useCreatePage'
 import { useTemplateGallery } from '~/composables/useTemplateGallery'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { usePinHeader, useScreenHeader } from '~/composables/useScreenHeader'
 import { updateWaiting } from '~/composables/useAppUpdate'
 import { pendingWords } from '~/domain/bucket'
+import { Bare } from '../record/useRecordRowModel'
 
 const emit = defineEmits<{ newSection: [], top: [] }>()
 const data = useDataStore()
@@ -31,6 +34,7 @@ const find = useFind()
 const cloud = useCloudStore()
 const now = useNow()
 const side = useSide()
+const later = useLater()
 const header = useScreenHeader()
 const { create } = useCreatePage()
 const gallery = useTemplateGallery()
@@ -133,7 +137,8 @@ onBeforeUnmount(() => {
         <span class="truncate">Главная</span>
       </button>
     </h1>
-    <UTooltip
+    <component
+      :is="side && later.ready.value ? LazyUTooltip : Bare"
       v-if="sign"
       :text="signLabel"
       :disabled="!side"
@@ -151,8 +156,9 @@ onBeforeUnmount(() => {
           class="size-4.5"
         />
       </button>
-    </UTooltip>
-    <UTooltip
+    </component>
+    <component
+      :is="side && later.ready.value ? LazyUTooltip : Bare"
       text="Найти"
       :kbds="['meta', 'K']"
       :disabled="!side"
@@ -169,8 +175,9 @@ onBeforeUnmount(() => {
           class="size-4.5"
         />
       </button>
-    </UTooltip>
-    <UTooltip
+    </component>
+    <component
+      :is="side && later.ready.value ? LazyUTooltip : Bare"
       :text="updateWaiting ? 'Настройки · есть обновление' : 'Настройки'"
       :disabled="!side"
     >
@@ -193,8 +200,9 @@ onBeforeUnmount(() => {
           aria-hidden="true"
         />
       </NuxtLink>
-    </UTooltip>
-    <UTooltip
+    </component>
+    <component
+      :is="side && later.ready.value ? LazyUTooltip : Bare"
       text="Меню Главной"
       :disabled="!side || open"
     >
@@ -213,7 +221,7 @@ onBeforeUnmount(() => {
           class="size-4.5"
         />
       </button>
-    </UTooltip>
+    </component>
 
     <Teleport to="body">
       <template v-if="open">

@@ -8,7 +8,7 @@ import type { Learned } from '~/domain/rules'
 import { plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
 import { TabSync } from '~/db/sync'
 import { RecoveryCopies, hasDestination, matchesBase } from '~/db/recovery'
-import { mergeSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
+import type { Snapshot } from '~/domain/export'
 import { receipt, type Added, type ImportData } from '~/domain/importUndo'
 import { noneGone, stampOf, SYNC_KINDS, type CloudMeta, type Gone } from '~/domain/bucket'
 import { DEFAULT_SETTINGS } from '~/domain/factory'
@@ -290,8 +290,9 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function addSnapshot(s: Snapshot): Promise<Added> {
+    const { mergeSnapshot, StockImportConflict } = await import('~/domain/export')
     const normalized: Snapshot = { ...s, ...migrateDataset(s, s.schemaVersion ?? 0).data }
-    const result = await datasetBatch<Added | StockImportConflict>(datasetId, (here, batch) => {
+    const result = await datasetBatch<Added | InstanceType<typeof StockImportConflict>>(datasetId, (here, batch) => {
       let m
       try {
         m = mergeSnapshot(here, normalized)

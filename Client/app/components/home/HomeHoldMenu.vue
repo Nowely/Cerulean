@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from '#imports'
 import { useBackLayer } from '~/composables/useBackLayer'
 import type { Page } from '~/domain/types'
-import { toMarkdown } from '~/domain/export'
 import { collected, onlyCollects } from '~/domain/collect'
 import { dueToday } from '~/domain/summary'
 import { useDataStore } from '~/stores/data'
@@ -41,6 +40,7 @@ function favorite() {
   emit('close')
 }
 async function copy() {
+  const { toMarkdown } = await import('~/domain/export')
   const now = Date.now()
   const list = props.page.kind === 'today'
     ? dueToday(data.liveRecords, now)
