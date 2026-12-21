@@ -23,7 +23,7 @@ import {
 } from '~/composables/useScrollHeader'
 import { useSide } from '~/composables/useSide'
 
-const props = withDefaults(defineProps<{ home?: boolean }>(), { home: false })
+const props = withDefaults(defineProps<{ home?: boolean, wideDock?: boolean }>(), { home: false, wideDock: false })
 const slots = useSlots()
 const route = useRoute()
 const scroller = useTemplateRef<HTMLElement>('scroller')
@@ -205,7 +205,7 @@ const body = useBodyEditing()
 const hard = computed(() => body.active.value)
 watch(hard, active => pinHeader('body-edit', active), { immediate: true })
 const fadeTop = computed(() => !arrivedState.top && !hard.value && (!overlayHeader.value || headerHidden.value))
-const column = 'lg:max-w-170'
+const column = computed(() => props.wideDock ? 'lg:max-w-188' : 'lg:max-w-170')
 
 // ---------- the dock's hard edge (v24, item 14) ----------
 

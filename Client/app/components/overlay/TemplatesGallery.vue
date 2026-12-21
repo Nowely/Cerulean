@@ -18,7 +18,7 @@ import { useDataStore } from '~/stores/data'
 import { useScreen } from '~/composables/useScreen'
 import { useTemplateGallery } from '~/composables/useTemplateGallery'
 import { useBackLayer } from '~/composables/useBackLayer'
-import { useNotify } from '~/composables/useNotify'
+import { useNoticeLift, useNotify } from '~/composables/useNotify'
 import PageTile from '../common/PageTile.vue'
 import TemplatePreview from './TemplatePreview.vue'
 import NoticeSlot from '../shell/NoticeSlot.vue'
@@ -35,6 +35,7 @@ const open = computed({
     if (!v) gallery.close()
   }
 })
+const notice = useNoticeLift(() => open.value && isDesktop.value)
 
 /** Selected item key: `user:<id>` or `builtin:<key>`. */
 const selectedKey = ref<string>('builtin:quick-start')
@@ -180,7 +181,7 @@ function onModalEscape(e: KeyboardEvent) {
     v-if="isDesktop"
     v-model:open="open"
     title="Шаблоны"
-    :content="{ onEscapeKeyDown: onModalEscape }"
+    :content="{ onEscapeKeyDown: onModalEscape, onPointerDownOutside: notice.keep, onFocusOutside: notice.keep }"
     :ui="{ content: 'max-w-220 top-[10dvh] translate-y-0 overflow-hidden sm:max-w-220 dark:ring-line2', overlay: 'bg-scrim' }"
   >
     <template #content>
@@ -232,7 +233,7 @@ function onModalEscape(e: KeyboardEvent) {
                       <span class="block truncate text-caption text-toned">{{ tpl.templateHint || templateSummary(tpl) }}</span>
                     </span>
                   </button>
-                  <div class="mr-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                  <div class="mr-1 hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
                     <button
                       type="button"
                       class="flex size-7 cursor-pointer items-center justify-center rounded-item text-toned hover:bg-hover hover:text-highlighted"
@@ -314,7 +315,7 @@ function onModalEscape(e: KeyboardEvent) {
                 <input
                   ref="renameInput"
                   v-model="renameDraft"
-                  class="h-8 min-w-0 flex-1 rounded-item border border-accent bg-card px-2 text-sm font-semibold text-highlighted outline-none"
+                  class="h-8 min-w-0 flex-1 rounded-item border border-accent bg-card px-2 text-input font-semibold text-highlighted outline-none"
                   aria-label="Название шаблона"
                   @keydown.escape.stop.prevent="cancelRename"
                   @blur="commitRename"
@@ -407,23 +408,13 @@ function onModalEscape(e: KeyboardEvent) {
         class="flex h-[88dvh] max-h-[88dvh] flex-col"
         data-templates-gallery
       >
-        <!-- Step 1: Catalog list -->
+        <!-- Step 1: Catalog list (no extra × button; follows AdaptiveOverlay sheet pattern) -->
         <template v-if="phoneStep === 'list'">
-          <div class="flex h-11 shrink-0 items-center justify-between border-b border-line px-4">
+          <div class="flex min-h-10 shrink-0 items-center justify-between border-b border-line px-4 pb-1">
             <h2 class="text-sheet text-highlighted">
               Шаблоны
             </h2>
-            <button
-              type="button"
-              class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-item text-toned active:bg-pressed"
-              aria-label="Закрыть"
-              @click="gallery.close()"
-            >
-              <UIcon
-                name="i-lucide-x"
-                class="size-4.5"
-              />
-            </button>
+            <span class="text-caption text-dimmed">{{ userTemplates.length + BUILTIN_TEMPLATES.length }}</span>
           </div>
           <div
             data-vaul-no-drag
@@ -507,20 +498,20 @@ function onModalEscape(e: KeyboardEvent) {
 
         <!-- Step 2: Live interactive preview + sticky apply footer -->
         <template v-else>
-          <div class="flex h-11 shrink-0 items-center gap-1 border-b border-line pr-2 pl-1.5">
+          <div class="grid h-11 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 border-b border-line pr-2 pl-1.5">
             <button
               type="button"
-              class="hit-44 relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-0.5 rounded-item pr-2 pl-1 text-13 text-toned active:bg-pressed"
+              class="hit-y-44 relative inline-flex h-9 w-fit cursor-pointer items-center gap-0.5 rounded-item pr-2 pl-1 text-13 text-toned active:bg-pressed"
               data-template-back
               @click="phoneStep = 'list'"
             >
               <UIcon
                 name="i-lucide-chevron-left"
-                class="size-4.5"
+                class="size-4.5 shrink-0"
               />
-              <span>Шаблоны</span>
+              <span class="truncate">Шаблоны</span>
             </button>
-            <div class="min-w-0 flex-1">
+            <div class="min-w-0">
               <form
                 v-if="selectedUserTemplate && renamingId === selectedUserTemplate.id"
                 @submit.prevent="commitRename"
@@ -528,7 +519,7 @@ function onModalEscape(e: KeyboardEvent) {
                 <input
                   ref="renameInput"
                   v-model="renameDraft"
-                  class="h-8 w-full rounded-item border border-accent bg-card px-2 text-sm font-semibold text-highlighted outline-none"
+                  class="h-9 w-40 rounded-item border border-accent bg-card px-2 text-input font-semibold text-highlighted outline-none"
                   aria-label="Название шаблона"
                   @keydown.escape.stop.prevent="cancelRename"
                   @blur="commitRename"
@@ -536,17 +527,17 @@ function onModalEscape(e: KeyboardEvent) {
               </form>
               <h2
                 v-else
-                class="truncate text-center text-sheet text-highlighted"
+                class="max-w-44 truncate text-center text-sheet text-highlighted"
                 data-template-preview-title
               >
                 {{ activePreview.title }}
               </h2>
             </div>
-            <div class="flex shrink-0 items-center gap-0.5">
+            <div class="flex shrink-0 items-center justify-end gap-1.5">
               <template v-if="selectedUserTemplate && renamingId !== selectedUserTemplate.id">
                 <button
                   type="button"
-                  class="hit-44 relative flex size-8.5 cursor-pointer items-center justify-center rounded-item text-toned active:bg-pressed"
+                  class="hit-y-44 relative flex size-9 cursor-pointer items-center justify-center rounded-item text-toned active:bg-pressed"
                   aria-label="Переименовать шаблон"
                   data-template-rename
                   @click="startRename(selectedUserTemplate)"
@@ -558,7 +549,7 @@ function onModalEscape(e: KeyboardEvent) {
                 </button>
                 <button
                   type="button"
-                  class="hit-44 relative flex size-8.5 cursor-pointer items-center justify-center rounded-item text-toned active:bg-pressed"
+                  class="hit-y-44 relative flex size-9 cursor-pointer items-center justify-center rounded-item text-toned active:bg-pressed"
                   aria-label="Удалить шаблон"
                   data-template-delete
                   @click="removeUserTemplate(selectedUserTemplate)"
@@ -569,11 +560,6 @@ function onModalEscape(e: KeyboardEvent) {
                   />
                 </button>
               </template>
-              <span
-                v-else
-                class="w-16 shrink-0"
-                aria-hidden="true"
-              />
             </div>
           </div>
 

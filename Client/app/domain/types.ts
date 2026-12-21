@@ -113,7 +113,7 @@ export interface ViewDef {
   pages?: Id[]
   /** «Срок» chips picked in «Фильтр» (v24): a record passes when it matches any; empty or absent is «Любой» */
   dues?: DueChip[]
-  /** «Ждут уточнения» in «Фильтр» (v24): only records tagged «уточнить» */
+  /** Legacy FORMAT = 1 filter flag retained for read compatibility; ignored by active filtering. */
   asking?: boolean
   /** Choice option IDs per property: OR within a property, AND between properties and legacy filters. */
   selectFilters?: Record<Id, Id[]>
@@ -171,6 +171,8 @@ export interface PageTemplateRec {
   note?: string
   body?: BodyDoc | null
   values?: Rec['values']
+  stockUnits?: Record<Id, string>
+  stockBuy?: Record<Id, boolean>
   subs?: string[]
 }
 

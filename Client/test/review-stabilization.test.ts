@@ -431,4 +431,85 @@ describe('PR #30–#31 stabilization regressions', () => {
     expect(chips.map(c => c.label)).toEqual(['Отдел: Удалённый вариант', 'Удалённое свойство: Удалённый вариант'])
     expect(chips.map(c => c.label).join(' ')).not.toMatch(/opt_raw_id|deleted_prop_id/)
   })
+
+  it('batches bulk record operations into single IDB writes without double-writing rehomed descendants', async () => {
+    setActivePinia(createPinia())
+    const data = useDataStore()
+    const name = dbName()
+    await data.init({ dbName: name })
+    const page = data.createPage({ title: 'Массовые' })
+    const recs = [1, 2, 3, 4].map(i => data.addRecord({ pageId: page.id, text: `Строка ${i}` }))
+    const child = data.addRecord({ pageId: page.id, parentId: recs[0]!.id, text: 'Подпункт' })
+    await data.flush()
+
+    const txSpy = vi.spyOn(Storage.prototype, 'putMany')
+
+    data.bulkSetDue(recs, { date: '2026-12-25' })
+    await data.flush()
+    expect(txSpy).toHaveBeenCalledTimes(1)
+
+    txSpy.mockClear()
+    data.bulkToggleDone(recs, true)
+    await data.flush()
+    expect(txSpy).toHaveBeenCalledTimes(1)
+
+    txSpy.mockClear()
+    data.removeRecords(recs.map(r => r.id))
+    await data.flush()
+    expect(txSpy).toHaveBeenCalledTimes(1)
+    expect(data.records[child.id]?.deletedAt).not.toBeNull()
+
+    // Rehome restore (when host page is deleted) must write every record + child once in a single batch
+    data.removePage(page.id)
+    await data.flush()
+    txSpy.mockClear()
+    data.restoreRecords([recs[0]!.id, recs[1]!.id])
+    await data.flush()
+    expect(txSpy).toHaveBeenCalledTimes(1)
+    expect(txSpy.mock.calls[0]![1]).toHaveLength(3) // recs[0], child, recs[1] — zero double-write
+    expect(data.records[child.id]?.pageId).toBe(data.inbox.id)
+  })
+
+  it('keeps markCopied best-effort under QuotaExceededError and auto-retires identical recovery copies on startup', async () => {
+    const ls = fakeLocalStorage()
+    setActivePinia(createPinia())
+    const data = useDataStore()
+    const name = dbName()
+    await data.init({ dbName: name })
+    const rec = data.addRecord({ pageId: data.inbox.id, text: 'Сохранено' })
+    await data.flush()
+
+    const beforeCopied = data.settings.copiedAt
+    const origPut = IDBObjectStore.prototype.put
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.name === 'meta' && key === 'settings') throw new DOMException('Full', 'QuotaExceededError')
+      return origPut.call(this, value, key)
+    })
+
+    const ok = await data.markCopied(NOW)
+    expect(ok).toBe(false)
+    expect(data.writeFailed).toBeNull()
+    expect(data.settings.copiedAt).toBe(beforeCopied)
+    spy.mockRestore()
+
+    expect(await data.markCopied(NOW)).toBe(true)
+    expect(data.settings.copiedAt).toBe(NOW)
+
+    // Seed a recovery copy from another tab whose content is already identical to IDB, plus a stray dataset key
+    const db = await Storage.open(name)
+    const loaded = await db.load()
+    const ds = loaded.meta.get('datasetId') as string
+    db.close()
+    const identicalKey = `${name}:recovery:${ds}:dead-tab:records:${rec.id}`
+    ls.set(identicalKey, JSON.stringify({ kind: 'records', base: rec.updatedAt!, value: data.records[rec.id] }))
+    const strayKey = `${name}:recovery:ancient-ds:dead-tab:records:x`
+    ls.set(strayKey, JSON.stringify({ kind: 'records', base: 1, value: newRecord({ id: 'x', pageId: 'p1', text: 'Old' }) }))
+
+    setActivePinia(createPinia())
+    const reopened = useDataStore()
+    await reopened.init({ dbName: name })
+    expect(reopened.recovery).toBeNull()
+    expect(ls.has(identicalKey)).toBe(false)
+    expect(ls.has(strayKey)).toBe(false)
+  })
 })

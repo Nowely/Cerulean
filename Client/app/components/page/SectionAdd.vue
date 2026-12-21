@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useInlineCapture, type CapturePreview } from '~/composables/useInlineCapture'
+import { useBackLayer } from '~/composables/useBackLayer'
+import { useScreen } from '~/composables/useScreen'
 import { optionColor } from '~/domain/props'
 import { stockSection } from '~/domain/stock'
 import type { Id, Page, PropOption, Rec, StockConfig, ViewDef } from '~/domain/types'
@@ -26,6 +28,7 @@ const emit = defineEmits<{
 }>()
 
 const data = useDataStore()
+const { isDesktop } = useScreen()
 const open = ref(false)
 const text = ref('')
 const input = useTemplateRef<HTMLInputElement>('input')
@@ -38,6 +41,15 @@ const option = computed(() => groupProp.value?.options?.find(o => o.id === optio
 const label = computed(() => props.group?.stock ? 'Добавить запас' : props.group ? `Добавить в «${props.group.label}»` : 'Добавить в группу')
 const title = computed(() => props.group?.stock ? 'Новый запас' : option.value ? `Добавить в «${option.value.name}»` : label.value)
 const session = ref<{ pageId: Id, viewId: Id, groupBy: ViewDef['groupBy'], stock?: StockConfig }>()
+
+useBackLayer(
+  () => !isDesktop.value && open.value && !props.group && Boolean(optionId.value),
+  () => {
+    optionId.value = undefined
+    error.value = ''
+  },
+  2
+)
 
 watch(open, (on) => {
   emit('editing', on)
@@ -104,7 +116,7 @@ function save() {
         type="button"
         :aria-label="label"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned hover:bg-hover hover:text-highlighted active:bg-pressed"
-        :class="group ? 'hit-44 relative size-11 lg:size-8' : 'mx-1.5 min-h-11 gap-2 px-2.5 text-sm lg:mx-0'"
+        :class="group ? 'hit-44 relative mr-2 size-8 lg:mr-0' : 'mx-1.5 min-h-11 gap-2 px-2.5 text-sm lg:mx-0'"
       >
         <UIcon
           name="i-lucide-plus"

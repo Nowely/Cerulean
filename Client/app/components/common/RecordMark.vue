@@ -3,7 +3,7 @@
 // a 6px ring dot (pages without «Сделано»), or the record's own glyph (its neutral tile only on its own page, v23)
 import { computed } from 'vue'
 import type { Page, Rec } from '~/domain/types'
-import { isListPage } from '~/domain/auto'
+import { isListPage } from '~/domain/props'
 import { recordMarkKind } from './recordMark'
 import PageTile from './PageTile.vue'
 

@@ -9,8 +9,6 @@ import { defaultViews, LAYOUT_NAMES, readPage } from './templates'
 import { clearMissingStockViews } from './stock'
 import { isPlainDoneView } from './archive'
 
-export { isPlainDoneView } from './archive'
-
 /** Current local schema baseline (v4 = PR #23–#24: system props, Due.repeat, universal views, local view folds). */
 export const MIGRATION_VERSION = 4
 

@@ -9,7 +9,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useTemplates } from '~/composables/useTemplates'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { docText, isEmptyDoc } from '~/domain/body'
-import { optionColor, shortUrl } from '~/domain/props'
+import { formatValue, optionColor, shortUrl } from '~/domain/props'
 import { templateBrings } from '~/domain/recordTemplates'
 import OptionPill from '../common/OptionPill.vue'
 import { UDrawer, UModal, UPopover, UTooltip } from '#components'
@@ -38,6 +38,7 @@ interface PropPreviewChip {
 function previewChips(t: RecTemplate): PropPreviewChip[] {
   const out: PropPreviewChip[] = []
   const values = t.values ?? {}
+  const now = Date.now()
   for (const prop of props.page.props) {
     const raw = values[prop.id]
     if (raw === null || raw === undefined || raw === '' || raw === false) continue
@@ -48,10 +49,9 @@ function previewChips(t: RecTemplate): PropPreviewChip[] {
       out.push({ key: prop.id, kind: 'plain', label: `✓ ${prop.name}` })
     } else if (prop.type === 'url' && typeof raw === 'string') {
       out.push({ key: prop.id, kind: 'plain', label: shortUrl(raw) })
-    } else if (prop.type === 'number' && typeof raw === 'number') {
-      out.push({ key: prop.id, kind: 'plain', label: `${raw}${prop.unit ? ` ${prop.unit}` : ''}` })
-    } else if (typeof raw === 'string') {
-      out.push({ key: prop.id, kind: 'plain', label: raw })
+    } else {
+      const formatted = formatValue(prop, raw, now)
+      if (formatted) out.push({ key: prop.id, kind: 'plain', label: formatted })
     }
     if (out.length >= 3) break
   }
@@ -96,7 +96,7 @@ const openTemplate = (id: Id) => after(() => void router.push(`/t/${id}`))
 const createFrom = (id: Id) => after(() => templates.instantiate(props.page.id, id))
 const newTemplate = () => after(() => templates.create(props.page.id))
 
-const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-chip px-2 py-1.5 text-left hover:bg-muted active:bg-pressed'
+const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-chip px-2 py-1.5 text-left transition-colors hover:bg-hover active:bg-pressed'
 </script>
 
 <template>
@@ -113,8 +113,14 @@ const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rou
         : { title: 'Шаблоны записей', content: { 'aria-label': `Шаблоны записей: ${name}`, 'onCloseAutoFocus': closed } }"
   >
     <template #content>
-      <div :class="isDesktop ? (reference ? 'w-85 px-1.5 pt-3 pb-1.5' : 'px-1.5 pt-3 pb-1.5') : 'pb-[max(env(safe-area-inset-bottom),1.375rem)]'">
-        <div :class="isDesktop ? 'px-2.5 pb-2' : 'flex min-h-11 flex-col justify-center px-5 pt-0.5'">
+      <div
+        class="flex max-h-[82dvh] flex-col"
+        :class="isDesktop ? (reference ? 'w-85 px-1.5 pt-3 pb-1.5' : 'px-1.5 pt-3 pb-1.5') : 'pb-[max(env(safe-area-inset-bottom),1.375rem)]'"
+      >
+        <div
+          class="shrink-0"
+          :class="isDesktop ? 'px-2.5 pb-2' : 'flex min-h-11 flex-col justify-center px-5 pt-0.5'"
+        >
           <h2
             class="truncate text-highlighted"
             :class="isDesktop ? 'text-sm font-semibold' : 'text-sheet'"
@@ -127,6 +133,8 @@ const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rou
         </div>
         <ul
           v-if="rows.length"
+          data-vaul-no-drag
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           :class="isDesktop ? '' : 'px-3 pt-1'"
         >
           <li
@@ -161,12 +169,12 @@ const row = 'flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-2.5 rou
                     />
                     <span
                       v-else
-                      class="rounded-opt bg-side px-1.5 py-0.5 text-caption text-toned"
+                      class="rounded-opt bg-btn px-1.5 py-0.5 text-caption text-toned"
                     >{{ chip.label }}</span>
                   </template>
                   <span
                     v-if="t.subsCount"
-                    class="inline-flex items-center gap-0.5 rounded-opt bg-side px-1.5 py-0.5 text-caption text-toned"
+                    class="inline-flex items-center gap-0.5 rounded-opt bg-btn px-1.5 py-0.5 text-caption text-toned"
                   >
                     <UIcon
                       name="i-lucide-corner-down-right"

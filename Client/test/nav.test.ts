@@ -19,37 +19,33 @@ const idOf = (data: ReturnType<typeof useDataStore>, title: string) => data.live
 const titles = (groups: ReturnType<typeof pickerGroups>) => groups.flatMap(g => g.pages.map(p => p.title))
 
 describe('the page picker (v22, U8, B31)', () => {
-  it('lists every page once: guesses, «Открыто недавно», sections, «Системные»', async () => {
+  it('lists every page once: «Открыто недавно», sections, «Системные»', async () => {
     const { data } = await fresh()
     const ideas = idOf(data, 'Идеи')
     data.updatePage(ideas, { openedAt: Date.now() })
-    const groups = pickerGroups({ pages: data.livePages, sections: data.sectionList, guesses: [ideas, idOf(data, 'Задачи')] })
+    const groups = pickerGroups({ pages: data.livePages, sections: data.sectionList })
     const all = titles(groups)
     expect(all.length).toBe(new Set(all).size)
-    expect(groups[0]!.label).toBe('Похоже на')
-    expect(groups[0]!.pages.map(p => p.title)).toEqual(['Идеи', 'Задачи'])
-    expect(groups[1]!.label).toBe('Открыто недавно')
-    expect(groups[1]!.pages.map(p => p.title)).not.toContain('Идеи')
+    expect(groups[0]!.label).toBe('Открыто недавно')
+    expect(groups[0]!.pages[0]!.title).toBe('Идеи')
     expect(groups.at(-1)!.label).toBe('Системные')
     // Every page a record can go to is there; Сегодня has no records of its own, На неделе only collects (v24)
     const choosable = data.livePages.filter(p => (p.kind === 'page' || p.kind === 'inbox') && p.title !== 'На неделе').map(p => p.title)
     expect([...all].sort()).toEqual([...choosable].sort())
   })
 
-  it('shows the page the records are on once, in its section, never among the guesses or the recent', async () => {
+  it('shows the page the records are on once, in its section, never among the recent', async () => {
     const { data } = await fresh()
     const shop = idOf(data, 'Покупки')
     data.updatePage(shop, { openedAt: Date.now() })
-    const groups = pickerGroups({ pages: data.livePages, sections: data.sectionList, guesses: [shop], current: shop })
+    const groups = pickerGroups({ pages: data.livePages, sections: data.sectionList, current: shop })
     expect(titles(groups).filter(t => t === 'Покупки')).toHaveLength(1)
     const home = data.sections[data.pages[shop]!.sectionId!]!.name
     expect(groups.find(g => g.pages.some(p => p.id === shop))!.label).toBe(home)
   })
 
-  it('leaves out the page a top row stands for, and finds by any part of the title', async () => {
+  it('finds by any part of the title', async () => {
     const { data } = await fresh()
-    const shop = idOf(data, 'Покупки')
-    expect(titles(pickerGroups({ pages: data.livePages, sections: data.sectionList, skip: [shop] }))).not.toContain('Покупки')
     const found = pickerGroups({ pages: data.livePages, sections: data.sectionList, query: 'ПОК' })
     expect(found).toEqual([expect.objectContaining({ label: 'Найдено' })])
     expect(titles(found)).toEqual(['Покупки'])

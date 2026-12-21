@@ -238,13 +238,15 @@ export function firstMerge(here: Side, there: Side): First {
   }
   const pages = here.pages.filter(p => !to.has(p.id)).map((p) => {
     const remapTpls = p.templates?.some(t => t.body) ?? false
-    if (!p.mentions?.some(m => to.has(m)) && !p.views.some(v => v.pages?.some(x => to.has(x))) && !remapTpls) return p
+    const remapStarters = p.starterRecords?.some(r => r.body) ?? false
+    if (!p.mentions?.some(m => to.has(m)) && !p.views.some(v => v.pages?.some(x => to.has(x))) && !remapTpls && !remapStarters) return p
     return {
       ...p,
       mentions: p.mentions?.map(id),
       body: p.body ? remapMentions(p.body, id) : p.body,
       views: p.views.map(v => v.pages ? { ...v, pages: v.pages.map(id) } : v),
-      ...(p.templates ? { templates: p.templates.map(t => t.body ? { ...t, body: remapMentions(t.body, id) } : t) } : {})
+      ...(p.templates ? { templates: p.templates.map(t => t.body ? { ...t, body: remapMentions(t.body, id) } : t) } : {}),
+      ...(p.starterRecords ? { starterRecords: p.starterRecords.map(r => r.body ? { ...r, body: remapMentions(r.body, id) } : r) } : {})
     }
   })
   const entries = here.entries.map(e => (e.pageId && to.has(e.pageId)) || e.links?.some(l => to.has(l))

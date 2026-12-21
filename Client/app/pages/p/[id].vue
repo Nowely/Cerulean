@@ -99,26 +99,29 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
     <AppScreen
       v-if="live && page"
       ref="screen"
+      :wide-dock="!!inbox"
     >
       <template #header>
         <header
           v-if="inbox"
-          class="mx-auto flex h-10 w-full max-w-204 items-center justify-between border-b border-line px-4 text-13 text-toned lg:h-12 lg:px-8"
+          class="w-full border-b border-line"
         >
-          <button
-            type="button"
-            class="hit-44 relative inline-flex h-10 cursor-pointer items-center gap-1 text-sm hover:text-highlighted lg:h-11"
-            data-bulk-cancel
-            data-triage-cancel
-            @click="closeTriage"
-          >
-            <UIcon
-              name="i-lucide-x"
-              class="size-4"
-            />
-            Закрыть
-          </button>
-          Разбор
+          <div class="mx-auto flex h-10 w-full max-w-204 items-center justify-between px-4 text-13 text-toned lg:h-12 lg:px-8">
+            <button
+              type="button"
+              class="hit-44 relative inline-flex h-10 cursor-pointer items-center gap-1 text-sm hover:text-highlighted lg:h-11"
+              data-bulk-cancel
+              data-triage-cancel
+              @click="closeTriage"
+            >
+              <UIcon
+                name="i-lucide-x"
+                class="size-4"
+              />
+              Закрыть
+            </button>
+            Разбор
+          </div>
         </header>
         <ScreenHeader
           v-else

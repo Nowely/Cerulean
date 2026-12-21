@@ -7,6 +7,7 @@ import { useNotify } from '~/composables/useNotify'
 import { stepperPatch, stepperText } from './stock-stepper'
 import StockEditor from './StockEditor.vue'
 import QuantityChip from './QuantityChip.vue'
+import InlineStepper from '../common/InlineStepper.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, forceCounter?: boolean }>()
@@ -94,6 +95,7 @@ onBeforeUnmount(close)
   </button>
   <QuantityChip
     v-else-if="!text"
+    v-bind="$attrs"
     class="mb-1 lg:mb-0"
     :page="page"
     :rec="rec"
@@ -116,37 +118,17 @@ onBeforeUnmount(close)
     @pointerdown.stop="touch"
     @keydown.stop
   >
-    <template v-if="open || forceCounter">
-      <button
-        type="button"
-        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-        :aria-label="`Уменьшить остаток: ${rec.text}`"
-        @click="step(-1)"
-      >
-        −
-      </button>
-      <button
-        type="button"
-        class="flex h-7 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium transition-colors hover:bg-hover active:bg-pressed"
-        :aria-label="`Настроить остаток и норму: ${rec.text}`"
-        @click="openEditor"
-      >
-        <span
-          v-if="!forceCounter"
-          class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
-          :title="amountName"
-        >{{ amountName }}</span>
-        <span>{{ text }}</span>
-      </button>
-      <button
-        type="button"
-        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-        :aria-label="`Увеличить остаток: ${rec.text}`"
-        @click="step(1)"
-      >
-        +
-      </button>
-    </template>
+    <InlineStepper
+      v-if="open || forceCounter"
+      :value="text"
+      :label="!forceCounter ? amountName : undefined"
+      :low="low"
+      :minus-label="`Уменьшить остаток: ${rec.text}`"
+      :edit-label="`Настроить остаток и норму: ${rec.text}`"
+      :plus-label="`Увеличить остаток: ${rec.text}`"
+      @step="step"
+      @edit="openEditor"
+    />
     <button
       v-else
       type="button"

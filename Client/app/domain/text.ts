@@ -21,6 +21,11 @@ export function capitalize(s: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1)
 }
 
+/** Text of a record as the user typed it: «?», punctuation and case kept, only the first letter capitalised */
+export function cleanRecordText(text: string): string {
+  return capitalize(text.replace(/[\s,;:]+$/, '').trim())
+}
+
 /** «Хлеб» → «хлеб» in an enumeration, but keeps abbreviations like «ДР» or «iPhone» */
 export function lowerFirst(s: string): string {
   if (s.length > 1 && s.charAt(1) === s.charAt(1).toUpperCase() && s.charAt(1) !== s.charAt(1).toLowerCase()) return s

@@ -28,6 +28,8 @@ export function hasDestination(row: Rec, host?: Page, parent?: Rec) {
   return fields.every(id => host.props.some(prop => prop.id === id))
 }
 
+const MAX_OWN_COPIES = 64
+
 /** One local key per failed edit and tab. Older databases have no dataset marker until their first replacement. */
 export class RecoveryCopies {
   private readonly tab = uid()
@@ -41,9 +43,30 @@ export class RecoveryCopies {
     return this.prefix + this.tab + ':' + key
   }
 
+  private ownKeys() {
+    const ownPrefix = this.own('')
+    return this.keys().filter(k => k.startsWith(ownPrefix))
+  }
+
   save(key: string, copy: Refused) {
+    const target = this.own(key)
     try {
-      localStorage.setItem(this.own(key), JSON.stringify(copy))
+      const existing = this.ownKeys()
+      if (!existing.includes(target) && existing.length >= MAX_OWN_COPIES) {
+        // Evict the oldest recovery entries for this tab before writing a new one
+        const dated = existing.map((k) => {
+          try {
+            const parsed = JSON.parse(localStorage.getItem(k) ?? 'null') as Refused | null
+            return { k, stamp: parsed?.value ? stampOf(parsed.value) : -1 }
+          } catch {
+            return { k, stamp: -1 }
+          }
+        }).sort((a, b) => a.stamp - b.stamp)
+        for (const old of dated.slice(0, existing.length - MAX_OWN_COPIES + 1)) {
+          localStorage.removeItem(old.k)
+        }
+      }
+      localStorage.setItem(target, JSON.stringify(copy))
       return true
     } catch {
       return false
@@ -74,11 +97,12 @@ export class RecoveryCopies {
 
   load() {
     const copies: Recovery[] = []
+    const seen = new Set<string>()
     for (const key of this.keys()) {
       if (key.startsWith(this.own(''))) continue
-      const removeCorrupt = () => {
+      const removeKey = (k: string) => {
         try {
-          localStorage.removeItem(key)
+          localStorage.removeItem(k)
         } catch { /* Site data blocked. */ }
       }
       try {
@@ -87,19 +111,25 @@ export class RecoveryCopies {
         const copy = JSON.parse(raw) as Refused
         const { kind, value, base } = copy
         if (!value?.id || !key.endsWith(`:${kind}:${value.id}`) || !(base === null || Number.isFinite(base))) {
-          removeCorrupt()
+          removeKey(key)
           continue
         }
         if (kind === 'pages'
           ? !('title' in value && Array.isArray(value.views) && Array.isArray(value.props))
           : kind !== 'records' || !('pageId' in value && typeof value.text === 'string')) {
-          removeCorrupt()
+          removeKey(key)
           continue
         }
+        const sig = `${kind}:${value.id}:${base}:${JSON.stringify(value)}`
+        if (seen.has(sig)) {
+          removeKey(key)
+          continue
+        }
+        seen.add(sig)
         copies.push({ ...copy, key, raw })
       } catch {
         // One unreadable copy must not prevent startup, hide another edit, or keep consuming quota.
-        removeCorrupt()
+        removeKey(key)
       }
     }
     return copies.sort((a, b) => stampOf(a.value) - stampOf(b.value))
@@ -133,13 +163,7 @@ export class RecoveryCopies {
 
   replace(dataset?: string) {
     const next = new RecoveryCopies(this.name, dataset)
-    if (next.prefix !== this.prefix) {
-      for (const key of this.keys()) {
-        try {
-          localStorage.removeItem(key)
-        } catch { /* A blocked cleanup cannot expose the old dataset in the new one. */ }
-      }
-    }
+    next.pruneOtherDatasets()
     return next
   }
 }

@@ -408,6 +408,14 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
     if (x.body) x.body = remapMentions(x.body, to)
     if (x.mentions) x.mentions = remap(x.mentions)
   }
+  for (const p of pages) {
+    if (p.templates?.some(t => t.body)) {
+      p.templates = p.templates.map(t => t.body ? { ...t, body: remapMentions(t.body, to) } : t)
+    }
+    if (p.starterRecords?.some(r => r.body)) {
+      p.starterRecords = p.starterRecords.map(r => r.body ? { ...r, body: remapMentions(r.body, to) } : r)
+    }
+  }
   for (const r of records) {
     if (r.links) r.links = remap(r.links)
     if (r.guesses) r.guesses = r.guesses.map(id => pageOf.get(id)).filter((id): id is Id => !!id)

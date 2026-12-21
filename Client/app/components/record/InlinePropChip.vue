@@ -10,6 +10,7 @@ import { formatRecordProp, hasValue, isCounter, isSystemPropType, optionOf, read
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../common/OptionPill.vue'
 import CheckBox from '../common/CheckBox.vue'
+import InlineStepper from '../common/InlineStepper.vue'
 import DueButton from './DueButton.vue'
 import DatePicker from './DatePicker.vue'
 import OptionPicker from './OptionPicker.vue'
@@ -284,38 +285,17 @@ onBeforeUnmount(() => {
         v-if="readonly"
         class="tabular-nums"
       >{{ text }}</span>
-      <template v-else-if="persistent || (stepOpen && text)">
-        <button
-          type="button"
-          class="hit-44 relative flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-          :aria-label="`Уменьшить «${prop.name}»: ${rec.text}`"
-          @click="stepNumber(-1)"
-        >
-          −
-        </button>
-        <button
-          type="button"
-          class="flex h-7.5 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium text-highlighted tabular-nums transition-colors hover:bg-hover active:bg-pressed"
-          :aria-label="`Изменить «${prop.name}»: ${rec.text}`"
-          data-counter-open
-          @click="openNumberEdit"
-        >
-          <span
-            v-if="!persistent"
-            class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
-            :title="prop.name"
-          >{{ prop.name }}</span>
-          <span>{{ text || '—' }}</span>
-        </button>
-        <button
-          type="button"
-          class="hit-44 relative flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-          :aria-label="`Увеличить «${prop.name}»: ${rec.text}`"
-          @click="stepNumber(1)"
-        >
-          +
-        </button>
-      </template>
+      <InlineStepper
+        v-else-if="persistent || (stepOpen && text)"
+        :value="text || '—'"
+        :label="!persistent ? prop.name : undefined"
+        :minus-label="`Уменьшить «${prop.name}»: ${rec.text}`"
+        :edit-label="`Изменить «${prop.name}»: ${rec.text}`"
+        :plus-label="`Увеличить «${prop.name}»: ${rec.text}`"
+        counter-open-attr
+        @step="stepNumber"
+        @edit="openNumberEdit"
+      />
       <button
         v-else-if="text"
         type="button"

@@ -1,7 +1,7 @@
 // One HTTP(S) link and one URL property make an unambiguous match.
 import type { Id, Page, Rec } from './types'
 import { safeHref, shortUrl } from './props'
-import { cleanRecordText } from './parse'
+import { cleanRecordText } from './text'
 
 export interface CapturedChip {
   propId: Id

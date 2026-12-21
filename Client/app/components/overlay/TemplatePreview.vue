@@ -10,6 +10,7 @@ import { addDays, dayKey, formatDue, isOverdue } from '~/domain/dates'
 import { formatRecordProp, optionColor } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
+import CheckBox from '../common/CheckBox.vue'
 
 const props = defineProps<{
   preview: TemplatePreviewData
@@ -54,11 +55,11 @@ function subSummary(recId: Id): string {
   return `${done}/${subs.length}`
 }
 
-/** Right-side chips shown on a list row for the active view. */
+/** Right-side chips shown on a list/board row for the active view (skips the active groupBy property). */
 function rowChips(view: ViewDef, rec: Rec): { key: string, kind: 'select' | 'due' | 'text' | 'check', label: string, color?: PageColor, warn?: boolean }[] {
   const out: { key: string, kind: 'select' | 'due' | 'text' | 'check', label: string, color?: PageColor, warn?: boolean }[] = []
   for (const field of view.shown) {
-    if (field === 'note') continue
+    if (field === 'note' || field === view.groupBy) continue
     if (field === 'due') {
       if (rec.due) {
         out.push({
@@ -198,7 +199,7 @@ const footerNote = computed(() => {
     <!-- Clickable view tabs (matches PageView tab strip) -->
     <div
       v-if="views.length > 1"
-      class="flex items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-line pb-px"
+      class="no-scrollbar flex items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-line pb-px"
       role="tablist"
       aria-label="Виды в превью"
     >
@@ -208,7 +209,7 @@ const footerNote = computed(() => {
         type="button"
         role="tab"
         :aria-selected="idx === activeIndex"
-        class="relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-item px-2.5 text-13 whitespace-nowrap transition-colors"
+        class="relative inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-item px-2.5 text-13 whitespace-nowrap transition-colors lg:h-9"
         :class="idx === activeIndex ? 'font-medium text-highlighted' : 'text-toned hover:text-highlighted'"
         @click="activeIndex = idx"
       >
@@ -228,7 +229,7 @@ const footerNote = computed(() => {
     <!-- Page note excerpt (when template carries a page body) -->
     <div
       v-if="notePreview"
-      class="flex items-start gap-2 rounded-item border border-line bg-side px-3 py-2 text-13 leading-snug text-default"
+      class="flex items-start gap-2 rounded-item border border-line bg-card px-3 py-2 text-13 leading-snug text-default"
     >
       <UIcon
         name="i-cer-note"
@@ -242,7 +243,7 @@ const footerNote = computed(() => {
     <!-- Active view preview surface -->
     <div
       v-if="activeView"
-      class="rounded-card border border-line bg-card/60 p-2.5"
+      class="overflow-hidden rounded-card border border-line bg-card p-2.5"
     >
       <!-- LIST LAYOUT -->
       <template v-if="activeView.layout === 'list'">
@@ -278,7 +279,7 @@ const footerNote = computed(() => {
               >
                 <span
                   v-if="page.hasDone"
-                  class="size-4 shrink-0 rounded-full border border-ring"
+                  class="size-4 shrink-0 rounded-full border-[1.5px] border-ring"
                   aria-hidden="true"
                 />
                 <span
@@ -311,7 +312,7 @@ const footerNote = computed(() => {
                 </div>
                 <div
                   v-if="rowChips(activeView, rec).length"
-                  class="flex shrink-0 flex-wrap items-center justify-end gap-1"
+                  class="flex max-w-[52%] shrink-0 flex-wrap items-center justify-end gap-1"
                 >
                   <template
                     v-for="chip in rowChips(activeView, rec)"
@@ -329,7 +330,7 @@ const footerNote = computed(() => {
                     >{{ chip.label }}</span>
                     <span
                       v-else-if="chip.kind === 'check'"
-                      class="inline-flex items-center gap-0.5 rounded-opt bg-side px-1.5 py-0.5 text-caption text-toned"
+                      class="inline-flex items-center gap-0.5 rounded-opt bg-chip-elev px-1.5 py-0.5 text-caption text-toned"
                     >
                       <UIcon
                         name="i-lucide-check"
@@ -365,7 +366,7 @@ const footerNote = computed(() => {
             <span
               v-for="pr in page.props"
               :key="pr.id"
-              class="rounded-opt bg-side px-2 py-0.5 text-caption text-toned"
+              class="rounded-opt bg-chip-elev px-2 py-0.5 text-caption text-toned"
             >{{ pr.name }}</span>
           </div>
         </div>
@@ -377,7 +378,7 @@ const footerNote = computed(() => {
           <div
             v-for="col in boardColumns"
             :key="col.key"
-            class="flex w-44 shrink-0 flex-col gap-1.5 rounded-item bg-side p-2"
+            class="flex w-44 shrink-0 flex-col gap-1.5 rounded-item border border-line bg-elev p-2"
           >
             <div class="flex items-center justify-between gap-1">
               <OptionPill
@@ -490,10 +491,10 @@ const footerNote = computed(() => {
                     >—</span>
                   </template>
                   <template v-else-if="col.prop?.type === 'checkbox'">
-                    <UIcon
-                      :name="rec.values[col.prop.id] === true ? 'i-lucide-square-check' : 'i-lucide-square'"
-                      class="size-4"
-                      :class="rec.values[col.prop.id] === true ? 'text-accent-ink' : 'text-dimmed'"
+                    <CheckBox
+                      :checked="rec.values[col.prop.id] === true"
+                      size="sm"
+                      static
                     />
                   </template>
                   <template v-else-if="col.prop">
@@ -535,8 +536,8 @@ const footerNote = computed(() => {
             <div
               v-for="d in calendarDays"
               :key="d.key"
-              class="flex flex-col items-center gap-1 rounded-item py-1.5 text-center"
-              :class="d.isToday ? 'bg-accent-soft' : 'bg-side'"
+              class="flex flex-col items-center gap-1 rounded-item border py-1.5 text-center"
+              :class="d.isToday ? 'border-accent/40 bg-accent-soft' : 'border-line bg-elev'"
             >
               <span class="text-11 text-toned">{{ d.weekday }}</span>
               <span

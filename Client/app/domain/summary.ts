@@ -14,12 +14,6 @@ export interface Summary {
   /** First records, preserving user capitalization. Truncates on screen, `more` stays visible. */
   names: string
   more: number
-  /**
-   * The names on offer one by one and how many there are in all (v24 fixes, 9): Главная fits whole names to its
-   * column (`fitNames`), so «+N» counts what it leaves out
-   */
-  list?: string[]
-  total?: number
 }
 
 export interface Badge {
@@ -60,12 +54,11 @@ function firstView(page: Page, records: Rec[], now: number): Rec[] {
 }
 
 /**
- * What needs action comes first (v23, B1): overdue, then due today, then new since the page was last opened, then
- * the rest in the order given. Names only: the overdue word stays where «once per screen» puts it
+ * What needs action comes first (v23, B1): overdue, then due today, then the rest in the order given.
  */
-function byAction(records: Rec[], now: number, seenAt = Number.POSITIVE_INFINITY): Rec[] {
+function byAction(records: Rec[], now: number): Rec[] {
   const today = dayKey(now)
-  const rank = (r: Rec) => r.done ? 4 : r.due && r.due.date < today ? 0 : r.due?.date === today ? 1 : r.addedAt > seenAt ? 2 : 3
+  const rank = (r: Rec) => r.done ? 3 : r.due && r.due.date < today ? 0 : r.due?.date === today ? 1 : 2
   return records.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k - b.k || a.i - b.i).map(x => x.r)
 }
 
@@ -163,7 +156,7 @@ function cardName(rec: Rec, now: number): string {
 }
 
 /** A record is new on Главная while it was written from elsewhere after its page was last opened */
-export function isNewRecord(rec: Rec, page: Page): boolean {
+function isNewRecord(rec: Rec, page: Page): boolean {
   return !rec.done && !rec.deletedAt && rec.via === 'chat' && rec.addedAt > page.seenAt
 }
 

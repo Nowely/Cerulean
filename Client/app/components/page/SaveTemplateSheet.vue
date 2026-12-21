@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // Compact sheet/dialog for «Сохранить как шаблон» on any user page.
 // Saves the page structure (and optionally open root records) into the unified Templates Gallery.
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Page } from '~/domain/types'
 import { count, RECORD_FORMS } from '~/domain/text'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
+import { useScreen } from '~/composables/useScreen'
 import { useTemplateGallery } from '~/composables/useTemplateGallery'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import CheckBox from '../common/CheckBox.vue'
@@ -14,19 +15,25 @@ const props = defineProps<{ page: Page }>()
 const open = defineModel<boolean>('open', { default: false })
 const data = useDataStore()
 const notify = useNotify()
+const { isDesktop } = useScreen()
 const gallery = useTemplateGallery()
 
 const title = ref('')
 const hint = ref('')
 const includeRecords = ref(false)
+const titleInput = useTemplateRef<{ inputRef?: HTMLInputElement }>('titleInput')
 
 const openCount = computed(() => data.recordsOf(props.page.id).filter(r => !r.done).length)
 
-watch(open, (v) => {
+watch(open, async (v) => {
   if (!v) return
   title.value = props.page.title.trim() || 'Новый шаблон'
   hint.value = ''
   includeRecords.value = false
+  if (isDesktop.value) {
+    await nextTick()
+    titleInput.value?.inputRef?.focus()
+  }
 }, { immediate: true })
 
 function save() {
@@ -66,8 +73,8 @@ function save() {
         >Название шаблона</label>
         <UInput
           id="save-tpl-title"
+          ref="titleInput"
           v-model="title"
-          autofocus
           placeholder="Например: Еженедельный обзор"
           data-save-template-title
         />
@@ -91,7 +98,7 @@ function save() {
         type="button"
         role="checkbox"
         :aria-checked="includeRecords"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item bg-card px-3 py-2 text-left transition-colors hover:bg-hover"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item bg-btn px-3 py-2 text-left transition-colors hover:bg-btn-pressed active:bg-pressed"
         data-save-template-include-records
         @click="includeRecords = !includeRecords"
       >
@@ -115,6 +122,7 @@ function save() {
 
       <div class="flex justify-end gap-2 pt-1">
         <UButton
+          variant="ghost"
           size="lg"
           class="lg:h-9 lg:text-sm"
           @click="open = false"

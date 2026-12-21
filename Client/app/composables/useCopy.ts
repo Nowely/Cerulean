@@ -19,7 +19,7 @@ export function useCopy() {
   }
 
   /** JSON can be loaded back («Загрузить копию»); Markdown is for reading */
-  function saveCopy(format: CopyFormat = 'json') {
+  function saveCopy(format: CopyFormat = 'json', opts: { record?: boolean } = {}) {
     const stamp = dayKey(Date.now())
     if (format === 'json') {
       download(`cerulean-${stamp}.json`, toJSON(data.snapshot()), 'application/json')
@@ -27,7 +27,9 @@ export function useCopy() {
       const live = data.livePages.filter(p => p.kind === 'page' || p.kind === 'inbox')
       download(`cerulean-${stamp}.md`, toMarkdown(live, data.liveRecords, data.sectionList, Date.now(), data.nameOf), 'text/markdown')
     }
-    if (!data.storageError && !data.unsaved) data.setSettings({ copiedAt: Date.now() })
+    if (opts.record !== false && !data.storageError && !data.unsaved && data.writeFailed?.reason !== 'quota') {
+      void data.markCopied()
+    }
   }
 
   /** One local edit, not a database snapshot. Do not reset the ordinary copy reminder. */

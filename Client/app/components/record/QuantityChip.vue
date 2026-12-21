@@ -6,6 +6,7 @@ import { useDataStore } from '~/stores/data'
 import { readNumberInput, stepCounterValue, stepNumberValue } from '~/domain/props'
 import { formatQuantity, formatTextQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
+import InlineStepper from '../common/InlineStepper.vue'
 import StockEditor from './StockEditor.vue'
 
 defineOptions({ inheritAttrs: false })
@@ -179,37 +180,17 @@ onBeforeUnmount(() => {
       >{{ text }}</span>
     </template>
 
-    <template v-else-if="persistent || (open && text)">
-      <button
-        type="button"
-        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-        :aria-label="`Меньше: ${rec.text}`"
-        @click="step(-1)"
-      >
-        −
-      </button>
-      <button
-        type="button"
-        class="flex h-7 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed"
-        :aria-label="`Изменить количество: ${rec.text}`"
-        @click="openEditor"
-      >
-        <span
-          v-if="!persistent"
-          class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
-          :title="prop?.name"
-        >{{ prop?.name }}</span>
-        <span data-row-qty>{{ text || '—' }}</span>
-      </button>
-      <button
-        type="button"
-        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-        :aria-label="`Больше: ${rec.text}`"
-        @click="step(1)"
-      >
-        +
-      </button>
-    </template>
+    <InlineStepper
+      v-else-if="persistent || (open && text)"
+      :value="text || '—'"
+      :label="!persistent ? prop?.name : undefined"
+      :minus-label="`Меньше: ${rec.text}`"
+      :edit-label="`Изменить количество: ${rec.text}`"
+      :plus-label="`Больше: ${rec.text}`"
+      qty-attr
+      @step="step"
+      @edit="openEditor"
+    />
 
     <button
       v-else-if="text"
@@ -252,7 +233,7 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-1.5">
         <button
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:size-10"
           aria-label="Уменьшить"
           :disabled="invalidDraft"
           @click="stepDraft(-1)"
@@ -265,11 +246,11 @@ onBeforeUnmount(() => {
           type="text"
           :placeholder="formatQuantity(2, prop.unit)"
           :aria-invalid="invalidDraft"
-          class="h-10 min-w-0 flex-1 rounded-item bg-default px-3 text-center text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
+          class="h-11 min-w-0 flex-1 rounded-item bg-default px-3 text-center text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent lg:h-10"
         >
         <button
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:size-10"
           aria-label="Увеличить"
           :disabled="invalidDraft"
           @click="stepDraft(1)"

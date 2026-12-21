@@ -1,0 +1,133 @@
+<script setup lang="ts">
+// Shared inline − / value / + stepper primitive across rows, cards, and table cells.
+// Uses vertical-only `hit-y-44` so adjacent buttons never steal taps horizontally, renders micro-labels with
+// descender-safe `leading-3.5` (14px >= 13.85px Onest glyph box), and keeps table cells zero-reflow on touch & hover.
+const props = withDefaults(defineProps<{
+  value: string
+  label?: string
+  variant?: 'pill' | 'card' | 'cell'
+  low?: boolean
+  minusLabel: string
+  editLabel: string
+  plusLabel: string
+  /** Exposes `data-row-qty` on the value span (used by shopping/quantity row selectors). */
+  qtyAttr?: boolean
+  /** Exposes `data-counter-open` on the value button (used by counter mode selectors). */
+  counterOpenAttr?: boolean
+}>(), {
+  label: undefined,
+  variant: 'pill',
+  low: false,
+  qtyAttr: false,
+  counterOpenAttr: false
+})
+
+const emit = defineEmits<{
+  step: [direction: -1 | 1]
+  edit: []
+}>()
+
+const stepBtn = 'hit-y-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2'
+</script>
+
+<template>
+  <!-- Table cell variant: value pinned at x=0, trailing −/+ always visible on touch, fade-in on desktop hover with 0px shift -->
+  <div
+    v-if="props.variant === 'cell'"
+    class="flex h-full w-full min-w-0 items-center gap-1 tabular-nums"
+  >
+    <button
+      type="button"
+      class="h-full min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted tabular-nums"
+      :aria-label="props.editLabel"
+      @click="emit('edit')"
+    >
+      {{ props.value }}
+    </button>
+    <span class="flex shrink-0 items-center gap-1 transition-opacity lg:opacity-0 lg:group-hover/cell:opacity-100 lg:group-focus-within/cell:opacity-100">
+      <button
+        type="button"
+        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        :aria-label="props.minusLabel"
+        @click.stop="emit('step', -1)"
+      >
+        −
+      </button>
+      <button
+        type="button"
+        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        :aria-label="props.plusLabel"
+        @click.stop="emit('step', 1)"
+      >
+        +
+      </button>
+    </span>
+  </div>
+
+  <!-- Record card variant (PropValue inside RecordView property table) -->
+  <template v-else-if="props.variant === 'card'">
+    <button
+      type="button"
+      :class="stepBtn"
+      :aria-label="props.minusLabel"
+      @click="emit('step', -1)"
+    >
+      −
+    </button>
+    <button
+      type="button"
+      class="hit-y-44 relative flex min-h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-item px-2 text-left text-sm transition-colors hover:bg-hover active:bg-pressed lg:text-15"
+      :class="props.low ? 'font-medium text-warn-ink' : 'text-highlighted'"
+      :aria-label="props.editLabel"
+      @click="emit('edit')"
+    >
+      <span class="truncate">{{ props.value }}</span>
+    </button>
+    <button
+      type="button"
+      :class="stepBtn"
+      :aria-label="props.plusLabel"
+      @click="emit('step', 1)"
+    >
+      +
+    </button>
+  </template>
+
+  <!-- Inline row pill variant (StockStepper, QuantityChip, InlinePropChip) -->
+  <template v-else>
+    <button
+      type="button"
+      :class="stepBtn"
+      :aria-label="props.minusLabel"
+      @click="emit('step', -1)"
+    >
+      −
+    </button>
+    <button
+      type="button"
+      class="hit-y-44 relative flex h-8 min-w-9 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center font-medium transition-colors hover:bg-hover active:bg-pressed"
+      :class="props.low ? 'text-warn-ink' : 'text-highlighted'"
+      :aria-label="props.editLabel"
+      :data-counter-open="props.counterOpenAttr ? '' : undefined"
+      @click="emit('edit')"
+    >
+      <span
+        v-if="props.label"
+        class="max-w-22 truncate text-11 leading-3.5 text-accent-ink"
+        :title="props.label"
+      >{{ props.label }}</span>
+      <span
+        class="max-w-28 truncate text-13 leading-4 tabular-nums"
+        :data-row-qty="props.qtyAttr ? '' : undefined"
+      >{{ props.value }}</span>
+    </button>
+    <button
+      type="button"
+      :class="stepBtn"
+      :aria-label="props.plusLabel"
+      @click="emit('step', 1)"
+    >
+      +
+    </button>
+  </template>
+</template>

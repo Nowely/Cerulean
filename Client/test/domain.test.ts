@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { dayAim, formatDue, formatDueLong, formatAdded } from '~/domain/dates'
-import { cleanRecordText } from '~/domain/parse'
-import { plural, lowerFirst, genitive } from '~/domain/text'
+import { cleanRecordText, plural, lowerFirst, genitive } from '~/domain/text'
 import { demo } from '~/domain/seed'
 import { newPage, newRecord } from '~/domain/factory'
 import { pageSubline, recordSummary } from '~/domain/summary'

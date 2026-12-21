@@ -1,7 +1,7 @@
 // Offline distillation keeps schedule words in the text of each candidate.
 import type { BodyDoc, Due } from './types'
 import { docText, isEmptyDoc, linesOf, inlineText, plainName, type NameOf } from './body'
-import { cleanRecordText } from './parse'
+import { cleanRecordText } from './text'
 
 export interface DistillCandidate {
   text: string
