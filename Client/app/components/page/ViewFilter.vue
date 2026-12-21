@@ -197,7 +197,7 @@ const choiceCounts = computed(() => {
         <span>{{ filterCount }} {{ plural(filterCount, ['фильтр', 'фильтра', 'фильтров']) }}</span>
         <button
           type="button"
-          class="hit-44 relative cursor-pointer font-medium text-accent-ink hover:underline"
+          class="-mr-2 inline-flex min-h-11 cursor-pointer items-center rounded-item px-2 font-medium text-accent-ink hover:underline lg:min-h-8"
           @click="patch(resetFilters(page, view))"
         >
           Сбросить
@@ -571,7 +571,7 @@ const choiceCounts = computed(() => {
           <div class="flex items-center gap-1.5">
             <button
               type="button"
-              class="h-10 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors lg:h-8"
+              class="h-11 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors lg:h-8"
               :class="activeRule?.op === 'gt'
                 ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent'
                 : numOp === 'gt'
@@ -583,7 +583,7 @@ const choiceCounts = computed(() => {
             </button>
             <button
               type="button"
-              class="h-10 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors lg:h-8"
+              class="h-11 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors lg:h-8"
               :class="activeRule?.op === 'lt'
                 ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent'
                 : numOp === 'lt'
@@ -602,13 +602,13 @@ const choiceCounts = computed(() => {
               :placeholder="activeProp.unit ? `Число (${activeProp.unit})` : 'Число'"
               :aria-label="`Значение для «${activeProp.name}»`"
               :aria-invalid="numError || undefined"
-              class="h-10 min-w-0 flex-1 rounded-item border bg-default px-2.5 text-input text-highlighted outline-none lg:h-9"
+              class="h-11 min-w-0 flex-1 rounded-item border bg-default px-2.5 text-input text-highlighted outline-none lg:h-9"
               :class="numError ? 'border-warn focus:border-warn' : 'border-line focus:border-accent'"
               @input="numError = false"
             >
             <UButton
               type="submit"
-              size="md"
+              size="lg"
               class="lg:h-9 lg:text-sm"
             >
               Ок
@@ -634,11 +634,11 @@ const choiceCounts = computed(() => {
             type="text"
             placeholder="Содержит текст…"
             :aria-label="`Содержит в «${activeProp.name}»`"
-            class="h-10 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-input text-highlighted outline-none focus:border-accent lg:h-9"
+            class="h-11 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-input text-highlighted outline-none focus:border-accent lg:h-9"
           >
           <UButton
             type="submit"
-            size="md"
+            size="lg"
             class="lg:h-9 lg:text-sm"
           >
             Ок

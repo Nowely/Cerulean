@@ -161,7 +161,13 @@ watch(() => props.startEmpty, (start, was) => {
   if (start) open.value = true
   else if (was && !text.value) closeStepper()
 }, { immediate: true })
-watch([() => props.page.id, () => props.rec.id, () => props.readonly], () => closeStepper())
+watch([() => props.page.id, () => props.rec.id, () => props.readonly], () => {
+  closeStepper()
+  editOpen.value = false
+  editMounted.value = false
+  stockOpen.value = false
+  stockMounted.value = false
+})
 onBeforeUnmount(() => {
   closeStepper()
   if (reportedId) {
@@ -210,7 +216,7 @@ onBeforeUnmount(() => {
       v-else-if="text"
       ref="triggerBtn"
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 text-toned transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+      class="hit-y-44 relative inline-flex h-7 min-w-8 cursor-pointer items-center justify-center rounded-item px-2 text-13 text-toned transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed lg:min-w-0"
       :class="{ 'line-through opacity-75': rec.done, 'bg-pressed': editOpen || stockOpen }"
       :aria-label="`Количество ${text}: ${rec.text}`"
       :aria-expanded="false"
@@ -223,7 +229,7 @@ onBeforeUnmount(() => {
     <button
       v-else
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center gap-0.5 rounded-item px-1.5 text-xs text-dimmed/75 transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100"
+      class="hit-y-44 relative inline-flex h-7 min-w-8 cursor-pointer items-center justify-center gap-0.5 rounded-item px-1.5 text-xs text-dimmed/75 transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:min-w-0 lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100"
       :aria-label="`Задать количество: ${rec.text}`"
       data-row-count-start
       @click="startCount"
@@ -276,7 +282,7 @@ onBeforeUnmount(() => {
       <button
         v-if="stock && !rec.parentId"
         type="button"
-        class="flex min-h-10 cursor-pointer items-center gap-2 rounded-item bg-btn px-3 text-left text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+        class="flex min-h-11 cursor-pointer items-center gap-2 rounded-item bg-btn px-3 text-left text-sm text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:min-h-10"
         @click="openStockBridge"
       >
         <UIcon
@@ -294,7 +300,7 @@ onBeforeUnmount(() => {
         <button
           v-if="text"
           type="button"
-          class="-ml-2 cursor-pointer rounded-item px-2 py-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted"
+          class="-ml-2 inline-flex min-h-11 cursor-pointer items-center rounded-item px-2 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted lg:min-h-9"
           @click="draft = ''; saveEditor()"
         >
           Убрать
@@ -304,6 +310,8 @@ onBeforeUnmount(() => {
           <UButton
             type="button"
             variant="ghost"
+            size="lg"
+            class="lg:h-9 lg:text-sm"
             @click="editOpen = false"
           >
             Отмена
@@ -313,6 +321,8 @@ onBeforeUnmount(() => {
             :disabled="invalidDraft"
             color="primary"
             variant="solid"
+            size="lg"
+            class="lg:h-9 lg:text-sm"
           >
             Готово
           </UButton>

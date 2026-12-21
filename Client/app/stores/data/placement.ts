@@ -31,7 +31,7 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
   function placeHomePage(id: Id, sectionId: Id | null, before: Id | null) {
     const page = pages.value[id]
     if (!page || page.deletedAt || page.kind !== 'page' || (sectionId !== null && !sections.value[sectionId])) return null
-    const from = page.sectionId
+    const from = page.sectionId && sections.value[page.sectionId] ? page.sectionId : null
     const source = homePages(from)
     const target = from === sectionId ? source : homePages(sectionId)
     const dest = target.filter(p => p.id !== id)

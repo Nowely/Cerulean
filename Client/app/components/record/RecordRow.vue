@@ -138,7 +138,7 @@ const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.valu
 const inbox = computed(() => props.page.kind === 'inbox')
 const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
 const inboxDue = computed(() => moving.value && props.view?.layout === 'list' && props.view.shown.includes('due'))
-const addDue = computed(() => inboxDue.value || (props.showDuePicker && !props.rec.due && !props.readonly && !props.selecting && (props.view?.shown ?? ['due']).includes('due')))
+const addDue = computed(() => inboxDue.value || (props.showDuePicker && !props.readonly && !props.selecting && (props.view?.shown ?? ['due']).includes('due')))
 const qtyProp = computed(() => {
   const prop = quantityProp(props.page)
   return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
@@ -200,7 +200,7 @@ const right = computed(() => {
   for (const key of shown) {
     if (key === 'due') {
       const due = props.rec.due
-      if (!due || inboxDue.value) continue
+      if (!due || addDue.value) continue
       if (late.value || !props.day || due.time || due.repeat) out.push({ key, due: true })
       continue
     }

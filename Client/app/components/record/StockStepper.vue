@@ -124,7 +124,7 @@ onBeforeUnmount(() => close())
       v-else
       ref="triggerBtn"
       type="button"
-      class="hit-44 relative inline-flex h-7.5 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+      class="hit-y-44 relative inline-flex h-7.5 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
       :aria-label="`${amountName} ${text}: ${rec.text}`"
       :aria-expanded="false"
       @click="show"

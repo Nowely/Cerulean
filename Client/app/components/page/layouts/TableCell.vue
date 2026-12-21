@@ -107,8 +107,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', flushHidden)
   window.removeEventListener('pagehide', save)
+  const wasOpen = sessionOpen.value
   if (editing.value) save()
-  if (sessionOpen.value) emit('open-change', false)
+  if (wasOpen) emit('open-change', false)
 })
 </script>
 
@@ -211,7 +212,7 @@ onBeforeUnmount(() => {
         :href="href"
         target="_blank"
         rel="noopener noreferrer"
-        class="min-w-0 flex-1 truncate text-accent-ink underline decoration-accent/40 underline-offset-2 hover:text-accent"
+        class="flex h-full min-w-0 flex-1 items-center truncate text-accent-ink underline decoration-accent/40 underline-offset-2 hover:text-accent"
         :aria-label="`${column.name}: ${shortUrl(value)} — ${rec.text}`"
       >{{ shortUrl(value) }}</a>
       <button

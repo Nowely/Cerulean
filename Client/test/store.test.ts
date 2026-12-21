@@ -650,5 +650,14 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
     // Defense-in-depth for S3 LWW merges where a live page still references a missing section
     data.updatePage(page.id, { sectionId: 'gone-section' })
     expect(data.homePages(null).some(p => p.id === page.id)).toBe(true)
+    data.createPage({ title: 'Вторая', sectionId: null })
+    const unsectioned = data.homePages(null)
+    const targetBefore = unsectioned[0]!.id === page.id ? null : unsectioned[0]!.id
+    const moved = data.placeHomePage(page.id, null, targetBefore)
+    expect(moved).not.toBeNull()
+    expect(moved!.from).toBeNull()
+    expect(data.pages[page.id]!.sectionId).toBeNull()
+    moved!.undo()
+    expect(data.pages[page.id]!.sectionId).toBe('gone-section')
   })
 })

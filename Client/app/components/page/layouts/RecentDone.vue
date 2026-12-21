@@ -92,7 +92,7 @@ function restore() {
     <button
       v-if="remaining"
       type="button"
-      class="h-11 w-full cursor-pointer rounded-item text-sm text-accent-ink hover:bg-muted active:bg-pressed"
+      class="h-11 w-full cursor-pointer rounded-item text-sm text-accent-ink hover:bg-hover active:bg-pressed"
       data-repeat-more
       @click="emit('more')"
     >

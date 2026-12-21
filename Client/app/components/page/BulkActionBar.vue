@@ -55,7 +55,7 @@ function flushDue() {
     aria-label="Массовые действия"
     data-bulk-bar
   >
-    <div class="flex flex-wrap items-center gap-1 pb-1.5">
+    <div class="flex flex-wrap items-center gap-x-1 gap-y-2 pb-1.5">
       <span class="pl-1 text-sm font-medium text-highlighted tabular-nums">
         Выбрано: {{ count }}
       </span>

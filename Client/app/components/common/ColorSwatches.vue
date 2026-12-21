@@ -40,7 +40,7 @@ function dotStyle(c: PageColor | null) {
 
 <template>
   <div
-    :class="tooltips ? 'flex gap-0.5' : 'grid w-full'"
+    :class="tooltips ? 'flex gap-0.5' : 'grid'"
     :style="tooltips ? undefined : { gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))` }"
     role="group"
     :aria-label="label"
@@ -72,7 +72,7 @@ function dotStyle(c: PageColor | null) {
         v-else
         type="button"
         class="flex w-full cursor-pointer items-center justify-center rounded-full hover:bg-hover active:bg-pressed"
-        :class="size === 'sm' ? 'h-9 lg:h-7' : 'h-11 lg:h-10'"
+        :class="size === 'sm' ? 'h-11 lg:h-7' : 'h-11 lg:h-10'"
         :aria-label="swatchLabel(c)"
         :aria-pressed="c === modelValue"
         @click="emit('update:modelValue', c)"

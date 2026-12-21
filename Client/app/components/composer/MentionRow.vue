@@ -21,12 +21,16 @@ const more = defineModel<boolean>('more', { default: false })
 const emit = defineEmits<{ pick: [{ id: Id, name: string }], closed: [] }>()
 const data = useDataStore()
 const { isDesktop } = useScreen()
-// Keep the mention snapshot alive while LinkPicker is open and steals focus from the editor.
+// Keep the mention snapshot alive while LinkPicker is open and finishing its close transition.
 const latched = ref<FieldMention | null>(props.mention)
+const moreMounted = ref(false)
 watch(() => props.mention, (m) => {
   if (m) latched.value = m
 })
-const shown = computed(() => props.mention ?? (more.value ? latched.value : null))
+watch(more, (v) => {
+  if (v) moreMounted.value = true
+})
+const shown = computed(() => props.mention ?? (more.value || moreMounted.value ? latched.value : null))
 
 const glyphOf = (t: MentionTarget) => {
   const page = t.kind === 'page' ? data.pages[t.id] : data.pages[t.pageId ?? '']
@@ -38,6 +42,7 @@ function fromMore(h: Hit) {
   emit('pick', h.kind === 'page' ? { id: h.page.id, name: h.page.title } : { id: h.rec.id, name: h.rec.text })
 }
 function onClosed() {
+  moreMounted.value = false
   if (!props.mention) latched.value = null
   emit('closed')
 }

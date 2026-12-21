@@ -323,7 +323,7 @@ async function onKey(e: KeyboardEvent) {
                 :data-find-idx="item.idx"
                 :aria-selected="item.idx === active"
                 class="flex min-h-11 cursor-pointer items-start gap-3 rounded-chip px-2"
-                :class="item.idx === active ? 'bg-elevated' : 'hover:bg-muted'"
+                :class="item.idx === active ? 'bg-elevated' : 'hover:bg-hover'"
                 @mouseenter="selectIdx(item.idx)"
                 @click="pick(item.hit)"
               >
@@ -354,7 +354,7 @@ async function onKey(e: KeyboardEvent) {
                 <button
                   v-if="section"
                   type="button"
-                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover"
                   @click="sectionId = null"
                 >
                   Искать везде
@@ -362,14 +362,14 @@ async function onKey(e: KeyboardEvent) {
                 <button
                   v-if="status !== 'all'"
                   type="button"
-                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover"
                   @click="status = 'all'"
                 >
                   Показать все
                 </button>
                 <button
                   type="button"
-                  class="h-8 min-w-0 cursor-pointer truncate rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                  class="h-8 min-w-0 cursor-pointer truncate rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover"
                   @click="write"
                 >
                   Записать «{{ debouncedQ.trim() }}»
@@ -387,7 +387,7 @@ async function onKey(e: KeyboardEvent) {
               <button
                 v-if="status !== 'all' || section"
                 type="button"
-                class="-mx-2.5 mt-1.5 h-8 cursor-pointer rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                class="-mx-2.5 mt-1.5 h-8 cursor-pointer rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover"
                 @click="status = 'all'; sectionId = null"
               >
                 Показать все

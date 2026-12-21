@@ -158,7 +158,7 @@ function more(h: Hit) {
       <button
         v-if="!isDesktop"
         type="button"
-        class="mr-0.5 flex size-9.5 shrink-0 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
+        class="mr-0.5 flex h-10.5 w-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
         aria-label="Закрыть упоминание"
         @click="act?.cancelMention()"
       >
@@ -186,7 +186,7 @@ function more(h: Hit) {
       <button
         v-if="!isDesktop"
         type="button"
-        class="flex size-9.5 shrink-0 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
+        class="flex h-10.5 w-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
         aria-label="Отменить"
         @click="act?.cancelLink()"
       >

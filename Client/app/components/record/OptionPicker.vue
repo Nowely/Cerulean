@@ -209,7 +209,7 @@ async function deleteOption(option: PropOption) {
           :value="editName ?? o.name"
           type="text"
           autocomplete="off"
-          class="h-10 w-full rounded-opt bg-default px-2.5 text-input text-highlighted ring-1 ring-inset ring-line outline-none focus:ring-accent lg:h-8.5"
+          class="h-11 w-full rounded-opt bg-default px-2.5 text-input text-highlighted ring-1 ring-inset ring-line outline-none focus:ring-accent lg:h-8.5"
           aria-label="Название варианта"
           @input="e => editName = (e.target as HTMLInputElement).value"
           @blur="saveEdit(o)"
@@ -225,7 +225,7 @@ async function deleteOption(option: PropOption) {
         <div class="flex justify-end border-t border-line pt-1.5">
           <button
             type="button"
-            class="flex min-h-10 cursor-pointer items-center gap-1.5 rounded-opt px-2.5 text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed disabled:opacity-40 lg:min-h-8 lg:text-xs"
+            class="flex min-h-11 cursor-pointer items-center gap-1.5 rounded-opt px-2.5 text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed disabled:opacity-40 lg:min-h-8 lg:text-xs"
             :disabled="busy"
             :aria-label="`Удалить вариант «${o.name}»`"
             @click="deleteOption(o)"

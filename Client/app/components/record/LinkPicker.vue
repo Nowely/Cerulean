@@ -99,7 +99,10 @@ const groups = computed(() => {
     :anchor="anchor"
     @closed="emit('closed')"
   >
-    <template #trigger>
+    <template
+      v-if="$slots.default"
+      #trigger
+    >
       <slot />
     </template>
     <div class="px-2 pt-1">

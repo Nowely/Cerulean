@@ -109,15 +109,15 @@ function submitSearch() {
         <template #trigger>
           <button
             type="button"
-            class="hit-y-44 relative inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-chip pr-2.5 pl-3 text-sm ring-1 ring-inset transition-colors"
+            class="hit-y-44 relative inline-flex h-9 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-chip pr-2.5 pl-3 text-sm ring-1 ring-inset transition-colors"
             :class="section ? 'bg-accent-soft text-accent-ink ring-accent/40' : 'bg-card text-toned ring-line active:bg-pressed dark:ring-line2'"
             aria-haspopup="dialog"
             :aria-expanded="where"
           >
-            {{ section ? `Секция «${section.name}»` : 'Все секции' }}
+            <span class="truncate">{{ section ? `Секция «${section.name}»` : 'Все секции' }}</span>
             <UIcon
               name="i-lucide-chevron-down"
-              class="size-3.5"
+              class="size-3.5 shrink-0"
               :class="section ? '' : 'text-dimmed'"
             />
           </button>

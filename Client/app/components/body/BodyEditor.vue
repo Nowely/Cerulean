@@ -333,11 +333,12 @@ function clearSeeded() {
 }
 
 function cancelMention() {
-  const ed = editor.value
-  if (ed && mentionProps) exitSuggestion(ed.view, MENTION_KEY)
   seeded = null
-  if (mine()) body.mention.value = null
-  ed?.commands.focus()
+  if (!mine()) return
+  const ed = editor.value
+  if (ed && !ed.isDestroyed && mentionProps) exitSuggestion(ed.view, MENTION_KEY)
+  body.mention.value = null
+  if (ed && !ed.isDestroyed) ed.commands.focus()
 }
 
 /** The caret face types «@» (after a space); the selection face makes the selected words the query */
@@ -419,10 +420,13 @@ function applyLink(href: string) {
 function cancelLink() {
   const range = linkRange
   linkRange = null
+  if (!mine()) return
   body.linking.value = null
-  const chain = editor.value?.chain().focus()
-  if (range) chain?.setTextSelection(range)
-  chain?.run()
+  const ed = editor.value
+  if (!ed || ed.isDestroyed) return
+  const chain = ed.chain().focus()
+  if (range) chain.setTextSelection(range)
+  chain.run()
 }
 
 /**
@@ -635,7 +639,7 @@ function onEditorClick(e: MouseEvent) {
     pos = ed.view.posAtDOM(anchor, 0)
   } catch { /* fallback to selection */ }
   const rect = anchor.getBoundingClientRect()
-  const width = 260
+  const width = 272
   const vw = window.visualViewport?.width ?? window.innerWidth
   const vh = window.visualViewport?.height ?? window.innerHeight
   const barRoom = !isDesktop.value && mine() ? (body.barEl.value?.offsetHeight ?? 52) + 8 : 0
@@ -980,7 +984,7 @@ defineExpose({
           role="option"
           :aria-selected="i === body.slash.value.hi"
           class="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-sm"
-          :class="i === body.slash.value.hi ? 'bg-muted text-highlighted' : 'text-default hover:bg-muted'"
+          :class="i === body.slash.value.hi ? 'bg-muted text-highlighted' : 'text-default hover:bg-hover'"
           @click="pickSlash(item)"
         >
           <UIcon

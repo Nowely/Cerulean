@@ -172,7 +172,7 @@ defineExpose({
     :aria-checked="checked"
     :aria-label="prop.name"
     :disabled="readonly"
-    class="group/chk hit-44 relative inline-flex cursor-pointer items-center gap-2 rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
+    class="group/chk hit-y-44 relative inline-flex min-w-9 cursor-pointer items-center gap-2 rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent lg:min-w-0"
     :class="table ? '-ml-2 min-h-8 px-2' : 'min-h-7 px-0.5'"
     @click="toggleCheckbox"
   >
@@ -329,7 +329,7 @@ defineExpose({
     <button
       v-if="!readonly"
       type="button"
-      class="hit-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:opacity-0 lg:group-hover/url:opacity-100 lg:focus-visible:opacity-100"
+      class="hit-y-44 relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-7 lg:opacity-0 lg:group-hover/url:opacity-100 lg:focus-visible:opacity-100"
       :aria-label="`Изменить «${prop.name}»`"
       @click="edit"
     >

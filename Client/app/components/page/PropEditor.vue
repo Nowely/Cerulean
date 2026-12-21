@@ -531,7 +531,7 @@ defineExpose({ tidy })
             </span>
             <button
               type="button"
-              class="-mr-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-chip text-dimmed hover:bg-muted active:bg-pressed disabled:opacity-40 lg:size-10"
+              class="-mr-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-chip text-dimmed hover:bg-hover active:bg-pressed disabled:opacity-40 lg:size-10"
               :disabled="busy"
               :aria-label="`Удалить вариант «${o.name || 'Новый вариант'}»`"
               @click="removeOption(o)"
@@ -573,7 +573,7 @@ defineExpose({ tidy })
       </ul>
       <button
         type="button"
-        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-toned hover:bg-muted active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-toned hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="addOption"
       >
         <UIcon
@@ -621,7 +621,7 @@ defineExpose({ tidy })
     <button
       v-if="saved && !stockProperty"
       type="button"
-      class="mt-2.5 flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-warn-ink hover:bg-muted active:bg-pressed disabled:opacity-40 lg:min-h-9.5"
+      class="mt-2.5 flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-warn-ink hover:bg-hover active:bg-pressed disabled:opacity-40 lg:min-h-9.5"
       :disabled="busy"
       @click="removeProp"
     >

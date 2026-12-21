@@ -66,7 +66,7 @@ const emit = defineEmits<{
       <button
         v-if="template"
         type="button"
-        class="hit-y-44 relative inline-flex cursor-pointer items-center gap-1 font-medium text-accent-ink hover:underline"
+        class="-my-1.5 inline-flex cursor-pointer items-center gap-1 py-1.5 font-medium text-accent-ink hover:underline"
         :aria-label="`Шаблон: ${template.name}. Убрать шаблон`"
         @pointerdown.prevent
         @mousedown.prevent

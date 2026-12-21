@@ -545,7 +545,7 @@ const bar = computed(() => !glance.value && (!today.value || searching.value))
 const [DefineTriage, TriageButton] = createReusableTemplate()
 const canTriage = computed(() => full.value && !selecting.value && openInboxRecords.value.length >= 2)
 const triageInTitle = computed(() => canTriage.value && multiView.value && !isDesktop.value)
-const toolSize = computed(() => multiView.value && !searching.value ? 'size-11 lg:size-8' : 'hit-44 size-8')
+const toolSize = computed(() => multiView.value && !searching.value ? 'size-11 lg:size-8' : 'hit-y-44 relative size-9.5 lg:size-8')
 const query = ref('')
 const hasQuery = computed(() => Boolean(query.value.trim()))
 function matchesOwnerQuery(r: Rec) {

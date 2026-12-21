@@ -411,4 +411,58 @@ describe('system Back layers', () => {
     expect(field.active.value).toBe(false)
     expect(router.currentRoute.value.path).toBe('/page')
   })
+
+  it('does not call close() on a layer deactivated programmatically while still closing active children', async () => {
+    const { router, history, layer, tick } = await setup()
+    const parent = layer(1)
+    const child = layer(2)
+    parent.active.value = true
+    child.active.value = true
+    await tick()
+    parent.active.value = false
+    await tick()
+    expect(parent.close).not.toHaveBeenCalled()
+    expect(child.close).toHaveBeenCalledOnce()
+    expect(child.active.value).toBe(false)
+    history.go(-1)
+    await tick()
+    expect(router.currentRoute.value.path).toBe('/')
+  })
+
+  it('re-arms the Back guard when a layer refuses to close (keepOpen)', async () => {
+    const { router, history, tick } = await setup()
+    const active = ref(true)
+    const locked = ref(true)
+    const close = vi.fn(() => {
+      if (!locked.value) active.value = false
+    })
+    const scope = effectScope()
+    scopes.push(scope)
+    scope.run(() => useBackLayer(() => active.value, close))
+    await tick()
+
+    // First Back: blocked by locked layer, stays on /page and re-arms guard
+    history.go(-1)
+    await tick()
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(active.value).toBe(true)
+    expect(router.currentRoute.value.path).toBe('/page')
+
+    // Second Back while still locked: must STILL stay on /page
+    history.go(-1)
+    await tick()
+    expect(close).toHaveBeenCalledTimes(2)
+    expect(active.value).toBe(true)
+    expect(router.currentRoute.value.path).toBe('/page')
+
+    // Unlock and press Back: closes the layer, then next Back leaves /page
+    locked.value = false
+    history.go(-1)
+    await tick()
+    expect(active.value).toBe(false)
+    expect(router.currentRoute.value.path).toBe('/page')
+    history.go(-1)
+    await tick()
+    expect(router.currentRoute.value.path).toBe('/')
+  })
 })

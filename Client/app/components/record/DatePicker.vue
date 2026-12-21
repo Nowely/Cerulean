@@ -128,7 +128,7 @@ function clear() {
 
 <template>
   <div
-    class="flex flex-col gap-2.5 px-2 pb-2"
+    class="flex flex-col gap-2 px-2 pb-2"
     data-date-picker
   >
     <!-- 1-tap quick date presets -->
@@ -137,7 +137,7 @@ function clear() {
         v-for="p in presets"
         :key="p.key"
         type="button"
-        class="hit-y-44 relative flex h-10 cursor-pointer items-center justify-center rounded-item px-1.5 text-xs font-medium transition-colors lg:h-8"
+        class="hit-y-44 relative flex h-9.5 cursor-pointer items-center justify-center rounded-item px-1.5 text-xs font-medium transition-colors lg:h-8"
         :class="date === p.key ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent' : 'bg-btn text-highlighted hover:bg-btn-pressed active:bg-btn-pressed'"
         :aria-pressed="date === p.key"
         @click="pickDate(p.key)"
@@ -148,10 +148,10 @@ function clear() {
 
     <!-- Compact 7-column month calendar grid -->
     <div class="rounded-card border border-line bg-card/55 p-2 tabular-nums">
-      <div class="mb-1.5 flex items-center justify-between gap-1">
+      <div class="mb-1 flex items-center justify-between gap-1">
         <button
           type="button"
-          class="flex size-10 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-7"
+          class="flex size-9 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-7"
           aria-label="Предыдущий месяц"
           @click="stepMonth(-1)"
         >
@@ -163,7 +163,7 @@ function clear() {
         <span class="text-13 font-medium text-highlighted">{{ monthTitle }}</span>
         <button
           type="button"
-          class="flex size-10 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-7"
+          class="flex size-9 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-7"
           aria-label="Следующий месяц"
           @click="stepMonth(1)"
         >
@@ -183,7 +183,7 @@ function clear() {
           v-for="d in days"
           :key="d"
           type="button"
-          class="mx-auto flex h-10 w-full cursor-pointer items-center justify-center rounded-full text-13 transition-colors lg:size-8"
+          class="mx-auto flex size-9 cursor-pointer items-center justify-center rounded-full text-13 transition-colors lg:size-8"
           :class="date === d
             ? 'bg-accent font-medium text-on-accent'
             : d === today
@@ -203,14 +203,14 @@ function clear() {
     <!-- Optional time selector: quick presets + custom HH:MM -->
     <div
       v-if="showTime"
-      class="flex flex-col gap-1.5"
+      class="flex flex-col gap-1"
     >
       <div class="flex items-center justify-between px-0.5">
         <span class="text-cap text-toned">Время</span>
         <button
           v-if="normalizedTime"
           type="button"
-          class="hit-44 relative cursor-pointer rounded-item px-1.5 py-0.5 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          class="-mr-2 inline-flex min-h-8 cursor-pointer items-center rounded-item px-2 text-xs text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:min-h-7"
           @click="pickTime(undefined)"
         >
           Убрать время
@@ -221,7 +221,7 @@ function clear() {
           v-for="t in TIMES"
           :key="t"
           type="button"
-          class="inline-flex h-10 cursor-pointer items-center rounded-item px-2.5 text-13 tabular-nums transition-colors lg:h-8"
+          class="inline-flex h-9.5 cursor-pointer items-center rounded-item px-2.5 text-13 tabular-nums transition-colors lg:h-8"
           :class="normalizedTime === t ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent' : 'bg-btn text-highlighted hover:bg-btn-pressed active:bg-btn-pressed'"
           :aria-pressed="normalizedTime === t"
           @click="pickTime(t)"
@@ -232,7 +232,7 @@ function clear() {
           type="time"
           :value="timeInputValue"
           aria-label="Своё время"
-          class="h-10 min-w-28 flex-1 rounded-item border border-line bg-default px-2 text-input text-highlighted tabular-nums outline-none focus:border-accent lg:h-8 lg:text-13"
+          class="h-9.5 min-w-28 flex-1 rounded-item border border-line bg-default px-2 text-input text-highlighted tabular-nums outline-none focus:border-accent lg:h-8 lg:text-13"
           @change="onCustomTime"
         >
       </div>
@@ -241,7 +241,7 @@ function clear() {
     <!-- Optional recurrence selector -->
     <div
       v-if="showRepeat"
-      class="flex flex-col gap-1.5"
+      class="flex flex-col gap-1"
     >
       <span class="px-0.5 text-cap text-toned">Повтор</span>
       <div class="flex flex-wrap gap-1.5">

@@ -547,7 +547,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         <button
           v-else
           type="button"
-          class="hit-y-44 relative inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-chip bg-card text-toned transition-colors active:bg-pressed"
+          class="hit-y-44 relative inline-flex h-9 w-11 shrink-0 cursor-pointer items-center justify-center rounded-chip bg-card text-toned transition-colors active:bg-pressed"
           aria-label="Добавить колонку"
           data-board-add-col
           @click="startAddColumn"
@@ -661,7 +661,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               <div
                 v-if="r.due || hasCardProps(r)"
                 data-board-no-drag
-                class="flex min-h-7.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-2.5 pt-1 pb-0.5 text-meta text-toned lg:gap-y-1 lg:pt-1 lg:pb-0"
+                class="flex min-h-7.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-4.5 pt-1 pb-0.5 text-meta text-toned lg:gap-y-1 lg:pt-1 lg:pb-0"
                 :class="{ 'pointer-events-none': selecting }"
               >
                 <DueButton
@@ -727,7 +727,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               <button
                 type="button"
                 data-board-no-drag
-                class="hit-y-44 relative mt-0.5 inline-flex min-h-8.5 cursor-pointer items-center gap-1.5 text-meta font-medium text-accent-ink"
+                class="hit-y-44 relative mt-1.5 inline-flex min-h-8.5 cursor-pointer items-center gap-1.5 text-meta font-medium text-accent-ink"
                 @click="moveTo(r, nextOf(c.id)!.id)"
               >
                 В «{{ nextOf(c.id)!.name }}»<UIcon

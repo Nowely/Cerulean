@@ -61,6 +61,7 @@ let checkSeq = 0
 
 watch(open, (v) => {
   checkSeq++
+  checking.value = false
   if (!v) return
   provider.value = data.settings.provider
   key.value = data.settings.apiKey
@@ -73,6 +74,7 @@ watch(open, (v) => {
 // A key belongs to its service: another service starts empty, the saved one comes back with its own
 watch(provider, (p) => {
   checkSeq++
+  checking.value = false
   const saved = p === data.settings.provider
   key.value = saved ? data.settings.apiKey : ''
   modelId.value = saved ? data.settings.modelId : ''
@@ -309,27 +311,28 @@ defineExpose({ open: () => open.value = true })
         >
           Удалить ключ
         </UButton>
-        <span class="flex-1" />
-        <UButton
-          size="lg"
-          class="lg:h-9 lg:text-sm"
-          @click="open = false"
-        >
-          Отмена
-        </UButton>
-        <UButton
-          v-if="form"
-          type="submit"
-          color="primary"
-          variant="solid"
-          size="lg"
-          class="lg:h-9 lg:text-sm"
-          :class="checking ? 'disabled:opacity-100' : 'disabled:bg-btn disabled:text-toned disabled:opacity-100'"
-          :loading="checking"
-          :disabled="!complete"
-        >
-          {{ checking ? 'Проверка…' : 'Сохранить' }}
-        </UButton>
+        <div class="ml-auto flex items-center gap-2">
+          <UButton
+            size="lg"
+            class="lg:h-9 lg:text-sm"
+            @click="open = false"
+          >
+            Отмена
+          </UButton>
+          <UButton
+            v-if="form"
+            type="submit"
+            color="primary"
+            variant="solid"
+            size="lg"
+            class="lg:h-9 lg:text-sm"
+            :class="checking ? 'disabled:opacity-100' : 'disabled:bg-btn disabled:text-toned disabled:opacity-100'"
+            :loading="checking"
+            :disabled="!complete"
+          >
+            {{ checking ? 'Проверка…' : 'Сохранить' }}
+          </UButton>
+        </div>
       </div>
     </form>
   </AdaptiveOverlay>

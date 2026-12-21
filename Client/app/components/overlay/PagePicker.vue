@@ -137,7 +137,7 @@ function create() {
   run?.({ newPage: newName.value })
 }
 
-const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm hover:bg-muted active:bg-pressed lg:min-h-10 lg:px-2'
+const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm hover:bg-hover active:bg-pressed lg:min-h-10 lg:px-2'
 </script>
 
 <template>

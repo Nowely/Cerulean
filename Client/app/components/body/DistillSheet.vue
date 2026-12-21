@@ -214,6 +214,8 @@ async function apply() {
       <div class="flex items-center justify-end gap-2 border-t border-line pt-2.5">
         <UButton
           variant="ghost"
+          size="lg"
+          class="lg:h-9 lg:text-sm"
           :disabled="applying"
           @click="open = false"
         >
@@ -222,6 +224,8 @@ async function apply() {
         <UButton
           color="primary"
           variant="solid"
+          size="lg"
+          class="lg:h-9 lg:text-sm"
           :disabled="!picked.length || loading || applying"
           data-distill-apply
           @click="apply"

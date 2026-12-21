@@ -54,8 +54,8 @@ const emit = defineEmits<{ closed: [] }>()
 const open = defineModel<boolean>('open', { default: false })
 const slots = useSlots()
 const { isDesktop } = useScreen()
-useBackLayer(() => !isDesktop.value && !props.noBackLayer && open.value && !props.keepOpen, () => {
-  open.value = false
+useBackLayer(() => !isDesktop.value && !props.noBackLayer && open.value, () => {
+  if (!props.keepOpen) open.value = false
 })
 const later = useLater()
 const ui = useUiStore()
@@ -285,7 +285,7 @@ function onClosed() {
               icon="i-lucide-chevron-left"
               variant="ghost"
               square
-              size="sm"
+              size="md"
               aria-label="Назад"
               class="shrink-0 text-toned"
               @click="back"

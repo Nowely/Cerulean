@@ -576,7 +576,7 @@ function clearDone(ids?: Id[]) {
     <button
       v-if="hidden > 0"
       type="button"
-      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
+      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
       @click="limit += STEP * 2"
     >
       Показать ещё {{ hidden }}
@@ -584,7 +584,7 @@ function clearDone(ids?: Id[]) {
     <button
       v-if="clears"
       type="button"
-      class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-sm text-accent-ink hover:bg-muted active:bg-pressed lg:mx-0 lg:h-9"
+      class="hit-44 relative mx-1.5 mt-1 flex h-10 cursor-pointer items-center rounded-item px-2.5 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9"
       @click="clearDone()"
     >
       {{ isListPage(page) ? 'Очистить купленное' : 'Очистить сделанное' }}

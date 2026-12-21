@@ -76,6 +76,7 @@ onMounted(async () => {
       try {
         if (videoEl.value.readyState >= 2) {
           const hits = await detector.detect(videoEl.value)
+          if (stopped) return
           let sawWrong = false
           for (const h of hits) {
             const raw = h.rawValue?.trim()
@@ -172,6 +173,7 @@ onBeforeUnmount(stopCamera)
     <div class="flex justify-end">
       <UButton
         size="lg"
+        class="lg:h-9 lg:text-sm"
         @click="emit('cancel')"
       >
         Назад

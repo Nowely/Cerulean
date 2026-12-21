@@ -17,7 +17,9 @@ const props = withDefaults(defineProps<{
   day?: boolean
   /** Read, not changed (the preview in Поиск): the date as plain words */
   readonly?: boolean
-}>(), { variant: 'line', day: false, readonly: false })
+  /** Keep overlay mounted while exiting after due was cleared, without flashing a trigger button */
+  hideTrigger?: boolean
+}>(), { variant: 'line', day: false, readonly: false, hideTrigger: false })
 const emit = defineEmits<{ 'closed': [], 'open-change': [open: boolean] }>()
 
 const data = useDataStore()
@@ -96,7 +98,13 @@ defineExpose({ show: () => open.value = true })
     @closed="emit('closed')"
   >
     <template #trigger>
+      <span
+        v-if="hideTrigger"
+        class="inline-block size-0"
+        aria-hidden="true"
+      />
       <button
+        v-else
         type="button"
         class="group/due inline-flex min-w-0 cursor-pointer items-center text-left"
         :class="[
@@ -104,8 +112,8 @@ defineExpose({ show: () => open.value = true })
           variant === 'cell' ? 'h-full w-full gap-1' : '',
           variant === 'card' ? 'hit-y-44 relative -mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : variant === 'cell' ? '' : 'gap-1',
           variant === 'table' ? 'hit-y-44 relative -ml-2 min-h-8 max-w-full rounded-item px-2 text-record transition-colors hover:bg-hover active:bg-pressed' : '',
-          rec.due && variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-meta font-medium hover:bg-hover active:bg-pressed' : '',
-          calendar ? 'hit-44 h-6.5 w-11 justify-center rounded-chip active:bg-pressed lg:w-9 lg:hover:bg-hover' : '',
+          rec.due && variant === 'line' ? 'hit-y-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-meta font-medium hover:bg-hover active:bg-pressed' : '',
+          calendar ? 'hit-y-44 relative h-6.5 w-11 justify-center rounded-chip active:bg-pressed lg:w-9 lg:hover:bg-hover' : '',
           calendar && !open ? 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100' : ''
         ]"
         :aria-label="rec.due ? `Срок: ${text || repeatText}${text && repeatText ? `, ${repeatText}` : ''}. Изменить` : calendar ? `Добавить срок: ${rec.text}` : variant === 'cell' ? `Срок: Добавить — ${rec.text}` : text"

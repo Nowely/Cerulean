@@ -182,6 +182,7 @@ function disableSubitems() {
 async function deleteProperty(prop: PropDef) {
   if (!page.value) return
   labelMenuKey.value = null
+  labelMenuMountedKey.value = null
   const done = await applyPropertyChange(data.removeProp(page.value.id, prop.id))
   if (!done) return
   const what = done.count ? ` (было в ${done.count} ${plural(done.count, RECORD_FORMS)})` : ''
@@ -320,7 +321,7 @@ function openPlace() {
         <!-- Parent record property row (only on subitems) -->
         <div
           v-if="parent"
-          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
+          class="flex min-h-11 items-center gap-2.5 lg:min-h-9 lg:gap-3"
           data-parent-prop
         >
           <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2">
@@ -344,7 +345,7 @@ function openPlace() {
         <div
           v-for="p in renderedRows"
           :key="p.key"
-          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
+          class="flex min-h-11 items-center gap-2.5 lg:min-h-9 lg:gap-3"
         >
           <!-- All card labels control visibility. Only page-defined properties can be edited or deleted. -->
           <AdaptiveOverlay
@@ -452,7 +453,7 @@ function openPlace() {
           class="flex flex-col"
           data-subitems-prop
         >
-          <div class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3">
+          <div class="flex min-h-11 items-center gap-2.5 lg:min-h-9 lg:gap-3">
             <AdaptiveOverlay
               v-if="!glance && page"
               :open="labelMenuKey === SUBITEMS_KEY"
@@ -541,7 +542,7 @@ function openPlace() {
               <button
                 v-if="canAddSub && subs.length"
                 type="button"
-                class="hit-44 relative flex size-7 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                class="hit-y-44 relative flex size-9 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-7"
                 aria-label="Добавить подпункт"
                 data-subitems-add
                 @click="startAddSub"
@@ -607,13 +608,13 @@ function openPlace() {
       <!-- Inline Notion footer: expand hidden/empty properties + direct 1-tap new property catalog -->
       <div
         v-if="!glance && (hiddenCount || page?.kind === 'page')"
-        class="flex flex-wrap items-center gap-x-1 gap-y-0.5"
-        :class="parent || renderedRows.length || showSubitemsRow ? 'mt-0.5' : ''"
+        class="flex flex-wrap items-center gap-x-1 gap-y-2.5 lg:gap-y-0.5"
+        :class="parent || renderedRows.length || showSubitemsRow ? 'mt-1.5 lg:mt-0.5' : ''"
       >
         <button
           v-if="hiddenCount"
           type="button"
-          class="hit-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          class="hit-y-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           :aria-expanded="showHidden"
           data-toggle-hidden-props
           @click="showHidden = !showHidden"
@@ -627,7 +628,7 @@ function openPlace() {
         <button
           v-if="page?.kind === 'page'"
           type="button"
-          class="hit-44 relative z-10 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          class="hit-y-44 relative z-10 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           :class="!hiddenCount ? '-ml-2' : ''"
           aria-label="Добавить свойство"
           aria-haspopup="dialog"

@@ -82,7 +82,7 @@ function createCoordinator(router: Router) {
     if (disposed) return
     const first = stack.findIndex(layer => !wanted.has(layer.id))
     if (first !== -1) {
-      close(stack.slice(first))
+      close(stack.slice(first).filter(layer => wanted.has(layer.id)))
       await travel(first - stack.length)
     }
     if (disposed) return
@@ -131,8 +131,17 @@ function createCoordinator(router: Router) {
     if (prefix) {
       // An explicit close already ran before travel(). Do not erase a new open
       // request made while that asynchronous traversal was still in flight.
-      if (!pending) close(stack.slice(ids.length))
+      const popped = !pending ? stack.slice(ids.length) : []
+      if (popped.length) close(popped)
       stack = stack.slice(0, ids.length)
+      let kept = false
+      for (const layer of popped) {
+        if (layer.active()) {
+          wanted.set(layer.id, layer)
+          kept = true
+        }
+      }
+      if (kept) schedule()
     }
     const resolve = finish
     finish = undefined

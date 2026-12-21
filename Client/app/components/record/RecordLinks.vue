@@ -50,7 +50,7 @@ function pageLine(l: Related, page: Page) {
         <button
           v-if="l.hit.kind === 'page'"
           type="button"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left hover:bg-muted"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left hover:bg-hover"
           @click="peek.peek({ kind: 'page', id: l.hit.page.id })"
         >
           <PageTile :glyph="l.hit.page.glyph" />

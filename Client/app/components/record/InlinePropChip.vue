@@ -66,15 +66,16 @@ const editOpen = ref(false)
 const editMounted = ref(false)
 const openedByKeyboard = ref(false)
 const draft = ref('')
-const showChip = computed(() =>
+const hasVisual = computed(() =>
   !!text.value
   || canStartEmptyNumber.value
   || (isCheckbox.value && (!props.readonly || checked.value))
-  || choosing.value
-  || choosingMounted.value
-  || dueOpen.value
-  || dueMounted.value
 )
+const closingOnly = computed(() =>
+  !hasVisual.value
+  && (choosing.value || choosingMounted.value || dueOpen.value || dueMounted.value)
+)
+const showChip = computed(() => hasVisual.value || closingOnly.value)
 watch(choosing, (v) => {
   if (v) choosingMounted.value = true
 })
@@ -171,7 +172,16 @@ watch(() => props.startEmpty, (start, was) => {
   if (start) stepOpen.value = true
   else if (was && !text.value) closeStep()
 }, { immediate: true })
-watch([() => props.page.id, () => props.rec.id, counter, () => props.readonly], () => closeStep())
+watch(counter, () => closeStep())
+watch([() => props.page.id, () => props.rec.id, () => props.readonly, () => props.prop?.type], () => {
+  closeStep()
+  choosing.value = false
+  choosingMounted.value = false
+  dueOpen.value = false
+  dueMounted.value = false
+  editOpen.value = false
+  editMounted.value = false
+})
 onBeforeUnmount(() => {
   closeStep()
   if (reportedId) {
@@ -185,7 +195,7 @@ onBeforeUnmount(() => {
   <span
     v-if="showChip"
     v-bind="$attrs"
-    class="inline-flex shrink-0 items-center gap-0.5"
+    :class="closingOnly ? 'pointer-events-none absolute size-0 overflow-hidden' : 'inline-flex shrink-0 items-center gap-0.5'"
     @click.stop
     @pointerdown.stop
   >
@@ -200,7 +210,7 @@ onBeforeUnmount(() => {
         :rec="current"
         variant="line"
         :day="day"
-        :class="{ 'pointer-events-none opacity-0': !text && dueMounted }"
+        :hide-trigger="!text && dueMounted"
         @open-change="open => { dueOpen = open; if (open) dueMounted = true; emit('open-change', rec.id, open) }"
         @closed="dueMounted = false"
       />
@@ -220,7 +230,7 @@ onBeforeUnmount(() => {
       :aria-checked="checked"
       :aria-label="`${prop.name} — ${rec.text}`"
       :disabled="readonly"
-      class="group/chk hit-44 relative inline-flex size-6.5 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
+      class="group/chk hit-y-44 relative inline-flex h-6.5 min-w-8 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent lg:min-w-6.5"
       data-inline-prop
       @click="toggleCheckbox"
     >
@@ -252,7 +262,7 @@ onBeforeUnmount(() => {
           <button
             v-if="pill"
             type="button"
-            class="hit-44 relative inline-flex cursor-pointer items-center rounded-opt transition-opacity hover:opacity-85 active:opacity-75"
+            class="hit-y-44 relative inline-flex cursor-pointer items-center rounded-opt transition-opacity hover:opacity-85 active:opacity-75"
             :aria-label="`${prop.name}: ${pill.name} — ${rec.text}`"
             :aria-expanded="choosing"
             data-inline-prop
@@ -285,7 +295,7 @@ onBeforeUnmount(() => {
         :href="href"
         target="_blank"
         rel="noopener noreferrer"
-        class="hit-44 relative inline-flex h-6.5 max-w-36 items-center gap-1 rounded-item px-1.5 text-13 text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+        class="hit-y-44 relative inline-flex h-6.5 max-w-36 items-center gap-1 rounded-item px-1.5 text-13 text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
         :aria-label="`${prop.name}: ${shortUrl(value)} — ${rec.text}`"
         data-inline-prop
       >
@@ -298,7 +308,7 @@ onBeforeUnmount(() => {
       <button
         v-else
         type="button"
-        class="hit-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="hit-y-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :disabled="readonly"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
@@ -332,7 +342,7 @@ onBeforeUnmount(() => {
         v-else-if="text"
         ref="triggerBtn"
         type="button"
-        class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-2 text-13 text-toned tabular-nums transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+        class="hit-y-44 relative inline-flex h-6.5 min-w-8 cursor-pointer items-center justify-center rounded-item px-2 text-13 text-toned tabular-nums transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed lg:min-w-0"
         :class="{ 'bg-pressed': editOpen }"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
@@ -343,7 +353,7 @@ onBeforeUnmount(() => {
       <button
         v-else
         type="button"
-        class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-1.5 text-xs text-dimmed/75 transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100"
+        class="hit-y-44 relative inline-flex h-6.5 min-w-8 cursor-pointer items-center justify-center rounded-item px-1.5 text-xs text-dimmed/75 transition-opacity hover:bg-hover hover:text-highlighted active:bg-pressed lg:min-w-0 lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100"
         :aria-label="`Задать «${prop.name}»: ${rec.text}`"
         data-row-count-start
         @click="startNumber"
@@ -368,7 +378,7 @@ onBeforeUnmount(() => {
           <button
             v-if="text"
             type="button"
-            class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+            class="hit-y-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
             :aria-label="`${prop.name}: ${text} — ${rec.text}`"
             data-inline-prop
           >
@@ -398,7 +408,7 @@ onBeforeUnmount(() => {
       <button
         v-else
         type="button"
-        class="hit-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="hit-y-44 relative inline-flex h-6.5 max-w-36 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
         @click="openTextEdit"
@@ -429,13 +439,13 @@ onBeforeUnmount(() => {
         :type="prop.type === 'url' ? 'url' : 'text'"
         :inputmode="prop.type === 'number' ? 'decimal' : prop.type === 'url' ? 'url' : undefined"
         :placeholder="prop.type === 'url' ? 'https://…' : prop.name"
-        class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
+        class="h-11 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent lg:h-10"
       >
       <div class="flex items-center justify-between gap-2">
         <button
           v-if="hasValue(value)"
           type="button"
-          class="-ml-2 cursor-pointer rounded-item px-2 py-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted"
+          class="-ml-2 inline-flex min-h-11 cursor-pointer items-center rounded-item px-2 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted lg:min-h-9"
           @click="draft = ''; saveDraft()"
         >
           Убрать
@@ -445,6 +455,8 @@ onBeforeUnmount(() => {
           <UButton
             type="button"
             variant="ghost"
+            size="lg"
+            class="lg:h-9 lg:text-sm"
             @click="editOpen = false"
           >
             Отмена
@@ -453,6 +465,8 @@ onBeforeUnmount(() => {
             type="submit"
             color="primary"
             variant="solid"
+            size="lg"
+            class="lg:h-9 lg:text-sm"
           >
             Готово
           </UButton>

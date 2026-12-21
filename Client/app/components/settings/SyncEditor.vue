@@ -94,6 +94,7 @@ const decryptPass = ref('')
 const decryptShown = ref(false)
 const decrypting = ref(false)
 const decryptError = ref<string | null>(null)
+let decryptSeq = 0
 
 // ---------- sharing connected config ----------
 
@@ -120,6 +121,7 @@ function resetShare() {
 }
 
 function resetDecrypt() {
+  decryptSeq++
   lockedToken.value = null
   decryptPass.value = ''
   decryptShown.value = false
@@ -252,16 +254,19 @@ function applyPasteDraft() {
 
 async function submitDecrypt() {
   if (!lockedToken.value || !decryptPass.value.trim() || decrypting.value) return
+  const ticket = ++decryptSeq
   decrypting.value = true
   decryptError.value = null
   try {
     const cfg = await decryptSyncToken(lockedToken.value, decryptPass.value)
+    if (ticket !== decryptSeq || !open.value) return
     resetDecrypt()
     applyImportedConfig(cfg, 'Расшифровано — нажмите «Подключить»')
   } catch (err) {
+    if (ticket !== decryptSeq || !open.value) return
     decryptError.value = err instanceof SyncShareError ? err.message : 'Неверный пароль или повреждённая строка подключения'
   } finally {
-    decrypting.value = false
+    if (ticket === decryptSeq) decrypting.value = false
   }
 }
 
@@ -454,6 +459,9 @@ const overlayBack = computed<(() => void) | undefined>(() => {
 useBackLayer(() => !isDesktop.value && open.value && Boolean(overlayBack.value), () => {
   overlayBack.value?.()
 }, 2)
+useBackLayer(() => !isDesktop.value && open.value && fromStatus.value && cloud.on && (mode.value === 'scan' || mode.value === 'decrypt'), () => {
+  overlayBack.value?.()
+}, 3)
 
 onBeforeUnmount(() => clearTimeout(shareDebounce))
 
@@ -539,7 +547,7 @@ defineExpose({ open: () => open.value = true })
           size="md"
           color="primary"
           variant="solid"
-          class="h-11 lg:h-8 lg:text-xs"
+          class="h-11 lg:h-9 lg:text-xs"
           :disabled="!pasteDraft.trim()"
           @click="applyPasteDraft"
         >

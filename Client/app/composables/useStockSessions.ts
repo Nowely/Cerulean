@@ -32,7 +32,7 @@ export function useStockSessions(props: { page: Page, view: ViewDef, selecting?:
     })
     for (const [id, session] of stockSessions.value) {
       const live = data.records[id]
-      if (!seen.has(id) && live && !live.deletedAt) out.push(session.snapshot)
+      if (!seen.has(id) && live && !live.deletedAt && !live.parentId && !session.snapshot.parentId) out.push(session.snapshot)
     }
     return out
   }

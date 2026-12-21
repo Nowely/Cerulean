@@ -178,13 +178,12 @@ const dayLabel = (d: string) => {
         icon="i-lucide-chevron-left"
         variant="ghost"
         square
-        class="hit-44 relative"
         :aria-label="folded ? 'Предыдущая неделя' : 'Предыдущий месяц'"
         @click="step(-1)"
       />
       <UButton
         variant="ghost"
-        class="hit-44 relative text-sm"
+        class="hit-y-44 relative text-sm"
         :class="picked === today ? 'font-normal text-toned' : 'font-medium text-accent-ink'"
         @click="pick(today)"
       >
@@ -194,7 +193,6 @@ const dayLabel = (d: string) => {
         icon="i-lucide-chevron-right"
         variant="ghost"
         square
-        class="hit-44 relative"
         :aria-label="folded ? 'Следующая неделя' : 'Следующий месяц'"
         @click="step(1)"
       />

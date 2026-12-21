@@ -130,6 +130,17 @@ const duePickerOpen = ref(false)
 const duePickerUsed = ref(false)
 /** «Ещё…» LinkPicker opened from MentionRow keeps the composer active while editor blurs */
 const mentionMoreOpen = ref(false)
+const mentionMoreMounted = ref(false)
+watch(mentionMoreOpen, (v) => {
+  if (v) mentionMoreMounted.value = true
+})
+watch(open, (v) => {
+  if (!v) mentionMoreMounted.value = false
+})
+function onMentionMoreClosed() {
+  mentionMoreMounted.value = false
+  if (open.value) focusTitle()
+}
 /** Target-page property IDs whose offline capture chip the user explicitly dismissed with × */
 const skippedProps = ref<Set<Id>>(new Set())
 useBackLayer(() => !isDesktop.value && addMenu.value, () => {
@@ -591,7 +602,7 @@ const { suggestions, repeat, dismiss, composing } = useRepeatSuggestions(() => {
 useBackLayer(() => !isDesktop.value && !!suggestions.value, dismiss, 1)
 const dockLine = inject(DOCK_LINE, null)
 watchEffect(() => {
-  if (dockLine) dockLine.value = !!mention.value || mentionMoreOpen.value
+  if (dockLine) dockLine.value = !!mention.value || mentionMoreOpen.value || mentionMoreMounted.value
 })
 let alive = true
 const activeWriteStops = new Set<() => void>()
@@ -887,12 +898,12 @@ function titleKey(e: KeyboardEvent) {
     @focusout="focusOut"
   >
     <MentionRow
-      v-if="(mention && open) || mentionMoreOpen"
+      v-if="(mention && open) || mentionMoreOpen || mentionMoreMounted"
       v-model:more="mentionMoreOpen"
       class="relative z-10"
       :mention="mention"
       @pick="t => field?.pick(t)"
-      @closed="open && focusTitle()"
+      @closed="onMentionMoreClosed"
     />
 
     <UpdateBanner
@@ -1147,7 +1158,7 @@ function titleKey(e: KeyboardEvent) {
             <button
               v-if="!note.trim()"
               type="button"
-              class="hit-44 relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted"
+              class="hit-y-44 relative flex h-7 w-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted"
               aria-label="Скрыть заметку"
               @pointerdown.prevent
               @mousedown.prevent
@@ -1204,7 +1215,7 @@ function titleKey(e: KeyboardEvent) {
           <!-- Action bar: inline at rest (mic/send only); bottom bar (+ on left, mic/send on right) during active input -->
           <div
             class="relative flex items-center gap-1"
-            :class="expanded ? 'mt-1' : 'shrink-0'"
+            :class="expanded ? (noteOpen || note ? 'mt-2' : 'mt-1') : 'shrink-0'"
           >
             <button
               v-if="inputActive && !list"
