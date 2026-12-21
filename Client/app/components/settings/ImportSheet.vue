@@ -84,7 +84,7 @@ async function replace() {
   busy.value = true
   conflict.value = ''
   try {
-    saveCopy('json', { record: false })
+    await saveCopy('json', { record: false })
     await data.importSnapshot(file.snap)
   } catch {
     reportFailure(file, 'Не удалось заменить данные. Попробуйте ещё раз')

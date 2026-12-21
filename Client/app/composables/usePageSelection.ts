@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
 import type { Due, Id, Layout, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
 import { useRecordActions } from '~/composables/useRecordActions'
@@ -25,7 +25,7 @@ export interface PageSelectionContext {
 
 export function usePageSelection(ctx: PageSelectionContext) {
   const data = useDataStore()
-  const now = useNow()
+  const today = useToday()
   const notify = useNotify()
   const recordActions = useRecordActions()
   const { isDesktop } = useScreen()
@@ -144,7 +144,7 @@ export function usePageSelection(ctx: PageSelectionContext) {
     if (!targets.length) return
     const undo = data.bulkSetDue(targets, due)
     exitSelection()
-    const label = due ? `Срок «${formatDue(due, now.value)}»: ${count(targets.length, RECORD_FORMS)}` : `Срок убран: ${count(targets.length, RECORD_FORMS)}`
+    const label = due ? `Срок «${formatDue(due, today.value)}»: ${count(targets.length, RECORD_FORMS)}` : `Срок убран: ${count(targets.length, RECORD_FORMS)}`
     recordActions.undoNotice(label, undo)
   }
 

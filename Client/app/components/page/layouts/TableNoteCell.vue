@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, watch, type Component } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type Component } from 'vue'
 import type { Rec } from '~/domain/types'
-import { bodyOf, docText } from '~/domain/body'
+import { bodyOf, previewText } from '~/domain/body'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { FOCUS_PROXY_ID } from '~/composables/useCreatePage'
@@ -10,6 +10,7 @@ import { loadEditor } from '../../body/load'
 const props = defineProps<{ rec: Rec, readonly?: boolean }>()
 const emit = defineEmits<{ 'open': [], 'open-change': [open: boolean] }>()
 const data = useDataStore()
+const preview = computed(() => previewText(props.rec, data.nameOf, 200))
 const editor = shallowRef<Component>()
 const editing = ref(false)
 const notify = useNotify()
@@ -88,6 +89,6 @@ onBeforeUnmount(() => {
     :aria-label="readonly ? `Заметка: открыть «${rec.text}»` : `Заметка: изменить «${rec.text}»`"
     @click="edit"
   >
-    {{ docText(bodyOf(rec), data.nameOf).replace(/\n/g, ' ') }}
+    {{ preview }}
   </button>
 </template>

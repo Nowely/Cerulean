@@ -24,6 +24,20 @@ export interface ViewSelectorsContext {
   getSwitchedInbox: () => Id | undefined
 }
 
+const EMPTY_RECS: Rec[] = []
+const EMPTY_PAGES: Page[] = []
+
+function reuseBuckets<K, V>(prev: Map<K, V[]> | undefined, next: Map<K, V[]>): Map<K, V[]> {
+  if (!prev) return next
+  for (const [k, list] of next) {
+    const old = prev.get(k)
+    if (old && old.length === list.length && old.every((item, i) => item === list[i])) {
+      next.set(k, old)
+    }
+  }
+  return next
+}
+
 export function createViewSelectors(ctx: ViewSelectorsContext) {
   const { pages, records, sections, entries, getSwitchedInbox } = ctx
 
@@ -33,34 +47,48 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
   /** Live records whose page is live too */
   const liveRecords = computed(() => Object.values(records.value).filter(r => !r.deletedAt && liveIds.value.has(r.pageId)))
 
-  const byPage = computed(() => {
+  const byPage = computed<Map<Id, Rec[]>>((prev) => {
     const map = new Map<Id, Rec[]>()
     for (const r of liveRecords.value) {
       if (r.parentId) continue
-      const list = map.get(r.pageId) ?? []
-      list.push(r)
-      map.set(r.pageId, list)
+      const list = map.get(r.pageId)
+      if (list) list.push(r)
+      else map.set(r.pageId, [r])
     }
-    return map
+    return reuseBuckets(prev, map)
   })
 
-  const byParent = computed(() => {
+  const byParent = computed<Map<Id, Rec[]>>((prev) => {
     const map = new Map<Id, Rec[]>()
     for (const r of liveRecords.value) {
       if (!r.parentId) continue
-      const list = map.get(r.parentId) ?? []
-      list.push(r)
-      map.set(r.parentId, list)
+      const list = map.get(r.parentId)
+      if (list) list.push(r)
+      else map.set(r.parentId, [r])
     }
     for (const list of map.values()) list.sort((a, b) => a.order - b.order)
-    return map
+    return reuseBuckets(prev, map)
+  })
+
+  const pagesWithSubitems = computed(() => {
+    const set = new Set<Id>()
+    for (const list of byParent.value.values()) {
+      for (const r of list) set.add(r.pageId)
+    }
+    return set
   })
 
   // Selection previews and the action share the same index, including children in trash.
   const childrenByParent = computed(() => allChildren(records.value))
 
-  const recordsOf = (pageId: Id) => byPage.value.get(pageId) ?? []
-  const subitemsOf = (recId: Id) => byParent.value.get(recId) ?? []
+  const recordsOf = (pageId: Id) => byPage.value.get(pageId) ?? EMPTY_RECS
+  const subitemsOf = (recId: Id) => byParent.value.get(recId) ?? EMPTY_RECS
+  const hasSubitems = (pageId: Id) => pagesWithSubitems.value.has(pageId)
+  const pageHasSubitems = (page: Page | undefined): boolean => {
+    if (!page || page.kind !== 'page') return false
+    if (page.hasSubitems !== undefined) return page.hasSubitems
+    return page.template === 'goal' || pagesWithSubitems.value.has(page.id)
+  }
 
   /** Walk all descendants, including trash, independently of object insertion order. */
   function descendants(ids: Id[], source = records.value, children = source === records.value ? childrenByParent.value : allChildren(source)): Rec[] {
@@ -77,9 +105,9 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
     const hand = new Map<Id, Rec[]>()
     const text = new Map<Id, Hit[]>()
     const add = <T>(map: Map<Id, T[]>, id: Id, x: T) => {
-      const list = map.get(id) ?? []
-      list.push(x)
-      map.set(id, list)
+      const list = map.get(id)
+      if (list) list.push(x)
+      else map.set(id, [x])
     }
     for (const r of liveRecords.value) {
       for (const id of r.links ?? []) add(hand, id, r)
@@ -162,13 +190,30 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
     .filter(p => p.kind === 'page' && (!p.sectionId || !sections.value[p.sectionId]) && p.favorite === null)
     .sort((a, b) => b.createdAt - a.createdAt))
 
+  const homePagesBySection = computed<Map<Id | null, Page[]>>((prev) => {
+    const buckets = new Map<Id | null, Page[]>()
+    for (const p of livePages.value) {
+      if (p.sectionId && sections.value[p.sectionId]) {
+        const list = buckets.get(p.sectionId)
+        if (list) list.push(p)
+        else buckets.set(p.sectionId, [p])
+      } else if (p.kind === 'page') {
+        const list = buckets.get(null)
+        if (list) list.push(p)
+        else buckets.set(null, [p])
+      }
+    }
+    const ordered = new Map<Id | null, Page[]>()
+    for (const [key, list] of buckets) {
+      if (key === null) list.sort((a, b) => b.createdAt - a.createdAt)
+      ordered.set(key, homeOrder(list, key))
+    }
+    return reuseBuckets(prev, ordered)
+  })
+
   /** The legacy order is the baseline until a person drags; favourites stay in their section's order. */
   function homePages(sectionId: Id | null): Page[] {
-    const list = livePages.value.filter(p => sectionId === null
-      ? p.kind === 'page' && (!p.sectionId || !sections.value[p.sectionId])
-      : p.sectionId === sectionId)
-    if (sectionId === null) list.sort((a, b) => b.createdAt - a.createdAt)
-    return homeOrder(list, sectionId)
+    return homePagesBySection.value.get(sectionId) ?? EMPTY_PAGES
   }
 
   /** Избранное: pages and records with a position. Сегодня is not one: it sits at the top with Входящие (main flow, item 1) */
@@ -198,6 +243,8 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
     byParent,
     recordsOf,
     subitemsOf,
+    hasSubitems,
+    pageHasSubitems,
     descendants,
     recordScope,
     nameOf,

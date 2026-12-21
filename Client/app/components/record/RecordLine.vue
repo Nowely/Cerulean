@@ -4,7 +4,7 @@
 import { computed } from 'vue'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { formatDue, formatDueBrief, isOverdue } from '~/domain/dates'
 import { nb } from '~/domain/text'
@@ -39,15 +39,15 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ 'open': [], 'toggle-select': [shiftKey: boolean] }>()
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const toggleRec = useToggleDone()
 
 const page = computed(() => data.pages[props.rec.pageId])
 const where = computed(() => data.placeOf(props.rec).title)
-const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
+const late = computed(() => !props.rec.done && isOverdue(props.rec.due, today.value))
 const when = computed(() => {
   if (!props.rec.due || props.end || props.aside || props.dueEdit) return ''
-  const d = props.brief ? formatDueBrief(props.rec.due, now.value) : formatDue(props.rec.due, now.value)
+  const d = props.brief ? formatDueBrief(props.rec.due, today.value) : formatDue(props.rec.due, today.value)
   return late.value ? `было ${d}` : d
 })
 const hasLine2 = computed(() => Boolean(where.value || when.value || props.reason))

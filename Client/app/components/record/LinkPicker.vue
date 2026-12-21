@@ -9,7 +9,7 @@ import type { Id, Rec } from '~/domain/types'
 import type { Hit } from '~/domain/search'
 import { recent, search } from '~/domain/search'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
@@ -31,7 +31,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ pick: [Hit], closed: [] }>()
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const notify = useNotify()
 // On a phone the keyboard would cover the lists the sheet opens to show (MobileLink); desktop types at once
 const { isDesktop } = useScreen()
@@ -81,7 +81,7 @@ const groups = computed(() => {
   }
   // A few of the user's own pages, not Входящие or Сегодня, nor the page this record is on (MobileLink)
   const was = new Set(before.value.map(idOf))
-  const lately = recent(data.livePages, data.liveRecords, now.value, 16).flatMap(g => g.hits)
+  const lately = recent(data.livePages, data.liveRecords, today.value, 16).flatMap(g => g.hits)
     .filter(h => own(h) && !was.has(idOf(h)) && !(h.kind === 'page' && (h.page.kind !== 'page' || h.page.id === props.rec?.pageId)))
     .slice(0, 4)
   return [

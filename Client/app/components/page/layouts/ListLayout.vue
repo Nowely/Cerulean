@@ -10,7 +10,7 @@ import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
 import type { RepeatSource } from '~/domain/repeat'
 import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useScreen } from '~/composables/useScreen'
 import { useScreenScroll } from '~/composables/useBackLayer'
@@ -18,7 +18,7 @@ import { useStockSessions } from '~/composables/useStockSessions'
 import { useViewFolded } from '~/composables/useViewFolded'
 import { computeViewSummary, limitGroups, listGroups, type Group } from '~/domain/views'
 import { stockSection } from '~/domain/stock'
-import { isListPage, optionOf, pageHasSubitems } from '~/domain/props'
+import { isListPage, optionOf } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
 import { listTree, matchedRows, type TreeMatches, type VisibleListGroup } from './listTree'
 import { useListDrag } from './useListDrag'
@@ -63,13 +63,13 @@ const emit = defineEmits<{
 
 const data = useDataStore()
 const { undoNotice } = useRecordActions()
-const now = useNow()
+const today = useToday()
 const { isDesktop } = useScreen()
 // A date can change a row's group or filter just as a stock edit can. Keep its place until the editor closes.
 const { stockSessions, stockOpen: inlineOpen, stockRecords, liveRecords } = useStockSessions(props)
 const section = computed(() => stockSection(props.page, props.view))
 const groups = computed(() => {
-  const result = listGroups(props.page, stockRecords(props.records), props.view, now.value, data.leaving)
+  const result = listGroups(props.page, stockRecords(props.records), props.view, today.value, data.leaving)
   return stockSessions.value.size ? result.map(g => ({ ...g, records: liveRecords(g.records) })) : result
 })
 const summary = computed(() => {
@@ -128,7 +128,7 @@ function add(group: Group | undefined, text: string, skippedProps?: ReadonlySet<
   emit('add', text, skippedProps, seed)
 }
 
-const hasSubitems = computed(() => pageHasSubitems(props.page, data.liveRecords))
+const hasSubitems = computed(() => data.pageHasSubitems(props.page))
 const visibleGroups = computed<VisibleListGroup[]>(() => {
   const foldedRecords = new Set(data.settings.folded)
   return shown.value.filter(g => !props.matches || g.records.length).map(g => ({
@@ -152,7 +152,7 @@ const controller = useListDrag({
   selecting: () => props.selecting,
   matches: () => props.matches,
   isDesktop: () => isDesktop.value,
-  now: () => now.value,
+  now: () => today.value,
   root,
   shown,
   visibleGroups,
@@ -325,7 +325,7 @@ function clearDone(ids?: Id[]) {
     :title="controller.heldRecord.value.text"
     :rect="controller.tree.held.value.rect"
     :down="controller.tree.held.value.down"
-    :offset="controller.tree.held.value.offset"
+    :offset="controller.tree.offset.value"
     :items="controller.heldItems.value"
     @close="controller.tree.close()"
     @open="controller.openHeld"

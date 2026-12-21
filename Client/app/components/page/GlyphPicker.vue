@@ -4,11 +4,13 @@
 // Each tap applies at once and the sheet stays. A sheet on a phone; on desktop a popover at the page «⋯» when it was
 // opened from there (`anchor`), else at its own trigger. No ×: a tap outside, a swipe down or Esc closes it.
 import { computed, ref, useTemplateRef, watch } from 'vue'
+import { LazyUTooltip } from '#components'
 import { GLYPHS, type Glyph, type PageColor } from '~/domain/types'
 import { findGlyphs, PAGE_CHOICES } from '~/domain/look'
 import { useScreen } from '~/composables/useScreen'
 import { useLater } from '~/composables/useLater'
 import { useBackLayer } from '~/composables/useBackLayer'
+import { Bare } from '../record/useRecordRowModel'
 import ColorSwatches from '../common/ColorSwatches.vue'
 
 const props = defineProps<{
@@ -138,7 +140,8 @@ function openNow() {
           role="group"
           aria-label="Значок"
         >
-          <UTooltip
+          <component
+            :is="later.ready.value ? LazyUTooltip : Bare"
             v-for="x in icons"
             :key="x.glyph"
             :text="x.name"
@@ -157,7 +160,7 @@ function openNow() {
                 class="size-5"
               />
             </button>
-          </UTooltip>
+          </component>
         </div>
         <p
           v-if="!icons.length"

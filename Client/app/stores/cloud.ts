@@ -76,8 +76,19 @@ export const useCloudStore = defineStore('cloud', () => {
   /** Connected and neither stopped by an error nor read-only: the copy reminders rest meanwhile (item 3) */
   const working = computed(() => !!meta.value && !meta.value.error && !meta.value.newer)
   const stopped = computed(() => !!meta.value && (!!meta.value.error || meta.value.newer))
-  const state = (now: number) => stateText(view.value, now)
-  const sign = (now: number) => signOf(view.value, now)
+  const state = (now: number) => stateText(
+    online.value
+      ? { on: on.value, at: meta.value?.at ?? 0, offline: false, pending: 0, error: meta.value?.error ?? null, newer: meta.value?.newer ?? false }
+      : view.value,
+    now
+  )
+  const sign = (now: number) => {
+    const m = meta.value
+    if (!m) return null
+    if (m.error || m.newer) return 'warn' as const
+    if (online.value) return null
+    return signOf(view.value, now)
+  }
 
   // ---------- the theme ----------
 

@@ -20,8 +20,18 @@ export interface Group {
   minHiddenOrder?: number
 }
 
-function matches(rec: Rec, rule: FilterRule, page?: Page, now = Date.now()): boolean {
-  const prop = page?.props.find(p => p.id === rule.field)
+const RU_COLLATOR = new Intl.Collator('ru')
+const RU_NUMBER = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 })
+
+interface FilterCtx {
+  today: string
+  weekEnd: string
+  weekAgo: string
+  propById?: Map<Id, PropDef>
+}
+
+function matches(rec: Rec, rule: FilterRule, page: Page | undefined, ctx: FilterCtx): boolean {
+  const prop = ctx.propById ? ctx.propById.get(rule.field) : page?.props.find(p => p.id === rule.field)
   const value = rule.field === 'done'
     ? rec.done
     : rule.field === 'due'
@@ -40,10 +50,9 @@ function matches(rec: Rec, rule: FilterRule, page?: Page, now = Date.now()): boo
   if (rule.op === 'notEmpty') return !empty
   if (rule.op === 'is') {
     if ((prop?.type === 'created' || prop?.type === 'updated') && typeof value === 'number' && typeof rule.value === 'string') {
-      const today = dayKey(now)
       const d = dayKey(value)
-      if (rule.value === 'today') return d === today
-      if (rule.value === 'week') return d >= addDays(today, -6) && d <= today
+      if (rule.value === 'today') return d === ctx.today
+      if (rule.value === 'week') return d >= ctx.weekAgo && d <= ctx.today
     }
     return value === rule.value
   }
@@ -63,24 +72,13 @@ export function inWeek(due: Due | null | undefined, now: number): boolean {
   return !!due && due.date >= today && due.date <= addDays(today, 6)
 }
 
-function matchesDue(rec: Rec, chip: DueChip, now: number): boolean {
+function matchesDue(rec: Rec, chip: DueChip, today: string, weekEnd: string): boolean {
   const d = rec.due?.date
   if (chip === 'none') return !d
   if (!d) return false
-  if (chip === 'late') return !rec.done && d < dayKey(now)
-  if (chip === 'today') return d === dayKey(now)
-  return inWeek(rec.due, now)
-}
-
-/**
- * The «Фильтр» chips of a view, the same on its own records and on what it collects: a record passes when it
- * matches any picked «Срок» chip (none picked is «Любой») and any active choice-property filter.
- */
-function matchesChips(rec: Rec, view: ViewDef, now: number): boolean {
-  const dues = view.dues ?? []
-  if (dues.length && !dues.some(c => matchesDue(rec, c, now))) return false
-  if (Object.entries(view.selectFilters ?? {}).some(([field, options]) => options.length > 0 && !options.some(id => rec.values[field] === id))) return false
-  return true
+  if (chip === 'late') return !rec.done && d < today
+  if (chip === 'today') return d === today
+  return d >= today && d <= weekEnd
 }
 
 /**
@@ -135,7 +133,28 @@ export function asListed(r: Rec, leaving?: Leaving): Rec {
  * leave: a row ticked on «Купить» never shows up on «Запасы» or, yet, on «Куплено»
  */
 export function filterRecords(records: Rec[], view: ViewDef, leaving?: Leaving, now = Date.now(), page?: Page): Rec[] {
-  const fits = (r: Rec) => view.filter.every(rule => matches(r, rule, page, now)) && (!view.stock || matchesStock(r, view.stock)) && matchesChips(r, view, now)
+  const today = dayKey(now)
+  const ctx: FilterCtx = {
+    today,
+    weekEnd: addDays(today, 6),
+    weekAgo: addDays(today, -6),
+    propById: view.filter.length && page?.props.length ? new Map(page.props.map(p => [p.id, p])) : undefined
+  }
+  const dues = view.dues ?? []
+  const selectEntries = view.selectFilters
+    ? Object.entries(view.selectFilters).filter(([, options]) => options.length > 0)
+    : []
+  const fits = (r: Rec) => {
+    for (const rule of view.filter) {
+      if (!matches(r, rule, page, ctx)) return false
+    }
+    if (view.stock && !matchesStock(r, view.stock)) return false
+    if (dues.length && !dues.some(c => matchesDue(r, c, ctx.today, ctx.weekEnd))) return false
+    for (const [field, options] of selectEntries) {
+      if (!options.includes(r.values[field] as Id)) return false
+    }
+    return true
+  }
   return records.filter(r => fits(asListed(r, leaving)))
 }
 
@@ -176,14 +195,14 @@ export function sortRecords(records: Rec[], sort: ViewDef['sort'], opts?: SortOp
         ? va - vb
         : optionIndex
           ? (optionIndex.get(String(va)) ?? 0) - (optionIndex.get(String(vb)) ?? 0)
-          : String(va).localeCompare(String(vb), 'ru')
+          : RU_COLLATOR.compare(String(va), String(vb))
       return cmp !== 0 ? sign * cmp : byOrder(a, b)
     })
   }
   const dir = opts?.dir
   if (sort === 'name') {
     const sign = dir === 'desc' ? -1 : 1
-    return list.sort((a, b) => sign * a.text.localeCompare(b.text, 'ru') || byOrder(a, b))
+    return list.sort((a, b) => sign * RU_COLLATOR.compare(a.text, b.text) || byOrder(a, b))
   }
   if (sort === 'due') {
     const sign = dir === 'desc' ? -1 : 1
@@ -212,18 +231,21 @@ export function computeViewSummary(page: Page, records: Rec[], summary: ViewDef[
   if (!summary) return null
   const prop = page.props.find(p => p.id === summary.propId && p.type === 'number')
   if (!prop) return null
-  const nums: number[] = []
+  let total = 0
+  let filled = 0
   for (const r of records) {
     const v = r.values[prop.id]
-    if (typeof v === 'number' && Number.isFinite(v)) nums.push(v)
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      total += v
+      filled++
+    }
   }
-  const total = nums.reduce((acc, n) => acc + n, 0)
-  const raw = summary.op === 'avg' ? (nums.length ? total / nums.length : 0) : total
+  const raw = summary.op === 'avg' ? (filled ? total / filled : 0) : total
   const value = Number.isInteger(raw) ? raw : Math.round(raw * 100) / 100
-  const numText = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value)
+  const numText = RU_NUMBER.format(value)
   const formatted = prop.unit ? `${numText} ${prop.unit}` : numText
   const prefix = summary.op === 'avg' ? 'Среднее' : 'Итого'
-  return { label: `${prefix} (${prop.name}): ${formatted}`, formatted, count: records.length, filled: nums.length, value }
+  return { label: `${prefix} (${prop.name}): ${formatted}`, formatted, count: records.length, filled, value }
 }
 
 /** «Без отдела», «Без статуса»: the group of records without a value of a «Выбор» */
@@ -232,9 +254,11 @@ export const noValueLabel = (prop: PropDef) => `Без ${ofProp(prop.name)}`
 /** Groups by a «Выбор» property follow the order of its options; records without a value come first («Без отдела») */
 function groupBySelect(records: Rec[], prop: PropDef): Group[] {
   const groups: Group[] = (prop.options ?? []).map(o => ({ key: o.id, label: o.name, records: [] }))
+  const byKey = new Map<string, Group>(groups.map(g => [g.key, g]))
   const rest: Group = { key: 'none', label: noValueLabel(prop), records: [] }
   for (const r of records) {
-    const g = groups.find(x => x.key === r.values[prop.id]) ?? rest
+    const v = r.values[prop.id]
+    const g = (typeof v === 'string' ? byKey.get(v) : undefined) ?? rest
     g.records.push(r)
   }
   return [rest, ...groups].filter(g => g.records.length)
@@ -255,8 +279,8 @@ export function groupByDue(records: Rec[], now: number): Group[] {
   ]
   for (const r of records) {
     const d = r.due?.date
-    const key = !d ? 'none' : d < today ? 'late' : d === today ? 'today' : d === tomorrow ? 'tomorrow' : d <= week ? 'week' : 'later'
-    groups.find(g => g.key === key)!.records.push(r)
+    const idx = !d ? 5 : d < today ? 0 : d === today ? 1 : d === tomorrow ? 2 : d <= week ? 3 : 4
+    groups[idx]!.records.push(r)
   }
   return groups.filter(g => g.records.length)
 }

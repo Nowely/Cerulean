@@ -8,9 +8,9 @@ import type { Learned } from '~/domain/rules'
 import { plain, Storage, type Kind, type SyncWriter, type Touched } from '~/db/idb'
 import { TabSync } from '~/db/sync'
 import { RecoveryCopies, hasDestination, matchesBase } from '~/db/recovery'
-import { mergeSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
+import type { Snapshot } from '~/domain/export'
 import { receipt, type Added, type ImportData } from '~/domain/importUndo'
-import { noneGone, SYNC_KINDS, type CloudMeta, type Gone } from '~/domain/bucket'
+import { noneGone, stampOf, SYNC_KINDS, type CloudMeta, type Gone } from '~/domain/bucket'
 import { DEFAULT_SETTINGS } from '~/domain/factory'
 import { demo, firstRun, type Dataset } from '~/domain/seed'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
@@ -130,7 +130,7 @@ export const useDataStore = defineStore('data', () => {
     recoveryMod.reset()
     lifecycleMod.reset()
     // A replacement in either tab can be uploaded before the next startup.
-    for (const kind of SYNC_KINDS) for (const x of data[kind]) see(x.updatedAt)
+    for (const kind of SYNC_KINDS) for (const x of data[kind]) see(stampOf(x))
     // Stored pages read as today's shape, with lossless migration of legacy structures
     pages.value = Object.fromEntries(data.pages.map(p => [p.id, migratePage(p).page]))
     records.value = Object.fromEntries(data.records.map(r => [r.id, migrateRecord(r).rec]))
@@ -290,8 +290,9 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function addSnapshot(s: Snapshot): Promise<Added> {
+    const { mergeSnapshot, StockImportConflict } = await import('~/domain/export')
     const normalized: Snapshot = { ...s, ...migrateDataset(s, s.schemaVersion ?? 0).data }
-    const result = await datasetBatch<Added | StockImportConflict>(datasetId, (here, batch) => {
+    const result = await datasetBatch<Added | InstanceType<typeof StockImportConflict>>(datasetId, (here, batch) => {
       let m
       try {
         m = mergeSnapshot(here, normalized)
@@ -340,7 +341,7 @@ export const useDataStore = defineStore('data', () => {
   // ---------- submodules (acyclic DAG wiring) ----------
 
   const {
-    livePages, pageTemplates, liveRecords, byParent, recordsOf, subitemsOf,
+    livePages, pageTemplates, liveRecords, byParent, recordsOf, subitemsOf, hasSubitems, pageHasSubitems,
     descendants, recordScope, nameOf, relatedOf, linksOf, mentioned, inbox,
     sectionList, recentlyMade, homePages, favorites, trash, recent, placeOf
   } = createViewSelectors({
@@ -370,7 +371,7 @@ export const useDataStore = defineStore('data', () => {
     forget: key => recoveryMod.forget(key)
   })
   const {
-    stamp, see, clockNow, getSeq, getTouched, getOutgoing, beginTouchScope, bumpTouch, touchMany,
+    lastStamp, stamp, see, clockNow, getSeq, getTouched, getOutgoing, beginTouchScope, bumpTouch, touchMany,
     onChange, changed, tell, attachOutgoingSystem, routePage, switchesPage, publishPages,
     receive, take, readMeta, hold, release, takeWaiting
   } = replicationMod
@@ -457,7 +458,7 @@ export const useDataStore = defineStore('data', () => {
   } = lifecycleMod
 
   const syncMod = createSyncActions({
-    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, unsaved,
+    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, lastStamp, unsaved,
     hasStorage, getDatasetId, isReplacing, getSeq, clockNow, getOutgoing, attachOutgoingSystem,
     beginTouchScope, runBatch, keeping, replaceAll, datasetBatch, mergeBatch,
     switchesPage, publishPages, saveMany, drop, saveMeta, take, readMeta, tell, see, stamp, receive
@@ -477,7 +478,7 @@ export const useDataStore = defineStore('data', () => {
     placeHomePage, canPlaceSubtree, placeSubtree, placeTreeRecord, placeRecord
   } = createPlacementActions({
     pages, records, sections, byParent, homePages, recordsOf, subitemsOf,
-    updatePage, updateView, updateRecord, teachDepartment
+    updateView, updateRecord, updateRecords, saveMany, teachDepartment
   })
 
   const {
@@ -495,7 +496,7 @@ export const useDataStore = defineStore('data', () => {
     unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, discardConflictedEdits, canReload,
     noBackup, recovery, restoreRecovery, discardRecovery,
     livePages, pageTemplates, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
-    recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
+    recordsOf, subitemsOf, hasSubitems, pageHasSubitems, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, markCopied, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, applyQuickStart, savePageAsTemplate, updatePageTemplate, removePageTemplate, createFromPageTemplate, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, removeOption, retypeProp, removeProp,

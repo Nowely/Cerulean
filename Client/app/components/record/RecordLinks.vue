@@ -4,7 +4,7 @@
 import { computed } from 'vue'
 import type { Id, Page, Rec } from '~/domain/types'
 import { useDataStore, type Related } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { usePeek } from '~/composables/usePeek'
 import { pageSubline } from '~/domain/summary'
 import PageTile from '../common/PageTile.vue'
@@ -12,7 +12,7 @@ import RecordLine from './RecordLine.vue'
 
 const props = defineProps<{ rec?: Rec, targetId?: Id }>()
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const peek = usePeek()
 
 const id = computed(() => props.rec?.id ?? props.targetId ?? '')
@@ -22,7 +22,7 @@ const taskLinkedRecs = computed(() =>
 )
 const linkedDone = computed(() => taskLinkedRecs.value.filter(r => r.done).length)
 
-const subline = (page: Page) => pageSubline(page, data.recordsOf(page.id), now.value, data.liveRecords)
+const subline = (page: Page) => pageSubline(page, data.recordsOf(page.id), today.value, data.liveRecords)
 const reason = (l: Related) => l.why === 'text' ? 'в тексте' : l.why === 'quote' && l.quote ? `«${l.quote}»` : ''
 /** A page's line 2: its section and the reason, or its summary for a hand link */
 function pageLine(l: Related, page: Page) {

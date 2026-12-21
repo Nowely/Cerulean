@@ -131,6 +131,70 @@ export function docText(doc: BodyDoc | null | undefined, name: NameOf = plainNam
   return linesOf(doc).map(l => inlineText(l.inline, name)).filter(Boolean).join('\n')
 }
 
+/**
+ * Bounded one-line preview of a body or legacy note, stopping once `maxChars` are collected.
+ * Avoids building a BodyDoc for plain legacy notes and skips trailing blocks of large documents.
+ */
+export function previewText(x: HasBody | null | undefined, name: NameOf = plainName, maxChars = 200): string {
+  if (!x || maxChars <= 0) return ''
+  if (x.body === undefined || x.body === null) {
+    const note = x.note
+    if (!note) return ''
+    let out = ''
+    let start = 0
+    while (start < note.length && out.length < maxChars) {
+      let end = note.indexOf('\n', start)
+      if (end < 0) end = note.length
+      const line = note.slice(start, end).trim()
+      if (line) {
+        if (out) out += ' '
+        const rem = maxChars - out.length
+        out += line.length > rem ? line.slice(0, rem) : line
+      }
+      start = end + 1
+    }
+    return out
+  }
+  let out = ''
+  const appendLine = (inline: BodyNode[] | undefined) => {
+    if (!inline?.length || out.length >= maxChars) return
+    const need = maxChars - out.length - (out ? 1 : 0)
+    if (need <= 0) return
+    let line = ''
+    for (const n of inline) {
+      const raw = n.type === 'mention' ? mentionName(n, name) : n.type === 'text' ? (n.text ?? '') : ''
+      if (!raw) continue
+      const chunk = raw.includes('\n') ? raw.replace(/[ \t]*\n\s*/g, ' ') : raw
+      line += line ? chunk : chunk.trimStart()
+      if (line.length >= need) break
+    }
+    const trimmed = line.trimEnd()
+    if (!trimmed) return
+    if (out) out += ' '
+    out += trimmed.length > need ? trimmed.slice(0, need) : trimmed
+  }
+  const walk = (nodes: BodyNode[] | undefined) => {
+    if (!nodes || out.length >= maxChars) return
+    for (const node of nodes) {
+      if (out.length >= maxChars) return
+      switch (node.type) {
+        case 'paragraph':
+        case 'heading':
+        case 'codeBlock':
+        case 'detailsSummary':
+          appendLine(node.content)
+          break
+        case 'horizontalRule':
+          break
+        default:
+          if (node.content) walk(node.content)
+      }
+    }
+  }
+  walk(x.body.content)
+  return out
+}
+
 /** The first words of a body, for the «Заметка к странице» row */
 export function firstWords(text: string, n = 6): string {
   const words = text.split(/\s+/).filter(Boolean)
@@ -417,28 +481,71 @@ export function mentionOptions(opts: {
   }
   const q = fold(opts.query.trim())
   if (q) {
-    const score = (x: MentionTarget) => {
+    const hasSpace = q.includes(' ')
+    const score = (x: MentionTarget): 0 | 1 | 2 => {
       const n = fold(x.name)
       if (n.startsWith(q)) return 0
-      if (q.includes(' ') && n.includes(q)) return 1
+      if (hasSpace && n.includes(q)) return 1
       return n.split(WORD).some(w => w && w.startsWith(q)) ? 1 : 2
     }
-    for (const k of [0, 1]) {
-      opts.records.filter(x => !x.done && score(x) === k).forEach(push)
-      opts.pages.filter(x => score(x) === k).forEach(push)
+    const r1: MentionTarget[] = []
+    for (const x of opts.records) {
+      if (x.done) continue
+      const s = score(x)
+      if (s === 0) {
+        push(x)
+        if (out.length >= limit) return out
+      } else if (s === 1 && r1.length < limit && !r1.some(y => y.id === x.id)) {
+        r1.push(x)
+      }
     }
+    const p1: MentionTarget[] = []
+    for (const x of opts.pages) {
+      const s = score(x)
+      if (s === 0) {
+        push(x)
+        if (out.length >= limit) return out
+      } else if (s === 1 && p1.length < limit && !p1.some(y => y.id === x.id)) {
+        p1.push(x)
+      }
+    }
+    for (const x of r1) push(x)
+    if (out.length >= limit) return out
+    for (const x of p1) push(x)
     return out
   }
   const words = fold(opts.context).split(WORD).filter(w => w.length > 3).map(w => w.slice(0, 4))
   const near = (name: string) => {
+    if (!words.length) return false
     const n = fold(name)
     return words.some(w => n.includes(w))
   }
   const nearPages = opts.pages.filter(x => near(x.name))
-  opts.records.filter(x => near(x.name)).forEach(push)
-  opts.records.filter(x => !x.done && nearPages.some(p => p.id === x.pageId)).forEach(push)
-  nearPages.forEach(push)
-  for (const id of opts.linked) push(opts.records.find(x => x.id === id) ?? opts.pages.find(x => x.id === id))
+  for (const x of opts.records) {
+    if (near(x.name)) {
+      push(x)
+      if (out.length >= limit) return out
+    }
+  }
+  if (nearPages.length) {
+    const nearPageIds = new Set(nearPages.map(p => p.id))
+    for (const x of opts.records) {
+      if (!x.done && x.pageId && nearPageIds.has(x.pageId)) {
+        push(x)
+        if (out.length >= limit) return out
+      }
+    }
+    for (const p of nearPages) {
+      push(p)
+      if (out.length >= limit) return out
+    }
+  }
+  if (opts.linked.length) {
+    for (const id of opts.linked) {
+      push(opts.records.find(x => x.id === id) ?? opts.pages.find(x => x.id === id))
+      if (out.length >= limit) return out
+    }
+  }
   ;[...opts.pages].sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0)).forEach(push)
   return out
 }

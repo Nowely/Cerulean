@@ -7,7 +7,7 @@ import { pageColor } from '~/domain/look'
 import { useDataStore } from '~/stores/data'
 import { TRIAGE_BATCH, useInboxTriage, type TriageRow } from '~/composables/useInboxTriage'
 import { useLater } from '~/composables/useLater'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { usePinHeader } from '~/composables/useScreenHeader'
 import CheckBox from '../common/CheckBox.vue'
 import PageTile from '../common/PageTile.vue'
@@ -17,7 +17,7 @@ const props = defineProps<{ page: Page, records: Rec[] }>()
 const emit = defineEmits<{ close: [] }>()
 const data = useDataStore()
 const later = useLater()
-const now = useNow()
+const today = useToday()
 usePinHeader('inbox-triage', () => true)
 const {
   rows, targets, destination, selected, missing, loading, applying, failed, moreCount, showMore, assign, toggle, toggleAll, apply
@@ -158,7 +158,7 @@ defineExpose({
                   name="i-lucide-calendar"
                   class="size-3.5 shrink-0"
                 />
-                {{ formatDue(row.rec.due, now) }}
+                {{ formatDue(row.rec.due, today) }}
               </span>
               <span
                 v-if="note"

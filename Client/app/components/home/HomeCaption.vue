@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { LazyUTooltip } from '#components'
 import type { Section } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useSide } from '~/composables/useSide'
+import { useLater } from '~/composables/useLater'
+import { Bare } from '../record/useRecordRowModel'
 import SectionMenu from './SectionMenu.vue'
 
 const props = defineProps<{
@@ -18,6 +21,7 @@ const emit = defineEmits<{ toggle: [], done: [], add: [] }>()
 const data = useDataStore()
 /** In a computer's left column the caption lies on the column's surface */
 const side = useSide()
+const later = useLater()
 const renaming = ref(false)
 const draft = ref(props.name)
 const input = useTemplateRef<HTMLInputElement>('input')
@@ -92,7 +96,8 @@ onBeforeUnmount(() => {
       :name="name"
       @rename="rename"
     />
-    <UTooltip
+    <component
+      :is="side && later.ready.value ? LazyUTooltip : Bare"
       v-if="!renaming"
       text="Новая страница"
       :disabled="!side"
@@ -110,6 +115,6 @@ onBeforeUnmount(() => {
           class="size-4.25"
         />
       </button>
-    </UTooltip>
+    </component>
   </div>
 </template>

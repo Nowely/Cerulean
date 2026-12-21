@@ -12,7 +12,7 @@ import { useScreen } from '~/composables/useScreen'
 import { useFind } from '~/composables/useFind'
 import { pathOf, type Target } from '~/composables/usePeek'
 import { FIND_STATUSES, findEmptyMessage, findHitKey } from '~/composables/useFindRows'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { search, type Hit, type SearchStatus } from '~/domain/search'
 import { asListed } from '~/domain/views'
 import { openedHits } from '~/domain/opened'
@@ -22,9 +22,11 @@ import RecordView from '../record/RecordView.vue'
 import FindHitRow from './FindHitRow.vue'
 import FindScreen from './FindScreen.vue'
 
+const FIND_STEP = 50
+
 const data = useDataStore()
 const ui = useUiStore()
-const now = useNow()
+const today = useToday()
 const { isDesktop } = useScreen()
 const find = useFind()
 const opened = useOpened()
@@ -54,6 +56,7 @@ const status = ref<SearchStatus>('all')
 const restored = ref(false)
 const active = ref(0)
 const activeKey = ref<string | null>(null)
+const groupLimits = ref<Record<string, number>>({})
 const input = useTemplateRef<HTMLInputElement>('input')
 const listEl = useTemplateRef<HTMLUListElement>('listEl')
 
@@ -62,6 +65,9 @@ const open = computed({
   set: (v) => {
     if (!v) find.close()
   }
+})
+watch([open, debouncedQ, sectionId, status], () => {
+  groupLimits.value = {}
 })
 watch(open, async (v) => {
   if (!v) return
@@ -77,6 +83,7 @@ watch(open, async (v) => {
   status.value = FIND_STATUSES.find(s => s.value === route.query.findStatus)?.value ?? 'all'
   active.value = 0
   activeKey.value = null
+  groupLimits.value = {}
   await nextTick()
   input.value?.focus()
 }, { immediate: true })
@@ -113,7 +120,7 @@ const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
     titlesOnly: false,
     sectionId: inSection,
     status: status.value,
-    now: now.value,
+    now: today.value,
     nameOf: data.nameOf,
     leaving: data.leaving
   })
@@ -123,15 +130,27 @@ const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
   ].filter(g => g.hits.length)
 })
 
+function groupLimit(label: string) {
+  return groupLimits.value[label] ?? FIND_STEP
+}
+function showMoreGroup(label: string) {
+  groupLimits.value = { ...groupLimits.value, [label]: groupLimit(label) + FIND_STEP * 2 }
+}
+
 const optionId = (key: string) => 'find-' + encodeURIComponent(key)
 const indexedGroups = computed(() => {
   let idx = 0
-  return groups.value.map(g => ({
-    label: g.label,
-    items: g.hits.map(hit => ({ hit, key: findHitKey(hit), idx: idx++ }))
-  }))
+  return groups.value.map((g) => {
+    const cap = groupLimit(g.label)
+    const shown = g.hits.length <= cap ? g.hits : g.hits.slice(0, cap)
+    return {
+      label: g.label,
+      hidden: g.hits.length - shown.length,
+      items: shown.map(hit => ({ hit, key: findHitKey(hit), idx: idx++ }))
+    }
+  })
 })
-const flat = computed(() => groups.value.flatMap(g => g.hits))
+const flat = computed(() => indexedGroups.value.flatMap(g => g.items.map(i => i.hit)))
 watch(flat, (list) => {
   if (activeKey.value) {
     const keep = list.findIndex(h => findHitKey(h) === activeKey.value)
@@ -337,6 +356,19 @@ async function onKey(e: KeyboardEvent) {
                   value="enter"
                   class="self-center"
                 />
+              </li>
+              <li
+                v-if="g.hidden > 0"
+                role="presentation"
+                class="px-2 pt-1"
+              >
+                <button
+                  type="button"
+                  class="flex h-9 cursor-pointer items-center rounded-item px-2 text-sm text-accent-ink hover:bg-hover active:bg-pressed"
+                  @click="showMoreGroup(g.label)"
+                >
+                  Показать ещё {{ g.hidden }}
+                </button>
               </li>
             </template>
             <li

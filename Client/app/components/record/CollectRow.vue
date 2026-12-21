@@ -4,7 +4,7 @@
 import { computed, type FunctionalComponent } from 'vue'
 import { LazyUContextMenu } from '#components'
 import type { Rec, ViewDef } from '~/domain/types'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useLater } from '~/composables/useLater'
 import { useRecordActions } from '~/composables/useRecordActions'
@@ -21,12 +21,12 @@ const props = defineProps<{
   selected?: boolean
 }>()
 const emit = defineEmits<{ 'open': [], 'select': [], 'toggle-select': [shiftKey: boolean] }>()
-const now = useNow()
+const today = useToday()
 const { isDesktop } = useScreen()
 const later = useLater()
 const actions = useRecordActions()
 
-const end = computed(() => props.view.shown.includes('due') ? rowEnd(props.rec, props.view, now.value) : { text: '', late: false })
+const end = computed(() => props.view.shown.includes('due') ? rowEnd(props.rec, props.view, today.value) : { text: '', late: false })
 const fresh = computed(() => Date.now() - props.rec.addedAt < 5000 && !props.rec.done)
 
 const items = computed<MenuItem[][]>(() => [

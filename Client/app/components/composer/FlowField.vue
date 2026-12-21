@@ -16,7 +16,7 @@ import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { applyUpdate, bannerHidden, updateStale } from '~/composables/useAppUpdate'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useSpeech } from '~/composables/useSpeech'
 import { useScreen } from '~/composables/useScreen'
 import { useCreatePage } from '~/composables/useCreatePage'
@@ -63,7 +63,7 @@ const data = useDataStore()
 const journal = useJournalStore()
 const ui = useUiStore()
 const notify = useNotify()
-const now = useNow()
+const today = useToday()
 const online = useOnline()
 const recordFrom = useRecordFrom()
 const { list: listPage } = useCreatePage()
@@ -179,7 +179,7 @@ const day = computed(() => {
   const c = calendar.value
   if (c && props.mode === 'page' && c.pageId === props.pageId && !pickedLive.value) return c.date
   if (activeBoardStage.value?.dueDate) return activeBoardStage.value.dueDate
-  if (collectView.value) return firstDay(collectView.value, now.value)
+  if (collectView.value) return firstDay(collectView.value, today.value)
   return null
 })
 /** The place the screen gives: the page itself, Задачи on Сегодня, single collected page, or the desktop Inbox default */
@@ -206,7 +206,7 @@ const modelOn = computed(() => journal.hasModel() && online.value)
 const ctx = computed<LineContext>(() => ({
   pages: journal.targets(),
   inboxId: data.inbox.id,
-  now: now.value,
+  now: today.value,
   place: place.value,
   rows: rows.value,
   noModelDue: manualDue.value ? title.value : noModelDue.value,
@@ -256,7 +256,7 @@ const chipName = computed(() => chipSparkles.value ? 'Авто' : chipPageObj.va
 const due = computed(() => manualDue.value ?? schedule.value?.due ?? null)
 const dueText = computed(() => {
   if (!due.value) return props.mode === 'today' ? 'сегодня' : ''
-  const base = formatDue(due.value, now.value)
+  const base = formatDue(due.value, today.value)
   return due.value.repeat ? `${base} · ${formatRepeat(due.value.repeat)}` : base
 })
 const marks = computed(() => schedule.value?.spans ?? [])
@@ -265,7 +265,7 @@ const clearLabel = computed(() => {
   if (marks.value.length) return 'Оставить текстом'
   return props.mode === 'today' ? 'Вернуть на сегодня' : 'Без срока'
 })
-const quickDues = computed(() => dueChoices(now.value))
+const quickDues = computed(() => dueChoices(today.value))
 
 /** An automatic destination can have a different URL field from the initial page. */
 const captured = computed(() => {
@@ -295,7 +295,7 @@ const boardStageLabel = computed(() => {
 /** Calendar or collecting-view day when no explicit due date is set */
 const screenDay = computed(() => {
   if (due.value || list.value || props.mode === 'today') return null
-  return day.value ? dayAim(day.value, now.value) : null
+  return day.value ? dayAim(day.value, today.value) : null
 })
 /** Composer input is actively focused or interacting with its menus/dictation. */
 const inputActive = computed(() => open.value || pop.value !== null || addMenu.value || duePickerOpen.value || mentionMoreOpen.value || speech.listening.value)
@@ -814,7 +814,7 @@ function titleKey(e: KeyboardEvent) {
                 ><span
                   v-if="d.due"
                   class="text-accent-ink"
-                >{{ formatDue(d.due, now) }}</span><template v-if="d.due && d.note"> · </template>{{ d.note }}</span>
+                >{{ formatDue(d.due, today) }}</span><template v-if="d.due && d.note"> · </template>{{ d.note }}</span>
               </span>
               <span class="relative -mt-0.75">
                 <PlaceChip
@@ -940,7 +940,7 @@ function titleKey(e: KeyboardEvent) {
       @closed="open && focusTitle()"
     >
       <DatePicker
-        :date="due?.date ?? day ?? (mode === 'today' ? dayKey(now) : null)"
+        :date="due?.date ?? day ?? (mode === 'today' ? dayKey(today) : null)"
         :time="due?.time"
         :repeat="due?.repeat"
         :clear-label="clearLabel"

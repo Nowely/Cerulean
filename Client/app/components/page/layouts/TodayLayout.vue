@@ -5,7 +5,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from '#imports'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { usePeek } from '~/composables/usePeek'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { dueThisWeek, dueToday } from '~/domain/summary'
@@ -21,20 +21,20 @@ const props = defineProps<{
 }>()
 
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const peek = usePeek()
 const router = useRouter()
 const recordActions = useRecordActions()
 
 const hasQuery = computed(() => Boolean(props.query.trim()))
 function matchesOwnerQuery(r: Rec) {
-  return !hasQuery.value || matchesQuery(r, props.query, data.pages[r.pageId], now.value, data.nameOf)
+  return !hasQuery.value || matchesQuery(r, props.query, data.pages[r.pageId], today.value, data.nameOf)
 }
 
-const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, now.value, data.leaving).filter(matchesOwnerQuery), now.value))
+const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, today.value, data.leaving).filter(matchesOwnerQuery), today.value))
 const todayDoneOpen = ref(false)
 const todayDone = computed(() => {
-  const key = dayKey(now.value)
+  const key = dayKey(today.value)
   return data.liveRecords
     .filter(r => (!r.parentId || r.due) && r.done && !(r.id in data.leaving) && r.doneAt && dayKey(r.doneAt) === key && matchesOwnerQuery(r))
     .sort((a, b) => (b.doneAt ?? b.addedAt) - (a.doneAt ?? a.addedAt))
@@ -43,7 +43,7 @@ const todayDone = computed(() => {
 function rescueOverdue() {
   const lateGroup = todayGroups.value.find(g => g.key === 'late')
   if (!lateGroup?.records.length) return
-  const undo = data.bulkSetDue(lateGroup.records, { date: dayKey(now.value) })
+  const undo = data.bulkSetDue(lateGroup.records, { date: dayKey(today.value) })
   recordActions.undoNotice(`Перенесено на сегодня: ${lateGroup.records.length}`, undo)
 }
 
@@ -51,7 +51,7 @@ function rescueOverdue() {
  * Сегодня (v23, B4, M15): after today the folding «На неделе», the six days after it. It starts folded, or open when
  * nothing is due today, and then stays as it was left (kept with the other folds in settings)
  */
-const week = computed(() => dueThisWeek(data.liveRecords, now.value, data.leaving).filter(matchesOwnerQuery))
+const week = computed(() => dueThisWeek(data.liveRecords, today.value, data.leaving).filter(matchesOwnerQuery))
 const WEEK = 'today-week:'
 const weekOpen = computed(() => {
   const left = data.settings.folded.find(k => k.startsWith(WEEK))
@@ -147,7 +147,7 @@ function todayMenu(r: Rec): MenuItem[][] {
         v-for="r in week"
         :key="r.id"
         :rec="r"
-        :end="full ? '' : weekday(r.due!.date, now)"
+        :end="full ? '' : weekday(r.due!.date, today)"
         :due-edit="full"
         :menu="full ? todayMenu(r) : undefined"
         class="mx-1 lg:mx-0"

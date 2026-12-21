@@ -4,7 +4,7 @@
 // recurrence rule pills. Shared by DueButton, custom date properties, and FlowField.
 import { computed, ref, watch } from 'vue'
 import type { Due, RepeatRule } from '~/domain/types'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { datePresets, dayKey, formatRepeat, keyToDate, monthGrid, MONTHS_GEN, MONTHS_NOM } from '~/domain/dates'
 
 const props = withDefaults(defineProps<{
@@ -19,8 +19,8 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ change: [due: Due | null], close: [] }>()
 
-const now = useNow()
-const today = computed(() => dayKey(now.value))
+const todayTs = useToday()
+const today = computed(() => dayKey(todayTs.value))
 const month = ref((props.date ?? today.value).slice(0, 7))
 
 watch(() => props.date, (d) => {
@@ -37,7 +37,7 @@ const REPEATS: { key: string, label: string, rule: RepeatRule | undefined }[] = 
   { key: 'month', label: 'Месяц', rule: { every: 1, unit: 'month' } }
 ]
 
-const presets = computed(() => datePresets(now.value))
+const presets = computed(() => datePresets(todayTs.value))
 const days = computed(() => monthGrid(month.value))
 const monthTitle = computed(() => {
   const d = keyToDate(`${month.value}-01`)

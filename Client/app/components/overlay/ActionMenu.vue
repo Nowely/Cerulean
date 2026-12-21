@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // «⋯» menus: a bottom sheet on a phone, a dropdown on desktop. Same items, same order.
 // Until the menu code is in (useLater) the button stands on its own; a tap opens the menu once it is.
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { PageColor } from '~/domain/types'
 import { useScreen } from '~/composables/useScreen'
 import { useLater } from '~/composables/useLater'
@@ -50,8 +50,8 @@ const open = defineModel<boolean>('open', { default: false })
 useBackLayer(() => !isDesktop.value && open.value, () => {
   open.value = false
 })
-// A phone sheet is mounted on first open and kept for its closing animation: a long page has a «⋯» on
-// every row, and a sheet each would cost seconds to open the page
+// Mount the phone drawer or desktop dropdown on first open and keep it for closing animations:
+// long lists and boards put an ActionMenu on every card/row, and mounting all eagerly adds overhead.
 const used = ref(false)
 watch(open, (v) => {
   if (!v) return
@@ -59,9 +59,11 @@ watch(open, (v) => {
   if (!later.ready.value) void later.load()
 }, { immediate: true })
 
-function openNow() {
+async function openNow() {
+  used.value = true
+  if (!later.ready.value) await later.load()
+  await nextTick()
   open.value = true
-  void later.load()
 }
 
 // The chosen action runs once the menu has closed and focus is back on its button, so an action
@@ -99,7 +101,7 @@ const afterClose = () => setTimeout(() => setTimeout(run))
 
 <template>
   <LazyUDropdownMenu
-    v-if="isDesktop && later.ready.value"
+    v-if="isDesktop && later.ready.value && used"
     v-model:open="open"
     :items="items.map((g, gi) => [
       // The head belongs to the first group: no line between it and the first items (ListTabMenu)

@@ -35,9 +35,33 @@ export function toJSON(data: Omit<Snapshot, 'app' | 'version' | 'exportedAt'>, n
 /** Readable copy: one heading per page, records as a checklist with subitems and bodies (a mention as [[Name]]) */
 export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], now = Date.now(), nameOf?: NameOf): string {
   const out: string[] = ['# Cerulean', '']
-  const visiblePages = pages.filter(p => p.kind !== 'template')
-  const live = records.filter(r => !r.deletedAt)
-  const name: NameOf = nameOf ?? ((id, label) => live.find(r => r.id === id)?.text ?? visiblePages.find(p => p.id === id)?.title ?? label ?? '')
+  const visiblePages: Page[] = []
+  const visiblePagesById = new Map<Id, Page>()
+  const livePagesById = new Map<Id, Page>()
+  for (const p of pages) {
+    if (!p.deletedAt) livePagesById.set(p.id, p)
+    if (p.kind !== 'template') {
+      visiblePages.push(p)
+      visiblePagesById.set(p.id, p)
+    }
+  }
+  const liveById = new Map<Id, Rec>()
+  const byPage = new Map<Id, Rec[]>()
+  const byParent = new Map<Id, Rec[]>()
+  for (const r of records) {
+    if (r.deletedAt) continue
+    liveById.set(r.id, r)
+    if (r.parentId) {
+      const list = byParent.get(r.parentId)
+      if (list) list.push(r)
+      else byParent.set(r.parentId, [r])
+    } else {
+      const list = byPage.get(r.pageId)
+      if (list) list.push(r)
+      else byPage.set(r.pageId, [r])
+    }
+  }
+  const name: NameOf = nameOf ?? ((id, label) => liveById.get(id)?.text ?? visiblePagesById.get(id)?.title ?? label ?? '')
   const sectionIds = new Set(sections.map(s => s.id))
   const groups: { name: string, pages: Page[] }[] = [
     { name: '', pages: visiblePages.filter(p => !p.sectionId || !sectionIds.has(p.sectionId)) },
@@ -62,7 +86,7 @@ export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], n
       .filter(Boolean)
     const pad = '  '.repeat(depth)
     const links = (r.links ?? [])
-      .map(id => live.find(x => x.id === id)?.text ?? pages.find(p => p.id === id && !p.deletedAt)?.title)
+      .map(id => liveById.get(id)?.text ?? livePagesById.get(id)?.title)
       .filter((n): n is string => !!n)
     // A link the title names after «@» is written there as [[Name]] (v24, item 13); only the others are listed after it
     const title = mdTitle(r.text, links)
@@ -72,7 +96,10 @@ export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], n
     // The body under its record, indented into the list item (v23: a mention as [[Name]])
     const body = bodyMarkdown(bodyOf(r), name)
     if (body) out.push('', ...body.split('\n').map(l => l ? `${pad}  ${l}` : ''), '')
-    for (const s of live.filter(x => x.parentId === r.id).sort((a, b) => a.order - b.order)) line(s, page, depth + 1)
+    const kids = byParent.get(r.id)
+    if (kids) {
+      for (const s of [...kids].sort((a, b) => a.order - b.order)) line(s, page, depth + 1)
+    }
   }
   for (const g of groups) {
     if (!g.pages.length) continue
@@ -82,8 +109,10 @@ export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], n
       if (page.description) out.push(`_${page.description}_`, '')
       const note = bodyMarkdown(bodyOf(page), name)
       if (note) out.push(note, '')
-      const own = live.filter(r => r.pageId === page.id && !r.parentId).sort((a, b) => Number(a.done) - Number(b.done) || a.order - b.order)
-      for (const r of own) line(r, page, 0)
+      const own = byPage.get(page.id)
+      if (own) {
+        for (const r of [...own].sort((a, b) => Number(a.done) - Number(b.done) || a.order - b.order)) line(r, page, 0)
+      }
       out.push('')
     }
   }

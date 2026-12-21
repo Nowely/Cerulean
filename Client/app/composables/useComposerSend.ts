@@ -7,7 +7,6 @@ import { useJournalStore, type BoardOption, type Filed } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { UNDO_MS, useNotify } from '~/composables/useNotify'
 import { keepDraft, takeDraft, useUpdateHold, type UpdateDraft } from '~/composables/useAppUpdate'
-import { useNow } from '~/composables/useNow'
 import { useCollecting } from '~/composables/useCollecting'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { readLine, type LineContext, type LineDraft } from '~/domain/auto'
@@ -63,7 +62,6 @@ export function useComposerSend(opts: ComposerSendContext) {
   const journal = useJournalStore()
   const ui = useUiStore()
   const notify = useNotify()
-  const now = useNow()
   const collecting = useCollecting()
   const boardStageAim = useBoardStage()
 
@@ -134,7 +132,8 @@ export function useComposerSend(opts: ComposerSendContext) {
       const collector = collects(first) ? first : null
       if (collector?.id !== opts.collectView.value?.id) return false
       if (!opts.manualDue.value) {
-        const initialDay = first?.layout === 'calendar' ? dayKey(now.value) : collector ? firstDay(collector, now.value) : null
+        const at = Date.now()
+        const initialDay = first?.layout === 'calendar' ? dayKey(at) : collector ? firstDay(collector, at) : null
         if (initialDay !== opts.day.value) return false
       }
     }
@@ -267,7 +266,7 @@ export function useComposerSend(opts: ComposerSendContext) {
     if (!drafts.length) return
     const tpl = opts.template.value
     const typedNote = opts.note.value.trim()
-    const lineCtx = opts.ctx.value
+    const lineCtx = { ...opts.ctx.value, now: Date.now() }
     const typed = snapshot()
     const filed = file(t, drafts, typed, tpl?.id, column)
     const hasBoardStage = (column || boardStage?.dueDate) && drafts.some(d => d.pageId === boardStage?.pageId)
@@ -290,7 +289,7 @@ export function useComposerSend(opts: ComposerSendContext) {
     const outboxCtx: LineContext = {
       pages: journal.targets(),
       inboxId: data.inbox.id,
-      now: now.value,
+      now: Date.now(),
       place: null,
       rows: {},
       today: false,

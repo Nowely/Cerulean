@@ -21,6 +21,10 @@ export function copyDue(
   if (persisted || synced) return false
   if (s.copyHiddenAt && now - s.copyHiddenAt < MONTH) return false
   if (s.copiedAt) return now - s.copiedAt >= MONTH
-  const written = records.filter(r => r.addedAt >= s.startedAt).length
-  return written >= COPY_AFTER || (written > 0 && now - s.startedAt >= MONTH)
+  const need = now - s.startedAt >= MONTH ? 1 : COPY_AFTER
+  let written = 0
+  for (const r of records) {
+    if (r.addedAt >= s.startedAt && ++written >= need) return true
+  }
+  return false
 }

@@ -5,22 +5,26 @@
 // a send says where it went. «Компактный»: a plain 44px list, glyph and name.
 // The row's right end belongs to the page «⋯» (hover and keyboard focus on desktop); on a phone a long press opens it.
 // On a computer the open card and hovered card use different surfaces; a fresh record accents the glyph without a plate.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from '#imports'
+import { LazyUTooltip } from '#components'
 import type { Page, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useSide } from '~/composables/useSide'
+import { useLater } from '~/composables/useLater'
 import { useOpenCard } from '~/composables/useRightPage'
 import { cardLine, type CardLine } from '~/domain/summary'
 import { firstCollects, onlyCollects } from '~/domain/collect'
+import { Bare } from '../record/useRecordRowModel'
 import DotsButton from '../common/DotsButton.vue'
 import PageMenu from '../page/PageMenu.vue'
-import SectionSheet from '../page/SectionSheet.vue'
 import HomeRowContent from './HomeRowContent.vue'
-import HomeHoldMenu from './HomeHoldMenu.vue'
+
+const SectionSheet = defineAsyncComponent(() => import('../page/SectionSheet.vue'))
+const HomeHoldMenu = defineAsyncComponent(() => import('./HomeHoldMenu.vue'))
 
 const props = defineProps<{
   page?: Page
@@ -41,10 +45,11 @@ const emit = defineEmits<{
 }>()
 const data = useDataStore()
 const ui = useUiStore()
-const now = useNow()
+const today = useToday()
 const router = useRouter()
 const { isDesktop } = useScreen()
 const side = useSide()
+const later = useLater()
 const openCard = useOpenCard()
 /** The page or favourite record open on the right is marked, and stays so under the pointer */
 const selected = computed(() => side && openCard.value === (props.page?.id ?? props.rec?.id))
@@ -56,7 +61,7 @@ const glyph = computed(() => props.page ? props.page.glyph : props.rec!.glyph ??
 const card = computed<CardLine>(() => {
   if (props.page) {
     const needsAll = props.page.kind === 'today' || firstCollects(props.page)
-    return cardLine(props.page, data.recordsOf(props.page.id), now.value, needsAll ? data.liveRecords : [], props.compact)
+    return cardLine(props.page, data.recordsOf(props.page.id), today.value, needsAll ? data.liveRecords : [], props.compact)
   }
   // A starred record: its open subitems, as a page's records
   const open = data.subitemsOf(props.rec!.id).filter(r => !r.done)
@@ -272,7 +277,8 @@ onBeforeUnmount(() => {
           class="hover:bg-pressed"
         />
       </PageMenu>
-      <UTooltip
+      <component
+        :is="later.ready.value ? LazyUTooltip : Bare"
         v-if="canTarget"
         :text="`Записать в «${name}»`"
       >
@@ -294,7 +300,7 @@ onBeforeUnmount(() => {
             class="size-4"
           />
         </button>
-      </UTooltip>
+      </component>
     </div>
     <HomeHoldMenu
       v-if="page && holdOpen && holdRect"

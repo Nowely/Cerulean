@@ -7,7 +7,7 @@ import type { BodyDoc, Due, Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { docText } from '~/domain/body'
 import { distillOffline } from '~/domain/distill'
@@ -35,7 +35,7 @@ const open = defineModel<boolean>('open', { default: false })
 const data = useDataStore()
 const journal = useJournalStore()
 const ui = useUiStore()
-const now = useNow()
+const today = useToday()
 const notify = useNotify()
 const online = useOnline()
 
@@ -207,7 +207,7 @@ async function apply() {
           <span
             v-if="row.due"
             class="shrink-0 rounded-opt bg-accent-soft px-1.5 py-0.5 text-xs text-accent-ink"
-          >{{ formatDue(row.due, now) }}</span>
+          >{{ formatDue(row.due, today) }}</span>
         </div>
       </div>
 

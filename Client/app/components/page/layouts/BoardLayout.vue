@@ -6,7 +6,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
 import { usePeek } from '~/composables/usePeek'
@@ -56,7 +56,7 @@ const emit = defineEmits<{
 }>()
 
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const { isDesktop } = useScreen()
 const notify = useNotify()
 const peek = usePeek()
@@ -67,6 +67,7 @@ const templates = useTemplates()
 
 const rootEl = useTemplateRef<HTMLElement>('rootEl')
 const scrollerEl = useTemplateRef<HTMLElement>('scrollerEl')
+const ghostEl = useTemplateRef<HTMLElement>('ghostEl')
 
 function toggle(rec: Rec) {
   toggleRec(rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: true })
@@ -81,14 +82,14 @@ const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions
 const columns = computed<BoardColumn[]>(() => {
   // Bucket using frozen stock/edit snapshots first, then map live records per column (matches ListLayout)
   const list = sortRecords(
-    filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page),
+    filterRecords(stockRecords(props.records), props.view, data.leaving, today.value, props.page),
     props.view.sort,
     { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
   )
   const live = (recs: Rec[]) => stockSessions.value.size ? liveRecords(recs) : recs
   return buildBoardColumns({
     list, live, byDue: byDue.value, prop: prop.value, view: props.view,
-    stage: stage.value, isDesktop: isDesktop.value, now: now.value
+    stage: stage.value, isDesktop: isDesktop.value, now: today.value
   })
 })
 
@@ -104,7 +105,7 @@ watch(columns, (c) => {
 
 // Keep FlowField aware of the active stage on phone so new notes land in this column
 const boardAim = useBoardStage()
-watch([() => props.page.id, byDue, prop, stage, () => props.readonly, isDesktop, now], ([pageId, dueMode, p, col, ro, desk, ts]) => {
+watch([() => props.page.id, byDue, prop, stage, () => props.readonly, isDesktop, today], ([pageId, dueMode, p, col, ro, desk, ts]) => {
   if (ro || desk || (!dueMode && !p)) {
     if (boardAim.value?.pageId === pageId) boardAim.value = null
     return
@@ -139,7 +140,7 @@ const hasCardProps = (r: Rec) => hasBoardCardProps(props.page, r, shownProps.val
 function subsOf(r: Rec): string | null {
   const subs = data.subitemsOf(r.id)
   if (!subs.length) return null
-  const s = recordSummary(subs, now.value)
+  const s = recordSummary(subs, today.value)
   return s.names ? `${s.lead} · ${s.names}` : s.lead
 }
 
@@ -161,7 +162,7 @@ function placeCard(rec: Rec, fromColId: string, toColId: string, index: number |
     if (origIndex === index) return
   }
   const dueTarget = byDue.value && fromColId !== toColId
-    ? dueForBoardColumn(toColId as DueBucket, rec.due, now.value)
+    ? dueForBoardColumn(toColId as DueBucket, rec.due, today.value)
     : undefined
   if (byDue.value && fromColId !== toColId && dueTarget === undefined) return
   const result = data.placeRecord(
@@ -229,12 +230,13 @@ function submitColumn(raw: string) {
 const draggedRec = computed(() => drag.active.value ? data.records[drag.active.value.id] ?? null : null)
 const ghostStyle = computed(() => {
   const cur = drag.active.value
-  if (!cur) return undefined
-  return {
-    width: `${cur.width}px`,
-    transform: `translate3d(${cur.x - cur.offsetX}px, ${cur.y - cur.offsetY}px, 0) scale(1.02)`
-  }
+  return cur ? { width: `${cur.width}px` } : undefined
 })
+watch([ghostEl, drag.ghostPos], ([el, pos]) => {
+  const cur = drag.active.value
+  if (!el || !cur || !pos) return
+  el.style.transform = `translate3d(${pos.x - cur.offsetX}px, ${pos.y - cur.offsetY}px, 0) scale(1.02)`
+}, { immediate: true, flush: 'post' })
 
 // ---------- keyboard reordering (Alt + Arrow keys) ----------
 
@@ -403,9 +405,10 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             :rec="r"
             :page="page"
             :view="view"
+            :col-id="c.id"
             :shown-props="shownProps"
             :next-col="nextOf(c.id)"
-            :menu-items="menuFor(r, c.id)"
+            :menu-for="menuFor"
             :subs-text="subsOf(r)"
             :inventory="isInv(r)"
             :has-card-props="hasCardProps(r)"
@@ -457,7 +460,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           label="Новая запись"
           :preview="preview"
           class="pt-0.5"
-          @add="(text, skipped) => emit('add', text, skipped, boardColumnSeed(c, byDue, prop, now))"
+          @add="(text, skipped) => emit('add', text, skipped, boardColumnSeed(c, byDue, prop, today))"
         />
       </section>
 
@@ -478,6 +481,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
       to="body"
     >
       <div
+        ref="ghostEl"
         data-board-ghost
         class="pointer-events-none fixed top-0 left-0 z-50 rounded-card border border-line2 bg-elev py-1.5 pr-3 shadow-float ring ring-ring"
         :style="ghostStyle"

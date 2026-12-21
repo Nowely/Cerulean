@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Поиск on a phone: a full screen opened focused with the keyboard up.
 // Shares FindHitRow and useFindRows with FindOverlay so mobile and desktop results never drift.
-import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { FIND_STATUSES, findEmptyMessage, findHitKey } from '~/composables/useFindRows'
@@ -9,6 +9,8 @@ import type { Hit, SearchStatus } from '~/domain/search'
 import { count } from '~/domain/text'
 import AdaptiveOverlay from './AdaptiveOverlay.vue'
 import FindHitRow from './FindHitRow.vue'
+
+const FIND_STEP = 50
 
 const props = defineProps<{
   groups: { label: string, hits: Hit[] }[]
@@ -24,6 +26,7 @@ const status = defineModel<SearchStatus>('status', { default: 'all' })
 
 const data = useDataStore()
 const where = ref(false)
+const groupLimits = ref<Record<string, number>>({})
 const root = useTemplateRef<HTMLElement>('root')
 const input = useTemplateRef<HTMLInputElement>('input')
 
@@ -35,6 +38,20 @@ onMounted(async () => {
 
 const query = computed(() => (props.query ?? q.value).trim())
 const total = computed(() => props.groups.reduce((n, g) => n + g.hits.length, 0))
+watch([query, sectionId, status], () => {
+  groupLimits.value = {}
+})
+function groupLimit(label: string) {
+  return groupLimits.value[label] ?? FIND_STEP
+}
+function showMoreGroup(label: string) {
+  groupLimits.value = { ...groupLimits.value, [label]: groupLimit(label) + FIND_STEP * 2 }
+}
+const shownGroups = computed(() => props.groups.map((g) => {
+  const cap = groupLimit(g.label)
+  const hits = g.hits.length <= cap ? g.hits : g.hits.slice(0, cap)
+  return { label: g.label, hits, hidden: g.hits.length - hits.length }
+}))
 const section = computed(() => sectionId.value ? data.sections[sectionId.value] : undefined)
 const emptyCopy = computed(() => findEmptyMessage({
   hasQuery: !!query.value,
@@ -164,7 +181,7 @@ function submitSearch() {
       class="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2 pb-[max(env(safe-area-inset-bottom),1rem)] pl-2"
     >
       <section
-        v-for="g in groups"
+        v-for="g in shownGroups"
         :key="g.label"
         :aria-label="g.label"
       >
@@ -185,6 +202,14 @@ function submitSearch() {
             />
           </li>
         </ul>
+        <button
+          v-if="g.hidden > 0"
+          type="button"
+          class="hit-44 relative mt-1 flex h-10 cursor-pointer items-center rounded-item px-2 text-sm text-accent-ink hover:bg-hover active:bg-pressed"
+          @click="showMoreGroup(g.label)"
+        >
+          Показать ещё {{ g.hidden }}
+        </button>
       </section>
       <div
         v-if="query && !total"

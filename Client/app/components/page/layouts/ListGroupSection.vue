@@ -125,7 +125,7 @@ function enableEntering(el: Element) {
           v-for="row in group.rows"
           :key="row.rec.id"
           class="relative rounded-chip"
-          :class="[LIFTED, { 'opacity-0': controller.tree.held.value?.id === row.rec.id && controller.tree.held.value.offset }]"
+          :class="[LIFTED, { 'opacity-0': controller.tree.held.value?.id === row.rec.id && controller.tree.dragging.value }]"
           :style="{ paddingLeft: `${row.depth * 32}px` }"
           :data-tree-row="row.rec.id"
           v-bind="readonly || selecting || matches || row.depth ? {} : controller.item(row.rec.id)"

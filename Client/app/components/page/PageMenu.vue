@@ -9,7 +9,6 @@ import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { usePropSheets } from '~/composables/usePropSheets'
-import { toMarkdown } from '~/domain/export'
 import { bodyOf, docText, firstWords } from '~/domain/body'
 import { FOCUS_PROXY_ID } from '~/composables/useCreatePage'
 import { propList } from '~/domain/props'
@@ -18,10 +17,10 @@ import { collected, onlyCollects } from '~/domain/collect'
 import { dueToday } from '~/domain/summary'
 import { canDistill } from '~/domain/distill'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
-import SectionSheet from './SectionSheet.vue'
 import PageTile from '../common/PageTile.vue'
 
 const DescriptionDialog = defineAsyncComponent(() => import('./DescriptionDialog.vue'))
+const SectionSheet = defineAsyncComponent(() => import('./SectionSheet.vue'))
 const TemplatesSheet = defineAsyncComponent(() => import('./TemplatesSheet.vue'))
 const SaveTemplateSheet = defineAsyncComponent(() => import('./SaveTemplateSheet.vue'))
 const DistillSheet = defineAsyncComponent(() => import('../body/DistillSheet.vue'))
@@ -45,11 +44,21 @@ const propSheets = usePropSheets()
 const section = computed(() => props.page.sectionId ? data.sections[props.page.sectionId] : undefined)
 const system = computed(() => props.page.kind !== 'page')
 const describing = ref(false)
+const descUsed = ref(false)
 const moving = ref(false)
+const sectionUsed = ref(false)
 const distilling = ref(false)
 const distillMounted = ref(false)
 const savingTemplate = ref(false)
 const saveTemplateUsed = ref(false)
+function openDescribe() {
+  descUsed.value = true
+  describing.value = true
+}
+function openMove() {
+  sectionUsed.value = true
+  moving.value = true
+}
 function openSaveTemplate() {
   saveTemplateUsed.value = true
   savingTemplate.value = true
@@ -60,6 +69,7 @@ function openDistill() {
 }
 
 async function copy() {
+  const { toMarkdown } = await import('~/domain/export')
   const now = Date.now()
   const list = props.page.kind === 'today'
     ? dueToday(data.liveRecords, now)
@@ -153,11 +163,11 @@ const items = computed<MenuItem[][]>(() => {
     config.push({ label: 'Свойства', icon: 'i-lucide-list', value: String(propList(props.page).length), opens: true, onSelect: () => propSheets.list(props.page.id) })
   }
   if (own) {
-    config.push({ label: 'Переместить в секцию', icon: 'i-lucide-folder-input', value: section.value?.name ?? 'Мои страницы', opens: true, onSelect: () => moving.value = true })
+    config.push({ label: 'Переместить в секцию', icon: 'i-lucide-folder-input', value: section.value?.name ?? 'Мои страницы', opens: true, onSelect: openMove })
     config.push({ label: 'Сохранить как шаблон', icon: 'i-lucide-bookmark-plus', opens: true, onSelect: openSaveTemplate })
     // AI routing hint: shown only when an AI model key is configured
     if (journal.hasModel() && !onlyCollects(props.page)) {
-      config.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', opens: true, onSelect: () => describing.value = true })
+      config.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', opens: true, onSelect: openDescribe })
     }
   }
   config.push({ label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: copy })
@@ -194,11 +204,13 @@ const items = computed<MenuItem[][]>(() => {
   </ActionMenu>
 
   <DescriptionDialog
+    v-if="descUsed"
     v-model:open="describing"
     :page="page"
   />
 
   <SectionSheet
+    v-if="sectionUsed"
     v-model:open="moving"
     :page="page"
   />

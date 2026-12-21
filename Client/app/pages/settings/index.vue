@@ -5,7 +5,7 @@ import { computed } from 'vue'
 import { useColorMode, useHead } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { applyUpdate, updateWaiting } from '~/composables/useAppUpdate'
 import { copyDue } from '~/domain/keep'
 import { formatDate } from '~/domain/dates'
@@ -25,7 +25,7 @@ useHead({ title: 'Настройки · Cerulean' })
 const data = useDataStore()
 const cloud = useCloudStore()
 const colorMode = useColorMode()
-const now = useNow()
+const today = useToday()
 
 // Оформление
 
@@ -43,9 +43,9 @@ const compactRows = computed({
 
 const copiedAt = computed(() => data.settings.copiedAt)
 /** The status line carries the copy's state (v23, B6, M11): «копии нет» or «копия 12 сентября» */
-const copyState = computed(() => copiedAt.value ? `копия ${formatDate(copiedAt.value, now.value)}` : 'копии нет')
+const copyState = computed(() => copiedAt.value ? `копия ${formatDate(copiedAt.value, today.value)}` : 'копии нет')
 /** «Сохранить» in the status line while a copy is due: none yet, or the monthly reminder of Главная is due */
-const copyNeeded = computed(() => !copiedAt.value || copyDue(data.settings, Object.values(data.records), now.value, data.persisted, cloud.working))
+const copyNeeded = computed(() => !copiedAt.value || (!data.persisted && !cloud.working && copyDue(data.settings, [], today.value, data.persisted, cloud.working)))
 /** The status line while sync is on: the copy is in the bucket (its name with unbroken hyphens), or sync stopped */
 const syncLine = computed(() => cloud.meta ? `Работает офлайн, копия в бакете «${cloud.meta.bucket.replace(/-/g, '\u2011')}»${cloud.stopped ? ' · синхронизация остановлена' : ''}` : '')
 </script>

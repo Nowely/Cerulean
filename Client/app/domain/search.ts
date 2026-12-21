@@ -2,7 +2,7 @@
 import type { Id, Page, Rec } from './types'
 import { addDays, dayKey, formatDue } from './dates'
 import { clip, fold } from './text'
-import { plainName, searchText, snippet, type NameOf, type Snippet } from './body'
+import { plainName, searchText, snippet, type HasBody, type NameOf, type Snippet } from './body'
 import { propSearchValues } from './props'
 import { asListed, type Leaving } from './views'
 
@@ -68,32 +68,37 @@ export function search(q: string, pages: Page[], records: Rec[], opts: SearchOpt
     const listed = asListed(r, opts.leaving)
     return status === 'all' ? true : status === 'open' ? !listed.done : (!listed.done && !!listed.due)
   }
-  const bodyHit = (x: Page | Rec) => opts.titlesOnly ? null : snippet(searchText(x, name), q)
-  const pageHits: Hit[] = status !== 'all'
-    ? []
-    : pages
-        .filter(p => fold(p.title).includes(f) && inSection(p.id))
-        .sort((a, b) => b.openedAt - a.openedAt)
-        .map(page => ({ kind: 'page', page }))
-  const pageBody: Hit[] = status !== 'all'
-    ? []
-    : pages
-        .filter(p => !fold(p.title).includes(f) && inSection(p.id))
-        .map(page => ({ kind: 'page' as const, page, snippet: bodyHit(page) ?? undefined }))
-        .filter(h => h.snippet)
-  const scopedRecords = records.filter(r => inSection(r.pageId) && matchesStatus(r))
-  const recHits: Hit[] = scopedRecords
-    .filter(r => fold(r.text).includes(f))
-    .sort((a, b) => Number(fold(b.text).startsWith(f)) - Number(fold(a.text).startsWith(f)) || Number(a.done) - Number(b.done) || b.addedAt - a.addedAt)
-    .map(rec => ({ kind: 'record', rec }))
-  const recDetail: Hit[] = scopedRecords
-    .filter(r => !fold(r.text).includes(f))
-    .map((rec) => {
-      const snip = bodyHit(rec) ?? (opts.titlesOnly ? null : propHit(rec, pageById.get(rec.pageId), q, now))
-      return { kind: 'record' as const, rec, snippet: snip ?? undefined }
-    })
-    .filter(h => h.snippet)
-    .sort((a, b) => Number(a.rec.done) - Number(b.rec.done) || b.rec.addedAt - a.rec.addedAt)
+  const bodyHit = (x: HasBody) => opts.titlesOnly || (!x.body && !x.note) ? null : snippet(searchText(x, name), q)
+  const pageHits: { kind: 'page', page: Page }[] = []
+  const pageBody: Hit[] = []
+  if (status === 'all') {
+    for (const page of pages) {
+      if (!inSection(page.id)) continue
+      if (fold(page.title).includes(f)) {
+        pageHits.push({ kind: 'page', page })
+      } else {
+        const snip = bodyHit(page)
+        if (snip) pageBody.push({ kind: 'page', page, snippet: snip })
+      }
+    }
+    pageHits.sort((a, b) => b.page.openedAt - a.page.openedAt)
+  }
+  const matchedRecs: { rec: Rec, starts: boolean }[] = []
+  const recDetail: { kind: 'record', rec: Rec, snippet: Snippet }[] = []
+  for (const rec of records) {
+    if (!inSection(rec.pageId) || !matchesStatus(rec)) continue
+    const ft = fold(rec.text)
+    if (ft.includes(f)) {
+      matchedRecs.push({ rec, starts: ft.startsWith(f) })
+    } else if (!opts.titlesOnly) {
+      const page = pageById.get(rec.pageId)
+      const snip = bodyHit(rec) ?? ((page?.props.length || rec.due) ? propHit(rec, page, q, now) : null)
+      if (snip) recDetail.push({ kind: 'record', rec, snippet: snip })
+    }
+  }
+  matchedRecs.sort((a, b) => Number(b.starts) - Number(a.starts) || Number(a.rec.done) - Number(b.rec.done) || b.rec.addedAt - a.rec.addedAt)
+  const recHits: Hit[] = matchedRecs.map(({ rec }) => ({ kind: 'record', rec }))
+  recDetail.sort((a, b) => Number(a.rec.done) - Number(b.rec.done) || b.rec.addedAt - a.rec.addedAt)
   return [...pageHits, ...pageBody, ...recHits, ...recDetail]
 }
 

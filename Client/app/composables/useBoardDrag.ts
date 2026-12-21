@@ -1,6 +1,6 @@
 // Pointer-driven Kanban drag-and-drop for BoardLayout (desktop 2D multi-column + mobile long-press reorder & stage pill drop).
 // Supports dual-axis edge auto-scrolling, Escape cancellation before AppShell, and click suppression after drop.
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, shallowRef } from 'vue'
 import type { Id } from '~/domain/types'
 import { swallowNextClick } from '~/utils/swallowClick'
 import {
@@ -40,8 +40,15 @@ const MOBILE_HOLD_MS = 280
 const EDGE_X = 60
 const EDGE_Y = 64
 
+function sameTarget(a: BoardDropTarget | null, b: BoardDropTarget | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.kind !== b.kind || a.colId !== b.colId) return false
+  return a.kind === 'pill' || (b.kind === 'column' && a.index === b.index)
+}
+
 export function useBoardDrag(opts: BoardDragOptions) {
-  const active = ref<BoardDragState | null>(null)
+  const active = shallowRef<BoardDragState | null>(null)
+  const ghostPos = shallowRef<{ x: number, y: number } | null>(null)
 
   let pending: {
     id: Id
@@ -59,6 +66,8 @@ export function useBoardDrag(opts: BoardDragOptions) {
     timer?: ReturnType<typeof setTimeout>
   } | null = null
 
+  let curX = 0
+  let curY = 0
   let raf = 0
   let remeasureRaf = 0
   let lastPillId: string | null = null
@@ -102,15 +111,17 @@ export function useBoardDrag(opts: BoardDragOptions) {
   }
 
   function onResize() {
-    const cur = active.value
-    if (!cur) return
-    updateHit(cur.x, cur.y, true)
+    if (!active.value) return
+    updateHit(curX, curY, true)
   }
 
   function updateHit(x: number, y: number, remeasure = false) {
     const cur = active.value
     const root = opts.root()
     if (!cur || !root) return
+    curX = x
+    curY = y
+    ghostPos.value = { x, y }
     if (remeasure || !cachedCols) cachedCols = measureCols(root)
     const cols = cachedCols
     let target: BoardDropTarget | null
@@ -129,7 +140,9 @@ export function useBoardDrag(opts: BoardDragOptions) {
       if (pillId && pillId !== lastPillId) navigator.vibrate?.(5)
       lastPillId = pillId
     }
-    active.value = { ...cur, x, y, target }
+    if (!sameTarget(cur.target, target)) {
+      active.value = { ...cur, x, y, target }
+    }
   }
 
   function tickScroll() {
@@ -140,13 +153,13 @@ export function useBoardDrag(opts: BoardDragOptions) {
     const horiz = opts.scroller()
     if (cur.mode === 'desktop' && horiz && horiz.scrollWidth > horiz.clientWidth) {
       const r = horiz.getBoundingClientRect()
-      if (cur.x < r.left + EDGE_X) {
-        const ratio = Math.min(1, (r.left + EDGE_X - cur.x) / EDGE_X)
+      if (curX < r.left + EDGE_X) {
+        const ratio = Math.min(1, (r.left + EDGE_X - curX) / EDGE_X)
         const prev = horiz.scrollLeft
         horiz.scrollLeft -= Math.ceil(14 * ratio)
         if (horiz.scrollLeft !== prev) moved = true
-      } else if (cur.x > r.right - EDGE_X) {
-        const ratio = Math.min(1, (cur.x - (r.right - EDGE_X)) / EDGE_X)
+      } else if (curX > r.right - EDGE_X) {
+        const ratio = Math.min(1, (curX - (r.right - EDGE_X)) / EDGE_X)
         const prev = horiz.scrollLeft
         horiz.scrollLeft += Math.ceil(14 * ratio)
         if (horiz.scrollLeft !== prev) moved = true
@@ -155,19 +168,19 @@ export function useBoardDrag(opts: BoardDragOptions) {
     const vert = opts.root()?.closest('.overflow-y-auto') as HTMLElement | null
     if (vert && vert.scrollHeight > vert.clientHeight) {
       const r = vert.getBoundingClientRect()
-      if (cur.y < r.top + EDGE_Y) {
-        const ratio = Math.min(1, (r.top + EDGE_Y - cur.y) / EDGE_Y)
+      if (curY < r.top + EDGE_Y) {
+        const ratio = Math.min(1, (r.top + EDGE_Y - curY) / EDGE_Y)
         const prev = vert.scrollTop
         vert.scrollTop -= Math.ceil(12 * ratio)
         if (vert.scrollTop !== prev) moved = true
-      } else if (cur.y > r.bottom - EDGE_Y) {
-        const ratio = Math.min(1, (cur.y - (r.bottom - EDGE_Y)) / EDGE_Y)
+      } else if (curY > r.bottom - EDGE_Y) {
+        const ratio = Math.min(1, (curY - (r.bottom - EDGE_Y)) / EDGE_Y)
         const prev = vert.scrollTop
         vert.scrollTop += Math.ceil(12 * ratio)
         if (vert.scrollTop !== prev) moved = true
       }
     }
-    if (moved) updateHit(cur.x, cur.y, true)
+    if (moved) updateHit(curX, curY, true)
     raf = requestAnimationFrame(tickScroll)
   }
 
@@ -183,6 +196,9 @@ export function useBoardDrag(opts: BoardDragOptions) {
     }
     window.getSelection()?.removeAllRanges()
     lastPillId = null
+    curX = p.lastX
+    curY = p.lastY
+    ghostPos.value = { x: p.lastX, y: p.lastY }
     active.value = {
       id: p.id,
       fromColId: p.fromColId,
@@ -204,7 +220,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
       void nextTick(() => {
         remeasureRaf = requestAnimationFrame(() => {
           remeasureRaf = 0
-          if (active.value) updateHit(active.value.x, active.value.y, true)
+          if (active.value) updateHit(curX, curY, true)
         })
       })
     }
@@ -274,6 +290,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
       remeasureRaf = 0
     }
     lastPillId = null
+    ghostPos.value = null
     active.value = null
     window.removeEventListener('pointermove', onPointerMove)
     window.removeEventListener('pointerup', onPointerUp)
@@ -325,6 +342,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
 
   return {
     active,
+    ghostPos,
     onCardPointerDown,
     cancel
   }
