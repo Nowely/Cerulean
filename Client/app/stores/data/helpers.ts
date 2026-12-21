@@ -1,9 +1,81 @@
 // Pure state, comparison, tree-walk, and purchase-undo helpers shared across stores/data.ts and its submodules.
 // Zero db/* imports so the single persistence boundary in stores/data.ts remains intact.
-import type { Id, Rec } from '~/domain/types'
+import type { Gone, SyncKind } from '~/domain/bucket'
+import type { Dataset } from '~/domain/seed'
+import type { Entry, Id, Page, Rec, Section } from '~/domain/types'
+
+export interface EntityMap {
+  pages: Page
+  records: Rec
+  sections: Section
+  entries: Entry
+}
+
+export type SyncEntity = Page | Rec | Section | Entry
+
+export interface BatchWriter {
+  putMany: (kind: SyncKind, values: SyncEntity[]) => void
+  delete: (kind: SyncKind, ids: Id[]) => void
+  setMeta: (key: string, value: unknown) => void
+}
+
+export interface StoreReader {
+  load: () => Promise<Dataset & { meta: Map<string, unknown> }>
+  getMany: <K extends SyncKind>(kind: K, ids: Id[]) => Promise<(EntityMap[K] | undefined)[]>
+  getMeta: (keys: string[]) => Promise<unknown[]>
+}
+
+export type ReadMeta = (key: string) => Promise<unknown>
+export type ReadAll = <K extends SyncKind>(kind: K, id?: Id) => Promise<EntityMap[K][]>
+
+export interface BatchTouched {
+  kinds: (SyncKind | 'meta')[]
+  ids: Id[]
+}
+
+export type RunBatch = <T>(
+  write: (writer: BatchWriter, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>,
+  current?: () => boolean,
+  what?: BatchTouched,
+  settled?: (ok: boolean, result?: T) => void
+) => Promise<T>
+
+export type Creation = 'create' | 'inline'
+export type Save = 'edit' | Creation | 'visit' | 'enableSubitems'
+
+/** Publish changes together, only after the transaction succeeds. */
+export interface Publication {
+  writer: BatchWriter
+  publish: (() => void)[]
+  start?: number
+  publishHeld?: (row: Rec) => void
+  localPage?: boolean
+}
+
+export type UndoMarks = Record<string, [version: number, afterUndo: number]>
+
+export interface Staged extends Publication {
+  gone: Gone
+  meta: Map<string, unknown>
+  marks: UndoMarks
+}
+
+/** When settings and learned words last changed here (sync compares them as one thing each) */
+export interface Stamps {
+  settings: number
+  learned: number
+}
+
+export type SystemEditEntry = { pages: Map<Id, Page['kind']>, fields: (keyof Rec)[] }
+
+export type SyncChange = Partial<Record<SyncKind | 'meta', string[]>> & {
+  system?: Record<string, string>
+  all?: boolean
+  remote?: boolean
+}
 
 /** Fields that can change in another tab without anything to show on the record's page (the sync stamp among them) */
-export const QUIET_FIELDS = new Set(['openedAt', 'order', 'updatedAt'])
+const QUIET_FIELDS = new Set(['openedAt', 'order', 'updatedAt'])
 
 /** Plain JSON clone suitable for snapshotting reactive objects without touching db/idb. */
 export function clonePlain<T>(value: T): T {
@@ -53,35 +125,6 @@ export function quickStartFolds(records: Rec[]): string[] {
 
 /** On a computer «Быстрый старт» points to the list on the right. */
 export const madeOnDesk = () => typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 56.25rem)').matches
-
-/** Unlike byParent, include trash. Build once when inspecting multiple branches. */
-export function allChildren(source: Record<Id, Rec>): Map<Id, Rec[]> {
-  const children = new Map<Id, Rec[]>()
-  for (const rec of Object.values(source)) {
-    if (!rec.parentId) continue
-    const list = children.get(rec.parentId) ?? []
-    list.push(rec)
-    children.set(rec.parentId, list)
-  }
-  return children
-}
-
-/** Walk all descendants, including trash, independently of object insertion order. */
-export function descendantsOf(ids: Id[], source: Record<Id, Rec>, children: Map<Id, Rec[]>): Rec[] {
-  const seen = new Set<Id>()
-  const result: Rec[] = []
-  const queue = [...ids]
-  for (let i = 0; i < queue.length; i++) {
-    const id = queue[i]!
-    if (seen.has(id)) continue
-    seen.add(id)
-    const rec = source[id]
-    if (!rec) continue
-    result.push(rec)
-    for (const child of children.get(id) ?? []) queue.push(child.id)
-  }
-  return result
-}
 
 export type Tick = Pick<Rec, 'done' | 'doneAt' | 'tickedAt'>
 

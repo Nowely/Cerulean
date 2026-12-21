@@ -1,6 +1,8 @@
-import type { FilterRule, Id, Page, PropDef, ViewDef } from '~/domain/types'
+import type { DueChip, FilterRule, Id, Page, PropDef, Rec, ViewDef } from '~/domain/types'
 import { collectedSort, collects, doneChoice, DUE_CHIPS } from '~/domain/collect'
 import { isPlainDoneView, isStockRule } from '~/domain/archive'
+import { isNorm } from '~/domain/props'
+import { filterRecords } from '~/domain/views'
 import { lowerFirst } from '~/domain/text'
 
 export type FilterField = { kind: 'select', id: Id } | { kind: 'prop', id: Id } | { kind: 'sort' | 'due' | 'done' }
@@ -11,6 +13,92 @@ export const SORT_ITEMS = [
   { label: 'По дате создания', value: 'created' },
   { label: 'По изменению', value: 'updated' }
 ]
+
+export function filterSortItems(page: Page, collecting: boolean) {
+  const sortableProps = collecting ? [] : page.props.filter(p => !isNorm(page, p))
+  return [
+    ...(collecting ? [] : [{ label: 'Вручную', value: 'manual' }]),
+    ...SORT_ITEMS,
+    ...sortableProps.map(p => ({ label: p.name, value: `prop:${p.id}` }))
+  ]
+}
+
+export function sortPatch(page: Page, value: string): Partial<ViewDef> {
+  if (value.startsWith('prop:')) {
+    const propId = value.slice(5)
+    const p = page.props.find(x => x.id === propId)
+    const defaultDir = p?.type === 'created' || p?.type === 'updated' || p?.type === 'checkbox' ? 'desc' : 'asc'
+    return { sort: 'manual', sortProp: propId, sortDir: defaultDir }
+  }
+  return { sort: value as ViewDef['sort'], sortProp: undefined, sortDir: undefined }
+}
+
+export function toggleDuePatch(current: DueChip[], key: DueChip): Partial<ViewDef> {
+  const on = current.includes(key)
+  return { dues: DUE_CHIPS.map(c => c.key).filter(k => k === key ? !on : current.includes(k)) }
+}
+
+export function setSelectChoicesPatch(selections: Record<Id, Id[]>, field: Id, values: Id[]): Partial<ViewDef> {
+  const next = { ...selections }
+  if (values.length) next[field] = values
+  else delete next[field]
+  return { selectFilters: next }
+}
+
+export function toggleSelectChoicePatch(selections: Record<Id, Id[]>, field: Id, optionId: Id): Partial<ViewDef> {
+  const current = selections[field] ?? []
+  const next = current.includes(optionId) ? current.filter(v => v !== optionId) : [...current, optionId]
+  return setSelectChoicesPatch(selections, field, next)
+}
+
+export function presenceFilterOptions(view: ViewDef, fieldId: Id, activeRule?: FilterRule) {
+  const inventory = view.stock?.mode === 'stock' && view.stock.amountProp === fieldId
+  const any = { key: 'any', label: 'Любой', rule: null as FilterRule | null }
+  const empty = { key: 'empty', label: 'Пусто', rule: { field: fieldId, op: 'empty' as const } as FilterRule }
+  // Inventory always requires an amount. Keep a saved conflict visible until it is cleared.
+  if (inventory) return activeRule?.op === 'empty' ? [any, empty] : [any]
+  return [any, { key: 'notEmpty', label: 'Заполнено', rule: { field: fieldId, op: 'notEmpty' as const } as FilterRule }, empty]
+}
+
+export function dueFilterWords(dues: DueChip[]): string {
+  return DUE_CHIPS.filter(c => dues.includes(c.key)).map(c => c.label).join(', ') || 'Любой'
+}
+
+export function selectFilterWords(selectProps: PropDef[], selections: Record<Id, Id[]>, id: Id): string {
+  const values = selections[id] ?? []
+  const prop = selectProps.find(p => p.id === id)
+  return values.map(v => prop?.options?.find(o => o.id === v)?.name ?? 'Удалённый вариант').join(', ') || 'Любой'
+}
+
+export function countDueBuckets(
+  source: Rec[],
+  view: ViewDef,
+  leaving: Readonly<Record<Id, boolean>>,
+  page: Page,
+  now: number
+): Record<DueChip, number> {
+  return Object.fromEntries(DUE_CHIPS.map(c => [c.key,
+    filterRecords(source, { ...view, dues: [c.key] }, leaving, now, page).length
+  ])) as Record<DueChip, number>
+}
+
+export function countSelectChoices(
+  source: Rec[],
+  view: ViewDef,
+  fieldId: Id,
+  leaving: Readonly<Record<Id, boolean>>,
+  page: Page,
+  now: number
+): Record<Id, number> {
+  const selectFilters = { ...(view.selectFilters ?? {}) }
+  delete selectFilters[fieldId]
+  const counts: Record<Id, number> = {}
+  for (const row of filterRecords(source, { ...view, selectFilters }, leaving, now, page)) {
+    const value = row.values[fieldId]
+    if (typeof value === 'string') counts[value] = (counts[value] ?? 0) + 1
+  }
+  return counts
+}
 
 export function viewSort(page: Page, view: ViewDef) {
   const collecting = collects(view)

@@ -28,7 +28,9 @@ export function listTree(roots: Rec[], childrenOf: (id: Id) => Rec[], folded: Se
   return rows
 }
 
-export type TreeMatches = Map<Id, ReturnType<typeof listTree>>
+export type ListTreeRow = ReturnType<typeof listTree>[number]
+export type VisibleListGroup = Group & { addable: boolean, rows: ListTreeRow[] }
+export type TreeMatches = Map<Id, ListTreeRow[]>
 
 /** Filters and sorting still operate on roots. Only matching rows, at their own depth, are selectable. */
 export function matchTree(roots: Rec[], childrenOf: (id: Id) => Rec[], matches: (rec: Rec) => boolean): TreeMatches {

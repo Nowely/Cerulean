@@ -7,15 +7,15 @@
 // (note line, quick due dates, mentions, templates), mic on phone when empty, and the accent circular send button.
 // Beneath the white card, the soft outer tray adaptively shows active sub-context (shopping department,
 // template, calendar/collecting day) with zero empty chrome at rest. No screen-dimming wash blocks the list above.
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch, watchEffect } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, useTemplateRef, watch, watchEffect } from 'vue'
 import { useRoute } from '#imports'
 import { useOnline } from '@vueuse/core'
 import type { Due, Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useJournalStore, type BoardOption, type Filed } from '~/stores/journal'
+import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
-import { UNDO_MS, useNotify } from '~/composables/useNotify'
-import { applyUpdate, bannerHidden, keepDraft, takeDraft, updateStale, useUpdateHold, type UpdateDraft } from '~/composables/useAppUpdate'
+import { useNotify } from '~/composables/useNotify'
+import { applyUpdate, bannerHidden, updateStale } from '~/composables/useAppUpdate'
 import { useNow } from '~/composables/useNow'
 import { useSpeech } from '~/composables/useSpeech'
 import { useScreen } from '~/composables/useScreen'
@@ -24,10 +24,10 @@ import { usePlaces } from '~/composables/usePlaces'
 import { useRepeatSuggestions } from '~/composables/useRepeatSuggestions'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { useRecordFrom } from '~/composables/useRightPage'
-import { askModel, ModelError, type ModelResult } from '~/domain/model'
-import { modelDateSpans, modelDue, readLine, readModel, type LineContext, type LineDraft } from '~/domain/auto'
+import { useComposerReader } from '~/composables/useComposerReader'
+import { useComposerSend } from '~/composables/useComposerSend'
+import { readLine, type LineContext } from '~/domain/auto'
 import { dayAim, dayKey, dueChoices, formatDue, formatRepeat } from '~/domain/dates'
-import { into } from '~/domain/text'
 import { pageColor } from '~/domain/look'
 import { departmentProp } from '~/domain/departmentMemory'
 import { optionOf } from '~/domain/props'
@@ -37,10 +37,9 @@ import { useCalendarDay } from '~/composables/useCalendarDay'
 import { useBoardStage } from '~/composables/useBoardStage'
 import { collects, firstDay, onlyCollects } from '~/domain/collect'
 import { collectingDestination, isChoosable } from '~/domain/picker'
-import { visiblePageViews } from '~/domain/migrate'
-import { boardProp } from '~/domain/views'
 import { extractCapture } from '~/domain/capture'
 import type { RepeatSource } from '~/domain/repeat'
+import ComposerAddMenu from './ComposerAddMenu.vue'
 import ComposerField from './ComposerField.vue'
 import ComposerTray from './ComposerTray.vue'
 import MentionRow from './MentionRow.vue'
@@ -71,7 +70,6 @@ const { list: listPage } = useCreatePage()
 const { isDesktop } = useScreen()
 
 const shell = useTemplateRef<HTMLElement>('shell')
-const addMenuBox = useTemplateRef<HTMLElement>('addMenuBox')
 const field = useTemplateRef<InstanceType<typeof ComposerField>>('field')
 const noteEl = useTemplateRef<HTMLTextAreaElement>('noteEl')
 
@@ -118,7 +116,6 @@ const rightPage = computed(() => {
 
 /** Over the resting field, where a notice shows, and gone while a notice holds the slot */
 const banner = computed(() => updateStale.value && !bannerHidden.value && !open.value && !ui.notice && !data.unsaved)
-const draftAt = () => props.mode === 'home' ? 'home' : `${props.mode}:${props.pageId ?? ''}`
 /** Places picked on rows of the list, by the row's title */
 const rows = ref<Record<string, Id>>({})
 /** The places popover: over the chip, or over multi-record row `i`'s chip */
@@ -225,71 +222,14 @@ const local = computed(() => readLine(title.value, note.value, ctx.value))
 
 // ---------- the model reads after a pause in typing ----------
 
-const reading = shallowRef<{ stamp: string, result: ModelResult } | null>(null)
-let timer: ReturnType<typeof setTimeout> | undefined
-let reader: AbortController | null = null
-/** What the person typed since the last reading: that reading is old, its list dims and its chips wait */
-const fresh = computed(() => !!reading.value && reading.value.stamp === title.value)
-const modelDrafts = computed(() => {
-  if (!reading.value || !modelOn.value) return []
-  const { result, stamp } = reading.value
-  return readModel(result, stamp, noteBy.value === 'model' ? '' : note.value, ctx.value)
-})
-/** Only a fresh, single model result can annotate the title. A view day has no words. */
-const schedule = computed(() => {
-  if (!fresh.value || ctx.value.noModelDue === title.value || modelDrafts.value.length !== 1) return null
-  const items = reading.value!.result.items
-  if (items.length !== 1) return null
-  const item = items[0]!
-  const due = modelDue(title.value, item, ctx.value.now)
-  return due ? { due, spans: modelDateSpans(title.value, item) } : null
-})
-
-watch(title, (t) => {
-  clearTimeout(timer)
-  if (!modelOn.value || !t.trim()) {
-    reader?.abort()
-    if (!t.trim()) reading.value = null
-    return
-  }
-  timer = setTimeout(() => void read(t), 650)
-})
-watch([modelOn, () => data.settings.aiRoute, () => data.settings.aiSplit, () => data.settings.aiDepartment], () => {
-  clearTimeout(timer)
-  reader?.abort()
-  reading.value = null
-  if (modelOn.value && title.value.trim()) timer = setTimeout(() => void read(title.value), 650)
-})
-async function read(t: string) {
-  reader?.abort()
-  const mine = new AbortController()
-  reader = mine
-  try {
-    const result = await askModel(data.settings, t, journal.targets(), Date.now(), mine.signal, place.value?.pageId ?? null)
-    if (mine.signal.aborted || title.value !== t) return
-    if (data.settings.keyState !== 'ok') data.setSettings({ keyState: 'ok' })
-    reading.value = { stamp: t, result }
-    fillFromReading()
-  } catch (e) {
-    const reason = e instanceof ModelError ? e.reason : 'other'
-    if (reason === 'key' || reason === 'model') data.setSettings({ keyState: 'bad' })
-  } finally {
-    if (reader === mine) reader = null
-  }
-}
-/** One record: the model fills the note line when it is empty or was its own; it never replaces what was typed */
-function fillFromReading() {
-  const d = modelDrafts.value
-  if (d.length !== 1) return
-  if (!note.value.trim() || noteBy.value === 'model') {
-    note.value = d[0]!.note
-    noteBy.value = d[0]!.note ? 'model' : null
-    if (d[0]!.note) noteOpen.value = true
-  }
-}
-onBeforeUnmount(() => {
-  clearTimeout(timer)
-  reader?.abort()
+const { fresh, modelDrafts, schedule, clear: clearReading } = useComposerReader({
+  title,
+  note,
+  noteOpen,
+  noteBy,
+  modelOn,
+  ctx,
+  placePageId: () => place.value?.pageId ?? null
 })
 
 // ---------- what the field shows ----------
@@ -426,30 +366,16 @@ function focusOut(e: FocusEvent) {
   if (pop.value !== null || addMenu.value || duePickerOpen.value || mentionMoreOpen.value) return
   open.value = false
 }
-function outsideAddMenu(e: PointerEvent) {
-  if (!addMenu.value) return
-  const t = e.target as Element | null
-  if (addMenuBox.value?.contains(t) || t?.closest('[data-composer-add]')) return
+function onAddMenuOutside() {
   addMenu.value = false
   void nextTick(() => {
     if (!shell.value?.contains(document.activeElement) && pop.value === null && !duePickerOpen.value && !mentionMoreOpen.value) open.value = false
   })
 }
-function addMenuKey(e: KeyboardEvent) {
-  if (!addMenu.value || e.key !== 'Escape') return
-  e.stopPropagation()
-  e.preventDefault()
+function onAddMenuEscape() {
   addMenu.value = false
   focusTitle()
 }
-onMounted(() => {
-  document.addEventListener('pointerdown', outsideAddMenu, true)
-  document.addEventListener('keydown', addMenuKey, true)
-})
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', outsideAddMenu, true)
-  document.removeEventListener('keydown', addMenuKey, true)
-})
 
 defineExpose({
   close,
@@ -567,6 +493,10 @@ function pickTemplate(id: Id) {
   byTemplate.value = byTemplate.value === id ? null : id
   focusTitle()
 }
+function dropTemplate() {
+  byTemplate.value = null
+  focusTitle()
+}
 
 // ---------- dictation: the words go into the title line and are read like typed ones ----------
 
@@ -604,263 +534,49 @@ const dockLine = inject(DOCK_LINE, null)
 watchEffect(() => {
   if (dockLine) dockLine.value = !!mention.value || mentionMoreOpen.value || mentionMoreMounted.value
 })
-let alive = true
-const activeWriteStops = new Set<() => void>()
 onBeforeUnmount(() => {
-  alive = false
-  activeWriteStops.forEach(stop => stop())
-  activeWriteStops.clear()
   if (dockLine) dockLine.value = false
 })
 
-// ---------- send ----------
+// ---------- send, draft persistence & outbox ----------
 
-/** The record shows visibly where it was written: on this page, on Сегодня when due today, or on desktop's open right page */
-function here(d: LineDraft): boolean {
-  if (props.mode === 'page') return !collectView.value && d.pageId === props.pageId
-  if (props.mode === 'today') return !!d.due && d.due.date <= dayKey(Date.now())
-  if (desktopHome.value && rightPage.value && collecting.value?.pageId !== rightPage.value.id) {
-    if (rightPage.value.kind === 'today') return !!d.due && d.due.date <= dayKey(Date.now())
-    return d.pageId === rightPage.value.id && !onlyCollects(rightPage.value)
-  }
-  return false
-}
-
-/** «A, B и C» */
-function namesOf(ids: Id[]): string {
-  const names = ids.map(id => data.pages[id]?.title || 'Без названия')
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} и ${names[names.length - 1]}` : names[0] ?? ''
-}
-
-/** The notice of the latest send, so leaving the screen takes it, and a late reading of the same send can follow it */
-let sendNotice: { id: number, entryId: Id } | null = null
-const NOTICE_MS = 6000
-
-function snapshot(): UpdateDraft {
-  return {
-    where: draftAt(),
-    title: title.value,
-    links: links.value,
-    note: note.value,
-    noteOpen: noteOpen.value,
-    noteBy: noteBy.value,
-    manualDue: manualDue.value,
-    noModelDue: noModelDue.value,
-    picked: picked.value,
-    auto: auto.value,
-    byTemplate: byTemplate.value,
-    rows: rows.value,
-    skippedProps: [...skippedProps.value]
-  }
-}
-
-function restore(draft: UpdateDraft) {
-  title.value = draft.title
-  links.value = draft.links
-  note.value = draft.note
-  noteOpen.value = draft.noteOpen || !!draft.note
-  noteBy.value = draft.noteBy ?? null
-  manualDue.value = draft.manualDue ?? null
-  noModelDue.value = draft.noModelDue ?? null
-  picked.value = draft.picked && isChoosable(data.pages[draft.picked]) ? draft.picked : null
-  auto.value = !!draft.auto
-  byTemplate.value = draft.byTemplate ?? null
-  rows.value = draft.rows ?? {}
-  skippedProps.value = new Set(draft.skippedProps)
-}
-
-/** A reload reopens the first visible view. The snapshot only carries explicit choices. */
-function canRestoreContext() {
-  const p = page.value
-  if (props.mode !== 'page' || !p) return true
-  const first = visiblePageViews(p, p.views)[0]
-  if (!pickedLive.value) {
-    const collector = collects(first) ? first : null
-    if (collector?.id !== collectView.value?.id) return false
-    if (!manualDue.value) {
-      const initialDay = first?.layout === 'calendar' ? dayKey(now.value) : collector ? firstDay(collector, now.value) : null
-      if (initialDay !== day.value) return false
-    }
-  }
-
-  // Only records filed on this page inherit its column. A board reopens on the first column with cards.
-  if (place.value && place.value.pageId !== p.id && !Object.values(rows.value).includes(p.id)) return true
-  const stage = useBoardStage().value
-  if (stage?.pageId === p.id && (stage.optionId || (stage.dueDate && !manualDue.value))) return false
-  if (first?.layout !== 'board') return true
-  return first.groupBy === 'due' ? !!manualDue.value : !boardProp(p, first.groupBy)
-}
-
-const kept = takeDraft(draftAt())
-if (kept) restore(kept)
-useUpdateHold(() => hasDraft.value, probe => canRestoreContext() && keepDraft(snapshot(), probe))
-
-/** After a send: Главная's cards light up, and the notice names where the records went that do not show here */
-function landed(f: Filed, drafts: LineDraft[], typed: UpdateDraft | null, late = false) {
-  const away = drafts.filter(d => !here(d))
-  if (props.mode === 'home') {
-    const at = Date.now()
-    ui.freshPages = { ...ui.freshPages, ...Object.fromEntries([...new Set(away.map(d => d.pageId))].map(id => [id, at])) }
-  }
-  if (late && (!sendNotice || sendNotice.entryId !== f.entryId || ui.notice?.id !== sendNotice.id)) return
-  if (!away.length) {
-    if (late && sendNotice && ui.notice?.id === sendNotice.id) ui.notice = null
-    return
-  }
-  const id = notify(`Добавлено ${into(namesOf([...new Set(away.map(d => d.pageId))]))}`, { label: 'Отменить', run: () => undoSend(f, typed) }, NOTICE_MS)
-  sendNotice = { id, entryId: f.entryId }
-}
-
-function undoSend(f: Filed, typed: UpdateDraft | null) {
-  journal.undo(f.entryId)
-  const tints = { ...ui.freshPages }
-  for (const id of f.pages) delete tints[id]
-  ui.freshPages = tints
-  if (!typed || title.value || note.value) return // Search and newer drafts never give up the field.
-  restore(typed)
-  open.value = true
-  focusTitle()
-}
-// Writing the next record puts the last send's notice away: its «Отменить» would give the words back over new ones
-watch(title, (t) => {
-  if (t.trim() && sendNotice && ui.notice?.id === sendNotice.id) ui.notice = null
+const { send } = useComposerSend({
+  mode: () => props.mode,
+  pageId: () => props.pageId,
+  desktopHome,
+  page,
+  rightPage,
+  pickedLive,
+  collectView,
+  day,
+  place,
+  modelOn,
+  ctx,
+  local,
+  fresh,
+  modelDrafts,
+  template,
+  hasDraft,
+  open,
+  title,
+  links,
+  note,
+  noteOpen,
+  noteBy,
+  manualDue,
+  noModelDue,
+  picked,
+  auto,
+  byTemplate,
+  rows,
+  skippedProps,
+  pop,
+  addMenu,
+  duePickerOpen,
+  clearReading,
+  stopSpeech: commit => speech.stop(commit),
+  focusTitle
 })
-onBeforeUnmount(() => {
-  if (sendNotice && ui.notice?.id === sendNotice.id) ui.notice = null
-})
-
-/** Send what is typed; `stay` keeps the field focused and empty for the next record */
-function send(stay = true) {
-  const t = title.value.trim()
-  if (!t) return
-  speech.stop(true)
-  pop.value = null
-  addMenu.value = false
-  duePickerOpen.value = false
-  const ready = fresh.value && modelDrafts.value.length > 0
-  let drafts = ready ? modelDrafts.value : local.value.drafts
-  if (drafts.length === 1) {
-    const draft = drafts[0]!
-    const keepTitle = ready && noteBy.value !== 'model' && draft.note
-    drafts = [{
-      ...draft,
-      text: keepTitle ? local.value.drafts[0]?.text ?? t : draft.text,
-      note: note.value.trim(),
-      due: manualDue.value ?? draft.due
-    }]
-  }
-  const boardStage = desktopHome.value ? null : useBoardStage().value
-  const column = boardStage?.propId && boardStage.optionId
-    ? { pageId: boardStage.pageId, propId: boardStage.propId, optionId: boardStage.optionId }
-    : undefined
-  if (boardStage?.dueDate) {
-    drafts = drafts.map(d => d.pageId === boardStage.pageId && !d.due
-      ? { ...d, due: { date: boardStage.dueDate! } }
-      : d)
-  }
-  if (!drafts.length) return
-  const tpl = template.value
-  const typedNote = note.value.trim()
-  const lineCtx = ctx.value
-  const typed = snapshot()
-  const filed = file(t, drafts, typed, tpl?.id, column)
-  const hasBoardStage = (column || boardStage?.dueDate) && drafts.some(d => d.pageId === boardStage?.pageId)
-  if (modelOn.value && !ready && !tpl && !manualDue.value && !hasBoardStage && noModelDue.value !== title.value) {
-    const keepTitle = (d: LineDraft): LineDraft => typedNote ? { ...d, text: drafts[0]!.text, note: typedNote } : d
-    void journal.lateRead(filed, t, typedNote, lineCtx, { here, keepTitle }, (again) => {
-      const read = again.ids.map(id => data.records[id]).filter(r => !!r).map(r => ({ pageId: r!.pageId, due: r!.due } as LineDraft))
-      landed(again, read, typed, true)
-    })
-  }
-  reset()
-  if (!stay) return
-  focusTitle()
-}
-
-// «Записать «гараж»» in Поиск: writes a standalone record to Авто / Входящие without touching any unsent draft or desktop page/collecting context
-function sendOutbox(raw: string) {
-  const t = raw.trim()
-  if (!t) return
-  const outboxCtx: LineContext = {
-    pages: journal.targets(),
-    inboxId: data.inbox.id,
-    now: now.value,
-    place: null,
-    rows: {},
-    today: false,
-    day: null,
-    route: modelOn.value && data.settings.aiRoute !== false,
-    split: modelOn.value && data.settings.aiSplit !== false,
-    department: modelOn.value && data.settings.aiDepartment !== false
-  }
-  const drafts = readLine(t, '', outboxCtx).drafts
-  if (!drafts.length) return
-  const filed = file(t, drafts, null)
-  if (modelOn.value) {
-    void journal.lateRead(filed, t, '', outboxCtx, { here, keepTitle: d => d }, (again) => {
-      const read = again.ids.map(id => data.records[id]).filter(r => !!r).map(r => ({ pageId: r!.pageId, due: r!.due } as LineDraft))
-      landed(again, read, null, true)
-    })
-  }
-}
-
-watch(() => ui.outbox, (t) => {
-  if (!t || props.mode !== 'home') return
-  ui.outbox = null
-  sendOutbox(t)
-}, { immediate: true })
-
-function reset() {
-  title.value = ''
-  links.value = []
-  note.value = ''
-  noteOpen.value = false
-  noteBy.value = null
-  manualDue.value = null
-  noModelDue.value = null
-  rows.value = {}
-  if (props.mode !== 'home' || desktopHome.value) picked.value = null
-  auto.value = false
-  byTemplate.value = null
-  skippedProps.value = new Set()
-  reading.value = null
-}
-
-// Each send owns just the writes queued now. An edit made after this flush belongs to its editor.
-function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, templateId?: Id, column?: BoardOption): Filed {
-  data.clearWriteFailed()
-  const filed = journal.write(text, drafts, { here, links: typed?.links, column })
-  const children = templateId ? filed.ids.flatMap(id => data.fillFromTemplate(id, templateId)) : []
-  if (modelOn.value) for (const d of drafts) if (d.by === 'user') data.teach(d.text, d.pageId)
-  landed(filed, drafts, typed)
-  const cleanup = () => {
-    stop()
-    activeWriteStops.delete(cleanup)
-  }
-  const stop = watch(() => data.writeFailed, (failure) => {
-    if (!alive || !failure || !filed.ids.some(id => failure.ids.includes(id))) return
-    cleanup()
-    if (!filed.ids.some(id => data.records[id])) return // Already undone.
-    const empty = !title.value && !note.value && !manualDue.value && !byTemplate.value && !auto.value
-      && picked.value === (props.mode === 'home' && !desktopHome.value ? typed?.picked : null)
-    const back = empty ? typed : null
-    undoSend(filed, back)
-    const retry = () => {
-      if (back && JSON.stringify(snapshot()) === JSON.stringify(back)) send(false)
-      else file(text, drafts, typed, templateId, column)
-    }
-    notify(failure.reason === 'quota' ? 'Не сохранилось: в браузере нет места' : 'Не сохранилось', { label: 'Повторить', run: retry }, UNDO_MS)
-  }, { flush: 'sync' })
-  activeWriteStops.add(cleanup)
-  void data.flush().then(() => {
-    if (!alive) return
-    // A missing subitem retries in place. Only a failed root gets the whole draft back.
-    if (sendNotice?.entryId === filed.entryId && ui.notice?.id === sendNotice.id && data.hasUnsavedRecords(children)) {
-      ui.notice = null
-    }
-  }).finally(cleanup)
-  return filed
-}
 
 function noteKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
@@ -913,119 +629,22 @@ function titleKey(e: KeyboardEvent) {
 
     <!-- Wrapper keeps addMenu anchored cleanly above both the active context bar and the composer card -->
     <div class="relative">
-      <div
+      <ComposerAddMenu
         v-if="addMenu"
-        ref="addMenuBox"
-        class="absolute bottom-[calc(100%+8px)] left-0 z-20 max-h-[min(22rem,calc(var(--vvh,100dvh)-10rem))] w-62 overflow-y-auto rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
-        role="menu"
-        aria-label="Дополнительно к записи"
-        data-composer-add-menu
-      >
-        <button
-          type="button"
-          role="menuitem"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:h-10 lg:min-h-10"
-          @pointerdown.prevent
-          @mousedown.prevent
-          @click="toggleNoteField"
-        >
-          <UIcon
-            name="i-lucide-align-left"
-            class="size-4 shrink-0 text-toned"
-          />
-          <span class="min-w-0 flex-1 truncate">{{ noteOpen && !note.trim() ? 'Убрать заметку' : noteOpen ? 'К заметке' : 'Добавить заметку' }}</span>
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:h-10 lg:min-h-10"
-          @pointerdown.prevent
-          @mousedown.prevent
-          @click="insertMention"
-        >
-          <UIcon
-            name="i-lucide-at-sign"
-            class="size-4 shrink-0 text-toned"
-          />
-          <span class="min-w-0 flex-1 truncate">Упомянуть</span>
-        </button>
-        <div
-          class="mx-1 my-1.5 h-px bg-line"
-          role="separator"
-        />
-        <div
-          class="px-2.5 pt-0.5 pb-1 text-xs font-medium text-dimmed"
-          aria-hidden="true"
-        >
-          Срок
-        </div>
-        <div class="grid grid-cols-2 gap-1 px-1 pb-1">
-          <button
-            v-for="c in quickDues"
-            :key="c.key"
-            type="button"
-            role="menuitem"
-            class="flex h-10 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-opt px-2 text-xs font-medium transition-colors lg:h-8.5"
-            :class="due?.date === c.key ? 'bg-accent-soft text-accent-ink' : 'bg-card text-highlighted hover:bg-hover active:bg-pressed'"
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="pickQuickDue(c.key)"
-          >
-            <span class="truncate">{{ c.label }}</span>
-          </button>
-        </div>
-        <button
-          type="button"
-          role="menuitem"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed lg:h-9.5 lg:min-h-9.5"
-          :class="due?.repeat || due?.time ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
-          data-composer-date-picker-btn
-          @pointerdown.prevent
-          @mousedown.prevent
-          @click="openDuePicker"
-        >
-          <UIcon
-            name="i-lucide-calendar-clock"
-            class="size-4 shrink-0"
-            :class="due?.repeat || due?.time ? 'text-accent' : 'text-toned'"
-          />
-          <span class="min-w-0 flex-1 truncate">Выбрать дату и повтор…</span>
-        </button>
-        <template v-if="targetTemplates.length">
-          <div
-            class="mx-1 my-1.5 h-px bg-line"
-            role="separator"
-          />
-          <div
-            class="px-2.5 pt-0.5 pb-1 text-xs font-medium text-dimmed"
-            aria-hidden="true"
-          >
-            Шаблон
-          </div>
-          <button
-            v-for="tpl in targetTemplates"
-            :key="tpl.id"
-            type="button"
-            role="menuitem"
-            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed lg:h-9.5 lg:min-h-9.5"
-            :class="byTemplate === tpl.id ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
-            @pointerdown.prevent
-            @mousedown.prevent
-            @click="pickTemplate(tpl.id)"
-          >
-            <UIcon
-              name="cer:stamp"
-              class="size-4 shrink-0 text-toned"
-            />
-            <span class="min-w-0 flex-1 truncate">{{ tpl.name }}</span>
-            <UIcon
-              v-if="byTemplate === tpl.id"
-              name="i-lucide-check"
-              class="size-4 shrink-0 text-accent"
-            />
-          </button>
-        </template>
-      </div>
+        :note-open="noteOpen"
+        :has-note="Boolean(note.trim())"
+        :due="due"
+        :quick-dues="quickDues"
+        :target-templates="targetTemplates"
+        :by-template="byTemplate"
+        @toggle-note="toggleNoteField"
+        @insert-mention="insertMention"
+        @pick-quick-due="pickQuickDue"
+        @open-due-picker="openDuePicker"
+        @pick-template="pickTemplate"
+        @close-outside="onAddMenuOutside"
+        @close-escape="onAddMenuEscape"
+      />
 
       <!-- A desktop draft can be sent without focusing it again. Keep its manual destination visible. -->
       <div
@@ -1305,7 +924,7 @@ function titleKey(e: KeyboardEvent) {
           :show-ai-hint="showAiHint"
           :has-words="hasWords"
           @drop-captured="dropCaptured"
-          @drop-template="byTemplate = null; focusTitle()"
+          @drop-template="dropTemplate"
         />
       </div>
     </div>

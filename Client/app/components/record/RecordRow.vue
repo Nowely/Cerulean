@@ -6,35 +6,26 @@
 // Shift+F10 opens «⋯», Alt+↑/↓ moves the row. The right side shows properties, never when it was made (v22); the
 // quantity sits right after the name (Josh 28 Oct, 7). In Входящие every open row ends with a move button that opens the
 // places list at the row (Josh 28 Oct, 10). A ticked row leaves its list after a moment, fading (Josh 28 Oct, 12).
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type FunctionalComponent } from 'vue'
-import { LazyUContextMenu, LazyUDropdownMenu, LazyUTooltip } from '#components'
-import type { Id, Page, PropDef, Rec, ViewDef } from '~/domain/types'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { LazyUContextMenu, LazyUTooltip } from '#components'
+import type { Id, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useJournalStore } from '~/stores/journal'
-import { useNow } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useSwipe } from '~/composables/useSwipe'
 import { useRecordActions } from '~/composables/useRecordActions'
-import { useTemplates } from '~/composables/useTemplates'
 import { useLater } from '~/composables/useLater'
-import { useToggleDone } from '~/composables/useToggleDone'
-import { usePlaces } from '~/composables/usePlaces'
-import { isOverdue } from '~/domain/dates'
 import { nb } from '~/domain/text'
-import { emptyListCounters, hasValue, isCounter, isListCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
-import { bodyOf, docText } from '~/domain/body'
-import { isInventoryRecord } from '~/domain/stock'
-import { asListed } from '~/domain/views'
 import RecordMark from '../common/RecordMark.vue'
 import { recordMarkKind } from '../common/recordMark'
 import CheckBox from '../common/CheckBox.vue'
-import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
-import PlacesPopover from '../composer/PlacesPopover.vue'
 import StockStepper from './StockStepper.vue'
 import DueButton from './DueButton.vue'
 import InlinePropChip from './InlinePropChip.vue'
 import QuantityChip from './QuantityChip.vue'
 import CounterStart from './CounterStart.vue'
+import RecordRowSwipeTray from './RecordRowSwipeTray.vue'
+import RecordRowActions from './RecordRowActions.vue'
+import { Bare, useRecordRowModel } from './useRecordRowModel'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -84,14 +75,17 @@ const emit = defineEmits<{
 }>()
 
 const data = useDataStore()
-const journal = useJournalStore()
-const now = useNow()
 const { isDesktop } = useScreen()
 const actions = useRecordActions()
-const templates = useTemplates()
+const later = useLater()
+
+const box = useTemplateRef<HTMLElement>('box')
 const el = useTemplateRef<HTMLElement>('el')
+const text = useTemplateRef<HTMLElement>('text')
+const counterStart = useTemplateRef<InstanceType<typeof CounterStart>>('counterStart')
+
 const actionsWidth = computed(() => props.rec.parentId ? 122 : 202)
-const swipe = useSwipe(el, actionsWidth, useTemplateRef<HTMLElement>('box'))
+const swipe = useSwipe(el, actionsWidth, box)
 watch(() => props.lifted, (v) => {
   if (v) swipe.cancel()
 })
@@ -112,192 +106,16 @@ onBeforeUnmount(() => clearTimeout(swipeFadeTimer))
 
 // Until the menu code is in (useLater) the row, its hover buttons and «⋯» stand without their menus and
 // tooltips; a phone never gets the right-click menu or the tooltips at all
-const later = useLater()
-const Bare: FunctionalComponent = (_, { slots }) => slots.default?.()
-Bare.inheritAttrs = false
 const hovering = ref(false)
 // Keep a menu mounted after its first open so closing animations, focus and pending actions can finish.
 const menuOpen = ref<boolean>()
+const moveOpen = ref(false)
 const toolsReady = computed(() => (hovering.value || menuOpen.value !== undefined) && later.ready.value)
 function openMenu() {
   menuOpen.value = true
   void later.load()
 }
 
-const subs = computed(() => data.subitemsOf(props.rec.id))
-const subsDone = computed(() => subs.value.filter(s => s.done).length)
-const subsFolded = computed(() => data.settings.folded.includes(`record:${props.rec.id}`))
-// The rows of the latest send carry the fresh tint, which fades by itself (fresh-tint); nothing says «только что».
-// «Быстрый старт» was made by the first run, not written, so it never lights up
-const fresh = computed(() => (props.tint || (!props.rec.seed && Date.now() - props.rec.addedAt < 5000)) && !props.rec.done)
-// A row just written here comes into view, wherever its group puts it (B4: a long page sorted by Отдел)
-onMounted(() => {
-  if (props.reveal && fresh.value) el.value?.scrollIntoView({ block: 'nearest' })
-})
-const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
-const inbox = computed(() => props.page.kind === 'inbox')
-const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
-const inboxDue = computed(() => moving.value && props.view?.layout === 'list' && props.view.shown.includes('due'))
-const addDue = computed(() => inboxDue.value || (props.showDuePicker && !props.readonly && !props.selecting && (props.view?.shown ?? ['due']).includes('due')))
-const qtyProp = computed(() => {
-  const prop = quantityProp(props.page)
-  return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
-})
-const canStart = computed(() => !props.readonly && !props.selecting && !props.rec.done && !props.rec.parentId)
-const starting = ref<Id>()
-const startingKeyboard = ref(false)
-const counterStart = useTemplateRef<InstanceType<typeof CounterStart>>('counterStart')
-const emptyFields = computed(() => canStart.value && props.view?.emptyCounters?.length
-  ? emptyListCounters(props.page, props.view, props.rec)
-  : [])
-function startCounter(id: Id, keyboard = false) {
-  // A menu choice may arrive after a sync changed the available fields.
-  if (emptyFields.value.some(p => p.id === id)) {
-    starting.value = id
-    startingKeyboard.value = keyboard
-  }
-}
-function showEmpty(id: Id) {
-  return starting.value === id && emptyFields.value.some(p => p.id === id)
-}
-function counterOpen(propId: Id | undefined, id: Id, open: boolean, source: 'inline' | 'stock') {
-  if (!open && (!propId || starting.value === propId)) {
-    starting.value = undefined
-    startingKeyboard.value = false
-  }
-  if (source === 'inline') emit('due-open', id, open)
-  else emit('stock-open', id, open)
-}
-function restoreStarterFocus() {
-  void nextTick(() => counterStart.value?.focus())
-}
-watch([() => props.rec.id, () => props.view?.id, canStart], () => {
-  starting.value = undefined
-  startingKeyboard.value = false
-})
-watch([() => props.page.props, () => props.view?.shown, () => props.page.stocks], () => {
-  if (!starting.value) return
-  const prop = props.page.props.find(p => p.id === starting.value)
-  if (!prop || !props.view?.shown.includes(prop.id) || !isListCounter(props.page, prop)) {
-    starting.value = undefined
-    startingKeyboard.value = false
-  }
-})
-const hasQtyValue = computed(() => {
-  if (!qtyProp.value) return false
-  const value = props.rec.values[qtyProp.value.id]
-  return typeof value === 'string' ? value.trim().length > 0 : hasValue(value)
-})
-const showQuantity = computed(() => !!qtyProp.value && (hasQtyValue.value || showEmpty(qtyProp.value.id)))
-const starters = computed(() => canStart.value && props.view?.layout !== 'list' && (props.view?.layout !== 'calendar' || isDesktop.value))
-const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
-const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
-
-/** Interactive properties shown on the right of the row */
-const right = computed(() => {
-  const shown = props.view?.shown ?? ['due']
-  const out: { key: string, due?: boolean, prop?: PropDef }[] = []
-  for (const key of shown) {
-    if (key === 'due') {
-      const due = props.rec.due
-      if (!due || addDue.value) continue
-      if (late.value || !props.day || due.time || due.repeat) out.push({ key, due: true })
-      continue
-    }
-    if (key === 'note') continue
-    // List quantities keep their own stepper even when an inventory field shares the row.
-    if (key === qtyProp.value?.id && (props.view?.layout === 'list' || !hasStock.value || !hasValue(props.rec.values[key]))) continue
-    const prop = props.page.props.find(p => p.id === key)
-    if (!prop) continue
-    if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
-    if (isSystemPropType(prop.type)) {
-      out.push({ key, prop })
-      continue
-    }
-    const value = props.rec.values[key]
-    if (prop.type === 'checkbox') {
-      if (!props.readonly || value === true) out.push({ key, prop })
-      continue
-    }
-    if (!hasValue(value)) {
-      if (prop.type === 'number' && isCounter(props.page, prop)
-        && (starters.value || showEmpty(key))) out.push({ key, prop })
-      continue
-    }
-    if (prop.type === 'select') {
-      if (key === props.view?.groupBy && !props.inStockSection) continue
-      if (optionOf(prop, value)) out.push({ key, prop })
-    } else {
-      out.push({ key, prop })
-    }
-  }
-  return out
-})
-
-const stock = computed(() => {
-  const prop = props.page.props.find(p => p.type === 'number' && p.normProp && (props.view?.shown ?? []).includes(p.id)
-    && !props.page.stocks?.some(s => s.amountProp === p.id))
-  if (!prop) return null
-  const value = props.rec.values[prop.id]
-  if (typeof value !== 'number') return null
-  const norm = props.rec.values[prop.normProp!]
-  return { prop, value, norm: typeof norm === 'number' ? norm : null }
-})
-const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => {
-  const prop = props.page.props.find(p => p.id === s.amountProp)
-  return (props.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
-    && ((typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp]))
-      || showEmpty(s.amountProp))
-}))
-const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
-const inventory = computed(() => isInventoryRecord(props.page, props.view, asListed(props.rec, data.leaving)))
-const showMark = computed(() => {
-  if (inventory.value) return false
-  // A preview can tick ordinary rows, but without a purchase context it would not refill stock.
-  if (props.inStockSection && !props.rec.parentId) return props.purchase && !props.readonly
-  return !stock.value || (props.purchase && props.view?.stock?.mode === 'buy')
-})
-const showQtyChip = computed(() => !hasStock.value && (
-  showQuantity.value
-  || (starters.value && (!!qtyProp.value || !!primaryStockShown.value))
-))
-
-/**
- * The record's text shows under the name, up to two lines and then «…» (main flow, item 12; Josh 28 Oct, 13, as in iOS
- * Mail and Telegram), its lines joined by a space: it replaces the note glyph of «Справа в строке», and the view can
- * still switch it off (v24 fixes, 14)
- */
-const noteLine = computed(() => props.view?.noteOff ? '' : docText(bodyOf(props.rec), data.nameOf).split('\n').map(l => l.trim()).filter(Boolean).join(' '))
-
-function step(by: number) {
-  if (!stock.value) return
-  data.updateRecord(props.rec.id, { values: { ...props.rec.values, [stock.value.prop.id]: Math.max(0, stock.value.value + by) } })
-}
-
-const menu = computed(() => {
-  const tree = [
-    ...(props.treeActions && props.nestUnder && data.canPlaceSubtree(props.rec.id, props.nestUnder.id) ? [{ label: `Вложить в «${props.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => emit('nest', props.nestUnder!) }] : []),
-    ...(props.treeActions && props.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: () => emit('outdent') }] : [])
-  ]
-  const org = [
-    { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: () => emit('open') },
-    ...(props.selectable && !props.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: () => emit('select') }] : []),
-    actions.favoriteItem(() => props.rec),
-    ...(props.rec.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }])
-  ]
-  const tools = [
-    ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
-    { label: 'Скопировать название', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
-  ]
-  return [
-    ...(tree.length ? [tree] : []),
-    org,
-    tools,
-    [{ label: 'Удалить', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: remove }]
-  ]
-})
-
-const text = useTemplateRef<HTMLElement>('text')
 /** A delete from the keyboard or the menu: the focus goes on to the next row (the one above after the last), not to the page */
 function remove() {
   const rows = [...document.querySelectorAll<HTMLElement>('[data-row-text]')]
@@ -312,9 +130,64 @@ function backToRow(e: Event) {
   e.preventDefault()
   text.value?.focus()
 }
+function restoreStarterFocus() {
+  void nextTick(() => counterStart.value?.focus())
+}
 
-/** The same actions as the phone's «⋯» sheet, opened by a long press that lets go without moving */
-const sheet = computed<MenuItem[][]>(() => menu.value.map(g => g.map(i => ({ label: i.label, icon: i.icon, danger: 'color' in i, onSelect: i.onSelect }))))
+const {
+  subs, subsDone, subsFolded, fresh, moving, addDue, qtyProp, starting, startingKeyboard,
+  emptyFields, startCounter, counterOpen, showQuantity, primaryStock, right, stock,
+  configuredStocks, hasStock, inventory, showMark, showQtyChip, noteLine, step, toggle, menu, sheet
+} = useRecordRowModel({
+  get rec() { return props.rec },
+  get page() { return props.page },
+  get view() { return props.view },
+  get readonly() { return props.readonly },
+  get selectable() { return props.selectable },
+  get selecting() { return props.selecting },
+  get day() { return props.day },
+  get tint() { return props.tint },
+  get treeActions() { return props.treeActions },
+  get nestUnder() { return props.nestUnder },
+  get purchase() { return props.purchase },
+  get inStockSection() { return props.inStockSection },
+  get showDuePicker() { return props.showDuePicker }
+}, {
+  isDesktop,
+  onOpen: () => emit('open'),
+  onSelect: () => emit('select'),
+  onNest: parent => emit('nest', parent),
+  onOutdent: () => emit('outdent'),
+  onRemove: remove,
+  onDueOpen: (id, open) => emit('due-open', id, open),
+  onStockOpen: (id, open) => emit('stock-open', id, open)
+})
+
+// A row just written here comes into view, wherever its group puts it (B4: a long page sorted by Отдел)
+onMounted(() => {
+  if (props.reveal && fresh.value) el.value?.scrollIntoView({ block: 'nearest' })
+})
+
+watch(() => props.selecting, (on) => {
+  if (on) {
+    swipe.close()
+    if (menuOpen.value) menuOpen.value = false
+  }
+})
+
+function onSwipeMore() {
+  swipe.close()
+  openMenu()
+}
+function onSwipeMove() {
+  swipe.close()
+  actions.move([props.rec.id])
+}
+function onSwipeRemove() {
+  swipe.close()
+  actions.remove([props.rec.id])
+}
+
 defineExpose({ openMenu, holdItems: sheet })
 
 /** ⋮⋮: two columns of three dots */
@@ -352,35 +225,6 @@ function onKey(e: KeyboardEvent) {
     openMenu()
   }
 }
-
-// ---------- Входящие: the move button (Josh 28 Oct, 10; Todoist «Move to…», Things «Move») ----------
-
-const toggleRec = useToggleDone()
-function toggle() {
-  if (!showMark.value) return
-  toggleRec(props.rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: props.purchase })
-}
-const allPlaces = usePlaces()
-const movePop = ref<ReturnType<typeof actions.prepareInboxMove> | null>(null)
-function moveTo(choice: { pageId: Id } | { newList: string }) {
-  const move = movePop.value
-  movePop.value = null
-  void move?.(choice)
-}
-watch(() => props.selecting, (on) => {
-  if (on) {
-    swipe.close()
-    movePop.value = null
-    if (menuOpen.value) menuOpen.value = false
-  }
-})
-watch(() => swipe.dragging.value, (dragging) => {
-  if (dragging) movePop.value = null
-})
-/** Every page but Входящие (and never Сегодня), then «Новая страница» */
-const movePlaces = computed(() => allPlaces.value.filter(p => p.kind !== 'inbox'))
-/** With a model its place is the list's first row, tinted like the field's chip (Apple Mail's suggested mailbox) */
-const suggested = computed(() => movePop.value && journal.hasModel() ? journal.guessesFor(props.rec, false)[0] ?? null : null)
 </script>
 
 <template>
@@ -388,58 +232,19 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
   <div
     ref="box"
     class="relative"
-    :class="{ 'z-5': movePop, 'mf3-row-enter': reveal && fresh }"
+    :class="{ 'z-5': moveOpen, 'mf3-row-enter': reveal && fresh }"
   >
     <!-- Swipe actions slide over the right edge of the row without reflowing text or changing row height -->
-    <div
+    <RecordRowSwipeTray
       v-if="!readonly && !isDesktop && !selecting && (swipe.offset.value !== 0 || swipeClosing)"
-      class="absolute inset-y-0 right-1 z-2 overflow-hidden"
-      :class="{ 'pointer-events-none': swipe.offset.value === 0 }"
-      :style="{ width: `${actionsWidth}px` }"
-      :aria-hidden="swipe.offset.value === 0"
-    >
-      <div
-        class="flex h-full w-full items-center justify-end gap-1 bg-[var(--row-bg,var(--bg))] py-0.5 pl-1.5"
-        :class="swipe.dragging.value ? 'will-change-transform' : 'transition-transform duration-200 ease-out-soft'"
-        :style="{ transform: `translateX(${Math.max(0, actionsWidth + swipe.offset.value)}px)` }"
-      >
-        <button
-          type="button"
-          class="flex h-full max-h-11 w-13 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-card text-11 leading-none font-medium text-highlighted active:bg-pressed"
-          :tabindex="swipe.offset.value === 0 ? -1 : 0"
-          :aria-label="`Ещё: ${rec.text}`"
-          @click="swipe.close(); openMenu()"
-        >
-          <UIcon
-            name="i-lucide-ellipsis"
-            class="size-4"
-          />Ещё
-        </button>
-        <button
-          v-if="!rec.parentId"
-          type="button"
-          class="flex h-full max-h-11 w-19 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-card text-11 leading-none font-medium text-highlighted active:bg-pressed"
-          :tabindex="swipe.offset.value === 0 ? -1 : 0"
-          @click="swipe.close(); actions.move([rec.id])"
-        >
-          <UIcon
-            name="i-lucide-folder-input"
-            class="size-4"
-          />Переместить
-        </button>
-        <button
-          type="button"
-          class="flex h-full max-h-11 w-15 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-chip bg-warn-fill text-11 leading-none font-medium text-on-warn active:opacity-90"
-          :tabindex="swipe.offset.value === 0 ? -1 : 0"
-          @click="swipe.close(); actions.remove([rec.id])"
-        >
-          <UIcon
-            name="i-lucide-trash-2"
-            class="size-4"
-          />Удалить
-        </button>
-      </div>
-    </div>
+      :rec="rec"
+      :actions-width="actionsWidth"
+      :offset="swipe.offset.value"
+      :dragging="swipe.dragging.value"
+      @more="onSwipeMore"
+      @move="onSwipeMove"
+      @remove="onSwipeRemove"
+    />
 
     <component
       :is="isDesktop && later.ready.value ? LazyUContextMenu : Bare"
@@ -679,121 +484,22 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           </button>
         </span>
 
-        <!-- Входящие: the move button ends every open row; the places list opens right at it. A computer shows it on hover,
-             on keyboard focus and while its list is open (computer delta, item 19) -->
-        <span
-          v-if="moving"
-          class="relative -mr-1.5 ml-0.5 flex shrink-0 lg:mt-0.5 lg:mr-0"
-        >
-          <component
-            :is="isDesktop && toolsReady && !movePop ? LazyUTooltip : Bare"
-            text="Переместить"
-          >
-            <button
-              type="button"
-              class="hit-44 relative mt-0.25 flex size-10 cursor-pointer items-center justify-center rounded-chip text-toned active:bg-pressed lg:mt-0 lg:size-9 lg:hover:bg-hover"
-              :class="{ 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100': !movePop }"
-              :aria-label="`Переместить «${rec.text}»`"
-              aria-haspopup="dialog"
-              :aria-expanded="!!movePop"
-              data-places-chip
-              data-move
-              @click="movePop = movePop ? null : actions.prepareInboxMove(rec.id)"
-            >
-              <UIcon
-                name="i-lucide-folder-input"
-                class="size-4.5"
-              />
-            </button>
-          </component>
-          <PlacesPopover
-            v-if="movePop"
-            :pages="movePlaces"
-            :suggested="suggested"
-            below
-            label="Куда переместить"
-            @pick="id => moveTo({ pageId: id })"
-            @create="name => moveTo({ newList: name })"
-            @close="movePop = null"
-          />
-        </span>
-
-        <!-- Desktop: hover actions sit in a dedicated trailing flex slot so they never overlap steppers, +1, or move buttons -->
-        <span
-          v-if="!readonly && !selecting && isDesktop && !lifted"
-          class="ml-1 flex shrink-0 items-center gap-0.5 self-start pt-1 transition-opacity duration-120"
-          :class="menuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100'"
-        >
-          <!-- In Входящие the move button is the row's own; subitems cannot move independently -->
-          <component
-            :is="toolsReady ? LazyUTooltip : Bare"
-            v-if="!moving && !rec.parentId"
-            text="Переместить"
-          >
-            <UButton
-              icon="i-lucide-arrow-right"
-              variant="ghost"
-              square
-              size="sm"
-              tabindex="-1"
-              :aria-label="`Переместить «${rec.text}»`"
-              @click="actions.move([rec.id])"
-            />
-          </component>
-          <component
-            :is="toolsReady ? LazyUTooltip : Bare"
-            text="Удалить"
-          >
-            <UButton
-              icon="i-lucide-trash-2"
-              variant="ghost"
-              square
-              size="sm"
-              tabindex="-1"
-              :aria-label="`Удалить «${rec.text}»`"
-              @click="actions.remove([rec.id])"
-            />
-          </component>
-          <component
-            :is="toolsReady ? LazyUDropdownMenu : Bare"
-            v-model:open="menuOpen"
-            :items="menu"
-            :content="{ align: 'end', onCloseAutoFocus: backToRow }"
-          >
-            <component
-              :is="toolsReady ? LazyUTooltip : Bare"
-              text="Все действия"
-            >
-              <UButton
-                icon="i-lucide-ellipsis"
-                variant="ghost"
-                square
-                size="sm"
-                tabindex="-1"
-                :aria-label="`Действия: ${rec.text}`"
-                @click="!toolsReady && openMenu()"
-              />
-            </component>
-          </component>
-        </span>
-        <!-- Phone: «⋯» is a sheet, opened by a long press that lets go without moving, and by screen readers -->
-        <template v-else-if="!readonly && !selecting && !isDesktop">
-          <button
-            type="button"
-            class="sr-only"
-            tabindex="-1"
-            :aria-label="`Действия: ${rec.text}`"
-            @click="openMenu()"
-          />
-          <ActionMenu
-            v-if="menuOpen !== undefined"
-            v-model:open="menuOpen"
-            :items="sheet"
-            :title="rec.text"
-            :label="`Действия: ${rec.text}`"
-            bare
-          />
-        </template>
+        <RecordRowActions
+          v-model:menu-open="menuOpen"
+          v-model:move-open="moveOpen"
+          :rec="rec"
+          :moving="moving"
+          :readonly="readonly"
+          :selecting="selecting"
+          :lifted="lifted"
+          :is-desktop="isDesktop"
+          :tools-ready="toolsReady"
+          :menu="menu"
+          :sheet="sheet"
+          :swipe-dragging="swipe.dragging.value"
+          :on-close-auto-focus="backToRow"
+          @open-menu="openMenu"
+        />
       </div>
     </component>
   </div>
