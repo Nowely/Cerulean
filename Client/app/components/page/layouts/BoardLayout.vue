@@ -230,17 +230,13 @@ function submitColumn(raw: string) {
 const draggedRec = computed(() => drag.active.value ? data.records[drag.active.value.id] ?? null : null)
 const ghostStyle = computed(() => {
   const cur = drag.active.value
-  if (!cur) return undefined
-  return {
-    width: `${cur.width}px`,
-    transform: `translate3d(${cur.x - cur.offsetX}px, ${cur.y - cur.offsetY}px, 0) scale(1.02)`
-  }
+  return cur ? { width: `${cur.width}px` } : undefined
 })
 watch([ghostEl, drag.ghostPos], ([el, pos]) => {
   const cur = drag.active.value
   if (!el || !cur || !pos) return
   el.style.transform = `translate3d(${pos.x - cur.offsetX}px, ${pos.y - cur.offsetY}px, 0) scale(1.02)`
-}, { flush: 'post' })
+}, { immediate: true, flush: 'post' })
 
 // ---------- keyboard reordering (Alt + Arrow keys) ----------
 

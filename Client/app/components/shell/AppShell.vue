@@ -2,7 +2,7 @@
 // The frame: on a phone one screen at a time. On a computer («Как Telegram», computer delta, item 1) Главная itself is the
 // left column, with its field at its foot, and the open page, record or settings is on the right; nothing lists the pages
 // a second time. Overlays shared by every screen live here.
-import { defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, h, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, useHead, useColorMode, defineShortcuts } from '#imports'
 import { useEventListener } from '@vueuse/core'
 import { useScreen } from '~/composables/useScreen'
@@ -23,7 +23,14 @@ import { retainedText } from '~/domain/importUndo'
 
 // Desktop-only sidebar stays out of mobile initial boot; global overlays mount on first open so idle boot
 // never fetches or instantiates unused search, picker, confirm, property, or template chunks.
-const SideColumn = defineAsyncComponent(() => import('./SideColumn.vue'))
+const SideColumn = defineAsyncComponent({
+  loader: () => import('./SideColumn.vue'),
+  delay: 0,
+  loadingComponent: () => h('aside', {
+    'class': 'relative flex w-80 shrink-0 flex-col border-r border-line bg-side xl:w-97.5',
+    'aria-hidden': 'true'
+  })
+})
 const FindOverlay = defineAsyncComponent(() => import('../overlay/FindOverlay.vue'))
 const PagePicker = defineAsyncComponent(() => import('../overlay/PagePicker.vue'))
 const ConfirmDialog = defineAsyncComponent(() => import('../overlay/ConfirmDialog.vue'))

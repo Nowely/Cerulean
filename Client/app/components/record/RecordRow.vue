@@ -25,7 +25,7 @@ import QuantityChip from './QuantityChip.vue'
 import CounterStart from './CounterStart.vue'
 import RecordRowSwipeTray from './RecordRowSwipeTray.vue'
 import RecordRowActions from './RecordRowActions.vue'
-import { Bare, useRecordRowModel } from './useRecordRowModel'
+import { Bare, useRecordRowModel, type RecordRowMenu } from './useRecordRowModel'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -110,8 +110,9 @@ const EMPTY_MENU: never[] = []
 const hovering = ref(false)
 // Keep a menu mounted after its first open so closing animations, focus and pending actions can finish.
 const menuOpen = ref<boolean>()
+const contextOpen = ref(false)
 const moveOpen = ref(false)
-const menuActive = computed(() => hovering.value || menuOpen.value !== undefined)
+const menuActive = computed(() => hovering.value || contextOpen.value || menuOpen.value !== undefined)
 const toolsReady = computed(() => menuActive.value && later.ready.value)
 function openMenu() {
   menuOpen.value = true
@@ -168,6 +169,8 @@ const {
   onDueOpen: (id, open) => emit('due-open', id, open),
   onStockOpen: (id, open) => emit('stock-open', id, open)
 })
+// Evaluate desktop menus only while active; keep the last snapshot during close animations so idle rows stay unsubscribed.
+const activeMenu = computed<RecordRowMenu>(prev => toolsReady.value ? menu.value : (prev ?? EMPTY_MENU))
 
 // A row just written here comes into view, wherever its group puts it (B4: a long page sorted by Отдел)
 onMounted(() => {
@@ -254,8 +257,9 @@ function onKey(e: KeyboardEvent) {
 
     <component
       :is="isDesktop && later.ready.value ? LazyUContextMenu : Bare"
-      :items="isDesktop && later.ready.value && menuActive ? menu : EMPTY_MENU"
+      :items="isDesktop && later.ready.value ? activeMenu : EMPTY_MENU"
       :disabled="readonly || selecting"
+      @update:open="(v: boolean) => { contextOpen = v }"
     >
       <div
         ref="el"
@@ -501,7 +505,7 @@ function onKey(e: KeyboardEvent) {
           :lifted="lifted"
           :is-desktop="isDesktop"
           :tools-ready="toolsReady"
-          :menu="toolsReady ? menu : EMPTY_MENU"
+          :menu="activeMenu"
           :sheet="menuOpen !== undefined ? sheet : EMPTY_MENU"
           :swipe-dragging="swipe.dragging.value"
           :on-close-auto-focus="backToRow"

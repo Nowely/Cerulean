@@ -19,13 +19,17 @@ export function useCopy() {
 
   /** JSON can be loaded back («Загрузить копию»); Markdown is for reading */
   async function saveCopy(format: CopyFormat = 'json', opts: { record?: boolean } = {}) {
+    const now = Date.now()
+    const snap = format === 'json' ? data.snapshot() : null
+    const mdInput = format === 'md'
+      ? { pages: data.livePages.filter(p => p.kind === 'page' || p.kind === 'inbox'), records: data.liveRecords, sections: data.sectionList }
+      : null
     const { toJSON, toMarkdown } = await import('~/domain/export')
-    const stamp = dayKey(Date.now())
-    if (format === 'json') {
-      download(`cerulean-${stamp}.json`, toJSON(data.snapshot()), 'application/json')
-    } else {
-      const live = data.livePages.filter(p => p.kind === 'page' || p.kind === 'inbox')
-      download(`cerulean-${stamp}.md`, toMarkdown(live, data.liveRecords, data.sectionList, Date.now(), data.nameOf), 'text/markdown')
+    const stamp = dayKey(now)
+    if (snap) {
+      download(`cerulean-${stamp}.json`, toJSON(snap, now), 'application/json')
+    } else if (mdInput) {
+      download(`cerulean-${stamp}.md`, toMarkdown(mdInput.pages, mdInput.records, mdInput.sections, now, data.nameOf), 'text/markdown')
     }
     if (opts.record !== false && !data.storageError && !data.unsaved && data.writeFailed?.reason !== 'quota') {
       void data.markCopied()

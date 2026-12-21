@@ -223,7 +223,7 @@ export default [
       await noteBox(p).waitFor() // The model has returned its cleaned title and a conflicting evening time.
       expect(await text(mark) === 'завтра в 07:30' && !await deadline(p).count() && !await tray(p).count(), 'expected a single inline date')
       await mark.tap()
-      expect(await picker.locator('[aria-label="2026-12-17"]').getAttribute('aria-pressed') === 'true'
+      expect(await picker.locator('[aria-label="17 декабря 2026"]').getAttribute('aria-pressed') === 'true'
         && await picker.getByLabel('Своё время').inputValue() === '07:30', 'wrong day or time in the date picker')
       await picker.getByRole('button', { name: dismiss ? 'Оставить текстом' : 'Готово' }).tap()
       await picker.waitFor({ state: 'hidden' })
