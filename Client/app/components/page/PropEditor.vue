@@ -7,7 +7,7 @@ import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { canCount, canCreate, DISPLAY_MODES, dueDisplayOf, isCounter, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
+import { canCount, canCreate, DISPLAY_MODES, dueDisplayOf, isListCounter, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import ColorSwatches from '../common/ColorSwatches.vue'
@@ -65,8 +65,7 @@ const listCounter = computed(() => {
   const { page, view } = props
   const p = saved.value
   if (!p || view?.layout !== 'list' || (view.from && view.from !== 'self') || view.filter.some(r => r.field === 'done' && r.value === true)) return
-  if (isCounter(page, p) || page.stocks?.some(s => s.amountProp === p.id && s.normProp === p.normProp)) return p.id
-  return undefined
+  return isListCounter(page, p) ? p.id : undefined
 })
 const listDisplay = computed<PropDisplay>({
   get() {
@@ -577,14 +576,14 @@ defineExpose({ tidy })
           class="flex min-h-8 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium text-toned transition-colors hover:text-highlighted aria-checked:bg-seg-on aria-checked:text-highlighted aria-checked:shadow-seg"
           @click="target === 'list' ? listDisplay = m.value : setDisplay(m.value)"
         >
-          {{ m.label }}
+          {{ target === 'list' && m.value === 'always' ? 'С плюсом' : m.label }}
         </button>
       </div>
       <p
         v-if="target === 'list'"
         class="px-1 pt-1.5 text-xs text-toned"
       >
-        «Всегда» показывает «+» на месте пустого значения.
+        «+» виден, пока в строке нет заполненных счётчиков.
       </p>
     </template>
 

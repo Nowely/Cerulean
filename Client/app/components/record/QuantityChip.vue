@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Tap a quantity to step it, then tap the value to edit it or switch to tracked stock.
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { readNumberInput, stepCounterValue, stepNumberValue } from '~/domain/props'
@@ -8,7 +8,6 @@ import { formatQuantity, formatTextQuantity, parseQuantity, stepQuantity } from 
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import StockEditor from './StockEditor.vue'
 import CounterSteps from './CounterSteps.vue'
-import CounterStart from './CounterStart.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
@@ -17,7 +16,7 @@ const props = defineProps<{
   prop?: PropDef
   stock?: StockConfig
   readonly?: boolean
-  emptyPlus?: boolean
+  startEmpty?: boolean
 }>()
 const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
 
@@ -77,7 +76,7 @@ function startCount() {
       void openEditor()
       return
     }
-    if (!text.value && !props.emptyPlus) write(props.prop.type === 'number' ? 1 : '1')
+    if (!text.value) write(props.prop.type === 'number' ? 1 : '1')
     open.value = true
   } else if (props.stock) {
     stockOpen.value = true
@@ -139,13 +138,16 @@ watch([editorOpen, () => props.rec.id], ([active, id]) => {
     emit('open-change', id, true)
   }
 })
-watch([() => props.page.id, () => props.rec.id, () => props.emptyPlus, () => props.readonly], closeStepper)
+watch([() => props.page.id, () => props.rec.id, () => props.startEmpty, () => props.readonly], closeStepper)
 onBeforeUnmount(() => {
   closeStepper()
   if (reportedId) {
     emit('open-change', reportedId, false)
     reportedId = null
   }
+})
+onMounted(() => {
+  if (props.startEmpty) open.value = true
 })
 </script>
 
@@ -195,11 +197,6 @@ onBeforeUnmount(() => {
       {{ text }}
     </button>
 
-    <CounterStart
-      v-else-if="emptyPlus"
-      :label="`Задать «${prop?.name}»: ${rec.text}`"
-      @click="startCount"
-    />
     <button
       v-else
       type="button"

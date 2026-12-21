@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Page, Rec, StockConfig } from '~/domain/types'
 import { stockLow, stockSection, stockView } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
@@ -8,10 +8,9 @@ import { stepperPatch, stepperText } from './stock-stepper'
 import StockEditor from './StockEditor.vue'
 import QuantityChip from './QuantityChip.vue'
 import CounterSteps from './CounterSteps.vue'
-import CounterStart from './CounterStart.vue'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, emptyPlus?: boolean }>()
+const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, startEmpty?: boolean }>()
 const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean] }>()
 const data = useDataStore()
 const notify = useNotify()
@@ -61,20 +60,16 @@ function step(direction: -1 | 1) {
   }
 }
 
-watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly, props.emptyPlus], close, { flush: 'sync' })
+watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly, props.startEmpty], close, { flush: 'sync' })
 onBeforeUnmount(close)
+onMounted(() => {
+  if (props.startEmpty) openEditor()
+})
 </script>
 
 <template>
-  <CounterStart
-    v-if="emptyPlus && !readonly && !text"
-    v-bind="$attrs"
-    :label="`Добавить запас: ${rec.text}`"
-    @pointerdown.stop
-    @click.stop="openEditor"
-  />
   <QuantityChip
-    v-else-if="!text"
+    v-if="!text && !startEmpty"
     class="mb-1 lg:mb-0"
     :page="page"
     :rec="rec"
@@ -83,13 +78,13 @@ onBeforeUnmount(close)
     @open-change="(id, open) => emit('open-change', id, open)"
   />
   <span
-    v-else-if="readonly"
+    v-else-if="text && readonly"
     v-bind="$attrs"
     class="inline-flex h-7 shrink-0 items-center rounded-item px-2 text-13 font-medium tabular-nums"
     :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
   >{{ text }}</span>
   <span
-    v-else
+    v-else-if="text"
     v-bind="$attrs"
     class="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
     :class="low ? 'text-warn-ink' : 'text-toned'"

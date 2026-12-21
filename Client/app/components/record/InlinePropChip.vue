@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Inline editable property pill rendered directly on list rows (due date, select option, number counter, date, text).
 // At rest it stays quiet Notion metadata; one tap edits right in place without navigating away from the list.
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
@@ -14,7 +14,6 @@ import DueButton from './DueButton.vue'
 import DatePicker from './DatePicker.vue'
 import OptionPicker from './OptionPicker.vue'
 import CounterSteps from './CounterSteps.vue'
-import CounterStart from './CounterStart.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
@@ -24,7 +23,7 @@ const props = defineProps<{
   due?: boolean
   day?: boolean
   readonly?: boolean
-  emptyPlus?: boolean
+  startEmpty?: boolean
 }>()
 const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
 
@@ -90,7 +89,7 @@ function closeStep() {
 function startNumber() {
   if (props.readonly || !counter.value) return
   if (!hasValue(value.value)) {
-    if (!props.emptyPlus) setValue(1)
+    setValue(1)
   } else if (!Number.isFinite(value.value)) return void openNumberEdit()
   stepOpen.value = true
 }
@@ -139,13 +138,16 @@ watch([editorOpen, () => props.rec.id], ([open, id]) => {
     emit('open-change', id, true)
   }
 })
-watch([() => props.page.id, () => props.rec.id, () => props.emptyPlus, counter, () => props.readonly], closeStep)
+watch([() => props.page.id, () => props.rec.id, () => props.startEmpty, counter, () => props.readonly], closeStep)
 onBeforeUnmount(() => {
   closeStep()
   if (reportedId) {
     emit('open-change', reportedId, false)
     reportedId = null
   }
+})
+onMounted(() => {
+  if (props.startEmpty) stepOpen.value = true
 })
 </script>
 
@@ -298,11 +300,6 @@ onBeforeUnmount(() => {
       >
         {{ text }}
       </button>
-      <CounterStart
-        v-else-if="emptyPlus"
-        :label="`Задать «${prop.name}»: ${rec.text}`"
-        @click="startNumber"
-      />
       <button
         v-else
         type="button"

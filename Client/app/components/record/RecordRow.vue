@@ -21,7 +21,7 @@ import { useToggleDone } from '~/composables/useToggleDone'
 import { usePlaces } from '~/composables/usePlaces'
 import { isOverdue } from '~/domain/dates'
 import { nb } from '~/domain/text'
-import { hasValue, isCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
+import { emptyListCounters, hasValue, isCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
 import { asListed } from '~/domain/views'
@@ -34,6 +34,7 @@ import StockStepper from './StockStepper.vue'
 import DueButton from './DueButton.vue'
 import InlinePropChip from './InlinePropChip.vue'
 import QuantityChip from './QuantityChip.vue'
+import CounterStart from './CounterStart.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -138,9 +139,25 @@ const qtyProp = computed(() => {
   return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
 })
 const canStart = computed(() => !props.readonly && !props.selecting && !props.rec.done && !props.rec.parentId)
-function showEmpty(id: Id) {
-  return canStart.value && props.view?.layout === 'list' && props.view.emptyCounters?.includes(id) === true
+const starting = ref<Id>()
+const emptyFields = computed(() => canStart.value && props.view?.emptyCounters?.length
+  ? emptyListCounters(props.page, props.view, props.rec)
+  : [])
+function startCounter(id: Id) {
+  // A menu choice may arrive after a sync changed the available fields.
+  if (emptyFields.value.some(p => p.id === id)) starting.value = id
 }
+function showEmpty(id: Id) {
+  return starting.value === id && emptyFields.value.some(p => p.id === id)
+}
+function counterOpen(propId: Id | undefined, id: Id, open: boolean, source: 'inline' | 'stock') {
+  if (!open && starting.value === propId) starting.value = undefined
+  if (source === 'inline') emit('due-open', id, open)
+  else emit('stock-open', id, open)
+}
+watch([() => props.rec.id, () => props.view?.id, canStart], () => {
+  starting.value = undefined
+})
 const showQuantity = computed(() => !!qtyProp.value && (hasValue(props.rec.values[qtyProp.value.id]) || showEmpty(qtyProp.value.id)))
 const starters = computed(() => canStart.value && props.view?.layout !== 'list')
 const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
@@ -507,7 +524,6 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
             :page="page"
             :rec="rec"
             :prop="qtyProp"
-            empty-plus
             :readonly="readonly || selecting"
             @open-change="(id, open) => emit('stock-open', id, open)"
           />
@@ -548,8 +564,8 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :due="r.due"
               :day="day"
               :readonly="readonly || selecting"
-              :empty-plus="view?.layout === 'list'"
-              @open-change="(id, open) => emit('due-open', id, open)"
+              :start-empty="starting === r.key"
+              @open-change="(id, open) => counterOpen(r.key, id, open, 'inline')"
             />
             <DueButton
               v-if="inboxDue"
@@ -559,6 +575,14 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           </span>
         </div>
 
+        <CounterStart
+          v-if="!starting && emptyFields.length"
+          class="mt-2 ml-1.5 self-start lg:mt-1.75"
+          :fields="emptyFields"
+          :title="rec.text"
+          @choose="startCounter"
+        />
+
         <QuantityChip
           v-if="showQtyChip"
           class="ml-1.5 self-start"
@@ -567,9 +591,9 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :rec="rec"
           :prop="qtyProp"
           :stock="primaryStock"
-          :empty-plus="view?.layout === 'list'"
+          :start-empty="!!qtyProp && starting === qtyProp.id"
           :readonly="readonly || selecting"
-          @open-change="(id, open) => emit('stock-open', id, open)"
+          @open-change="(id, open) => counterOpen(qtyProp?.id, id, open, 'stock')"
         />
 
         <StockStepper
@@ -579,9 +603,9 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :page="page"
           :rec="rec"
           :stock="config"
-          :empty-plus="view?.layout === 'list'"
+          :start-empty="starting === config.amountProp"
           :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
-          @open-change="(id, open) => emit('stock-open', id, open)"
+          @open-change="(id, open) => counterOpen(config.amountProp, id, open, 'stock')"
         />
 
         <!-- Older pages without an explicit stock configuration keep their existing stepper. -->

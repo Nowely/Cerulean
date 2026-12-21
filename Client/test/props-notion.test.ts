@@ -5,6 +5,7 @@ import { formatAdded } from '~/domain/dates'
 import {
   canCount,
   convertValues,
+  emptyListCounters,
   formatRecordProp,
   formatValue,
   hasValue,
@@ -326,6 +327,30 @@ describe('Counter format', () => {
     delete amount.normProp
     expect(canCount(page, amount)).toBe(false)
     expect(canCount(page, norm)).toBe(false)
+  })
+
+  it('offers only opted-in visible counters on rows without a quantity, number or stock', () => {
+    const weight: PropDef = { id: 'w', name: 'Weight', type: 'number' }
+    const reps: PropDef = { id: 'r', name: 'Reps', type: 'number' }
+    const price: PropDef = { id: 'price', name: 'Price', type: 'number', counter: false }
+    const qty: PropDef = { id: 'q', name: 'Size', type: 'text' }
+    const stock: PropDef = { id: 'stock', name: 'Left', type: 'number', normProp: 'norm' }
+    const norm: PropDef = { id: 'norm', name: 'Target', type: 'number' }
+    const page = makePage({ props: [weight, reps, price, qty, stock, norm], quantityPropId: qty.id,
+      stocks: [{ amountProp: stock.id, normProp: norm.id }] })
+    const view = listView('Training', { shown: ['w', 'r', 'q', 'price', 'stock'] })
+    const rec = newRecord({ pageId: page.id, text: 'Row' })
+    const choices = (values: Rec['values']) => emptyListCounters(page, view, { ...rec, values })
+    expect(choices({})).toEqual([])
+    view.emptyCounters = ['w', 'price', 'stock', 'norm']
+    expect(choices({ price: 42, norm: 2 })).toEqual([weight, stock])
+    const filled: Rec['values'][] = [{ r: 0 }, { stock: 0 }, { q: '2' }, { w: 45 }]
+    for (const values of filled) expect(choices(values)).toEqual([])
+    view.shown = ['w', 'price']
+    expect(choices({ stock: 1, r: 12 })).toEqual([weight])
+    expect(emptyListCounters(page, view, { ...rec, done: true })).toEqual([])
+    expect(emptyListCounters(page, view, { ...rec, parentId: 'parent' })).toEqual([])
+    expect(emptyListCounters(page, { ...view, layout: 'board' }, rec)).toEqual([])
   })
 
   it('steps empty and filled counters without appending display units or replacing malformed values', () => {
