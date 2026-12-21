@@ -7,15 +7,16 @@ import { useNotify } from '~/composables/useNotify'
 import { stepperPatch, stepperText } from './stock-stepper'
 import StockEditor from './StockEditor.vue'
 import QuantityChip from './QuantityChip.vue'
+import CounterSteps from './CounterSteps.vue'
+import CounterStart from './CounterStart.vue'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, forceCounter?: boolean }>()
+const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, emptyPlus?: boolean }>()
 const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean] }>()
 const data = useDataStore()
 const notify = useNotify()
 const open = ref(false)
 const editorOpen = ref(false)
-let timer: ReturnType<typeof setTimeout> | undefined
 let session: { pageId: string, recId: string, stock: StockConfig } | undefined
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const page = computed(() => data.pages[props.page.id] ?? props.page)
@@ -24,38 +25,26 @@ const amountName = computed(() => page.value.props.find(p => p.id === props.stoc
 const low = computed(() => stockLow(current.value, props.stock))
 
 function close() {
-  clearTimeout(timer)
-  timer = undefined
   if (open.value && session) emit('open-change', session.recId, false)
   open.value = false
   session = undefined
 }
 
-function touch() {
-  if (!open.value || editorOpen.value) return
-  clearTimeout(timer)
-  timer = setTimeout(close, 3000)
-}
-
 function show() {
-  // A list can show every stepper at once. Freeze only the row being edited.
-  if (!session) {
-    session = { pageId: props.page.id, recId: props.rec.id, stock: { ...props.stock } }
-    open.value = true
-    emit('open-change', session.recId, true)
-  }
-  touch()
+  if (session) return
+  session = { pageId: props.page.id, recId: props.rec.id, stock: { ...props.stock } }
+  open.value = true
+  emit('open-change', session.recId, true)
 }
 
 function openEditor() {
   show()
-  clearTimeout(timer)
-  timer = undefined
   editorOpen.value = true
 }
 
+// Creating stock opens the editor directly, without mounting an inline stepper.
 watch(editorOpen, (editing) => {
-  if (!editing) touch()
+  if (!editing && !text.value) close()
 })
 
 function step(direction: -1 | 1) {
@@ -72,26 +61,18 @@ function step(direction: -1 | 1) {
   }
 }
 
-watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly, props.forceCounter], close, { flush: 'sync' })
+watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly, props.emptyPlus], close, { flush: 'sync' })
 onBeforeUnmount(close)
 </script>
 
 <template>
-  <button
-    v-if="forceCounter && !readonly && !text"
+  <CounterStart
+    v-if="emptyPlus && !readonly && !text"
     v-bind="$attrs"
-    type="button"
-    class="hit-44 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-item bg-card px-2 text-13 text-toned hover:bg-hover active:bg-pressed"
-    :aria-label="`Добавить запас: ${rec.text}`"
+    :label="`Добавить запас: ${rec.text}`"
     @pointerdown.stop
     @click.stop="openEditor"
-  >
-    <UIcon
-      name="i-lucide-plus"
-      class="size-3.5"
-    />
-    Запас
-  </button>
+  />
   <QuantityChip
     v-else-if="!text"
     class="mb-1 lg:mb-0"
@@ -113,40 +94,22 @@ onBeforeUnmount(close)
     class="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
     :class="low ? 'text-warn-ink' : 'text-toned'"
     @click.stop
-    @pointerdown.stop="touch"
+    @pointerdown.stop
     @keydown.stop
   >
-    <template v-if="open || forceCounter">
-      <button
-        type="button"
-        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-        :aria-label="`Уменьшить остаток: ${rec.text}`"
-        @click="step(-1)"
-      >
-        −
-      </button>
-      <button
-        type="button"
-        class="flex h-7 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium transition-colors hover:bg-hover active:bg-pressed"
-        :aria-label="`Настроить остаток и норму: ${rec.text}`"
-        @click="openEditor"
-      >
-        <span
-          v-if="!forceCounter"
-          class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
-          :title="amountName"
-        >{{ amountName }}</span>
-        <span>{{ text }}</span>
-      </button>
-      <button
-        type="button"
-        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
-        :aria-label="`Увеличить остаток: ${rec.text}`"
-        @click="step(1)"
-      >
-        +
-      </button>
-    </template>
+    <CounterSteps
+      v-if="open"
+      :name="amountName"
+      :decrease="`Уменьшить остаток: ${rec.text}`"
+      :edit="`Настроить остаток и норму: ${rec.text}`"
+      :increase="`Увеличить остаток: ${rec.text}`"
+      :editing="editorOpen"
+      @step="step"
+      @edit="openEditor"
+      @close="close"
+    >
+      <span>{{ text }}</span>
+    </CounterSteps>
     <button
       v-else
       type="button"

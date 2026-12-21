@@ -393,6 +393,7 @@ describe('Quantity role', () => {
     await data.init({ dbName })
     const { id } = data.createPage({ title: 'Продукты', props: [qty] })
     expect(data.pages[id]!.quantityPropId).toBeUndefined()
+    data.updateView(id, data.pages[id]!.views[0]!.id, { shown: [qty.id], emptyCounters: [qty.id] })
     const rec = data.addRecord({ pageId: id, text: 'Молоко', values: { qty: '2 л' } })
     data.updateProp(id, qty.id, { name: 'Объём' })
     const other = data.addProp(id, { name: qty.name, type: 'text' })!
@@ -407,6 +408,8 @@ describe('Quantity role', () => {
     const [remote] = mergeSides(emptySide(), parseFile(JSON.stringify(file)).side).take.pages
     for (const page of [reopened.pages[id]!, copy, remote!]) {
       expect(page.quantityPropId).toBe(qty.id)
+      expect(page.views[0]!.emptyCounters).toEqual([qty.id])
+      expect(page.views[1]!.emptyCounters).toBeUndefined()
       const input = readLine('Кефир 2 л', '', context(page))
       expect(input.drafts[0]?.text).toBe('Кефир 2 л')
       expect(input.drafts[0]?.values).toEqual({})
@@ -427,9 +430,12 @@ describe('Quantity role', () => {
     expect(departmentProp(page)).toBeUndefined()
     expect(await changed!.undo()).toBe(true)
     expect(quantityProp(page)?.id).toBe(qty.id)
+    data.updateView(page.id, page.views[0]!.id, { emptyCounters: [qty.id] })
     const removed = await data.removeProp(page.id, qty.id)
+    expect(page.views[0]!.emptyCounters).not.toContain(qty.id)
     expect(page.quantityPropId).toBeUndefined()
     expect(await removed!.undo()).toBe(true)
+    expect(page.views[0]!.emptyCounters).toEqual([qty.id])
     expect(quantityProp(page)?.id).toBe(qty.id)
   })
 

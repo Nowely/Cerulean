@@ -120,7 +120,7 @@ describe('User page templates: save, instantiate, isolate, sync, and recover', (
     const withStock = enableStock(data.pages[base.id]!, { amount: 'Осталось', norm: 'Норма', buy: 'Купить', stock: 'Запасы' })
     data.updatePage(base.id, {
       props: withStock.props,
-      views: withStock.views,
+      views: withStock.views.map(v => v.stock?.mode === 'buy' ? { ...v, emptyCounters: [v.stock.amountProp] } : v),
       stocks: withStock.stocks,
       color: 'teal'
     })
@@ -177,6 +177,7 @@ describe('User page templates: save, instantiate, isolate, sync, and recover', (
     const tplViewIds = new Set(fullTpl.views.map(v => v.id))
     for (const v of copy.views) expect(tplViewIds.has(v.id)).toBe(false)
     expect(copy.stocks?.length).toBe(1)
+    expect(copy.views.find(v => v.stock?.mode === 'buy')?.emptyCounters).toEqual([copy.stocks![0]!.amountProp])
     expect(copy.props.some(p => p.id === copy.stocks![0]!.amountProp && p.normProp === copy.stocks![0]!.normProp)).toBe(true)
 
     // Starter records & subitems are created with remapped select option IDs and backdated past fresh window

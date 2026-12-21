@@ -103,6 +103,8 @@ export interface ViewDef {
   summary?: { propId: Id, op: 'sum' | 'avg' } | null
   /** «Справа в строке»: what a row shows on its right */
   shown: (Id | 'due' | 'note')[]
+  /** List counters that show a plus when empty. Only applies to visible fields. */
+  emptyCounters?: Id[]
   /** Group captions folded in this view (group keys), kept per page and view */
   folded?: string[]
   /** The name was typed: it no longer follows the type («Список», «Доска 2») */

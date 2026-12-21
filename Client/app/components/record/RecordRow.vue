@@ -64,7 +64,6 @@ const props = withDefaults(defineProps<{
   nestUnder?: Rec
   purchase?: boolean
   inStockSection?: boolean
-  counterId?: Id | null
   dropTarget?: boolean
 }>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
 
@@ -139,7 +138,10 @@ const qtyProp = computed(() => {
   return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
 })
 const canStart = computed(() => !props.readonly && !props.selecting && !props.rec.done && !props.rec.parentId)
-const editingQty = computed(() => canStart.value && !!qtyProp.value && props.counterId === qtyProp.value.id)
+function showEmpty(id: Id) {
+  return canStart.value && props.view?.layout === 'list' && props.view.emptyCounters?.includes(id) === true
+}
+const showQuantity = computed(() => !!qtyProp.value && (hasValue(props.rec.values[qtyProp.value.id]) || showEmpty(qtyProp.value.id)))
 const starters = computed(() => canStart.value && props.view?.layout !== 'list')
 const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
@@ -156,8 +158,8 @@ const right = computed(() => {
       continue
     }
     if (key === 'note') continue
-    // At rest a filled quantity can share the wrapping fields with stock.
-    if (key === qtyProp.value?.id && (!hasStock.value || editingQty.value || !hasValue(props.rec.values[key]))) continue
+    // List quantities keep their own stepper even when an inventory field shares the row.
+    if (key === qtyProp.value?.id && (props.view?.layout === 'list' || !hasStock.value || !hasValue(props.rec.values[key]))) continue
     const prop = props.page.props.find(p => p.id === key)
     if (!prop) continue
     if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
@@ -172,7 +174,7 @@ const right = computed(() => {
     }
     if (!hasValue(value)) {
       if (prop.type === 'number' && isCounter(props.page, prop)
-        && (starters.value || (canStart.value && props.counterId === key))) out.push({ key, prop })
+        && (starters.value || showEmpty(key))) out.push({ key, prop })
       continue
     }
     if (prop.type === 'select') {
@@ -198,7 +200,7 @@ const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => 
   const prop = props.page.props.find(p => p.id === s.amountProp)
   return (props.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
     && ((typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp]))
-      || (canStart.value && props.counterId === s.amountProp))
+      || showEmpty(s.amountProp))
 }))
 const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
 const inventory = computed(() => isInventoryRecord(props.page, props.view, asListed(props.rec, data.leaving)))
@@ -209,8 +211,7 @@ const showMark = computed(() => {
   return !stock.value || (props.purchase && props.view?.stock?.mode === 'buy')
 })
 const showQtyChip = computed(() => !hasStock.value && (
-  (!!qtyProp.value && hasValue(props.rec.values[qtyProp.value.id]))
-  || editingQty.value
+  showQuantity.value
   || (starters.value && (!!qtyProp.value || !!primaryStockShown.value))
 ))
 
@@ -501,12 +502,13 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
 
           <!-- Keep the stock slot and let the selected quantity wrap below the title on narrow rows. -->
           <QuantityChip
-            v-if="hasStock && editingQty"
+            v-if="hasStock && view?.layout === 'list' && showQuantity"
             class="max-w-full self-start wrap-anywhere"
             :page="page"
             :rec="rec"
             :prop="qtyProp"
-            force-counter
+            empty-plus
+            :readonly="readonly || selecting"
             @open-change="(id, open) => emit('stock-open', id, open)"
           />
 
@@ -546,7 +548,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :due="r.due"
               :day="day"
               :readonly="readonly || selecting"
-              :force-counter="counterId === r.key"
+              :empty-plus="view?.layout === 'list'"
               @open-change="(id, open) => emit('due-open', id, open)"
             />
             <DueButton
@@ -565,7 +567,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :rec="rec"
           :prop="qtyProp"
           :stock="primaryStock"
-          :force-counter="editingQty"
+          :empty-plus="view?.layout === 'list'"
           :readonly="readonly || selecting"
           @open-change="(id, open) => emit('stock-open', id, open)"
         />
@@ -577,7 +579,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :page="page"
           :rec="rec"
           :stock="config"
-          :force-counter="counterId === config.amountProp"
+          :empty-plus="view?.layout === 'list'"
           :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
           @open-change="(id, open) => emit('stock-open', id, open)"
         />

@@ -39,7 +39,6 @@ const props = defineProps<{
   page: Page
   view: ViewDef
   records: Rec[]
-  counterId?: Id | null
   preview?: CapturePreview
   canAdd?: boolean
   /** Completed records folded quietly at the bottom of an open checkbox list view */
@@ -488,7 +487,6 @@ function clearDone(ids?: Id[]) {
               :page="page"
               :view="view"
               :in-stock-section="g.stock"
-              :counter-id="!readonly && !selecting && !row.depth ? counterId : undefined"
               :readonly="readonly"
               :selectable="!readonly"
               :selecting="selecting"
