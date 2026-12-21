@@ -11,12 +11,12 @@ export const updateStale = ref(false)
 export const bannerHidden = ref(false)
 export const BANNER_SWIPE = true
 
-export type UpdateCheckResult = 'idle' | 'available' | 'current' | 'offline' | 'unsupported' | 'error'
-/** Manual «Проверить обновления» is in progress */
+export type UpdateCheckResult = 'idle' | 'available' | 'current' | 'offline' | 'unsupported' | 'timeout' | 'error'
+/** Manual and automatic checks share one request */
 export const updateChecking = ref(false)
-/** Outcome of the last manual check */
+/** Outcome of the last check */
 export const updateResult = ref<UpdateCheckResult>('idle')
-/** Timestamp of the last completed check */
+/** Timestamp of the last successful check in this tab */
 export const updateCheckedAt = ref<number | null>(null)
 
 let applyNow: () => Promise<void> = async () => {}
@@ -31,30 +31,52 @@ export function preserveDrafts(probe: boolean) {
   return !active.length || (active.length === 1 && active[0]![1](probe))
 }
 
-let checkNow: () => Promise<UpdateCheckResult> = async () => {
+type UpdateCheck = (signal: AbortSignal) => Promise<UpdateCheckResult>
+let checkNow: UpdateCheck = async () => {
   if (updateWaiting.value) return 'available'
   if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline'
   return 'unsupported'
 }
-export function setUpdateCheck(fn: () => Promise<UpdateCheckResult>) {
+export function setUpdateCheck(fn: UpdateCheck) {
   checkNow = fn
 }
 
-/** Triggers a manual check for a newer service worker build and updates reactive state. */
-export async function checkForUpdate(): Promise<UpdateCheckResult> {
-  if (updateChecking.value) return updateResult.value
+const CHECK_TIMEOUT_MS = 12_000
+let pending: Promise<UpdateCheckResult> | undefined
+
+export function checkForUpdate(): Promise<UpdateCheckResult> {
+  if (pending) return pending
   updateChecking.value = true
-  try {
-    const res = await checkNow()
-    updateResult.value = res
-    updateCheckedAt.value = Date.now()
-    return res
-  } catch {
-    updateResult.value = 'error'
-    return 'error'
-  } finally {
+  pending = runCheck().finally(() => {
+    pending = undefined
     updateChecking.value = false
+  })
+  return pending
+}
+
+// Browser registration and update() cannot be cancelled. Limit the entire attempt and
+// stop observing its result on timeout, without discarding a later real waiting event.
+async function runCheck(): Promise<UpdateCheckResult> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => {
+      resolve('timeout')
+      controller.abort()
+    }, CHECK_TIMEOUT_MS)
+  })
+  let result: UpdateCheckResult
+  try {
+    result = await Promise.race([checkNow(controller.signal), timeout])
+  } catch {
+    result = 'error'
+  } finally {
+    clearTimeout(timer)
   }
+  if (updateWaiting.value) result = 'available'
+  if (result === 'current' || result === 'available') updateCheckedAt.value = Date.now()
+  updateResult.value = result
+  return result
 }
 
 let resetNow: () => Promise<boolean> = async () => false
@@ -64,25 +86,18 @@ export function setCacheReset(fn: () => Promise<boolean>) {
 /** Safely clears Service Worker & Cache Storage (never IndexedDB user data) and reloads from network. */
 export const resetAppCache = () => resetNow()
 
-/** Waits for an installing Service Worker to finish installing (entering `installed` / waiting) or settle. */
-export function waitForInstalling(worker: Pick<ServiceWorker, 'state' | 'addEventListener' | 'removeEventListener'>, timeoutMs = 12_000): Promise<boolean> {
-  if (worker.state === 'installed') return Promise.resolve(true)
-  if (worker.state === 'activated' || worker.state === 'redundant') return Promise.resolve(false)
+/** Stop watching the install when the check expires, even if the worker never changes state. */
+export function waitForInstalling(worker: Pick<ServiceWorker, 'state' | 'addEventListener' | 'removeEventListener'>, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
-    let done = false
-    const finish = (ok: boolean) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
+    function onChange() {
+      if (!signal.aborted && worker.state === 'installing') return
       worker.removeEventListener('statechange', onChange)
-      resolve(ok)
+      signal.removeEventListener('abort', onChange)
+      resolve(worker.state === 'installed')
     }
-    const onChange = () => {
-      if (worker.state === 'installed') finish(true)
-      else if (worker.state === 'activated' || worker.state === 'redundant') finish(false)
-    }
-    const timer = setTimeout(() => finish(worker.state === 'installed'), timeoutMs)
     worker.addEventListener('statechange', onChange)
+    signal.addEventListener('abort', onChange)
+    onChange()
   })
 }
 
