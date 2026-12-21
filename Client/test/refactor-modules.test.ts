@@ -1,9 +1,17 @@
 // Focused unit tests for pure modules extracted during the PR #39 architectural decomposition:
-// domain/tree.ts, components/page/viewPropsModel.ts, and stores/data/helpers.ts.
+// domain/tree.ts, viewPropsModel.ts, boardModel.ts, viewFilterModel.ts helpers, and stores/data/helpers.ts.
 import { describe, expect, it } from 'vitest'
 import { newPage, newRecord } from '~/domain/factory'
 import { allChildren, descendantsOf, MAX_RECORD_DEPTH, recordDepth } from '~/domain/tree'
 import { isPropShown, propsSummaryText, shownPropRows } from '~/components/page/viewPropsModel'
+import {
+  boardColumnSeed, buildBoardColumns, canDropInBoardColumn, isDropLineAtEnd,
+  isDropLineBefore, nextBoardColumn, resolveBoardShownProps
+} from '~/components/page/layouts/boardModel'
+import {
+  dueFilterWords, filterSortItems, presenceFilterOptions, sortPatch,
+  toggleDuePatch, toggleSelectChoicePatch
+} from '~/components/page/viewFilterModel'
 import { into, purchaseFields, refill, same, undoPurchase } from '~/stores/data/helpers'
 import type { Id, Rec } from '~/domain/types'
 
@@ -77,6 +85,76 @@ describe('components/page/viewPropsModel', () => {
     expect(isPropShown(tableView, 'qty')).toBe(true)
     expect(isPropShown(tableView, 'tag')).toBe(false)
     expect(isPropShown(tableView, 'due')).toBe(true)
+  })
+})
+
+describe('components/page/layouts/boardModel', () => {
+  it('buckets columns, resolves drop lines without self no-op highlights, and builds column seeds', () => {
+    const now = new Date(2026, 11, 21, 12, 0).getTime()
+    const status = {
+      id: 'st',
+      name: 'Статус',
+      type: 'select' as const,
+      options: [
+        { id: 'todo', name: 'Надо', color: 'gray' as const },
+        { id: 'doing', name: 'В работе', color: 'blue' as const }
+      ]
+    }
+    const page = newPage({
+      id: 'p1',
+      title: 'Доска',
+      props: [status, { id: 'noteProp', name: 'Комментарий', type: 'text' }]
+    })
+    const view = { ...page.views[0]!, layout: 'board' as const, groupBy: 'st', shown: ['st', 'noteProp', 'due'] }
+    const r1 = newRecord({ id: 'r1', pageId: 'p1', text: 'One', values: { st: 'todo' } })
+    const r2 = newRecord({ id: 'r2', pageId: 'p1', text: 'Two', values: { st: 'todo' } })
+    const r3 = newRecord({ id: 'r3', pageId: 'p1', text: 'Unset' })
+
+    const cols = buildBoardColumns({
+      list: [r1, r2, r3], live: xs => xs, byDue: false, prop: status, view, stage: null, isDesktop: true, now
+    })
+    expect(cols.map(c => c.id)).toEqual(['none', 'todo', 'doing'])
+    expect(resolveBoardShownProps(page, view, 'st').map(p => p.field.id)).toEqual(['noteProp'])
+    expect(nextBoardColumn(cols, false, 'todo')?.id).toBe('doing')
+    expect(boardColumnSeed(cols[0]!, false, status, now)).toBeUndefined()
+    expect(boardColumnSeed(cols[1]!, false, status, now)).toEqual({ values: { st: 'todo' } })
+    expect(canDropInBoardColumn(cols, false, 'todo', 'doing')).toBe(true)
+    expect(canDropInBoardColumn([{ id: 'late', name: 'Просрочено', color: null, records: [] }], true, 'today', 'late')).toBe(false)
+
+    // Dragging r1 to index 0 of its own column is a no-op -> no drop line; index 1 -> end drop line
+    const baseDrag = { id: 'r1', fromColId: 'todo', x: 0, y: 0, width: 100, height: 40, offsetX: 10, offsetY: 10, mode: 'desktop' as const }
+    expect(isDropLineBefore({ ...baseDrag, target: { kind: 'column', colId: 'todo', index: 0 } }, cols[1]!, 1)).toBe(false)
+    expect(isDropLineAtEnd({ ...baseDrag, target: { kind: 'column', colId: 'todo', index: 1 } }, cols[1]!)).toBe(true)
+  })
+})
+
+describe('components/page/viewFilterModel helpers', () => {
+  it('builds sort patches, toggles due/select chips cleanly, and restricts inventory presence options', () => {
+    const page = newPage({
+      id: 'p1',
+      title: 'Дела',
+      props: [
+        { id: 'c', name: 'Готово', type: 'checkbox' },
+        { id: 'n', name: 'Цена', type: 'number' }
+      ]
+    })
+    expect(filterSortItems(page, false).map(i => i.value)).toEqual(['manual', 'due', 'name', 'created', 'updated', 'prop:c', 'prop:n'])
+    expect(filterSortItems(page, true).map(i => i.value)).toEqual(['due', 'name', 'created', 'updated'])
+    expect(sortPatch(page, 'prop:c')).toEqual({ sort: 'manual', sortProp: 'c', sortDir: 'desc' })
+    expect(sortPatch(page, 'prop:n')).toEqual({ sort: 'manual', sortProp: 'n', sortDir: 'asc' })
+    expect(sortPatch(page, 'name')).toEqual({ sort: 'name', sortProp: undefined, sortDir: undefined })
+
+    const dues = toggleDuePatch(['today'], 'week').dues!
+    expect(dues).toEqual(['today', 'week'])
+    expect(dueFilterWords(dues)).toBe('Сегодня, На неделе')
+    expect(dueFilterWords([])).toBe('Любой')
+
+    expect(toggleSelectChoicePatch({ st: ['a'] }, 'st', 'b')).toEqual({ selectFilters: { st: ['a', 'b'] } })
+    expect(toggleSelectChoicePatch({ st: ['a'] }, 'st', 'a')).toEqual({ selectFilters: {} })
+
+    const stockView = { ...page.views[0]!, stock: { amountProp: 'n', normProp: 'norm', mode: 'stock' as const } }
+    expect(presenceFilterOptions(stockView, 'n').map(o => o.key)).toEqual(['any'])
+    expect(presenceFilterOptions(stockView, 'n', { field: 'n', op: 'empty' }).map(o => o.key)).toEqual(['any', 'empty'])
   })
 })
 
