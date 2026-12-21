@@ -1,6 +1,6 @@
 # Working on Cerulean
 
-Read this first. The product is the client in `Client/`, a Notion-like browser app that runs offline. `Server/` is the earlier C# backend, which the client does not use now. See `Client/README.md` for the stack and commands, and `Client/.agents/skills/cerulean-craft/SKILL.md` for Cerulean's UI craft rules (which override conflicting defaults in the vendored `nuxt-ui` skill).
+Read this first. The product is the client in `Client/`, a Notion-like browser app that runs offline. `Server/` is the earlier C# backend, which the client does not use now. See `Client/README.md` for the stack and commands, `Client/.agents/skills/cerulean-craft/SKILL.md` for Cerulean's UI craft rules (which override conflicting defaults in the vendored `nuxt-ui` skill), and `Client/.agents/skills/cerulean-engineering/SKILL.md` for Cerulean's engineering principles (no hidden magic or language hardcoding, explicit identity, complete state machines, persistence/sync boundaries, and seam audits).
 
 ## Product principle
 

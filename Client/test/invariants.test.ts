@@ -1,5 +1,5 @@
 // Fast static guardrails (<200 ms, pure Node fs) enforcing AGENTS.md design-system,
-// Tailwind v4 theme parity, horizontal scroll-through, safe-area ownership, and live Settings invariants.
+// Tailwind v4 theme parity, horizontal scroll-through, safe-area ownership, Settings, and architecture invariants.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -235,5 +235,94 @@ describe('No disconnected Settings keys', () => {
       if (!readPattern.test(consumerSources)) unread.push(key)
     }
     expect(unread).toEqual([])
+  })
+})
+
+function extractFunctionBody(src: string, name: string): string {
+  const header = new RegExp(`\\b(?:async\\s+)?function\\s+${name}(?:<[^>]+>)?\\s*\\(`)
+  const m = header.exec(src)
+  if (!m) throw new Error(`Missing function ${name}`)
+  let parens = 0
+  let i = m.index + m[0].length - 1
+  for (; i < src.length; i++) {
+    if (src[i] === '(') parens++
+    else if (src[i] === ')') {
+      parens--
+      if (parens === 0) break
+    }
+  }
+  if (parens !== 0) throw new Error(`Unclosed parameter list for ${name}`)
+
+  let angles = 0
+  let depth = 0
+  let start = -1
+  for (let j = i + 1; j < src.length; j++) {
+    const ch = src[j]!
+    if (depth === 0) {
+      if (ch === '<') angles++
+      else if (ch === '>' && src[j - 1] !== '=') angles = Math.max(0, angles - 1)
+      else if (angles === 0 && ch === '{') {
+        start = j + 1
+        depth = 1
+      }
+    } else {
+      if (ch === '{') depth++
+      else if (ch === '}') {
+        depth--
+        if (depth === 0) return src.slice(start, j)
+      }
+    }
+  }
+  throw new Error(`Unclosed body for ${name}`)
+}
+
+describe('Architecture & data-safety invariants', () => {
+  it('keeps app/domain/ framework-free (no Vue, Nuxt, Pinia, store, composable, or component imports)', () => {
+    const domainFiles = walk(join(APP_ROOT, 'domain'), new Set(['.ts']))
+    expect(domainFiles.length).toBeGreaterThan(20)
+    const forbidden = /\bfrom\s+['"](?:vue|#imports|pinia|[@~]\/(?:stores|composables|components)|(?:\.\.\/)+(?:stores|composables|components))(?:\/[^'"]*)?['"]/
+    const violations: string[] = []
+    for (const file of domainFiles) {
+      const path = rel(file)
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (forbidden.test(line)) violations.push(`${path}:${idx + 1} imports framework/UI layer`)
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('confines app/db/ imports strictly to stores/data.ts (single persistence boundary)', () => {
+    const dbImport = /\bfrom\s+['"](?:[@~]\/db\/|(?:\.\.\/)+db\/)[^'"]+['"]/
+    const violations: string[] = []
+    for (const file of CODE_FILES) {
+      const path = rel(file)
+      if (path === 'stores/data.ts' || path.startsWith('db/')) continue
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (dbImport.test(line)) violations.push(`${path}:${idx + 1} bypasses stores/data.ts to import app/db/`)
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('forbids useToast() across app/ (use useNotice() / NoticeSlot.vue)', () => {
+    const violations: string[] = []
+    for (const file of CODE_FILES) {
+      const path = rel(file)
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, idx) => {
+        if (/\buseToast\s*\(/.test(line)) violations.push(`${path}:${idx + 1} calls useToast()`)
+      })
+    }
+    expect(violations).toEqual([])
+  })
+
+  it('runs migrateDataset() on every dataset ingress in stores/data.ts', () => {
+    const dataStore = readFileSync(join(APP_ROOT, 'stores/data.ts'), 'utf8')
+    for (const fn of ['init', 'importSnapshot', 'addSnapshot', 'mergeBatch']) {
+      const body = extractFunctionBody(dataStore, fn)
+      expect(body, `stores/data.ts:${fn} must migrate incoming datasets via migrateDataset()`).toContain('migrateDataset(')
+    }
   })
 })
