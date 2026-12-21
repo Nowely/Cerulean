@@ -83,7 +83,13 @@ function scheduleShareRebuild(immediate = false) {
 }
 
 watch(
-  () => [props.meta.bucket, props.meta.keyId, props.meta.secret, props.meta.endpoint, props.meta.region],
+  [
+    () => props.meta.bucket,
+    () => props.meta.keyId,
+    () => props.meta.secret,
+    () => props.meta.endpoint,
+    () => props.meta.region
+  ],
   () => scheduleShareRebuild(true),
   { immediate: true }
 )

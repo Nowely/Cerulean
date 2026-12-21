@@ -223,9 +223,10 @@ defineExpose({ open: () => open.value = true })
     windowed
     no-back-layer
   >
-    <!-- Connect / Import form -->
+    <!-- Connect / Import form (kept mounted across scan/decrypt so typed fields survive Back/Cancel) -->
     <SyncConnectForm
-      v-if="mode === 'form'"
+      v-if="mode === 'form' || mode === 'scan' || mode === 'decrypt'"
+      v-show="mode === 'form'"
       :seed="formSeed"
       @scan="mode = 'scan'"
       @locked="openDecrypt"
@@ -235,14 +236,14 @@ defineExpose({ open: () => open.value = true })
 
     <!-- Camera QR scanner -->
     <QrScanner
-      v-else-if="mode === 'scan'"
+      v-if="mode === 'scan'"
       @detected="raw => handleIncomingRaw(raw, 'scan')"
       @cancel="mode = 'form'"
     />
 
     <!-- Decrypt passphrase prompt for v1e. encrypted links/tokens -->
     <SyncDecryptForm
-      v-else-if="mode === 'decrypt' && lockedToken"
+      v-if="mode === 'decrypt' && lockedToken"
       :key="lockedToken"
       :token="lockedToken"
       @decrypted="cfg => applyImportedConfig(cfg, 'Расшифровано — нажмите «Подключить»')"
@@ -251,13 +252,13 @@ defineExpose({ open: () => open.value = true })
 
     <!-- Share current S3 connection via QR code or connection string -->
     <SyncSharePanel
-      v-else-if="mode === 'share' && cloud.meta"
+      v-if="mode === 'share' && cloud.meta"
       :meta="cloud.meta"
     />
 
     <!-- Connected status view -->
     <div
-      v-else
+      v-if="mode === 'status' && cloud.meta"
       class="flex flex-col px-2 pt-1 pb-2"
       data-sync-on
     >
