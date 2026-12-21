@@ -47,14 +47,16 @@ defineProps<{
 const { isDesktop } = useScreen()
 const later = useLater()
 const open = defineModel<boolean>('open', { default: false })
-useBackLayer(() => open.value, () => {
+useBackLayer(() => !isDesktop.value && open.value, () => {
   open.value = false
 })
 // A phone sheet is mounted on first open and kept for its closing animation: a long page has a «⋯» on
 // every row, and a sheet each would cost seconds to open the page
 const used = ref(false)
 watch(open, (v) => {
-  if (v) used.value = true
+  if (!v) return
+  used.value = true
+  if (!later.ready.value) void later.load()
 }, { immediate: true })
 
 function openNow() {
@@ -183,7 +185,7 @@ const afterClose = () => setTimeout(() => setTimeout(run))
             >
               <div
                 v-if="gi > 0 && group.length"
-                class="mx-2 my-1 border-t border-default"
+                class="mx-2 my-1 border-t border-line"
                 role="separator"
               />
               <button

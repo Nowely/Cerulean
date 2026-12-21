@@ -22,16 +22,21 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ change: [patch: { glyph?: Glyph, color?: PageColor | null }] }>()
 const open = defineModel<boolean>('open', { default: false })
-useBackLayer(() => open.value, () => {
+const { isDesktop } = useScreen()
+useBackLayer(() => !isDesktop.value && open.value, () => {
   open.value = false
 })
-const { isDesktop } = useScreen()
 const later = useLater()
 
 const q = ref('')
 watch(open, (v) => {
   if (v) q.value = ''
 })
+function onEscapeKeyDown(e: KeyboardEvent) {
+  if (!q.value) return
+  e.preventDefault()
+  q.value = ''
+}
 const icons = computed(() => findGlyphs(q.value))
 const current = computed(() => props.glyph ?? 'doc')
 /** The selected icon shows in the page's colour, or neutral without one */
@@ -76,7 +81,8 @@ function openNow() {
       'aria-label': `Значок и цвет: ${title}`,
       // Typing finds an icon at once; closing gives focus back to where it was opened
       'onOpenAutoFocus': (e: Event) => { e.preventDefault(); field?.inputRef?.focus() },
-      'onCloseAutoFocus': (e: Event) => { e.preventDefault(); reference?.focus() }
+      'onCloseAutoFocus': (e: Event) => { e.preventDefault(); reference?.focus() },
+      onEscapeKeyDown
     }"
   >
     <template #content>
@@ -167,15 +173,15 @@ function openNow() {
     v-model:open="open"
     title="Значок и цвет"
     :description="title"
-    :content="{ onOpenAutoFocus: (e: Event) => e.preventDefault() }"
+    :content="{ onOpenAutoFocus: (e: Event) => e.preventDefault(), onEscapeKeyDown }"
   >
     <template #content>
       <div class="flex max-h-[85dvh] flex-col pb-[max(env(safe-area-inset-bottom),1.375rem)]">
-        <div class="shrink-0 pt-0.5 pr-2 pl-6">
+        <div class="shrink-0 pt-0.5 pr-4 pl-4">
           <h2 class="truncate text-sheet text-highlighted">
             Значок и цвет
           </h2>
-          <p class="truncate text-sm text-toned">
+          <p class="truncate text-13 text-toned">
             {{ title }}
           </p>
         </div>
@@ -199,6 +205,7 @@ function openNow() {
                 variant="ghost"
                 square
                 size="sm"
+                class="hit-44 relative"
                 aria-label="Очистить"
                 @click="q = ''"
               />
@@ -215,7 +222,6 @@ function openNow() {
           <ColorSwatches
             :model-value="color"
             :choices="PAGE_CHOICES"
-            spread
             class="px-3"
             @update:model-value="c => emit('change', { color: c })"
           />

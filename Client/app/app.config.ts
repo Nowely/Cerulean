@@ -202,7 +202,7 @@ export default {
           }
         },
         size: {
-          md: { item: 'min-h-9 px-2 py-1.5 gap-2.5 text-body', label: 'px-2 py-1.5 text-caption text-muted', itemLeadingIcon: 'size-4.5' }
+          md: { item: 'min-h-9 px-2 py-1.5 gap-2.5 text-body', label: 'px-2 py-1.5 text-caption text-toned', itemLeadingIcon: 'size-4.5' }
         }
       }
     },

@@ -19,11 +19,11 @@ import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useBoardDrag } from '~/composables/useBoardDrag'
 import { useStockSessions } from '~/composables/useStockSessions'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
-import { boardProp, filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
+import { asListed, boardProp, filterRecords, noValueLabel, sortRecords, type Group } from '~/domain/views'
 import { DUE_COLUMNS, dueBucketOf, dueForBoardColumn, type DueBucket } from '~/domain/boardDrag'
 import { nb } from '~/domain/text'
 import { recordSummary } from '~/domain/summary'
-import { isNorm, optionColor } from '~/domain/props'
+import { hasValue, isCounter, isNorm, isSystemPropType, optionColor, optionOf, quantityProp } from '~/domain/props'
 import { isInventoryRecord } from '~/domain/stock'
 import RecordMark from '../../common/RecordMark.vue'
 import CheckBox from '../../common/CheckBox.vue'
@@ -32,6 +32,7 @@ import AddRow from '../../common/AddRow.vue'
 import ActionMenu, { type MenuItem } from '../../overlay/ActionMenu.vue'
 import DueButton from '../../record/DueButton.vue'
 import InlinePropChip from '../../record/InlinePropChip.vue'
+import QuantityChip from '../../record/QuantityChip.vue'
 import StockStepper from '../../record/StockStepper.vue'
 
 interface BoardColumn {
@@ -83,32 +84,38 @@ const prop = computed(() => boardProp(props.page, props.view.groupBy))
 
 /** The column a phone shows */
 const stage = ref<string | null>(null)
-const { stockOpen, stockRecords, liveRecords } = useStockSessions(props)
+const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions(props)
 const columns = computed<BoardColumn[]>(() => {
-  const list = liveRecords(sortRecords(
+  // Bucket using frozen stock/edit snapshots first, then map live records per column (matches ListLayout)
+  const list = sortRecords(
     filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page),
     props.view.sort,
     { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
-  ))
+  )
+  const live = (recs: Rec[]) => stockSessions.value.size ? liveRecords(recs) : recs
   if (byDue.value) {
     const buckets: Record<DueBucket, Rec[]> = { late: [], today: [], tomorrow: [], week: [], later: [], none: [] }
     for (const r of list) buckets[dueBucketOf(r.due, now.value)].push(r)
     return DUE_COLUMNS
       .filter(col => col.id !== 'late' || buckets.late.length > 0 || (stage.value === 'late' && !isDesktop.value))
-      .map(col => ({ id: col.id, name: col.name, color: null, tone: col.tone, records: buckets[col.id] }))
+      .map(col => ({ id: col.id, name: col.name, color: null, tone: col.tone, records: live(buckets[col.id]) }))
   }
   if (!prop.value) return []
   const opts = prop.value.options ?? []
+  const allowed = props.view.selectFilters?.[prop.value.id]
+  const filteredOpts = allowed?.length ? opts.filter(o => allowed.includes(o.id)) : opts
+  const activeOpts = filteredOpts.length ? filteredOpts : opts
+  const filterExcludesNone = Boolean(allowed?.length && filteredOpts.length)
   // A column of an option is named by its pill (v23); «Без статуса» stays plain text
-  const cols: BoardColumn[] = opts.map(o => ({
+  const cols: BoardColumn[] = activeOpts.map(o => ({
     id: o.id,
     name: o.name,
     color: optionColor(opts, o) as PageColor | null,
-    records: list.filter(r => r.values[prop.value!.id] === o.id)
+    records: live(list.filter(r => r.values[prop.value!.id] === o.id))
   }))
-  const none = list.filter(r => !opts.some(o => o.id === r.values[prop.value!.id]))
+  const none = live(list.filter(r => !opts.some(o => o.id === r.values[prop.value!.id])))
   // «Без статуса» shows while something has no value, and on a phone while it is the open column, even emptied
-  return none.length || (stage.value === 'none' && !isDesktop.value)
+  return !filterExcludesNone && (none.length || (stage.value === 'none' && !isDesktop.value))
     ? [{ id: 'none', name: noValueLabel(prop.value), color: null, records: none }, ...cols]
     : cols
 })
@@ -132,10 +139,12 @@ watch([() => props.page.id, byDue, prop, stage, () => props.readonly, isDesktop,
   }
   if (dueMode) {
     const due = col ? dueForBoardColumn(col as DueBucket, null, ts) : null
-    boardAim.value = { pageId, dueDate: due?.date ?? null }
+    const colLabel = due ? DUE_COLUMNS.find(c => c.id === col)?.name : undefined
+    boardAim.value = { pageId, label: colLabel, dueDate: due?.date ?? null }
     return
   }
-  boardAim.value = { pageId, propId: p!.id, optionId: !col || col === 'none' ? null : col }
+  const opt = col && col !== 'none' ? p!.options?.find(o => o.id === col) : undefined
+  boardAim.value = { pageId, label: opt?.name, propId: p!.id, optionId: opt?.id ?? null }
 }, { immediate: true })
 onBeforeUnmount(() => {
   if (boardAim.value?.pageId === props.page.id) boardAim.value = null
@@ -148,17 +157,56 @@ const shown = computed(() => {
   return columns.value.map(c => ({ ...c, records: c.records.filter(matches) })).filter(c => c.records.length)
 })
 
+const qtyPropId = computed(() => {
+  const q = quantityProp(props.page)
+  return q && isCounter(props.page, q) ? q.id : undefined
+})
+
 /** Shown custom properties (excluding the grouping select column itself and stock norms) */
 const shownProps = computed(() => {
-  const out: { field: PropDef, stock?: StockConfig }[] = []
+  const out: { field: PropDef, stock?: StockConfig, qty: boolean }[] = []
   for (const key of props.view.shown) {
     if (key === 'due' || key === 'note') continue
     const p = props.page.props.find(x => x.id === key)
     if (!p || p.id === prop.value?.id || isNorm(props.page, p)) continue
-    out.push({ field: p, stock: props.page.stocks?.find(s => s.amountProp === p.id && s.normProp === p.normProp) })
+    const stock = props.page.stocks?.find(s => s.amountProp === p.id && s.normProp === p.normProp)
+    out.push({ field: p, stock, qty: !stock && p.id === qtyPropId.value })
   }
   return out
 })
+
+const isInv = (r: Rec) => isInventoryRecord(props.page, props.view, asListed(r, data.leaving))
+
+function hasCardProps(r: Rec): boolean {
+  const canStartDesktop = isDesktop.value && !props.readonly && !props.selecting && !r.done && !r.parentId
+  for (const { field, stock, qty } of shownProps.value) {
+    const val = r.values[field.id]
+    if (stock) {
+      if ((typeof val === 'number' && Number.isFinite(val)) || canStartDesktop) return true
+      continue
+    }
+    if (qty) {
+      const filled = typeof val === 'string' ? val.trim().length > 0 : hasValue(val)
+      if (filled || canStartDesktop) return true
+      continue
+    }
+    if (isSystemPropType(field.type)) return true
+    if (field.type === 'checkbox') {
+      if (!props.readonly || val === true) return true
+      continue
+    }
+    if (field.type === 'select') {
+      if (optionOf(field, val)) return true
+      continue
+    }
+    if (field.type === 'number') {
+      if (hasValue(val) || (canStartDesktop && isCounter(props.page, field))) return true
+      continue
+    }
+    if (hasValue(val)) return true
+  }
+  return false
+}
 
 /** Subitems progress summary (independent of due date so subitems never hide the deadline) */
 function subsOf(r: Rec): string | null {
@@ -217,7 +265,7 @@ function moveTo(rec: Rec, colId: string) {
 
 // ---------- pointer drag-and-drop ----------
 
-const dragDisabled = computed(() => Boolean(props.readonly || props.selecting || props.matches))
+const dragDisabled = computed(() => Boolean(props.readonly || props.selecting || props.matches || stockSessions.value.size > 0))
 const drag = useBoardDrag({
   disabled: () => dragDisabled.value,
   isDesktop: () => isDesktop.value,
@@ -230,10 +278,42 @@ const drag = useBoardDrag({
     placeCard(rec, fromColId, toColId, index)
   }
 })
+function onCardDown(e: PointerEvent, recId: Id, colId: string) {
+  if (recId in data.leaving) return
+  drag.onCardPointerDown(e, recId, colId)
+}
 watch(dragDisabled, (off) => {
   if (off) drag.cancel()
 })
 useFreezeHeader('board-drag', () => Boolean(drag.active.value))
+
+// Discreet inline column creation on Select boards
+const addingCol = ref(false)
+const newColName = ref('')
+const newColInput = useTemplateRef<HTMLInputElement>('newColInput')
+async function startAddColumn() {
+  addingCol.value = true
+  newColName.value = ''
+  await nextTick()
+  newColInput.value?.focus()
+}
+function submitColumn(raw = newColName.value) {
+  if (!prop.value) {
+    addingCol.value = false
+    return
+  }
+  const created = data.addPropOption(props.page.id, prop.value.id, raw)
+  addingCol.value = false
+  newColName.value = ''
+  if (!created) return
+  const currentFilter = props.view.selectFilters?.[prop.value.id]
+  if (currentFilter?.length && !currentFilter.includes(created.id)) {
+    data.updateView(props.page.id, props.view.id, {
+      selectFilters: { ...props.view.selectFilters, [prop.value.id]: [...currentFilter, created.id] }
+    })
+  }
+  if (!isDesktop.value) stage.value = created.id
+}
 
 const draggedRec = computed(() => drag.active.value ? data.records[drag.active.value.id] ?? null : null)
 const ghostStyle = computed(() => {
@@ -327,7 +407,7 @@ function addProp() {
     from: 'board',
     type: 'select',
     onCreate: (p) => {
-      data.updateView(pageId, viewId, { groupBy: p.id })
+      if (p.type === 'select') data.updateView(pageId, viewId, { groupBy: p.id })
     }
   })
 }
@@ -409,7 +489,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     <!-- Stage strip: single flat pill per stage; pins sticky at top during mobile long-press drag so pills act as drop targets -->
     <div
       v-if="!isDesktop && !matches"
-      class="flex flex-wrap gap-1.5 px-4 pt-2.5 pb-1.5 transition-colors"
+      class="flex flex-wrap items-center gap-x-1.5 gap-y-2 px-4 pt-2.5 pb-1.5 transition-colors"
       :class="drag.active.value?.mode === 'mobile' ? 'sticky top-(--sticky-top,0px) z-20 border-b border-line bg-canvas/95 backdrop-blur-xs' : ''"
       role="tablist"
       aria-label="Колонки"
@@ -421,14 +501,20 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         role="tab"
         :data-board-pill="c.id"
         :aria-selected="stage === c.id"
-        class="inline-flex h-8 max-w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-chip px-2.5 text-sm transition-all"
+        class="hit-y-44 relative inline-flex min-h-9 max-w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-chip px-2.5 text-sm transition-all"
         :class="[
           drag.active.value?.target?.kind === 'pill' && drag.active.value.target.colId === c.id
             ? 'scale-[1.03] bg-accent-soft font-medium text-accent-ink ring-2 ring-accent'
             : stage === c.id
-              ? 'bg-elev font-medium text-highlighted shadow-card ring-1 ring-inset ring-line2'
-              : 'bg-card text-toned active:bg-pressed',
-          c.tone === 'warn' && stage !== c.id ? 'text-warn' : ''
+              ? 'bg-elev font-medium shadow-card ring-1 ring-inset ring-line2'
+              : 'bg-card active:bg-pressed',
+          drag.active.value?.target?.kind === 'pill' && drag.active.value.target.colId === c.id
+            ? ''
+            : c.tone === 'warn'
+              ? 'text-warn'
+              : stage === c.id
+                ? 'text-highlighted'
+                : 'text-toned'
         ]"
         @click="stage = c.id"
       >
@@ -441,6 +527,37 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         <span class="truncate">{{ c.name }}</span>
         <span class="text-xs text-dimmed tabular-nums">{{ c.records.length }}</span>
       </button>
+      <template v-if="!byDue && prop && !readonly && !selecting && !drag.active.value">
+        <form
+          v-if="addingCol"
+          class="inline-flex items-center"
+          @submit.prevent="submitColumn()"
+        >
+          <input
+            ref="newColInput"
+            v-model="newColName"
+            type="text"
+            placeholder="Новая колонка"
+            aria-label="Название новой колонки"
+            class="h-9 w-36 rounded-chip bg-elev px-2.5 text-input text-highlighted ring-1 ring-inset ring-accent outline-none placeholder:text-dimmed"
+            @keydown.esc.prevent="addingCol = false"
+            @blur="newColName.trim() ? submitColumn() : (addingCol = false)"
+          >
+        </form>
+        <button
+          v-else
+          type="button"
+          class="hit-y-44 relative inline-flex h-9 w-11 shrink-0 cursor-pointer items-center justify-center rounded-chip bg-card text-toned transition-colors active:bg-pressed"
+          aria-label="Добавить колонку"
+          data-board-add-col
+          @click="startAddColumn"
+        >
+          <UIcon
+            name="i-lucide-plus"
+            class="size-4"
+          />
+        </button>
+      </template>
     </div>
 
     <div
@@ -490,9 +607,10 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             :class="[
               selecting && selectedIds?.has(r.id) ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev dark:border-line2',
               drag.active.value?.id === r.id ? 'opacity-35' : '',
-              !dragDisabled ? 'select-none [-webkit-touch-callout:none] touch-pan-y lg:cursor-grab lg:active:cursor-grabbing' : ''
+              r.id in data.leaving ? 'animate-leave' : '',
+              !dragDisabled ? 'select-none [-webkit-touch-callout:none] max-lg:touch-pan-y lg:cursor-grab lg:active:cursor-grabbing' : ''
             ]"
-            @pointerdown="e => drag.onCardPointerDown(e, r.id, c.id)"
+            @pointerdown="e => onCardDown(e, r.id, c.id)"
             @keydown="e => onCardKeydown(e, r, c, idx)"
           >
             <span
@@ -508,7 +626,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               />
             </span>
             <span
-              v-else-if="!isInventoryRecord(page, view, r)"
+              v-else-if="!isInv(r)"
               data-board-no-drag
               class="mt-0.5 shrink-0"
             >
@@ -533,7 +651,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               >
                 <span
                   class="text-record"
-                  :class="r.done && !isInventoryRecord(page, view, r) ? 'text-dimmed line-through' : 'text-highlighted'"
+                  :class="r.done && !isInv(r) ? 'text-dimmed line-through' : 'text-highlighted'"
                 >{{ nb(r.text) }}</span>
                 <span
                   v-if="subsOf(r)"
@@ -541,9 +659,9 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                 >{{ subsOf(r) }}</span>
               </button>
               <div
-                v-if="r.due || shownProps.length"
+                v-if="r.due || hasCardProps(r)"
                 data-board-no-drag
-                class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-meta text-toned lg:pt-1"
+                class="flex min-h-7.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-4.5 pt-1 pb-0.5 text-meta text-toned lg:gap-y-1 lg:pt-1 lg:pb-0"
                 :class="{ 'pointer-events-none': selecting }"
               >
                 <DueButton
@@ -554,16 +672,27 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                   @open-change="open => stockOpen(r.id, open)"
                 />
                 <template
-                  v-for="{ field, stock } in shownProps"
+                  v-for="{ field, stock, qty } in shownProps"
                   :key="field.id"
                 >
                   <StockStepper
                     v-if="stock"
-                    class="mt-1.5 mb-1 lg:mt-1 lg:mb-0"
                     :page="page"
                     :rec="r"
                     :stock="stock"
                     :readonly="readonly || selecting || (view.stock?.mode === 'buy' && r.id in data.leaving)"
+                    :hide-empty="!isDesktop"
+                    flush
+                    @open-change="stockOpen"
+                  />
+                  <QuantityChip
+                    v-else-if="qty"
+                    :page="page"
+                    :rec="r"
+                    :prop="field"
+                    :readonly="readonly || selecting"
+                    :hide-empty="!isDesktop"
+                    flush
                     @open-change="stockOpen"
                   />
                   <InlinePropChip
@@ -572,6 +701,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                     :rec="r"
                     :prop="field"
                     :readonly="readonly || selecting"
+                    :hide-empty="!isDesktop"
                     @open-change="stockOpen"
                   />
                 </template>
@@ -592,12 +722,12 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             <div
               v-if="!readonly && !selecting && nextOf(c.id)"
               class="order-2 basis-full pb-1 lg:hidden"
-              :class="isInventoryRecord(page, view, r) ? 'pl-2.5' : 'pl-9.5'"
+              :class="isInv(r) ? 'pl-2.5' : 'pl-9.5'"
             >
               <button
                 type="button"
                 data-board-no-drag
-                class="hit-44 relative -mt-1 inline-flex h-7.5 cursor-pointer items-center gap-1.5 text-meta font-medium text-accent-ink"
+                class="hit-y-44 relative mt-1.5 inline-flex min-h-8.5 cursor-pointer items-center gap-1.5 text-meta font-medium text-accent-ink"
                 @click="moveTo(r, nextOf(c.id)!.id)"
               >
                 В «{{ nextOf(c.id)!.name }}»<UIcon
@@ -643,6 +773,16 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           @add="(text, skipped) => emit('add', text, skipped, columnSeed(c))"
         />
       </section>
+
+      <div
+        v-if="!byDue && prop && !readonly && !selecting && !matches && isDesktop"
+        class="w-56 shrink-0 pt-1"
+      >
+        <AddRow
+          label="Новая колонка"
+          @add="text => submitColumn(text)"
+        />
+      </div>
     </div>
 
     <!-- Floating dragged card ghost -->
@@ -652,12 +792,15 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
     >
       <div
         data-board-ghost
-        class="pointer-events-none fixed top-0 left-0 z-50 rounded-card border border-line2 bg-elev pr-3 py-1.5 shadow-float"
+        class="pointer-events-none fixed top-0 left-0 z-50 rounded-card border border-line2 bg-elev py-1.5 pr-3 shadow-float ring ring-ring"
         :style="ghostStyle"
         aria-hidden="true"
       >
         <div class="flex items-start">
-          <span class="shrink-0">
+          <span
+            v-if="!isInv(draggedRec)"
+            class="shrink-0"
+          >
             <RecordMark
               :rec="draggedRec"
               :page="page"
@@ -665,7 +808,10 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
               :tabbable="false"
             />
           </span>
-          <div class="min-w-0 flex-1 pt-1.5">
+          <div
+            class="min-w-0 flex-1 pt-1.5"
+            :class="isInv(draggedRec) ? 'pl-3' : ''"
+          >
             <div class="truncate text-record text-highlighted">
               {{ nb(draggedRec.text) }}
             </div>

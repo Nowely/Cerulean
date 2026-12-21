@@ -30,7 +30,6 @@ const titleParts = computed(() => trimmed.value ? splitMatch(titleText.value, tr
 const asPage = computed(() => props.hit.kind === 'record' && !trimmed.value && !!props.hit.rec.glyph)
 const subtitle = computed(() => {
   if (props.hit.kind === 'page') return pageLine(props.hit.page)
-  if (asPage.value && props.layout === 'mobile') return data.placeOf(props.hit.rec).title
   return recLine(props.hit.rec)
 })
 </script>
@@ -120,7 +119,7 @@ const subtitle = computed(() => {
       />
       <button
         type="button"
-        class="flex min-h-10 min-w-0 flex-1 cursor-pointer flex-col justify-center py-1.5 pr-2 text-left"
+        class="flex min-h-11 min-w-0 flex-1 cursor-pointer flex-col justify-center py-1.5 pr-2 text-left"
         @click="emit('pick')"
       >
         <span

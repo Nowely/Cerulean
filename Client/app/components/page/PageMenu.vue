@@ -47,11 +47,16 @@ const system = computed(() => props.page.kind !== 'page')
 const describing = ref(false)
 const moving = ref(false)
 const distilling = ref(false)
+const distillMounted = ref(false)
 const savingTemplate = ref(false)
 const saveTemplateUsed = ref(false)
 function openSaveTemplate() {
   saveTemplateUsed.value = true
   savingTemplate.value = true
+}
+function openDistill() {
+  distillMounted.value = true
+  distilling.value = true
 }
 
 async function copy() {
@@ -131,7 +136,7 @@ const items = computed<MenuItem[][]>(() => {
     })
     primary.push({ label: 'Заметка к странице', icon: 'i-cer-note', value: noteWords.value || undefined, onSelect: note })
     if (!props.home && !onlyCollects(props.page) && canDistill(bodyOf(props.page))) {
-      primary.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', opens: true, onSelect: () => distilling.value = true })
+      primary.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', opens: true, onSelect: openDistill })
     }
     if (!props.home && !onlyCollects(props.page)) {
       primary.push({ label: 'Шаблоны записей', icon: 'cer:stamp', value: props.page.templates?.length ? String(props.page.templates.length) : undefined, opens: true, onSelect: openTemplates })
@@ -212,9 +217,10 @@ const items = computed<MenuItem[][]>(() => {
   />
 
   <DistillSheet
-    v-if="distilling"
+    v-if="distillMounted"
     v-model:open="distilling"
     :target="{ kind: 'page', pageId: page.id }"
     :doc="bodyOf(page)"
+    @closed="distillMounted = false"
   />
 </template>

@@ -200,7 +200,7 @@ defineExpose({
       <button
         v-if="moreCount"
         type="button"
-        class="h-11 w-full cursor-pointer rounded-item text-sm text-accent-ink hover:bg-muted active:bg-pressed"
+        class="h-11 w-full cursor-pointer rounded-item text-sm text-accent-ink hover:bg-hover active:bg-pressed"
         @click="append"
       >
         Показать ещё {{ moreCount }}
@@ -215,7 +215,7 @@ defineExpose({
         <button
           v-if="picker?.single"
           type="button"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned hover:bg-muted active:bg-pressed"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned hover:bg-hover active:bg-pressed"
           @click="choose(null)"
         >
           <PageTile :glyph="page.glyph" />
@@ -225,7 +225,7 @@ defineExpose({
           v-for="p in targets"
           :key="p.id"
           type="button"
-          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted hover:bg-muted active:bg-pressed"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted hover:bg-hover active:bg-pressed"
           @click="choose(p.id)"
         >
           <PageTile

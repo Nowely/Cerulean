@@ -5,6 +5,7 @@ import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, R
 import { uid } from '~/domain/ids'
 import { undoProps, type PropertyState } from '~/domain/propUndo'
 import { convertValues, hasValue, isListCounter, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList, quantityProp } from '~/domain/props'
+import { fold } from '~/domain/text'
 import { clonePlain, same } from './helpers'
 
 function withoutEmptyCounters(views: ViewDef[], ids: Id[]): ViewDef[] {
@@ -153,7 +154,7 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
     const prop = page?.props.find(p => p.id === propId && p.type === 'select')
     const clean = rawName.trim()
     if (!page || !prop || !clean) return null
-    const existing = (prop.options ?? []).find(o => o.name.trim().toLowerCase() === clean.toLowerCase())
+    const existing = (prop.options ?? []).find(o => fold(o.name.trim()) === fold(clean))
     if (existing) return existing
     const list = prop.options ?? []
     const option: PropOption = { id: uid('o'), name: clean, color: color ?? nextColor(list) }

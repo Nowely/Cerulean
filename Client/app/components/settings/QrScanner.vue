@@ -12,6 +12,7 @@ interface BarcodeDetectorLike {
 }
 interface BarcodeDetectorCtor {
   new (opts?: { formats?: string[] }): BarcodeDetectorLike
+  getSupportedFormats?: () => Promise<string[]>
 }
 
 const videoEl = useTemplateRef<HTMLVideoElement>('videoEl')
@@ -39,6 +40,14 @@ onMounted(async () => {
     status.value = 'unsupported'
     return
   }
+  if (Ctor.getSupportedFormats) {
+    const formats = await Ctor.getSupportedFormats().catch((): string[] => [])
+    if (stopped) return
+    if (!formats.includes('qr_code')) {
+      status.value = 'unsupported'
+      return
+    }
+  }
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' } },
@@ -55,6 +64,10 @@ onMounted(async () => {
     }
     video.srcObject = stream
     await video.play()
+    if (stopped) {
+      stopCamera()
+      return
+    }
     status.value = 'scanning'
     const detector = new Ctor({ formats: ['qr_code'] })
     let missTicks = 0
@@ -63,6 +76,7 @@ onMounted(async () => {
       try {
         if (videoEl.value.readyState >= 2) {
           const hits = await detector.detect(videoEl.value)
+          if (stopped) return
           let sawWrong = false
           for (const h of hits) {
             const raw = h.rawValue?.trim()
@@ -91,7 +105,8 @@ onMounted(async () => {
     }
     timer = setTimeout(() => void tick(), 160)
   } catch (err) {
-    const name = err instanceof Error ? err.name : ''
+    stopCamera()
+    const name = (err as { name?: string } | null)?.name ?? ''
     status.value = name === 'NotAllowedError' || name === 'PermissionDeniedError' ? 'denied' : 'error'
   }
 })
@@ -158,6 +173,7 @@ onBeforeUnmount(stopCamera)
     <div class="flex justify-end">
       <UButton
         size="lg"
+        class="lg:h-9 lg:text-sm"
         @click="emit('cancel')"
       >
         Назад

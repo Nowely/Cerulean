@@ -84,16 +84,33 @@ const SUBITEMS_KEY = '__subitems__'
 
 // A just-created empty property stays visible until its editor closes.
 const added = ref<Id[]>([])
+const activePropKeys = ref<Id[]>([])
 const showHidden = ref(false)
 const labelMenuKey = ref<Id | null>(null)
+const labelMenuMountedKey = ref<Id | null>(null)
+const linkingOpen = ref(false)
+const linkingMounted = ref(false)
+watch(linkingOpen, (v) => {
+  if (v) linkingMounted.value = true
+})
 watch(() => props.rec.id, () => {
   added.value = []
+  activePropKeys.value = []
   showHidden.value = false
   labelMenuKey.value = null
+  labelMenuMountedKey.value = null
+  linkingOpen.value = false
+  linkingMounted.value = false
 })
 const cardProps = computed(() => page.value ? propList(page.value).filter(p => p.display) : [])
 function isRowVisible(p: ListedProp): boolean {
-  if (added.value.includes(p.key) || p.display === 'always') return true
+  if (
+    added.value.includes(p.key)
+    || activePropKeys.value.includes(p.key)
+    || labelMenuKey.value === p.key
+    || labelMenuMountedKey.value === p.key
+    || p.display === 'always'
+  ) return true
   if (p.display === 'never') return false
   return p.key === 'due' ? !!props.rec.due : hasValue(props.rec.values[p.key])
 }
@@ -113,7 +130,11 @@ const subitemsRowVisible = computed(() => {
 })
 const subitemsHidden = computed(() => hasSubitemsProp.value && !subitemsRowVisible.value)
 const hiddenCount = computed(() => hiddenRows.value.length + (subitemsHidden.value ? 1 : 0))
-const showSubitemsRow = computed(() => hasSubitemsProp.value && (subitemsRowVisible.value || (!glance.value && showHidden.value)))
+const showSubitemsRow = computed(() =>
+  (hasSubitemsProp.value && (subitemsRowVisible.value || (!glance.value && showHidden.value)))
+  || labelMenuKey.value === SUBITEMS_KEY
+  || labelMenuMountedKey.value === SUBITEMS_KEY
+)
 
 const values: Record<string, InstanceType<typeof PropValue> | null> = {}
 const keepValue = (key: string, el: unknown) => {
@@ -161,14 +182,33 @@ function disableSubitems() {
 async function deleteProperty(prop: PropDef) {
   if (!page.value) return
   labelMenuKey.value = null
+  labelMenuMountedKey.value = null
   const done = await applyPropertyChange(data.removeProp(page.value.id, prop.id))
   if (!done) return
   const what = done.count ? ` (было в ${done.count} ${plural(done.count, RECORD_FORMS)})` : ''
   undoNotice(`Свойство «${prop.name}» удалено${what}`, done.undo)
 }
 
+function propOpenChange(key: Id, open: boolean) {
+  if (open && !activePropKeys.value.includes(key)) {
+    activePropKeys.value = [...activePropKeys.value, key]
+  }
+}
+
 function valueClosed(key: Id) {
   added.value = added.value.filter(id => id !== key)
+  activePropKeys.value = activePropKeys.value.filter(id => id !== key)
+}
+
+function onLabelMenuOpen(key: Id, open: boolean) {
+  if (open) labelMenuMountedKey.value = key
+  labelMenuKey.value = open ? key : null
+}
+
+function onLabelMenuClosed(key: Id) {
+  if (labelMenuKey.value !== key && labelMenuMountedKey.value === key) {
+    labelMenuMountedKey.value = null
+  }
 }
 
 async function startAddSub() {
@@ -184,6 +224,14 @@ function addSub(text: string) {
   if (!canAddSub.value) return
   subsOpen.value = true
   data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text }, 'inline')
+}
+
+const bodyField = useTemplateRef<InstanceType<typeof BodyField>>('bodyField')
+function onCanvasClick(e: MouseEvent) {
+  if (!full.value) return
+  if (window.getSelection()?.toString()) return
+  if ((e.target as Element | null)?.closest('.ProseMirror, button, a, input, [contenteditable]')) return
+  bodyField.value?.focus('end')
 }
 
 function openSub(r: Rec) {
@@ -273,7 +321,7 @@ function openPlace() {
         <!-- Parent record property row (only on subitems) -->
         <div
           v-if="parent"
-          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
+          class="flex min-h-11 items-center gap-2.5 lg:min-h-9 lg:gap-3"
           data-parent-prop
         >
           <span class="flex w-26.5 shrink-0 items-center gap-1.5 text-meta text-toned sm:w-32.5 lg:gap-2">
@@ -286,7 +334,7 @@ function openPlace() {
           <div class="flex min-w-0 flex-1 items-center">
             <button
               type="button"
-              class="-ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-0.5 text-left text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
+              class="hit-y-44 relative -ml-1.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-0.5 text-left text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
               @click="openPlace"
             >
               <span class="truncate">{{ parent.text }}</span>
@@ -297,7 +345,7 @@ function openPlace() {
         <div
           v-for="p in renderedRows"
           :key="p.key"
-          class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3"
+          class="flex min-h-11 items-center gap-2.5 lg:min-h-9 lg:gap-3"
         >
           <!-- All card labels control visibility. Only page-defined properties can be edited or deleted. -->
           <AdaptiveOverlay
@@ -306,12 +354,13 @@ function openPlace() {
             :title="p.name"
             width="w-60"
             align="start"
-            @update:open="v => labelMenuKey = v ? p.key : null"
+            @update:open="v => onLabelMenuOpen(p.key, v)"
+            @closed="onLabelMenuClosed(p.key)"
           >
             <template #trigger>
               <button
                 type="button"
-                class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
+                class="hit-y-44 relative -ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
                 :aria-label="`Свойство «${p.name}»`"
                 :aria-expanded="labelMenuKey === p.key"
                 data-prop-label
@@ -327,7 +376,7 @@ function openPlace() {
               <button
                 v-if="p.prop"
                 type="button"
-                class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                 @click="editProperty(p.prop)"
               >
                 <UIcon
@@ -347,7 +396,7 @@ function openPlace() {
                 v-for="opt in DISPLAY_MODES"
                 :key="opt.value"
                 type="button"
-                class="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9"
                 :aria-pressed="p.display === opt.value"
                 @click="setDisplay(p.key, opt.value)"
               >
@@ -359,10 +408,10 @@ function openPlace() {
                 />
               </button>
               <template v-if="p.prop && !isStockProperty(page, p.prop.id)">
-                <div class="mx-3 my-1 border-t border-default" />
+                <div class="mx-3 my-1 border-t border-line" />
                 <button
                   type="button"
-                  class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+                  class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                   @click="deleteProperty(p.prop)"
                 >
                   <UIcon
@@ -392,6 +441,7 @@ function openPlace() {
               :due="p.key === 'due'"
               :readonly="glance"
               table
+              @open-change="on => propOpenChange(p.key, on)"
               @closed="valueClosed(p.key)"
             />
           </div>
@@ -403,19 +453,20 @@ function openPlace() {
           class="flex flex-col"
           data-subitems-prop
         >
-          <div class="flex min-h-8.5 items-center gap-2.5 lg:min-h-9 lg:gap-3">
+          <div class="flex min-h-11 items-center gap-2.5 lg:min-h-9 lg:gap-3">
             <AdaptiveOverlay
               v-if="!glance && page"
               :open="labelMenuKey === SUBITEMS_KEY"
               title="Подпункты"
               width="w-60"
               align="start"
-              @update:open="v => labelMenuKey = v ? SUBITEMS_KEY : null"
+              @update:open="v => onLabelMenuOpen(SUBITEMS_KEY, v)"
+              @closed="onLabelMenuClosed(SUBITEMS_KEY)"
             >
               <template #trigger>
                 <button
                   type="button"
-                  class="-ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
+                  class="hit-y-44 relative -ml-1.5 flex w-28 shrink-0 cursor-pointer items-center gap-1.5 rounded-item px-1.5 py-1 text-left text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed sm:w-34 lg:gap-2"
                   aria-label="Свойство «Подпункты»"
                   :aria-expanded="labelMenuKey === SUBITEMS_KEY"
                   data-subitems-label
@@ -435,7 +486,7 @@ function openPlace() {
                   v-for="opt in DISPLAY_MODES"
                   :key="opt.value"
                   type="button"
-                  class="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                  class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9"
                   :aria-pressed="subitemsDisplay === opt.value"
                   @click="setSubitemsDisplay(opt.value)"
                 >
@@ -447,10 +498,10 @@ function openPlace() {
                   />
                 </button>
                 <template v-if="page.kind === 'page' && !subs.length">
-                  <div class="mx-3 my-1 border-t border-default" />
+                  <div class="mx-3 my-1 border-t border-line" />
                   <button
                     type="button"
-                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+                    class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                     @click="disableSubitems"
                   >
                     <UIcon
@@ -476,7 +527,7 @@ function openPlace() {
               <button
                 v-if="subs.length"
                 type="button"
-                class="-ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
+                class="hit-y-44 relative -ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:text-sm"
                 :aria-expanded="subsOpen"
                 data-subitems-toggle
                 @click="subsOpen = !subsOpen"
@@ -491,7 +542,7 @@ function openPlace() {
               <button
                 v-if="canAddSub && subs.length"
                 type="button"
-                class="hit-44 relative flex size-7 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                class="hit-y-44 relative flex size-9 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-7"
                 aria-label="Добавить подпункт"
                 data-subitems-add
                 @click="startAddSub"
@@ -504,7 +555,7 @@ function openPlace() {
               <button
                 v-else-if="canAddSub"
                 type="button"
-                class="-ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:text-sm"
+                class="hit-y-44 relative -ml-1.5 inline-flex h-7 cursor-pointer items-center gap-1 rounded-item px-1.5 text-record text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:text-sm"
                 data-subitems-add
                 @click="startAddSub"
               >
@@ -557,13 +608,13 @@ function openPlace() {
       <!-- Inline Notion footer: expand hidden/empty properties + direct 1-tap new property catalog -->
       <div
         v-if="!glance && (hiddenCount || page?.kind === 'page')"
-        class="flex flex-wrap items-center gap-x-1 gap-y-0.5"
-        :class="parent || renderedRows.length || showSubitemsRow ? 'mt-0.5' : ''"
+        class="flex flex-wrap items-center gap-x-1 gap-y-2.5 lg:gap-y-0.5"
+        :class="parent || renderedRows.length || showSubitemsRow ? 'mt-1.5 lg:mt-0.5' : ''"
       >
         <button
           v-if="hiddenCount"
           type="button"
-          class="hit-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          class="hit-y-44 relative -ml-2 inline-flex h-8 cursor-pointer items-center gap-1 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           :aria-expanded="showHidden"
           data-toggle-hidden-props
           @click="showHidden = !showHidden"
@@ -577,7 +628,7 @@ function openPlace() {
         <button
           v-if="page?.kind === 'page'"
           type="button"
-          class="hit-44 relative z-10 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          class="hit-y-44 relative z-10 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-item px-2 text-meta text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           :class="!hiddenCount ? '-ml-2' : ''"
           aria-label="Добавить свойство"
           aria-haspopup="dialog"
@@ -596,10 +647,13 @@ function openPlace() {
     <!-- Document canvas: separated cleanly from properties by a subtle hairline -->
     <div
       class="relative isolate mt-2 border-t border-line pt-2.5 pb-1 lg:mt-3.5 lg:pt-3.5"
-      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-12': full }]"
+      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-24 pb-8': full }]"
+      :data-body-keep="full ? '' : undefined"
+      @click="onCanvasClick"
     >
       <BodyField
         :key="rec.id"
+        ref="bodyField"
         :owner="{ kind: 'record', id: rec.id }"
         :doc="bodyOf(rec)"
         placeholder="Нажмите, чтобы написать заметку…"
@@ -611,7 +665,7 @@ function openPlace() {
 
     <!-- Связано: bidirectional links with quiet inline + Связать right on full record header -->
     <section
-      v-if="links.length"
+      v-if="links.length || linkingOpen || linkingMounted"
       class="mt-2"
       :aria-labelledby="linksTitle"
     >
@@ -627,7 +681,9 @@ function openPlace() {
         </h2>
         <LinkPicker
           v-if="full"
+          v-model:open="linkingOpen"
           :rec="rec"
+          @closed="linkingMounted = false"
         >
           <button
             type="button"

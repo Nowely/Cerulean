@@ -66,7 +66,11 @@ const props = withDefaults(defineProps<{
   purchase?: boolean
   inStockSection?: boolean
   dropTarget?: boolean
-}>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
+  /** Calendar undated rows: show 1-tap DueButton to schedule directly */
+  showDuePicker?: boolean
+  /** Collecting calendar rows: show host page badge under title */
+  showOrigin?: boolean
+}>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false, showDuePicker: false, showOrigin: false })
 
 const emit = defineEmits<{
   'open': []
@@ -134,6 +138,7 @@ const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.valu
 const inbox = computed(() => props.page.kind === 'inbox')
 const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
 const inboxDue = computed(() => moving.value && props.view?.layout === 'list' && props.view.shown.includes('due'))
+const addDue = computed(() => inboxDue.value || (props.showDuePicker && !props.readonly && !props.selecting && (props.view?.shown ?? ['due']).includes('due')))
 const qtyProp = computed(() => {
   const prop = quantityProp(props.page)
   return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
@@ -184,7 +189,7 @@ const hasQtyValue = computed(() => {
   return typeof value === 'string' ? value.trim().length > 0 : hasValue(value)
 })
 const showQuantity = computed(() => !!qtyProp.value && (hasQtyValue.value || showEmpty(qtyProp.value.id)))
-const starters = computed(() => canStart.value && props.view?.layout !== 'list')
+const starters = computed(() => canStart.value && props.view?.layout !== 'list' && (props.view?.layout !== 'calendar' || isDesktop.value))
 const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
 
@@ -195,8 +200,8 @@ const right = computed(() => {
   for (const key of shown) {
     if (key === 'due') {
       const due = props.rec.due
-      if (!due || inboxDue.value) continue
-      if (late.value || !props.day || due.time) out.push({ key, due: true })
+      if (!due || addDue.value) continue
+      if (late.value || !props.day || due.time || due.repeat) out.push({ key, due: true })
       continue
     }
     if (key === 'note') continue
@@ -525,6 +530,10 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :class="rec.done && !inventory ? 'text-dimmed line-through' : 'text-highlighted'"
             >{{ nb(rec.text) }}</span>
             <span
+              v-if="showOrigin && page.title"
+              class="truncate text-caption text-dimmed"
+            >{{ page.title }}</span>
+            <span
               v-if="noteLine"
               class="text-meta leading-4.25 break-words text-toned"
               :class="hasStock ? 'line-clamp-1 lg:line-clamp-2' : 'line-clamp-2'"
@@ -549,7 +558,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
 
           <!-- On a phone, 26px controls plus 18px between lines keep the 44px hit areas apart. -->
           <span
-            v-if="subs.length || right.length || inboxDue"
+            v-if="subs.length || right.length || addDue"
             class="mt-2 flex max-w-full shrink-0 flex-wrap items-center gap-x-1.5 self-start pl-0.5 text-meta text-toned tabular-nums max-lg:min-h-6.5 max-lg:gap-y-4.5 lg:mt-1.75 lg:gap-y-1.5"
             :class="{ 'pointer-events-none': selecting }"
           >
@@ -589,7 +598,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               @escape-close="restoreStarterFocus"
             />
             <DueButton
-              v-if="inboxDue"
+              v-if="addDue"
               :rec="rec"
               @open-change="open => emit('due-open', rec.id, open)"
             />
@@ -642,7 +651,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
         >
           <button
             type="button"
-            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-default bg-default text-highlighted active:bg-pressed"
+            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-line bg-default text-highlighted active:bg-pressed"
             :aria-label="`Меньше: ${rec.text}`"
             :disabled="selecting"
             @click="step(-1)"
@@ -658,7 +667,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           >{{ stock.value }}</span>
           <button
             type="button"
-            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-default bg-default text-highlighted active:bg-pressed"
+            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-line bg-default text-highlighted active:bg-pressed"
             :aria-label="`Больше: ${rec.text}`"
             :disabled="selecting"
             @click="step(1)"

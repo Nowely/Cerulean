@@ -4,7 +4,7 @@
 // the glyph of the page the thing lives in and its name, at most 136 on a phone and 220 on desktop, cut with «…». «Ещё…»
 // at the right end opens «Связать» with the query typed; with no match it stands alone. The dock grows while it shows and
 // nothing else moves. On desktop the chip Enter takes is marked; ↑/↓ move the mark (the field takes the keys).
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Id } from '~/domain/types'
 import type { Hit } from '~/domain/search'
 import type { MentionTarget } from '~/domain/body'
@@ -14,13 +14,23 @@ import { useDataStore } from '~/stores/data'
 import { useScreen } from '~/composables/useScreen'
 import LinkPicker from '../record/LinkPicker.vue'
 
-defineProps<{
-  mention: FieldMention
+const props = defineProps<{
+  mention: FieldMention | null
 }>()
+const more = defineModel<boolean>('more', { default: false })
 const emit = defineEmits<{ pick: [{ id: Id, name: string }], closed: [] }>()
 const data = useDataStore()
 const { isDesktop } = useScreen()
-const more = ref(false)
+// Keep the mention snapshot alive while LinkPicker is open and finishing its close transition.
+const latched = ref<FieldMention | null>(props.mention)
+const moreMounted = ref(false)
+watch(() => props.mention, (m) => {
+  if (m) latched.value = m
+})
+watch(more, (v) => {
+  if (v) moreMounted.value = true
+})
+const shown = computed(() => props.mention ?? (more.value || moreMounted.value ? latched.value : null))
 
 const glyphOf = (t: MentionTarget) => {
   const page = t.kind === 'page' ? data.pages[t.id] : data.pages[t.pageId ?? '']
@@ -31,10 +41,16 @@ const where = (t: MentionTarget) => t.kind === 'record' ? `, ${data.pages[t.page
 function fromMore(h: Hit) {
   emit('pick', h.kind === 'page' ? { id: h.page.id, name: h.page.title } : { id: h.rec.id, name: h.rec.text })
 }
+function onClosed() {
+  moreMounted.value = false
+  if (!props.mention) latched.value = null
+  emit('closed')
+}
 </script>
 
 <template>
   <div
+    v-if="shown"
     class="mb-1 flex h-11 items-start pl-3.75 lg:mb-2 lg:h-10 lg:items-end"
     role="group"
     aria-label="Упомянуть"
@@ -42,11 +58,11 @@ function fromMore(h: Hit) {
   >
     <div class="flex h-11 min-w-0 flex-1 flex-wrap content-start items-center gap-2 overflow-hidden pt-1 lg:h-9 lg:pt-0">
       <button
-        v-for="(t, i) in mention.items"
+        v-for="(t, i) in shown.items"
         :key="t.id"
         type="button"
-        class="flex h-9 max-w-34 min-w-0 cursor-pointer items-center gap-1.75 rounded-item pr-3 pl-2.25 text-sm text-highlighted ring ring-default ring-inset active:bg-chip-pressed dark:ring-0 dark:active:bg-chip-elev-pressed lg:max-w-55 lg:hover:bg-chip-pressed lg:dark:hover:bg-chip-elev-pressed"
-        :class="isDesktop && mention.hi === i ? 'bg-chip-pressed dark:bg-chip-elev-pressed' : 'bg-chip dark:bg-chip-elev'"
+        class="hit-y-44 relative flex h-9 max-w-34 min-w-0 cursor-pointer items-center gap-1.75 rounded-item pr-3 pl-2.25 text-sm text-highlighted ring ring-line ring-inset active:bg-chip-pressed dark:ring-0 dark:active:bg-chip-elev-pressed lg:max-w-55 lg:hover:bg-chip-pressed lg:dark:hover:bg-chip-elev-pressed"
+        :class="isDesktop && shown.hi === i ? 'bg-chip-pressed dark:bg-chip-elev-pressed' : 'bg-chip dark:bg-chip-elev'"
         :aria-label="`Упомянуть «${t.name}»${where(t)}`"
         @pointerdown.prevent
         @mousedown.prevent
@@ -61,11 +77,11 @@ function fromMore(h: Hit) {
     </div>
     <LinkPicker
       v-model:open="more"
-      :query="mention.query"
+      :query="shown.query"
       mention
       heading="Связать"
       @pick="fromMore"
-      @closed="emit('closed')"
+      @closed="onClosed"
     >
       <button
         type="button"

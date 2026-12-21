@@ -48,7 +48,7 @@ function detail(i: Item): string {
 
 function restore(i: Item) {
   if (i.kind === 'page') {
-    data.restorePage(i.page.id)
+    if (!data.restorePage(i.page.id)) return
     const id = i.page.id
     notify(`Страница «${i.page.title || 'Без названия'}» вернулась`, { label: 'Открыть', run: () => router.push(`/p/${id}`) })
   } else {
@@ -170,7 +170,7 @@ function empty() {
         <li
           v-for="i in items"
           :key="keyOf(i)"
-          class="group flex min-h-12 items-center gap-2 rounded-chip pr-1 pl-2 lg:hover:bg-muted"
+          class="group flex min-h-12 items-center gap-2 rounded-chip pr-1 pl-2 lg:hover:bg-hover"
         >
           <span
             class="flex size-6 shrink-0 items-center justify-center"
@@ -197,7 +197,7 @@ function empty() {
               color="primary"
               variant="ghost"
               size="sm"
-              class="px-1.5 text-sm font-normal"
+              class="hit-y-44 relative px-1.5 text-sm font-normal"
               @click="restore(i)"
             >
               Вернуть

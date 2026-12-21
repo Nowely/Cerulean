@@ -7,6 +7,7 @@ import CaptureChips from '../common/CaptureChips.vue'
 
 defineProps<{
   screenDay: string | null
+  boardStage?: string | null
   detectedDept: string | null
   captured: CapturedChip[]
   template: RecTemplate | null
@@ -37,6 +38,17 @@ const emit = defineEmits<{
         <span>На {{ screenDay }}</span>
       </span>
       <span
+        v-if="boardStage"
+        class="inline-flex items-center gap-1 text-toned"
+        data-tray-stage
+      >
+        <UIcon
+          name="i-lucide-columns-3"
+          class="size-3.5 shrink-0 text-dimmed"
+        />
+        <span>В «{{ boardStage }}»</span>
+      </span>
+      <span
         v-if="detectedDept"
         class="inline-flex items-center gap-1 text-toned"
         data-tray-dept
@@ -54,7 +66,7 @@ const emit = defineEmits<{
       <button
         v-if="template"
         type="button"
-        class="relative inline-flex cursor-pointer items-center gap-1 font-medium text-accent-ink hover:underline after:absolute after:-inset-x-1 after:-inset-y-2"
+        class="-my-1.5 inline-flex cursor-pointer items-center gap-1 py-1.5 font-medium text-accent-ink hover:underline"
         :aria-label="`Шаблон: ${template.name}. Убрать шаблон`"
         @pointerdown.prevent
         @mousedown.prevent

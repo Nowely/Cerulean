@@ -38,7 +38,7 @@ function bump(field: 'amount' | 'norm', delta: -1 | 1) {
       <div class="flex items-center gap-1">
         <button
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-base text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-base text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:size-9"
           :aria-label="`Уменьшить ${field.action}`"
           @click="bump(field.key, -1)"
         >
@@ -51,11 +51,11 @@ function bump(field: 'amount' | 'norm', delta: -1 | 1) {
           type="text"
           inputmode="decimal"
           :placeholder="field.placeholder"
-          class="h-10 min-w-0 flex-1 rounded-item bg-default px-2 text-center text-input text-highlighted tabular-nums ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
+          class="h-11 min-w-0 flex-1 rounded-item bg-default px-2 text-center text-input text-highlighted tabular-nums ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent lg:h-9.5"
         >
         <button
           type="button"
-          class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-base text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item bg-btn text-base text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:size-9"
           :aria-label="`Увеличить ${field.action}`"
           @click="bump(field.key, 1)"
         >
@@ -74,8 +74,8 @@ function bump(field: 'amount' | 'norm', delta: -1 | 1) {
       :id="`${id}-unit`"
       v-model="draft.unit"
       type="text"
-      :placeholder="amountProp?.unit"
-      class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
+      :placeholder="amountProp?.unit || 'Например, шт'"
+      class="h-11 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent lg:h-9.5"
     >
   </div>
 </template>

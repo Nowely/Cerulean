@@ -57,7 +57,22 @@ function onSearchEsc(e: KeyboardEvent) {
         aria-label="Найти свойство"
         class="w-full"
         @keydown.esc="onSearchEsc"
-      />
+      >
+        <template
+          v-if="query"
+          #trailing
+        >
+          <UButton
+            icon="i-lucide-x"
+            variant="ghost"
+            square
+            size="xs"
+            class="hit-44 relative"
+            aria-label="Очистить"
+            @click="query = ''"
+          />
+        </template>
+      </UInput>
     </div>
     <ul
       v-bind="drag.group('props')"
@@ -70,12 +85,24 @@ function onSearchEsc(e: KeyboardEvent) {
         class="rounded-item"
         :class="LIFTED"
       >
+        <div
+          v-if="p.key === 'note'"
+          class="flex min-h-11 w-full items-center gap-2.5 rounded-item px-2.5 text-left lg:min-h-9.5"
+        >
+          <UIcon
+            :name="TYPE_ICONS[p.type]"
+            class="size-4 shrink-0 text-toned"
+          />
+          <span class="min-w-0 flex-1 truncate text-highlighted">{{ p.name }}</span>
+          <span class="shrink-0 text-13 text-toned">встроенное</span>
+          <span class="w-4 shrink-0" />
+        </div>
         <button
+          v-else
           type="button"
-          class="flex min-h-11 w-full items-center gap-2.5 rounded-item px-2.5 text-left transition-colors lg:min-h-9.5"
-          :class="p.key === 'note' ? 'cursor-default' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
-          :aria-label="p.key === 'note' ? `${p.name}, встроенное` : `Изменить «${p.name}»`"
-          @click="p.key !== 'note' && emit('edit', p.key)"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          :aria-label="`Изменить «${p.name}»`"
+          @click="emit('edit', p.key)"
         >
           <UIcon
             :name="p.prop?.normProp ? 'i-lucide-package' : TYPE_ICONS[p.type]"
@@ -84,13 +111,8 @@ function onSearchEsc(e: KeyboardEvent) {
           <span class="min-w-0 flex-1 truncate text-highlighted">{{ p.name }}</span>
           <span class="shrink-0 text-13 text-toned">{{ p.builtin ? 'встроенное' : TYPE_NAMES[p.type] }}</span>
           <UIcon
-            v-if="p.key !== 'note'"
             name="i-lucide-chevron-right"
             class="size-4 shrink-0 text-dimmed"
-          />
-          <span
-            v-else
-            class="w-4 shrink-0"
           />
         </button>
         <button
@@ -111,14 +133,23 @@ function onSearchEsc(e: KeyboardEvent) {
         </button>
       </li>
     </ul>
-    <p
-      v-if="isFiltered && !filteredRows.length"
-      class="px-2.5 py-2 text-sm text-toned"
-    >
-      Свойств не найдено
-    </p>
     <div
-      class="mx-2 my-1 border-t border-default"
+      v-if="isFiltered && !filteredRows.length"
+      class="flex items-center justify-between gap-2 px-2.5 py-1.5"
+    >
+      <p class="text-sm text-toned">
+        Свойств не найдено
+      </p>
+      <button
+        type="button"
+        class="min-h-11 shrink-0 cursor-pointer rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover active:bg-pressed lg:min-h-8"
+        @click="query = ''"
+      >
+        Сбросить
+      </button>
+    </div>
+    <div
+      class="mx-2 my-1 border-t border-line"
       role="separator"
     />
     <button

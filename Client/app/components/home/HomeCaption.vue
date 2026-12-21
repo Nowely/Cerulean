@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, useTemplateRef, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Section } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useSide } from '~/composables/useSide'
@@ -43,12 +43,15 @@ function cancel() {
   renaming.value = false
   emit('done')
 }
+onBeforeUnmount(() => {
+  if (renaming.value) emit('done')
+})
 </script>
 
 <template>
   <div
-    class="group/cap sticky top-(--sticky-top,0px) z-2 mt-2 flex h-7 items-center transition-[top] duration-200 ease-out lg:mt-3 lg:h-7.5"
-    :class="side ? 'bg-side' : 'bg-canvas'"
+    class="group/cap sticky top-(--sticky-top,0px) z-2 mt-2 flex items-center transition-[top] duration-200 ease-out lg:mt-3"
+    :class="[side ? 'bg-side' : 'bg-canvas', renaming ? 'min-h-10 py-0.5' : 'h-7 lg:h-7.5']"
   >
     <input
       v-if="renaming"
@@ -56,7 +59,7 @@ function cancel() {
       v-model="draft"
       class="h-9 min-w-0 flex-1 rounded-item bg-default px-2 text-input text-highlighted ring ring-accent outline-none"
       aria-label="Название секции"
-      @keydown.enter.prevent="save"
+      @keydown.enter.prevent="e => !e.isComposing && save()"
       @keydown.esc="cancel"
       @blur="save"
     >
@@ -67,7 +70,7 @@ function cancel() {
     >
       <button
         type="button"
-        class="hit-44 relative flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-item px-2.5 text-left text-cap text-toned transition-colors hover:text-highlighted"
+        class="hit-y-44 relative flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-item px-2.5 text-left text-cap text-toned transition-colors hover:text-highlighted"
         :aria-expanded="!folded"
         @click="emit('toggle')"
       >
@@ -96,7 +99,7 @@ function cancel() {
     >
       <button
         type="button"
-        class="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
+        class="hit-y-44 relative flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:text-highlighted active:bg-pressed lg:w-8"
         :class="side ? 'hover:bg-side-hover' : 'hover:bg-hover'"
         aria-label="Новая страница"
         data-new-page

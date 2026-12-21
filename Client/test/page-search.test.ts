@@ -78,3 +78,13 @@ it('keeps folding independent of search and applies view rules to branches, sele
   expect(rows[1]!.rec.parentId).toBe(child.id)
   expect(matchedRows([hidden], hits).map(row => row.rec.text)).toEqual(['Проект закрыт'])
 })
+
+it('keeps just-ticked leaving records visible under open and due search status filters', () => {
+  const page = newPage({ title: 'Задачи' })
+  const rec = newRecord({ pageId: page.id, text: 'Купить билеты', done: true, due: { date: '2026-12-22' } })
+  const leaving = { [rec.id]: false }
+  expect(search('билеты', [page], [rec], { titlesOnly: false, sectionId: null, status: 'open' })).toEqual([])
+  expect(search('билеты', [page], [rec], { titlesOnly: false, sectionId: null, status: 'due' })).toEqual([])
+  expect(search('билеты', [page], [rec], { titlesOnly: false, sectionId: null, status: 'open', leaving })).toHaveLength(1)
+  expect(search('билеты', [page], [rec], { titlesOnly: false, sectionId: null, status: 'due', leaving })).toHaveLength(1)
+})

@@ -14,6 +14,7 @@ import { pathOf, type Target } from '~/composables/usePeek'
 import { FIND_STATUSES, findEmptyMessage, findHitKey } from '~/composables/useFindRows'
 import { useNow } from '~/composables/useNow'
 import { search, type Hit, type SearchStatus } from '~/domain/search'
+import { asListed } from '~/domain/views'
 import { openedHits } from '~/domain/opened'
 import { useOpened } from '~/composables/useOpened'
 import PageView from '../page/PageView.vue'
@@ -100,7 +101,12 @@ const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
   if (!term) {
     // The six things opened last, pages and records, newest first (v24, item 16)
     const hits = openedHits(opened.list.value, data.pages, data.records, inSection)
-      .filter(h => status.value === 'all' ? true : h.kind === 'record' && (status.value === 'open' ? !h.rec.done : (!h.rec.done && !!h.rec.due)))
+      .filter((h) => {
+        if (status.value === 'all') return true
+        if (h.kind !== 'record') return false
+        const listed = asListed(h.rec, data.leaving)
+        return status.value === 'open' ? !listed.done : (!listed.done && !!listed.due)
+      })
     return hits.length ? [{ label: 'Открыто недавно', hits }] : []
   }
   const hits = search(term, data.livePages.filter(p => p.kind !== 'today'), data.liveRecords, {
@@ -108,7 +114,8 @@ const groups = computed<{ label: string, hits: Hit[] }[]>(() => {
     sectionId: inSection,
     status: status.value,
     now: now.value,
-    nameOf: data.nameOf
+    nameOf: data.nameOf,
+    leaving: data.leaving
   })
   return [
     { label: 'Страницы', hits: hits.filter(h => h.kind === 'page') },
@@ -178,6 +185,11 @@ function closeScreen() {
   open.value = false
 }
 
+function flushQuery() {
+  clearTimeout(qTimer)
+  debouncedQ.value = q.value
+}
+
 /** «Записать «гараж»»: closes Поиск and sends through Главная's composer without hijacking an open desktop page */
 function write() {
   const t = q.value.trim()
@@ -198,17 +210,17 @@ function clearOrClose() {
 }
 
 async function onKey(e: KeyboardEvent) {
-  if (e.key === 'ArrowDown') {
+  const inListNav = e.target === input.value || (e.target instanceof Node && !!listEl.value?.contains(e.target))
+  if (e.key === 'ArrowDown' && inListNav) {
     e.preventDefault()
     selectIdx(Math.min(Math.max(0, flat.value.length - 1), active.value + 1))
-  } else if (e.key === 'ArrowUp') {
+  } else if (e.key === 'ArrowUp' && inListNav) {
     e.preventDefault()
     selectIdx(Math.max(0, active.value - 1))
-  } else if (e.key === 'Enter' && e.target === input.value) {
+  } else if (e.key === 'Enter' && e.target === input.value && !e.isComposing) {
     e.preventDefault()
     if (q.value !== debouncedQ.value) {
-      clearTimeout(qTimer)
-      debouncedQ.value = q.value
+      flushQuery()
       // Let the results watcher restore the selected key or choose the new first hit.
       await nextTick()
     }
@@ -259,7 +271,7 @@ async function onKey(e: KeyboardEvent) {
             </button>
           </label>
         </div>
-        <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-default px-4 pb-3">
+        <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line px-4 pb-3">
           <USelect
             v-if="data.sectionList.length"
             v-model="sectionValue"
@@ -290,7 +302,7 @@ async function onKey(e: KeyboardEvent) {
             ref="listEl"
             role="listbox"
             class="min-h-0 overflow-y-auto overscroll-contain p-2"
-            :class="none ? 'flex-1' : 'w-3/5 shrink-0 border-r border-default'"
+            :class="none ? 'flex-1' : 'w-3/5 shrink-0 border-r border-line'"
             aria-label="Найденное"
           >
             <template
@@ -311,7 +323,7 @@ async function onKey(e: KeyboardEvent) {
                 :data-find-idx="item.idx"
                 :aria-selected="item.idx === active"
                 class="flex min-h-11 cursor-pointer items-start gap-3 rounded-chip px-2"
-                :class="item.idx === active ? 'bg-elevated' : 'hover:bg-muted'"
+                :class="item.idx === active ? 'bg-elevated' : 'hover:bg-hover'"
                 @mouseenter="selectIdx(item.idx)"
                 @click="pick(item.hit)"
               >
@@ -342,7 +354,7 @@ async function onKey(e: KeyboardEvent) {
                 <button
                   v-if="section"
                   type="button"
-                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover"
                   @click="sectionId = null"
                 >
                   Искать везде
@@ -350,17 +362,17 @@ async function onKey(e: KeyboardEvent) {
                 <button
                   v-if="status !== 'all'"
                   type="button"
-                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                  class="h-8 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover"
                   @click="status = 'all'"
                 >
                   Показать все
                 </button>
                 <button
                   type="button"
-                  class="h-8 min-w-0 cursor-pointer truncate rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                  class="h-8 min-w-0 cursor-pointer truncate rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover"
                   @click="write"
                 >
-                  Записать «{{ q.trim() }}»
+                  Записать «{{ debouncedQ.trim() }}»
                 </button>
               </div>
             </li>
@@ -375,7 +387,7 @@ async function onKey(e: KeyboardEvent) {
               <button
                 v-if="status !== 'all' || section"
                 type="button"
-                class="-mx-2.5 mt-1.5 h-8 cursor-pointer rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-muted"
+                class="-mx-2.5 mt-1.5 h-8 cursor-pointer rounded-chip px-2.5 text-sm font-medium text-accent-ink hover:bg-hover"
                 @click="status = 'all'; sectionId = null"
               >
                 Показать все
@@ -413,7 +425,7 @@ async function onKey(e: KeyboardEvent) {
             </template>
           </div>
         </div>
-        <footer class="flex shrink-0 items-center gap-4 border-t border-default px-4 py-2.5 text-13 text-toned">
+        <footer class="flex shrink-0 items-center gap-4 border-t border-line px-4 py-2.5 text-13 text-toned">
           <span class="flex items-center gap-1.5"><UKbd value="↑" /><UKbd
             value="↓"
             class="-ml-1"
@@ -434,6 +446,7 @@ async function onKey(e: KeyboardEvent) {
     :groups="groups"
     :restored="restored"
     @close="closeScreen"
+    @flush="flushQuery"
     @pick="pick"
     @write="write"
   />

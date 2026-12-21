@@ -234,15 +234,32 @@ export function nextColor(options: PropOption[]): PageColor {
   return PAGE_COLORS.find(c => !used.has(c)) ?? PAGE_COLORS[options.length % PAGE_COLORS.length]!
 }
 
-/** Safe external URL (allows http/https/mailto; prepends https:// for bare domains). */
+const EXPLICIT_SCHEME = /^[a-z][a-z\d+.-]*:/i
+const HOST_PORT = /^(?:localhost|[a-z\d][a-z\d.-]*):\d+(?:[/?#]|$)/i
+const BARE_INTRANET_OR_LOCAL = /^(?:localhost(?::\d+)?(?:[/?#]|$)|[a-z][a-z\d-]*(?::\d+|[/?#])|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:[/?#]|$)|\[[0-9a-f:]+\](?::\d+)?(?:[/?#]|$))/i
+const MAILTO_ADDR = /^[^@\s]+@[^@\s]+$/
+
+/** Safe external URL (allows http/https/mailto; prepends https:// only for genuine hosts, never bare words or relative paths). */
 export function safeHref(raw: string): string | null {
   const trimmed = raw.trim()
-  if (!trimmed) return null
-  const candidate = /^[a-z][a-z\d+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`
+  if (!trimmed || /\s/.test(trimmed)) return null
+  const hasScheme = EXPLICIT_SCHEME.test(trimmed) && !HOST_PORT.test(trimmed)
+  if (!hasScheme && (/^[/#?.]/.test(trimmed) || (!trimmed.includes('.') && !BARE_INTRANET_OR_LOCAL.test(trimmed)))) return null
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`
   try {
     const url = new URL(candidate)
-    if (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:') return url.href
-    return null
+    if (url.protocol === 'mailto:') {
+      const addr = decodeURIComponent(url.pathname).trim()
+      return MAILTO_ADDR.test(addr) ? url.href : null
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    if (!url.hostname) return null
+    if (!hasScheme) {
+      const host = url.hostname.toLowerCase()
+      if (host.startsWith('.') || host.endsWith('.') || host.includes('..')) return null
+      if (host !== 'localhost' && !host.includes('.') && !host.startsWith('[') && !BARE_INTRANET_OR_LOCAL.test(trimmed)) return null
+    }
+    return url.href
   } catch {
     return null
   }

@@ -218,12 +218,14 @@ export const useDataStore = defineStore('data', () => {
   const sectionList = computed(() => Object.values(sections.value).sort((a, b) => a.order - b.order))
   /** «Мои страницы»: pages without a section and outside Избранное, newest first by creation (a list you aim at must not reorder) */
   const recentlyMade = computed(() => livePages.value
-    .filter(p => p.kind === 'page' && !p.sectionId && p.favorite === null)
+    .filter(p => p.kind === 'page' && (!p.sectionId || !sections.value[p.sectionId]) && p.favorite === null)
     .sort((a, b) => b.createdAt - a.createdAt))
 
   /** The legacy order is the baseline until a person drags; favourites stay in their section's order. */
   function homePages(sectionId: Id | null): Page[] {
-    const list = livePages.value.filter(p => p.sectionId === sectionId && (sectionId !== null || p.kind === 'page'))
+    const list = livePages.value.filter(p => sectionId === null
+      ? p.kind === 'page' && (!p.sectionId || !sections.value[p.sectionId])
+      : p.sectionId === sectionId)
     if (sectionId === null) list.sort((a, b) => b.createdAt - a.createdAt)
     return homeOrder(list, sectionId)
   }
@@ -1474,8 +1476,12 @@ export const useDataStore = defineStore('data', () => {
     updatePage(id, { deletedAt: Date.now(), favorite: null })
   }
 
-  function restorePage(id: Id) {
-    updatePage(id, { deletedAt: null })
+  function restorePage(id: Id): boolean {
+    const page = pages.value[id]
+    if (!page || !page.deletedAt) return false
+    const orphan = page.sectionId && !sections.value[page.sectionId]
+    updatePage(id, orphan ? { deletedAt: null, sectionId: null } : { deletedAt: null })
+    return true
   }
 
   /** Opening a page: «новых» count from now on; the previous moment is returned to highlight what is new */
@@ -2531,13 +2537,15 @@ export const useDataStore = defineStore('data', () => {
   /** Everything is replaced; sync's own meta (its key, tombstones, stamps) only when `sync` hands it on */
   async function replaceAll(data: Dataset, keep: Partial<Settings> = {}, words: Learned = {}, kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps } | null = null) {
     if (!storage.value || storageError.value) throw new Error('Storage unavailable')
-    const safePages = data.pages.map(p => (p.kind === 'inbox' || p.kind === 'today') && p.deletedAt ? { ...p, deletedAt: null } : p)
+    const safePages = data.pages.map(p => (p.kind === 'inbox' || p.kind === 'today') && p.deletedAt
+      ? { ...p, deletedAt: null, ...(kept ? { updatedAt: stamp() } : {}) }
+      : p)
     if (!safePages.some(p => p.kind === 'inbox') || !safePages.some(p => p.kind === 'today')) {
       const fallback = firstRun(Date.now(), madeOnDesk()).pages
       for (const kind of ['inbox', 'today'] as const) {
         if (!safePages.some(p => p.kind === kind)) {
           const base = fallback.find(p => p.kind === kind)
-          if (base) safePages.push(base)
+          if (base) safePages.push(kept ? { ...base, updatedAt: stamp() } : base)
         }
       }
     }
@@ -2571,21 +2579,22 @@ export const useDataStore = defineStore('data', () => {
    */
   async function importSnapshot(s: Snapshot) {
     const { provider, apiKey, baseUrl, modelId, keyState } = settings.value
+    const copy: Snapshot = plain(s)
     let kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps } | null = null
     if (cloud.value) {
       const g: Gone = plain(gone.value)
       for (const kind of SYNC_KINDS) {
-        const ids = new Set<Id>(s[kind].map(x => x.id))
+        const ids = new Set<Id>(copy[kind].map(x => x.id))
         const at = stamp()
         for (const x of kind === 'entries' ? entries.value : Object.values(kind === 'pages' ? pages.value : kind === 'records' ? records.value : sections.value)) {
           if (!ids.has(x.id)) g[kind][x.id] = at
         }
-        for (const x of s[kind]) x.updatedAt = stamp()
+        for (const x of copy[kind]) x.updatedAt = stamp()
       }
       kept = { cloud: plain(cloud.value), gone: g, stamps: { settings: stamp(), learned: stamp() } }
     }
-    const migrated = migrateDataset(s, s.schemaVersion ?? 0).data
-    await replaceAll(migrated, { ...s.settings, provider, apiKey, baseUrl, modelId, keyState, ...keeping() }, s.learned, kept)
+    const migrated = migrateDataset(copy, copy.schemaVersion ?? 0).data
+    await replaceAll(migrated, { ...copy.settings, provider, apiKey, baseUrl, modelId, keyState, ...keeping() }, copy.learned, kept)
     if (kept) changed()
   }
 

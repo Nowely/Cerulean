@@ -1,6 +1,6 @@
 // Pointer-driven Kanban drag-and-drop for BoardLayout (desktop 2D multi-column + mobile long-press reorder & stage pill drop).
 // Supports dual-axis edge auto-scrolling, Escape cancellation before AppShell, and click suppression after drop.
-import { onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
 import type { Id } from '~/domain/types'
 import { swallowNextClick } from '~/utils/swallowClick'
 import {
@@ -52,11 +52,15 @@ export function useBoardDrag(opts: BoardDragOptions) {
     startY: number
     lastX: number
     lastY: number
+    /** Layout geometry: multi-column board (>= 900px) vs single-column + sticky stage pills (< 900px) */
     mode: 'desktop' | 'mobile'
+    /** Input modality: touch requires long-press hold; mouse/pen starts after drag slop */
+    hold: boolean
     timer?: ReturnType<typeof setTimeout>
   } | null = null
 
   let raf = 0
+  let remeasureRaf = 0
   let lastPillId: string | null = null
   let cachedCols: BoardColBox[] | null = null
   let cachedPills: BoardPillBox[] | null = null
@@ -95,6 +99,12 @@ export function useBoardDrag(opts: BoardDragOptions) {
     if (!root) return
     cachedCols = measureCols(root)
     cachedPills = active.value?.mode === 'mobile' ? measurePills(root) : null
+  }
+
+  function onResize() {
+    const cur = active.value
+    if (!cur) return
+    updateHit(cur.x, cur.y, true)
   }
 
   function updateHit(x: number, y: number, remeasure = false) {
@@ -167,7 +177,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
     clearTimeout(p.timer)
     p.timer = undefined
     const rect = p.cardEl.getBoundingClientRect()
-    if (p.mode === 'mobile') {
+    if (p.hold) {
       navigator.vibrate?.(10)
       ;(document.activeElement as HTMLElement | null)?.blur?.()
     }
@@ -186,8 +196,18 @@ export function useBoardDrag(opts: BoardDragOptions) {
       mode: p.mode
     }
     document.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', onResize)
     refreshGeometry()
     updateHit(p.lastX, p.lastY)
+    // Remeasure after Vue flushes the sticky mobile stage strip onto the DOM
+    if (p.mode === 'mobile') {
+      void nextTick(() => {
+        remeasureRaf = requestAnimationFrame(() => {
+          remeasureRaf = 0
+          if (active.value) updateHit(active.value.x, active.value.y, true)
+        })
+      })
+    }
     raf = requestAnimationFrame(tickScroll)
   }
 
@@ -205,7 +225,7 @@ export function useBoardDrag(opts: BoardDragOptions) {
     pending.lastY = e.clientY
     if (!active.value) {
       const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY)
-      if (pending.mode === 'desktop') {
+      if (!pending.hold) {
         if (dist >= DESKTOP_SLOP) lift()
       } else if (dist > MOBILE_SLOP) {
         cancel()
@@ -249,12 +269,17 @@ export function useBoardDrag(opts: BoardDragOptions) {
       cancelAnimationFrame(raf)
       raf = 0
     }
+    if (remeasureRaf) {
+      cancelAnimationFrame(remeasureRaf)
+      remeasureRaf = 0
+    }
     lastPillId = null
     active.value = null
     window.removeEventListener('pointermove', onPointerMove)
     window.removeEventListener('pointerup', onPointerUp)
     window.removeEventListener('pointercancel', onPointerCancel)
     window.removeEventListener('touchmove', onTouchMove)
+    window.removeEventListener('resize', onResize)
     window.removeEventListener('contextmenu', preventContext, true)
     document.removeEventListener('keydown', onKeyDown, true)
   }
@@ -272,7 +297,8 @@ export function useBoardDrag(opts: BoardDragOptions) {
     const cardEl = e.currentTarget as HTMLElement | null
     if (!cardEl) return
 
-    const mode: 'desktop' | 'mobile' = opts.isDesktop() && !isTouch ? 'desktop' : 'mobile'
+    const mode: 'desktop' | 'mobile' = opts.isDesktop() ? 'desktop' : 'mobile'
+    const hold = isTouch
     pending = {
       id: recId,
       fromColId: colId,
@@ -282,12 +308,13 @@ export function useBoardDrag(opts: BoardDragOptions) {
       startY: e.clientY,
       lastX: e.clientX,
       lastY: e.clientY,
-      mode
+      mode,
+      hold
     }
     window.addEventListener('pointermove', onPointerMove, { passive: false })
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerCancel)
-    if (mode === 'mobile') {
+    if (hold) {
       window.addEventListener('contextmenu', preventContext, true)
       window.addEventListener('touchmove', onTouchMove, { passive: false })
       pending.timer = setTimeout(lift, MOBILE_HOLD_MS)

@@ -67,7 +67,7 @@ export function startPage(): Id {
   const last = lastPage()
   if (last) {
     const p = data.pages[last]
-    return p && !p.deletedAt ? p.id : data.inbox.id
+    return p && !p.deletedAt && p.kind !== 'template' ? p.id : data.inbox.id
   }
   const start = data.livePages.find(p => p.title === 'Быстрый старт' && data.liveRecords.some(r => r.pageId === p.id && r.seed))
   return start?.id ?? data.inbox.id
@@ -91,7 +91,17 @@ export function useOpenedTracking() {
   }
   watch(() => route.path, (path) => {
     const m = /^\/(p|r)\/([^/]+)/.exec(path)
-    if (m && data[m[1] === 'p' ? 'pages' : 'records'][m[2]!]) opened.touch({ kind: m[1] === 'p' ? 'page' : 'record', id: m[2]! })
-    if (m?.[1] === 'p' && data.pages[m[2]!]) keepLast(m[2]!)
+    if (!m) return
+    const id = m[2]!
+    if (m[1] === 'p') {
+      const p = data.pages[id]
+      if (p && !p.deletedAt && p.kind !== 'template') {
+        opened.touch({ kind: 'page', id })
+        keepLast(id)
+      }
+    } else {
+      const rec = data.records[id]
+      if (rec && !rec.deletedAt) opened.touch({ kind: 'record', id })
+    }
   }, { immediate: true })
 }

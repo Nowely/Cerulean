@@ -3,7 +3,7 @@
 // exactly like the text (BodyView draws it until the editor is ready); focused, the editing bar takes the composer's slot
 // of its surface (useBodyEditing) and drives it through `actions`. Every change saves, debounced; leaving the text saves
 // at once. Mentions feed «Связано» through the store.
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor, Range } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
@@ -17,6 +17,7 @@ import { useUiStore } from '~/stores/ui'
 import { useFind } from '~/composables/useFind'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
+import { useBackLayer } from '~/composables/useBackLayer'
 import { useBodyEditing, type BodyActions, type BodyKind, type BodySession, type SlashItem } from '~/composables/useBodyEditing'
 import { bodyExtensions, INPUT_RULES, MENTION_KEY, SLASH_KEY } from './extensions'
 import { bodyLineHeight, settleEdges } from './settle'
@@ -64,10 +65,15 @@ function rank(query: string): MentionTarget[] {
 /** What the store holds as far as this editor knows: a change from elsewhere (undo, another tab) is anything else */
 let stored = JSON.stringify(props.doc ?? null)
 let pending = false
+let latestDirty: BodyDoc | null | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 
-function scheduleSave() {
+function scheduleSave(ed?: Editor) {
   pending = true
+  if (ed && !ed.isDestroyed) {
+    const json = ed.getJSON() as BodyDoc
+    latestDirty = isEmptyDoc(json) ? null : json
+  }
   clearTimeout(timer)
   timer = setTimeout(flush, 400)
 }
@@ -78,21 +84,46 @@ function flush() {
   if (!pending) return
   pending = false
   const ed = editor.value
-  if (!ed || ed.isDestroyed) return
-  const json = ed.getJSON() as BodyDoc
-  const next = isEmptyDoc(json) ? null : json
+  let next: BodyDoc | null
+  if (ed && !ed.isDestroyed) {
+    const json = ed.getJSON() as BodyDoc
+    next = isEmptyDoc(json) ? null : json
+  } else if (latestDirty !== undefined) {
+    next = latestDirty
+  } else {
+    return
+  }
+  latestDirty = undefined
   const text = JSON.stringify(next)
   if (text === stored) return
   stored = text
   data.setBody(props.owner, next)
 }
 
+function onHide() {
+  if (document.visibilityState === 'hidden') flush()
+}
+function onPageHide() {
+  flush()
+}
+
+// Register unmount cleanup BEFORE useEditor() so Vue runs finish() while Tiptap is still alive.
+onMounted(() => {
+  document.addEventListener('visibilitychange', onHide)
+  window.addEventListener('pagehide', onPageHide)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onHide)
+  window.removeEventListener('pagehide', onPageHide)
+  finish()
+})
+
 watch(() => props.doc, (doc) => {
   const text = JSON.stringify(doc ?? null)
   if (text === stored || pending) return
-  stored = text
   const ed = editor.value
-  if (!ed || ed.isDestroyed) return
+  if (!ed || ed.isDestroyed || ed.view.composing) return
+  stored = text
   takeIn(ed, doc ?? null)
 })
 
@@ -128,6 +159,7 @@ let slashProps: SuggestionProps<SlashItem> | null = null
 let seeded: Range | null = null
 let linkRange: Range | null = null
 const ready = ref(false)
+const slashList = useTemplateRef<HTMLElement>('slashList')
 
 const mine = () => body.session.value === session
 
@@ -219,14 +251,19 @@ const editor = useEditor({
   },
   onCreate: ({ editor: ed }) => {
     session.root = ed.view.dom
+    // Normalize baseline from Tiptap's schema defaults so read-only blurs never trigger spurious saves
+    if (!pending) {
+      const json = ed.getJSON() as BodyDoc
+      stored = JSON.stringify(isEmptyDoc(json) ? null : json)
+    }
     ready.value = true
     if (props.autofocus) void nextTick(() => ed.commands.focus(props.autofocus!))
   },
   onFocus: () => onFocus(),
   onBlur: () => onBlur(),
-  onUpdate: () => {
+  onUpdate: ({ editor: ed }) => {
     linkPop.value = null
-    scheduleSave()
+    scheduleSave(ed)
   },
   onTransaction: () => onTransaction()
 })
@@ -295,6 +332,15 @@ function clearSeeded() {
   if (!mentionProps && mine()) body.mention.value = null
 }
 
+function cancelMention() {
+  seeded = null
+  if (!mine()) return
+  const ed = editor.value
+  if (ed && !ed.isDestroyed && mentionProps) exitSuggestion(ed.view, MENTION_KEY)
+  body.mention.value = null
+  if (ed && !ed.isDestroyed) ed.commands.focus()
+}
+
 /** The caret face types «@» (after a space); the selection face makes the selected words the query */
 function startMention() {
   const ed = editor.value
@@ -318,9 +364,22 @@ function pickMention(t: MentionTarget) {
     mentionProps.command(attrs)
     return
   }
-  const at = seeded ?? { from: ed.state.selection.from, to: ed.state.selection.to }
+  if (seeded) {
+    const at = seeded
+    clearSeeded()
+    ed.chain().focus().insertContentAt(at, [{ type: 'mention', attrs: { ...attrs, mentionSuggestionChar: '@' } }, { type: 'text', text: ' ' }]).run()
+    return
+  }
+  // Returning from «Ещё…» after the suggestion plugin exited: replace the trailing «@query» before the caret
+  const { $from } = ed.state.selection
+  const before = $from.parent.textBetween(0, $from.parentOffset, undefined, '\uFFFC')
+  const matchAt = before.search(/@[^\s@]*$/)
+  const from = matchAt >= 0 ? $from.pos - (before.length - matchAt) : $from.pos
   clearSeeded()
-  ed.chain().focus().insertContentAt(at, [{ type: 'mention', attrs: { ...attrs, mentionSuggestionChar: '@' } }, { type: 'text', text: ' ' }]).run()
+  ed.chain().focus().insertContentAt({ from, to: $from.pos }, [
+    { type: 'mention', attrs: { ...attrs, mentionSuggestionChar: '@' } },
+    { type: 'text', text: ' ' }
+  ]).run()
 }
 
 function link() {
@@ -335,31 +394,39 @@ function link() {
 function applyLink(href: string) {
   const ed = editor.value
   const range = linkRange
-  linkRange = null
-  body.linking.value = null
-  if (!ed || !range) return
+  if (!ed || !range) {
+    linkRange = null
+    body.linking.value = null
+    return
+  }
   const url = href.trim()
-  const chain = ed.chain().focus().setTextSelection(range).extendMarkRange('link')
   if (!url) {
-    chain.unsetLink().run()
+    linkRange = null
+    body.linking.value = null
+    ed.chain().focus().setTextSelection(range).extendMarkRange('link').unsetLink().run()
     return
   }
   const safe = safeHref(url)
   if (!safe) {
-    notify('Поддерживаются ссылки http, https или mailto', undefined, 3000)
-    ed.chain().focus().setTextSelection(range).run()
+    // Keep link input open so the person can fix a typo instead of losing what they typed
+    notify('Введите корректный адрес (https://…, mailto:… или домен)', undefined, 3000)
     return
   }
-  chain.setLink({ href: safe }).run()
+  linkRange = null
+  body.linking.value = null
+  ed.chain().focus().setTextSelection(range).extendMarkRange('link').setLink({ href: safe }).run()
 }
 
 function cancelLink() {
   const range = linkRange
   linkRange = null
+  if (!mine()) return
   body.linking.value = null
-  const chain = editor.value?.chain().focus()
-  if (range) chain?.setTextSelection(range)
-  chain?.run()
+  const ed = editor.value
+  if (!ed || ed.isDestroyed) return
+  const chain = ed.chain().focus()
+  if (range) chain.setTextSelection(range)
+  chain.run()
 }
 
 /**
@@ -383,8 +450,7 @@ function cutSelection(): { text: string, before: BodyDoc } | null {
   if (!text) return null
   const leaf = () => '￼'
   const c = closeUp(state.doc.textBetween(start, from, '', leaf), state.doc.textBetween(to, end, '', leaf))
-  pending = true
-  flush()
+  if (pending) flush()
   const before = ed.getJSON() as BodyDoc
   const tr = state.tr
   const a = from - c.cutBefore
@@ -514,6 +580,7 @@ const actions: BodyActions = {
   mark: m => editor.value?.chain().focus()[m === 'bold' ? 'toggleBold' : 'toggleItalic']().run(),
   mention: () => startMention(),
   pickMention: t => pickMention(t),
+  cancelMention: () => cancelMention(),
   link: () => link(),
   applyLink: href => applyLink(href),
   cancelLink: () => cancelLink(),
@@ -533,9 +600,19 @@ const session: BodySession = {
   actions
 }
 
-// ---------- clickable links & viewport-clamped slash menu ----------
+// ---------- clickable links, Back layers & viewport-clamped slash menu ----------
 
 const linkPop = ref<{ href: string, pos: number, left: number, top: number } | null>(null)
+
+useBackLayer(() => !isDesktop.value && Boolean(linkPop.value), () => {
+  linkPop.value = null
+}, 2)
+useBackLayer(() => !isDesktop.value && mine() && Boolean(body.linking.value), () => {
+  cancelLink()
+}, 2)
+useBackLayer(() => !isDesktop.value && mine() && Boolean(body.mention.value), () => {
+  cancelMention()
+}, 2)
 
 function onEditorClick(e: MouseEvent) {
   const anchor = (e.target as Element | null)?.closest('a[href]') as HTMLAnchorElement | null
@@ -562,9 +639,13 @@ function onEditorClick(e: MouseEvent) {
     pos = ed.view.posAtDOM(anchor, 0)
   } catch { /* fallback to selection */ }
   const rect = anchor.getBoundingClientRect()
-  const width = 260
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
-  const top = rect.bottom + 48 > window.innerHeight ? Math.max(8, rect.top - 46) : rect.bottom + 6
+  const width = 272
+  const vw = window.visualViewport?.width ?? window.innerWidth
+  const vh = window.visualViewport?.height ?? window.innerHeight
+  const barRoom = !isDesktop.value && mine() ? (body.barEl.value?.offsetHeight ?? 52) + 8 : 0
+  const usableBottom = vh - barRoom
+  const left = Math.max(8, Math.min(rect.left, vw - width - 8))
+  const top = rect.bottom + 48 > usableBottom ? Math.max(8, Math.min(rect.top - 46, usableBottom - 46)) : rect.bottom + 6
   linkPop.value = { href, pos, left, top }
 }
 
@@ -600,12 +681,34 @@ const slashStyle = computed(() => {
   return { left: `${left}px`, top: `${top}px` }
 })
 
+watch(() => body.slash.value?.hi, (hi) => {
+  if (hi === undefined || !mine()) return
+  void nextTick(() => {
+    const opt = slashList.value?.querySelectorAll<HTMLElement>('[role="option"]')[hi]
+    opt?.scrollIntoView({ block: 'nearest' })
+  })
+})
+
+function onSlashScroll() {
+  const ed = editor.value
+  if (ed && slashProps && mine()) exitSuggestion(ed.view, SLASH_KEY)
+}
+
+watch(() => Boolean(body.slash.value && mine()), (on) => {
+  if (on) document.addEventListener('scroll', onSlashScroll, true)
+  else document.removeEventListener('scroll', onSlashScroll, true)
+})
+
 // ---------- focus: the session starts with the caret and ends with «Готово», Esc or a tap outside ----------
+
+let outsideDown: { x: number, y: number } | null = null
 
 function onFocus() {
   if (!mine()) {
     body.begin(session)
-    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('pointerdown', outsideStart, true)
+    document.addEventListener('pointerup', outsideEnd, true)
+    document.addEventListener('pointercancel', outsideCancel, true)
     window.visualViewport?.addEventListener('resize', settleSoon)
     watchScroller()
   }
@@ -623,11 +726,27 @@ function onLinkPopKey(e: KeyboardEvent) {
   e.preventDefault()
   e.stopPropagation()
   linkPop.value = null
-  editor.value?.commands.focus()
+  if (mine()) editor.value?.commands.focus()
+}
+function onLinkPopOutside(e: PointerEvent) {
+  if (!linkPop.value) return
+  const target = e.target as Element | null
+  if (target?.closest('[data-body-keep]')) return
+  linkPop.value = null
+}
+function onLinkPopScroll() {
+  if (linkPop.value) linkPop.value = null
 }
 watch(() => Boolean(linkPop.value), (on) => {
-  if (on) document.addEventListener('keydown', onLinkPopKey, true)
-  else document.removeEventListener('keydown', onLinkPopKey, true)
+  if (on) {
+    document.addEventListener('keydown', onLinkPopKey, true)
+    document.addEventListener('pointerdown', onLinkPopOutside, true)
+    document.addEventListener('scroll', onLinkPopScroll, true)
+  } else {
+    document.removeEventListener('keydown', onLinkPopKey, true)
+    document.removeEventListener('pointerdown', onLinkPopOutside, true)
+    document.removeEventListener('scroll', onLinkPopScroll, true)
+  }
 })
 
 function onBlur() {
@@ -641,10 +760,25 @@ function onBlur() {
   }, 0)
 }
 
-function outside(e: PointerEvent) {
-  if (!mine() || body.keeps(e.target as Element)) return
+function outsideStart(e: PointerEvent) {
+  if (!mine() || body.keeps(e.target as Element)) {
+    outsideDown = null
+    return
+  }
+  outsideDown = { x: e.clientX, y: e.clientY }
+}
+
+function outsideEnd(e: PointerEvent) {
+  if (!outsideDown) return
+  const dist = Math.hypot(e.clientX - outsideDown.x, e.clientY - outsideDown.y)
+  outsideDown = null
+  if (dist >= 8 || !mine() || body.keeps(e.target as Element)) return
   editor.value?.commands.blur()
   finish()
+}
+
+function outsideCancel() {
+  outsideDown = null
 }
 
 function finish() {
@@ -656,13 +790,18 @@ function finish() {
   settleRaf = 0
   cancelAnimationFrame(coordsRaf)
   coordsRaf = 0
-  pending = true
+  outsideDown = null
   flush()
   seeded = null
   linkRange = null
   linkPop.value = null
-  document.removeEventListener('pointerdown', outside, true)
+  document.removeEventListener('pointerdown', outsideStart, true)
+  document.removeEventListener('pointerup', outsideEnd, true)
+  document.removeEventListener('pointercancel', outsideCancel, true)
   document.removeEventListener('keydown', onLinkPopKey, true)
+  document.removeEventListener('pointerdown', onLinkPopOutside, true)
+  document.removeEventListener('scroll', onLinkPopScroll, true)
+  document.removeEventListener('scroll', onSlashScroll, true)
   window.visualViewport?.removeEventListener('resize', settleSoon)
   sized?.disconnect()
   sized = null
@@ -741,12 +880,23 @@ function settle() {
   caretTop = ed.view.coordsAtPos(ed.state.selection.head).top
 }
 
-onBeforeUnmount(() => {
-  finish()
-})
+function focusEnd() {
+  const ed = editor.value
+  if (!ed || ed.isDestroyed) return
+  const last = ed.state.doc.lastChild
+  if (last && (last.type.name === 'horizontalRule' || (last.type.name === 'details' && last.attrs.open === false))) {
+    const pos = ed.state.doc.content.size
+    const tr = ed.state.tr.insert(pos, ed.state.schema.nodes.paragraph!.create())
+    tr.setSelection(TextSelection.create(tr.doc, pos + 1))
+    ed.view.dispatch(tr.scrollIntoView())
+    ed.commands.focus()
+    return
+  }
+  ed.commands.focus('end')
+}
 
 defineExpose({
-  focus: (where: 'start' | 'end' = 'end') => editor.value?.commands.focus(where)
+  focus: (where: 'start' | 'end' = 'end') => where === 'end' ? focusEnd() : editor.value?.commands.focus(where)
 })
 </script>
 
@@ -773,12 +923,13 @@ defineExpose({
         aria-label="Действия со ссылкой"
         data-body-keep
         @mousedown.prevent
+        @pointerdown.prevent
       >
         <a
           :href="linkPop.href"
           target="_blank"
           rel="noopener noreferrer nofollow"
-          class="inline-flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-item px-2 text-13 font-medium text-accent-ink transition-colors hover:bg-hover"
+          class="hit-y-44 relative inline-flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-item px-2 text-13 font-medium text-accent-ink transition-colors hover:bg-hover"
           @click="linkPop = null"
         >
           <UIcon
@@ -789,7 +940,7 @@ defineExpose({
         </a>
         <button
           type="button"
-          class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted"
+          class="hit-y-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted"
           aria-label="Изменить ссылку"
           @click="editLinkPop"
         >
@@ -800,7 +951,7 @@ defineExpose({
         </button>
         <button
           type="button"
-          class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted"
+          class="hit-y-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted"
           aria-label="Убрать ссылку"
           @click="removeLinkPop"
         >
@@ -817,12 +968,14 @@ defineExpose({
       to="body"
     >
       <div
-        class="raised fixed z-50 max-h-72 w-68 overflow-y-auto rounded-card border border-default bg-default p-1.5 shadow-float"
+        ref="slashList"
+        class="raised fixed z-50 max-h-72 w-68 overflow-y-auto rounded-card border border-line bg-default p-1.5 shadow-float dark:border-line2"
         :style="slashStyle"
         role="listbox"
         aria-label="Вставить"
         data-body-keep
         @mousedown.prevent
+        @pointerdown.prevent
       >
         <button
           v-for="(item, i) in body.slash.value.items"
@@ -831,7 +984,7 @@ defineExpose({
           role="option"
           :aria-selected="i === body.slash.value.hi"
           class="flex h-8.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2 text-left text-sm"
-          :class="i === body.slash.value.hi ? 'bg-muted text-highlighted' : 'text-default hover:bg-muted'"
+          :class="i === body.slash.value.hi ? 'bg-muted text-highlighted' : 'text-default hover:bg-hover'"
           @click="pickSlash(item)"
         >
           <UIcon

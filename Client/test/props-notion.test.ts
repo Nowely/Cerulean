@@ -156,12 +156,25 @@ describe('Notion property system: system timestamps, checkbox, url, display mode
     expect(hasValue('https://notion.so')).toBe(true)
   })
 
-  it('normalizes safe URLs, blocks unsafe protocols, and shortens display labels', () => {
+  it('normalizes safe URLs, blocks unsafe protocols, bare words and relative paths, and shortens display labels', () => {
     expect(safeHref('notion.so/help')).toBe('https://notion.so/help')
     expect(safeHref('https://example.com/a/b')).toBe('https://example.com/a/b')
+    expect(safeHref('https://intranet/path')).toBe('https://intranet/path')
+    expect(safeHref('localhost:3000/app')).toBe('https://localhost:3000/app')
+    expect(safeHref('127.0.0.1:8080/api')).toBe('https://127.0.0.1:8080/api')
+    expect(safeHref('[::1]:3000/test')).toBe('https://[::1]:3000/test')
     expect(safeHref('mailto:test@example.com')).toBe('mailto:test@example.com')
     expect(safeHref('javascript:alert(1)')).toBeNull()
     expect(safeHref('data:text/html,hi')).toBeNull()
+    expect(safeHref('привет')).toBeNull()
+    expect(safeHref('/wiki/Page')).toBeNull()
+    expect(safeHref('#anchor')).toBeNull()
+    expect(safeHref('?q=1')).toBeNull()
+    expect(safeHref('mailto:')).toBeNull()
+    expect(safeHref('mailto:not-an-email')).toBeNull()
+    expect(safeHref('foo bar.com')).toBeNull()
+    expect(safeHref('..example.com')).toBeNull()
+    expect(safeHref('example.com.')).toBeNull()
     expect(safeHref('   ')).toBeNull()
     expect(shortUrl('https://www.notion.so/help/')).toBe('notion.so/help')
     expect(shortUrl('https://example.com/very/long/path/that/exceeds/thirty-two/chars').endsWith('…')).toBe(true)
@@ -707,5 +720,18 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     expect(subitemsDisplayOf(base)).toBe('nonEmpty')
     expect(subitemsDisplayOf({ ...base, subitemsDisplay: 'always' })).toBe('always')
     expect(subitemsDisplayOf({ ...base, subitemsDisplay: 'never' })).toBe('never')
+  })
+
+  it('deduplicates addPropOption across Cyrillic ё/е and exports orphaned-section pages in toMarkdown', async () => {
+    const data = useDataStore()
+    await data.init()
+    const page = data.createPage({ title: 'Фильмы', sectionId: 'deleted-section' })
+    const tag = data.addProp(page.id, { name: 'Жанр', type: 'select', options: [{ id: 'o1', name: 'Фэнтези', color: 'blue' }] })!
+    const first = data.addPropOption(page.id, tag.id, 'Сёнен')!
+    const folded = data.addPropOption(page.id, tag.id, 'сенен')!
+    expect(folded.id).toBe(first.id)
+    expect(data.pages[page.id]!.props.find(p => p.id === tag.id)!.options).toHaveLength(2)
+    const md = toMarkdown([data.pages[page.id]!], [], [], NOW)
+    expect(md).toContain('### Фильмы')
   })
 })

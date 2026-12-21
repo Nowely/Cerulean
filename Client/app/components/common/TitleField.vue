@@ -3,7 +3,7 @@
 // Enter or leaving it saves, Esc puts the old text back, spaces are tidied. A required title that is left empty
 // keeps the old text. At rest the short words are glued to the next one (nb, v23 F9); in the field being typed
 // in the spaces are plain again, and the saved title never holds the glue.
-import { nextTick, ref, useTemplateRef, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { nb } from '~/domain/text'
 
 const props = defineProps<{
@@ -27,6 +27,18 @@ watch(() => props.value, (v) => {
 })
 watch(draft, v => emit('draft', unglue(v)))
 
+function commit(keepEditing = false) {
+  if (!editing) return
+  const t = draft.value.replace(/\s+/g, ' ').trim()
+  if (!t && props.required) {
+    if (!keepEditing) draft.value = nb(props.value)
+  } else {
+    if (!keepEditing) draft.value = nb(t)
+    if (t !== props.value) emit('save', t)
+  }
+  if (!keepEditing) editing = false
+}
+
 function onFocus() {
   editing = true
   // Same length, so the caret stays where the tap put it
@@ -38,15 +50,7 @@ function onFocus() {
   }
 }
 function onBlur() {
-  if (editing) {
-    const t = draft.value.replace(/\s+/g, ' ').trim()
-    if (!t && props.required) draft.value = nb(props.value)
-    else {
-      draft.value = nb(t)
-      if (t !== props.value) emit('save', t)
-    }
-  }
-  editing = false
+  commit(false)
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.isComposing) {
@@ -61,7 +65,24 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
-defineExpose({ focus: () => field.value?.focus() })
+function onHide() {
+  if (document.visibilityState === 'hidden') commit(true)
+}
+function onPageHide() {
+  commit(true)
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', onHide)
+  window.addEventListener('pagehide', onPageHide)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onHide)
+  window.removeEventListener('pagehide', onPageHide)
+  commit(false)
+})
+
+defineExpose({ focus: () => field.value?.focus(), flush: () => commit(false) })
 </script>
 
 <template>

@@ -32,7 +32,8 @@ export function stockDraft(rec: Rec, stock: StockConfig): StockDraft {
 export function stepStockInput(text: string, delta: -1 | 1): number | null {
   const value = readNumberInput(text)
   if (value === undefined) return null
-  return value === null ? Math.max(0, delta) : stepStockNumber(value, delta)
+  if (value === null) return delta < 0 ? null : delta
+  return stepStockNumber(value, delta)
 }
 
 /** Null means invalid input; an empty patch means nothing was edited. */

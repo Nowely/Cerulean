@@ -7,6 +7,7 @@ interface Recognition {
   continuous: boolean
   start(): void
   stop(): void
+  abort?(): void
   onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null
   onend: (() => void) | null
   onerror: ((e: { error: string }) => void) | null
@@ -57,9 +58,23 @@ export function useSpeech(onText: (text: string) => void) {
     }
   }
 
-  function stop() {
+  function stop(discard = false) {
     if (!rec) return
     const current = rec
+    if (discard) {
+      current.onresult = null
+      current.onerror = null
+      current.onend = null
+      rec = null
+      listening.value = false
+      try {
+        if (current.abort) current.abort()
+        else current.stop()
+      } catch {
+        // ignore already stopped
+      }
+      return
+    }
     try {
       current.stop()
     } catch {
@@ -72,17 +87,7 @@ export function useSpeech(onText: (text: string) => void) {
   }
 
   onBeforeUnmount(() => {
-    if (!rec) return
-    rec.onresult = null
-    rec.onerror = null
-    rec.onend = null
-    try {
-      rec.stop()
-    } catch {
-      // ignore already stopped
-    }
-    rec = null
-    listening.value = false
+    stop(true)
   })
   return { supported, listening, error, start, stop }
 }

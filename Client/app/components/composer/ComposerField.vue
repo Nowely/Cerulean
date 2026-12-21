@@ -3,7 +3,7 @@
 // paint) this is the plain field it always was, and what was typed there carries over with the caret and the focus. The
 // plain field stays until the editor has the focus, so no key typed during the change is lost. The field grows with the
 // text up to five lines; the placeholder never wraps it (16px, so iOS does not zoom on focus).
-import { computed, markRaw, onMounted, ref, shallowRef, useTemplateRef, watch, type Component } from 'vue'
+import { computed, markRaw, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch, type Component } from 'vue'
 import type { Id } from '~/domain/types'
 import type { MentionTarget } from '~/domain/body'
 import type { FieldMention } from '~/domain/mention'
@@ -26,6 +26,7 @@ interface EditorApi {
   hasDateMark: boolean
   mention: FieldMention | null
   pick: (t: { id: Id, name: string }) => void
+  exitMention: () => void
   focus: () => void
   blur: () => void
   el: () => HTMLElement | undefined
@@ -42,28 +43,49 @@ const inner = useTemplateRef<EditorApi>('inner')
 const area = useTemplateRef<HTMLTextAreaElement>('area')
 /** The editor is in and has taken over from the plain field */
 const ready = ref(false)
+let alive = true
+let takeOverFrame = 0
+let areaComposing = false
 
 onMounted(() => {
   void loadEditor().then((c) => {
-    Editor.value = c
-  })
+    if (alive) Editor.value = c
+  }).catch(() => {})
 })
 // The editor mounts unseen under the plain field and takes the focus (caret at the end) before the plain field goes
 let tries = 0
 function takeOver() {
+  if (!alive) return
   const ed = inner.value
   if (!ed || ready.value) return
+  // Defer swapping out the plain textarea while an IME composition is active so in-flight characters are never lost
+  if (areaComposing && document.activeElement === area.value) return
   // Tiptap makes its view once mounted and puts it in the page a tick later; a view not in the page cannot take the focus.
   // Until it can, the plain field keeps the keys
   const el = ed.el()
-  if (!el?.isConnected) return void requestAnimationFrame(takeOver)
+  if (!el?.isConnected) {
+    takeOverFrame = requestAnimationFrame(takeOver)
+    return
+  }
   if (document.activeElement === area.value) {
     ed.focus()
-    if (document.activeElement !== el && ++tries < 30) return void requestAnimationFrame(takeOver)
+    if (document.activeElement !== el && ++tries < 30) {
+      takeOverFrame = requestAnimationFrame(takeOver)
+      return
+    }
   }
   ready.value = true
 }
 watch(inner, takeOver, { flush: 'post' })
+onBeforeUnmount(() => {
+  alive = false
+  cancelAnimationFrame(takeOverFrame)
+})
+
+function onAreaCompositionEnd() {
+  areaComposing = false
+  takeOver()
+}
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -79,6 +101,7 @@ defineExpose({
   hasDateMark: computed(() => editor()?.hasDateMark ?? false),
   mention: computed(() => editor()?.mention ?? null),
   pick: (t: MentionTarget | { id: Id, name: string }) => editor()?.pick(t),
+  exitMention: () => editor()?.exitMention(),
   focus: () => editor() ? editor()!.focus() : area.value?.focus(),
   blur: () => editor() ? editor()!.blur() : area.value?.blur(),
   el: () => editor()?.el() ?? area.value ?? undefined
@@ -131,6 +154,8 @@ defineExpose({
         @keydown="onKey"
         @focus="emit('focus', true)"
         @blur="emit('focus', false)"
+        @compositionstart="areaComposing = true"
+        @compositionend="onAreaCompositionEnd"
       />
     </template>
   </div>

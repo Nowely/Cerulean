@@ -24,7 +24,17 @@ export function useStockSessions(props: { page: Page, view: ViewDef, selecting?:
     stockSessions.value = new Map()
   }, { flush: 'sync' })
   function stockRecords(records: Rec[]) {
-    return stockSessions.value.size ? records.map(r => stockSessions.value.get(r.id)?.snapshot ?? r) : records
+    if (!stockSessions.value.size) return records
+    const seen = new Set<Id>()
+    const out = records.map((r) => {
+      seen.add(r.id)
+      return stockSessions.value.get(r.id)?.snapshot ?? r
+    })
+    for (const [id, session] of stockSessions.value) {
+      const live = data.records[id]
+      if (!seen.has(id) && live && !live.deletedAt && !live.parentId && !session.snapshot.parentId) out.push(session.snapshot)
+    }
+    return out
   }
   function liveRecords(records: Rec[]) {
     return stockSessions.value.size ? records.map(r => data.records[r.id] ?? r) : records

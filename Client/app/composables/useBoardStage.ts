@@ -5,6 +5,7 @@ import type { Id } from '~/domain/types'
 
 export interface BoardStageAim {
   pageId: Id
+  label?: string
   propId?: Id
   optionId?: Id | null
   dueDate?: string | null

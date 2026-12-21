@@ -39,6 +39,17 @@ const pendingShare = usePendingSyncShare()
 /** Yandex Object Storage's page on CORS: where the bucket's rule is set */
 const CORS_HELP = 'https://yandex.cloud/ru/docs/storage/operations/buckets/cors'
 
+function backMatchesWithout(param: string): boolean {
+  const back = window.history.state?.back
+  if (typeof back !== 'string') return false
+  try {
+    const prev = new URL(back, window.location.origin)
+    return prev.pathname === route.path && !prev.searchParams.has(param)
+  } catch {
+    return false
+  }
+}
+
 const open = computed({
   get: () => route.query.sync !== undefined,
   set: (v) => {
@@ -47,7 +58,8 @@ const open = computed({
       return
     }
     if (route.query.sync === undefined) return
-    if (window.history.state?.back) router.back()
+    mode.value = cloud.on ? 'status' : 'form'
+    if (backMatchesWithout('sync')) router.back()
     else {
       const { sync: _, ...query } = route.query
       void router.replace({ query })
@@ -82,6 +94,7 @@ const decryptPass = ref('')
 const decryptShown = ref(false)
 const decrypting = ref(false)
 const decryptError = ref<string | null>(null)
+let decryptSeq = 0
 
 // ---------- sharing connected config ----------
 
@@ -91,6 +104,7 @@ const sharePassShown = ref(true)
 const shareBusy = ref(false)
 const shareToken = ref('')
 const shareQr = ref<{ viewBox: string, d: string } | null>(null)
+const shareError = ref<string | null>(null)
 let shareDebounce: ReturnType<typeof setTimeout> | undefined
 let shareJobId = 0
 
@@ -103,9 +117,11 @@ function resetShare() {
   shareBusy.value = false
   shareToken.value = ''
   shareQr.value = null
+  shareError.value = null
 }
 
 function resetDecrypt() {
+  decryptSeq++
   lockedToken.value = null
   decryptPass.value = ''
   decryptShown.value = false
@@ -173,6 +189,16 @@ watch(open, (isOpen) => {
   if (mode.value === 'form') fill()
 }, { immediate: true })
 
+watch(() => cloud.on, (on) => {
+  if (!open.value || on) return
+  if (mode.value === 'status' || mode.value === 'share') {
+    resetShare()
+    fromStatus.value = false
+    mode.value = 'form'
+    fill()
+  }
+})
+
 watch(() => pendingShare.pendingToken.value, (token) => {
   if (token && open.value) consumeIncomingIfAny()
 })
@@ -228,16 +254,19 @@ function applyPasteDraft() {
 
 async function submitDecrypt() {
   if (!lockedToken.value || !decryptPass.value.trim() || decrypting.value) return
+  const ticket = ++decryptSeq
   decrypting.value = true
   decryptError.value = null
   try {
     const cfg = await decryptSyncToken(lockedToken.value, decryptPass.value)
+    if (ticket !== decryptSeq || !open.value) return
     resetDecrypt()
     applyImportedConfig(cfg, 'Расшифровано — нажмите «Подключить»')
   } catch (err) {
+    if (ticket !== decryptSeq || !open.value) return
     decryptError.value = err instanceof SyncShareError ? err.message : 'Неверный пароль или повреждённая строка подключения'
   } finally {
-    decrypting.value = false
+    if (ticket === decryptSeq) decrypting.value = false
   }
 }
 
@@ -270,20 +299,23 @@ const syncing = ref(false)
 const shareOrigin = computed(() => typeof window !== 'undefined' ? window.location.origin : '')
 const shareLink = computed(() => shareToken.value && shareOrigin.value ? formatSyncLink(shareToken.value, shareOrigin.value) : '')
 const shareString = computed(() => shareToken.value ? formatSyncString(shareToken.value) : '')
-const shareReady = computed(() => Boolean(shareToken.value && shareQr.value && !shareBusy.value))
+const shareReady = computed(() => Boolean(shareToken.value && !shareBusy.value))
 
 async function rebuildShare() {
   const m = cloud.meta
   if (!m || mode.value !== 'share') return
   const pass = shareProtected.value ? sharePass.value.trim() : ''
   if (shareProtected.value && !pass) {
+    shareJobId++
     shareToken.value = ''
     shareQr.value = null
+    shareError.value = null
     shareBusy.value = false
     return
   }
   const job = ++shareJobId
   shareBusy.value = true
+  shareError.value = null
   try {
     const [{ token }, qrMod] = await Promise.all([
       encodeSyncPayload(
@@ -293,14 +325,20 @@ async function rebuildShare() {
       import('~/utils/qr')
     ])
     if (job !== shareJobId) return
-    const link = formatSyncLink(token, shareOrigin.value || 'https://cerulean.local')
-    const matrix = qrMod.encodeQrMatrix(link)
     shareToken.value = token
-    shareQr.value = qrMod.qrSvgPath(matrix)
+    try {
+      const link = formatSyncLink(token, shareOrigin.value || 'https://cerulean.local')
+      const matrix = qrMod.encodeQrMatrix(link)
+      shareQr.value = qrMod.qrSvgPath(matrix)
+    } catch {
+      shareQr.value = null
+      shareError.value = 'QR-код не поместился — скопируйте строку или ссылку ниже'
+    }
   } catch {
     if (job !== shareJobId) return
     shareToken.value = ''
     shareQr.value = null
+    shareError.value = 'Не удалось подготовить данные для переноса'
   } finally {
     if (job === shareJobId) shareBusy.value = false
   }
@@ -308,6 +346,8 @@ async function rebuildShare() {
 
 function scheduleShareRebuild(immediate = false) {
   clearTimeout(shareDebounce)
+  shareJobId++
+  shareError.value = null
   if (immediate) {
     void rebuildShare()
     return
@@ -419,6 +459,9 @@ const overlayBack = computed<(() => void) | undefined>(() => {
 useBackLayer(() => !isDesktop.value && open.value && Boolean(overlayBack.value), () => {
   overlayBack.value?.()
 }, 2)
+useBackLayer(() => !isDesktop.value && open.value && fromStatus.value && cloud.on && (mode.value === 'scan' || mode.value === 'decrypt'), () => {
+  overlayBack.value?.()
+}, 3)
 
 onBeforeUnmount(() => clearTimeout(shareDebounce))
 
@@ -432,6 +475,7 @@ defineExpose({ open: () => open.value = true })
     :back="overlayBack"
     dialog
     windowed
+    no-back-layer
   >
     <!-- Connect / Import form -->
     <form
@@ -457,7 +501,7 @@ defineExpose({ open: () => open.value = true })
       >
         <button
           type="button"
-          class="flex h-9.5 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-2.5 text-13 font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-2.5 text-13 font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:h-9.5"
           data-sync-paste-btn
           @click="pasteFromClipboard"
         >
@@ -469,7 +513,7 @@ defineExpose({ open: () => open.value = true })
         </button>
         <button
           type="button"
-          class="flex h-9.5 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-2.5 text-13 font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed"
+          class="flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-2.5 text-13 font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed lg:h-9.5"
           data-sync-scan-btn
           @click="mode = 'scan'"
         >
@@ -500,9 +544,10 @@ defineExpose({ open: () => open.value = true })
         />
         <UButton
           type="button"
-          size="sm"
+          size="md"
           color="primary"
           variant="solid"
+          class="h-11 lg:h-9 lg:text-xs"
           :disabled="!pasteDraft.trim()"
           @click="applyPasteDraft"
         >
@@ -578,6 +623,7 @@ defineExpose({ open: () => open.value = true })
                 variant="ghost"
                 square
                 size="sm"
+                class="hit-44 relative"
                 :aria-label="shown ? 'Скрыть ключ' : 'Показать ключ'"
                 :title="isDesktop ? (shown ? 'Скрыть ключ' : 'Показать ключ') : undefined"
                 :aria-pressed="shown"
@@ -596,7 +642,7 @@ defineExpose({ open: () => open.value = true })
       <button
         v-if="!other"
         type="button"
-        class="-mx-1 flex h-9 cursor-pointer items-center self-start rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-muted hover:text-highlighted active:bg-pressed"
+        class="-mx-1 flex h-11 cursor-pointer items-center self-start rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:h-9"
         :aria-expanded="false"
         @click="other = true"
       >
@@ -732,7 +778,9 @@ defineExpose({ open: () => open.value = true })
                 variant="ghost"
                 square
                 size="sm"
+                class="hit-44 relative"
                 :aria-label="decryptShown ? 'Скрыть пароль' : 'Показать пароль'"
+                :title="isDesktop ? (decryptShown ? 'Скрыть пароль' : 'Показать пароль') : undefined"
                 @click="decryptShown = !decryptShown"
               />
             </template>
@@ -792,9 +840,11 @@ defineExpose({ open: () => open.value = true })
           </svg>
           <span
             v-else
-            class="text-xs text-toned"
+            class="px-3 text-center text-xs leading-snug"
+            :class="shareError ? 'text-warn-ink' : 'text-toned'"
+            :role="shareError ? 'alert' : undefined"
           >
-            {{ shareProtected && !sharePass.trim() ? 'Введите пароль ниже' : 'Подготовка QR…' }}
+            {{ shareError || (shareProtected && !sharePass.trim() ? 'Введите пароль ниже' : 'Подготовка QR…') }}
           </span>
         </div>
         <span
@@ -845,7 +895,9 @@ defineExpose({ open: () => open.value = true })
                   variant="ghost"
                   square
                   size="xs"
+                  class="hit-44 relative"
                   :aria-label="sharePassShown ? 'Скрыть пароль' : 'Показать пароль'"
+                  :title="isDesktop ? (sharePassShown ? 'Скрыть пароль' : 'Показать пароль') : undefined"
                   @click="sharePassShown = !sharePassShown"
                 />
               </template>
@@ -855,6 +907,7 @@ defineExpose({ open: () => open.value = true })
               variant="outline"
               square
               size="md"
+              class="hit-y-44 relative"
               aria-label="Сгенерировать новый пароль"
               title="Сгенерировать новый пароль"
               @click="regeneratePass"
@@ -864,6 +917,7 @@ defineExpose({ open: () => open.value = true })
               variant="outline"
               square
               size="md"
+              class="hit-y-44 relative"
               :disabled="!sharePass.trim()"
               aria-label="Скопировать пароль"
               title="Скопировать пароль"
@@ -880,7 +934,7 @@ defineExpose({ open: () => open.value = true })
       <div class="grid grid-cols-2 gap-1.5">
         <button
           type="button"
-          class="flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-3 text-sm font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:cursor-default disabled:opacity-45"
+          class="flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-3 text-sm font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:cursor-default disabled:opacity-45 lg:h-10"
           :disabled="!shareReady"
           data-sync-copy-token
           @click="copyText(shareString, 'Строка подключения скопирована')"
@@ -893,7 +947,7 @@ defineExpose({ open: () => open.value = true })
         </button>
         <button
           type="button"
-          class="flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-3 text-sm font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:cursor-default disabled:opacity-45"
+          class="flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-3 text-sm font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:cursor-default disabled:opacity-45 lg:h-10"
           :disabled="!shareReady"
           data-sync-copy-link
           @click="copyText(shareLink, 'Ссылка подключения скопирована')"
@@ -940,25 +994,25 @@ defineExpose({ open: () => open.value = true })
           aria-hidden="true"
         />{{ state.text }}
       </p>
-      <dl class="mt-3 border-t border-default text-sm">
-        <div class="flex justify-between gap-3 border-b border-default py-2.5">
-          <dt class="text-toned">
+      <dl class="mt-3 border-t border-line text-sm">
+        <div class="flex justify-between gap-3 border-b border-line py-2.5">
+          <dt class="shrink-0 text-toned">
             Бакет
           </dt>
           <dd class="min-w-0 truncate text-highlighted">
             {{ cloud.meta?.bucket }}
           </dd>
         </div>
-        <div class="flex justify-between gap-3 border-b border-default py-2.5">
-          <dt class="text-toned">
+        <div class="flex justify-between gap-3 border-b border-line py-2.5">
+          <dt class="shrink-0 text-toned">
             ID ключа
           </dt>
           <dd class="min-w-0 truncate font-mono text-13 text-highlighted">
             {{ cloud.meta?.keyId }}
           </dd>
         </div>
-        <div class="flex justify-between gap-3 border-b border-default py-2.5">
-          <dt class="text-toned">
+        <div class="flex justify-between gap-3 border-b border-line py-2.5">
+          <dt class="shrink-0 text-toned">
             Секретный ключ
           </dt>
           <dd

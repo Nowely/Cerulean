@@ -1065,7 +1065,7 @@ export default [
     await p.keyboard.type('const x = 42')
     const copyBtn = p.locator('.body-code-copy').first()
     await copyBtn.click()
-    expect((await copyBtn.innerText()).includes('Скопировано'), `expected copy feedback, got ${await copyBtn.innerText()}`)
+    await copyBtn.filter({ hasText: 'Скопировано' }).waitFor({ timeout: 3000 })
 
     // Exit code block with triple Enter and create Toggle via >> input rule
     await p.keyboard.press('Enter')

@@ -12,11 +12,13 @@ import type { Id } from '~/domain/types'
 import CaptureChips from './CaptureChips.vue'
 import RepeatSuggestions from './RepeatSuggestions.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   label: string
   preview?: CapturePreview
   repeatSource?: RepeatSource
-}>()
+  /** Commit typed text when focus leaves the row (disable in sheets where outside tap means cancel) */
+  submitOnBlur?: boolean
+}>(), { submitOnBlur: true })
 const emit = defineEmits<{ add: [text: string, skippedProps?: ReadonlySet<Id>], open: [boolean] }>()
 
 const open = ref(false)
@@ -97,7 +99,7 @@ function key(e: KeyboardEvent) {
 
 function blur(event: FocusEvent) {
   if (!open.value || staysInside(event)) return
-  add()
+  if (props.submitOnBlur) add()
   close()
 }
 

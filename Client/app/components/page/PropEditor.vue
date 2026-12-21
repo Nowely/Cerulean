@@ -45,6 +45,8 @@ const draft = reactive<{ name: string, type: PropType, options: PropOption[], un
   unit: '',
   display: undefined
 })
+const autoDraftName = ref(draft.name)
+const busy = ref(false)
 const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
 
 const kind = computed<PropType>(() => saved.value?.type ?? draft.type)
@@ -97,23 +99,28 @@ const usedSystemTypes = computed<PropType[]>(() =>
 )
 
 async function pickCatalogType(meta: PropTypeMeta) {
-  if (usedSystemTypes.value.includes(meta.type)) return
+  if (busy.value || usedSystemTypes.value.includes(meta.type)) return
   if (isNew.value) {
+    const customName = draft.name.trim() && draft.name.trim() !== autoDraftName.value.trim() ? draft.name.trim() : ''
     // 1-tap instant creation for system properties (Created time, Last edited time) and Checkbox
     if (meta.quickCreate) {
       const prop = data.addProp(props.page.id, {
-        name: uniquePropName(props.page, meta.defaultName),
+        name: customName || uniquePropName(props.page, meta.defaultName),
         type: meta.type
       })
       if (prop) emit('created', prop)
       return
     }
     draft.type = meta.type
-    draft.name = uniquePropName(props.page, meta.defaultName)
+    if (!customName) {
+      const next = uniquePropName(props.page, meta.defaultName)
+      draft.name = next
+      autoDraftName.value = next
+    }
     pickingType.value = false
     await nextTick()
     nameInput.value?.focus()
-    nameInput.value?.select()
+    if (!customName) nameInput.value?.select()
     return
   }
   pickingType.value = false
@@ -229,29 +236,39 @@ function setColor(o: PropOption, color: PageColor) {
 }
 
 async function removeOption(o: PropOption) {
+  if (busy.value) return
   flushOptions()
   colorFor.value = null
   if (isNew.value || !o.name.trim()) {
     setOptions(options.value.filter(x => x.id !== o.id))
     return
   }
-  const prop = saved.value!
-  const done = await applyPropertyChange(data.removeOption(props.page.id, prop.id, o.id))
-  if (!done) return
-  const what = done.count ? `, ${done.count} ${plural(done.count, RECORD_FORMS)} без ${ofProp(prop.name)}` : ''
-  undoNotice(`Вариант «${o.name.trim()}» удалён${what}`, done.undo)
+  const prop = saved.value
+  if (!prop) return
+  busy.value = true
+  try {
+    const done = await applyPropertyChange(data.removeOption(props.page.id, prop.id, o.id))
+    if (!done) return
+    const what = done.count ? `, ${done.count} ${plural(done.count, RECORD_FORMS)} без ${ofProp(prop.name)}` : ''
+    undoNotice(`Вариант «${o.name.trim()}» удалён${what}`, done.undo)
+  } finally {
+    busy.value = false
+  }
 }
 
 const drag = useDragSort({
   onDrop: (id, _group, index) => {
     flushOptions()
+    const moved = options.value.find(o => o.id === id)
+    if (!moved) return
     const list = options.value.filter(o => o.id !== id)
-    list.splice(index, 0, options.value.find(o => o.id === id)!)
+    list.splice(index, 0, moved)
     setOptions(list)
   }
 })
 
 async function retype(t: PropType) {
+  if (busy.value) return
   flushName()
   flushOptions()
   colorFor.value = null
@@ -266,18 +283,24 @@ async function retype(t: PropType) {
     notify(stockExplanation)
     return
   }
-  const done = await applyPropertyChange(data.retypeProp(page.id, prop.id, t))
-  if (done) {
-    const n = done.dropped
-    const dropped = n ? `${n} ${plural(n, ['значение не подошло и удалено', 'значения не подошли и удалены', 'значений не подошли и удалены'])}` : ''
-    const filter = done.filtersRemoved ? 'фильтр свойства снят' : ''
-    const details = [dropped, filter].filter(Boolean).join('; ')
-    undoNotice(details ? `Тип изменён: ${details}` : 'Тип изменён', done.undo)
+  busy.value = true
+  try {
+    const done = await applyPropertyChange(data.retypeProp(page.id, prop.id, t))
+    if (done) {
+      const n = done.dropped
+      const dropped = n ? `${n} ${plural(n, ['значение не подошло и удалено', 'значения не подошли и удалены', 'значений не подошли и удалены'])}` : ''
+      const filter = done.filtersRemoved ? 'фильтр свойства снят' : ''
+      const details = [dropped, filter].filter(Boolean).join('; ')
+      undoNotice(details ? `Тип изменён: ${details}` : 'Тип изменён', done.undo)
+    }
+  } finally {
+    busy.value = false
   }
 }
 
 const usage = ref(0)
 async function removeProp() {
+  if (busy.value) return
   flushName()
   flushUnit()
   flushOptions()
@@ -295,10 +318,15 @@ async function removeProp() {
     confirming.value = true
     return
   }
-  const done = await applyPropertyChange(data.removeProp(page.id, prop.id))
-  confirming.value = false
-  if (!done) return
-  undoNotice(`Свойство «${prop.name}» удалено`, done.undo)
+  busy.value = true
+  try {
+    const done = await applyPropertyChange(data.removeProp(page.id, prop.id))
+    confirming.value = false
+    if (!done) return
+    undoNotice(`Свойство «${prop.name}» удалено`, done.undo)
+  } finally {
+    busy.value = false
+  }
 }
 
 function create() {
@@ -345,6 +373,7 @@ defineExpose({ tidy })
       variant="solid"
       size="xl"
       class="w-full lg:h-9 lg:text-sm"
+      :disabled="busy"
       @click="removeProp"
     >
       Удалить
@@ -352,6 +381,7 @@ defineExpose({ tidy })
     <UButton
       size="xl"
       class="w-full lg:h-9 lg:text-sm"
+      :disabled="busy"
       @click="confirming = false"
     >
       Отмена
@@ -388,7 +418,7 @@ defineExpose({ tidy })
         type="text"
         placeholder="Например, Магазин"
         autocomplete="off"
-        class="h-10 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9 lg:text-sm"
+        class="h-11 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9 lg:text-sm"
         @input="e => onName((e.target as HTMLInputElement).value)"
         @blur="finishName"
         @keydown.enter.prevent="isNew ? create() : flushName()"
@@ -399,9 +429,9 @@ defineExpose({ tidy })
       </p>
       <button
         type="button"
-        class="flex min-h-10 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9"
-        :class="stockProperty ? 'cursor-default opacity-75' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
-        :disabled="stockProperty"
+        class="flex min-h-11 w-full items-center gap-2.5 rounded-item bg-card px-3 text-left ring-1 ring-inset ring-line transition-colors lg:min-h-9"
+        :class="stockProperty || busy ? 'cursor-default opacity-75' : 'cursor-pointer hover:bg-hover active:bg-pressed'"
+        :disabled="stockProperty || busy"
         :aria-label="`Тип свойства: ${kindMeta?.label ?? kind}. Изменить`"
         @click="pickingType = true"
       >
@@ -472,7 +502,7 @@ defineExpose({ tidy })
           class="rounded-chip"
           :class="LIFTED"
         >
-          <div class="flex min-h-11 items-center border-b border-default lg:min-h-9.5">
+          <div class="flex min-h-11 items-center border-b border-line lg:min-h-9.5">
             <span
               class="flex min-w-0 flex-1 cursor-text items-center self-stretch pl-0.5"
               @click="editOption(o)"
@@ -501,7 +531,8 @@ defineExpose({ tidy })
             </span>
             <button
               type="button"
-              class="-mr-2 flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-chip text-dimmed hover:bg-muted active:bg-pressed"
+              class="-mr-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-chip text-dimmed hover:bg-hover active:bg-pressed disabled:opacity-40 lg:size-10"
+              :disabled="busy"
               :aria-label="`Удалить вариант «${o.name || 'Новый вариант'}»`"
               @click="removeOption(o)"
             >
@@ -513,7 +544,7 @@ defineExpose({ tidy })
           </div>
           <div
             v-if="colorFor === o.id"
-            class="border-b border-default pt-0.5 pb-2"
+            class="border-b border-line pt-0.5 pb-2"
           >
             <ColorSwatches
               :model-value="dot(o)"
@@ -542,7 +573,7 @@ defineExpose({ tidy })
       </ul>
       <button
         type="button"
-        class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-toned hover:bg-muted active:bg-pressed lg:min-h-9.5"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-toned hover:bg-hover active:bg-pressed lg:min-h-9.5"
         @click="addOption"
       >
         <UIcon
@@ -573,7 +604,7 @@ defineExpose({ tidy })
           type="button"
           role="radio"
           :aria-checked="(target === 'list' ? listDisplay : displayMode) === m.value"
-          class="flex min-h-8 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium text-toned transition-colors hover:text-highlighted aria-checked:bg-seg-on aria-checked:text-highlighted aria-checked:shadow-seg"
+          class="flex min-h-10 cursor-pointer items-center justify-center rounded-opt px-1.5 text-center text-xs font-medium text-toned transition-colors hover:text-highlighted aria-checked:bg-seg-on aria-checked:text-highlighted aria-checked:shadow-seg lg:min-h-8"
           @click="target === 'list' ? listDisplay = m.value : setDisplay(m.value)"
         >
           {{ target === 'list' && m.value === 'always' ? 'С плюсом' : m.label }}
@@ -590,7 +621,8 @@ defineExpose({ tidy })
     <button
       v-if="saved && !stockProperty"
       type="button"
-      class="mt-2.5 flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-warn-ink hover:bg-muted active:bg-pressed lg:min-h-9.5"
+      class="mt-2.5 flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-1 text-left text-sm text-warn-ink hover:bg-hover active:bg-pressed disabled:opacity-40 lg:min-h-9.5"
+      :disabled="busy"
       @click="removeProp"
     >
       <UIcon
@@ -604,7 +636,8 @@ defineExpose({ tidy })
       class="mt-4 flex justify-end gap-2"
     >
       <UButton
-        size="sm"
+        size="lg"
+        class="lg:h-9 lg:text-sm"
         @click="emit('back')"
       >
         Отмена
@@ -612,8 +645,8 @@ defineExpose({ tidy })
       <UButton
         color="primary"
         variant="solid"
-        size="sm"
-        class="disabled:bg-btn disabled:text-toned disabled:opacity-100"
+        size="lg"
+        class="disabled:bg-btn disabled:text-toned disabled:opacity-100 lg:h-9 lg:text-sm"
         :disabled="!ready"
         @click="create"
       >

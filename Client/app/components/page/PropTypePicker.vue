@@ -3,6 +3,7 @@
 import { computed, ref } from 'vue'
 import type { PropType } from '~/domain/types'
 import { TYPE_CATALOG, type PropTypeMeta } from '~/domain/props'
+import { fold } from '~/domain/text'
 
 const props = withDefaults(defineProps<{
   /** Currently selected type when used as a retype picker */
@@ -15,12 +16,12 @@ const emit = defineEmits<{ pick: [meta: PropTypeMeta] }>()
 const query = ref('')
 
 const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
+  const q = fold(query.value.trim())
   if (!q) return TYPE_CATALOG
   return TYPE_CATALOG.filter(t =>
-    t.label.toLowerCase().includes(q)
-    || t.defaultName.toLowerCase().includes(q)
-    || t.description.toLowerCase().includes(q)
+    fold(t.label).includes(q)
+    || fold(t.defaultName).includes(q)
+    || fold(t.description).includes(q)
   )
 })
 const basic = computed(() => filtered.value.filter(t => t.group === 'basic'))
@@ -30,7 +31,7 @@ const isDisabled = (type: PropType) => props.disabledTypes.includes(type)
 
 <template>
   <div class="flex flex-col px-2 pb-2">
-    <div class="mb-2 flex h-9.5 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent">
+    <div class="mb-2 flex h-10 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent lg:h-9.5">
       <UIcon
         name="i-lucide-search"
         class="size-4 shrink-0 text-dimmed"
@@ -38,9 +39,10 @@ const isDisabled = (type: PropType) => props.disabledTypes.includes(type)
       <input
         v-model="query"
         type="search"
-        class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
+        class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
         placeholder="Найти тип свойства…"
         aria-label="Найти тип свойства"
+        @keydown.esc="e => { if (query) { e.preventDefault(); e.stopPropagation(); query = '' } }"
       >
     </div>
 

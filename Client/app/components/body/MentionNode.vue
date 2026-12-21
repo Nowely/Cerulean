@@ -12,7 +12,7 @@ const data = useDataStore()
 const peek = usePeek()
 
 /** Never let the browser or the editor select the chip or move focus by itself */
-function down(e: MouseEvent) {
+function down(e: Event) {
   e.preventDefault()
 }
 
@@ -26,8 +26,13 @@ function open(e: Event) {
     if (typeof pos === 'number') props.editor.chain().focus().setTextSelection(pos + node.nodeSize).run()
     return
   }
-  if (data.records[id]) peek.peek({ kind: 'record', id })
-  else if (data.pages[id]) peek.peek({ kind: 'page', id })
+  const rec = data.records[id]
+  if (rec && !rec.deletedAt) {
+    peek.peek({ kind: 'record', id })
+    return
+  }
+  const page = data.pages[id]
+  if (page && !page.deletedAt) peek.peek({ kind: 'page', id })
 }
 </script>
 
@@ -37,8 +42,12 @@ function open(e: Event) {
     class="mention"
     data-type="mention"
     :data-id="node.attrs.id"
+    role="link"
+    tabindex="0"
     @mousedown="down"
+    @pointerdown="down"
     @click="open"
+    @keydown.enter="open"
   >
     <MentionChip
       :id="String(node.attrs.id ?? '')"

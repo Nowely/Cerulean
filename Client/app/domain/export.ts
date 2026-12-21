@@ -38,8 +38,9 @@ export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], n
   const visiblePages = pages.filter(p => p.kind !== 'template')
   const live = records.filter(r => !r.deletedAt)
   const name: NameOf = nameOf ?? ((id, label) => live.find(r => r.id === id)?.text ?? visiblePages.find(p => p.id === id)?.title ?? label ?? '')
+  const sectionIds = new Set(sections.map(s => s.id))
   const groups: { name: string, pages: Page[] }[] = [
-    { name: '', pages: visiblePages.filter(p => !p.sectionId) },
+    { name: '', pages: visiblePages.filter(p => !p.sectionId || !sectionIds.has(p.sectionId)) },
     ...sections.map(s => ({ name: s.name, pages: visiblePages.filter(p => p.sectionId === s.id) }))
   ]
   const line = (r: Rec, page: Page, depth: number) => {

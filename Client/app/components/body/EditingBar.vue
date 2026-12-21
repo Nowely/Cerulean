@@ -5,7 +5,7 @@
 // record on a page note), «@» (up to three whole chips and «Ещё…», which opens «Связать» to mention) and the address
 // field of «Ссылка». Its buttons never take the focus from the text. Desktop: 36px round tools, 18px glyphs, tooltips
 // that name the keys. A computer shows only the selection, «@» and address faces, with no «Готово» (computer delta, 17).
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Hit } from '~/domain/search'
 import type { MentionTarget } from '~/domain/body'
 import { GLYPHS } from '~/domain/types'
@@ -19,6 +19,7 @@ const data = useDataStore()
 const body = useBodyEditing()
 const { isDesktop } = useScreen()
 const bar = useTemplateRef<HTMLElement>('bar')
+const strip = useTemplateRef<HTMLElement>('strip')
 const url = useTemplateRef<HTMLInputElement>('url')
 watch(bar, (el) => {
   body.barEl.value = el
@@ -29,7 +30,7 @@ const act = computed(() => s.value?.actions)
 const st = computed(() => body.state.value)
 const face = computed(() => body.face.value)
 
-const KINDS: { kind: BodyKind, label: string, icon: string, keys: string }[] = [
+const KINDS: { kind: BodyKind | 'hr', label: string, icon: string, keys: string }[] = [
   { kind: 'heading', label: 'Заголовок', icon: 'i-cer-body-heading', keys: '# пробел' },
   { kind: 'todo', label: 'Чек-лист', icon: 'i-lucide-square-check', keys: '[] пробел' },
   { kind: 'bullet', label: 'Список', icon: 'i-cer-body-list', keys: '- пробел' },
@@ -37,14 +38,38 @@ const KINDS: { kind: BodyKind, label: string, icon: string, keys: string }[] = [
   { kind: 'quote', label: 'Цитата', icon: 'i-cer-body-quote', keys: '> пробел' },
   { kind: 'callout', label: 'Выноска', icon: 'i-lucide-lightbulb', keys: ':: пробел' },
   { kind: 'code', label: 'Блок кода', icon: 'i-lucide-code-2', keys: '```' },
-  { kind: 'toggle', label: 'Сворачиваемый блок', icon: 'i-lucide-chevron-right-square', keys: '>> пробел' }
+  { kind: 'toggle', label: 'Сворачиваемый блок', icon: 'i-lucide-chevron-right-square', keys: '>> пробел' },
+  { kind: 'hr', label: 'Разделитель', icon: 'i-lucide-minus', keys: '---' }
 ]
 
 /** The bar's buttons never take the focus from the text; the address field does */
-function keep(e: MouseEvent) {
-  if ((e.target as HTMLElement).closest('input')) return
+function keep(e: Event) {
+  if ((e.target as HTMLElement | null)?.closest('input')) return
   e.preventDefault()
 }
+
+// Horizontal overflow cue on narrow mobile screens (matches ViewTabs)
+const moreTools = ref(false)
+function measureTools() {
+  const el = strip.value
+  moreTools.value = !!el && el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+}
+let stripRo: ResizeObserver | null = null
+watch(strip, (el) => {
+  stripRo?.disconnect()
+  stripRo = null
+  if (el && typeof ResizeObserver !== 'undefined') {
+    stripRo = new ResizeObserver(measureTools)
+    stripRo.observe(el)
+  }
+  void nextTick(measureTools)
+}, { flush: 'post' })
+watch([face, isDesktop], () => void nextTick(measureTools), { flush: 'post' })
+onMounted(measureTools)
+onBeforeUnmount(() => {
+  stripRo?.disconnect()
+  stripRo = null
+})
 
 // «Ссылка»: the field takes the keys
 const href = ref('')
@@ -79,8 +104,9 @@ function more(h: Hit) {
     ref="bar"
     role="toolbar"
     aria-label="Текст"
-    class="flex min-h-11 items-center rounded-pill border border-default bg-default px-px dark:border-line2 lg:gap-0.5 lg:p-0.75"
+    class="flex min-h-11 items-center rounded-pill border border-line bg-default px-px dark:border-line2 lg:gap-0.5 lg:p-0.75"
     data-body-keep
+    @pointerdown="keep"
     @mousedown="keep"
   >
     <!-- The «@» face: whole chips only, as many as fit (one to three), «Ещё…» always whole at the right -->
@@ -105,6 +131,12 @@ function more(h: Hit) {
           />
           <span class="min-w-0 truncate">{{ t.name }}</span>
         </button>
+        <span
+          v-if="!chips.length"
+          class="flex h-8.5 items-center truncate px-2.5 text-sm text-dimmed lg:h-7.5"
+        >
+          Ничего не найдено
+        </span>
       </div>
       <LinkPicker
         v-model:open="body.moreOpen.value"
@@ -117,12 +149,24 @@ function more(h: Hit) {
       >
         <button
           type="button"
-          class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-sm font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
+          class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-card pr-2.5 pl-2 text-sm font-medium text-accent-ink active:bg-pressed lg:h-9 lg:rounded-full lg:px-3.5 lg:hover:bg-accent-soft"
           aria-haspopup="dialog"
         >
           Ещё…
         </button>
       </LinkPicker>
+      <button
+        v-if="!isDesktop"
+        type="button"
+        class="mr-0.5 flex h-10.5 w-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
+        aria-label="Закрыть упоминание"
+        @click="act?.cancelMention()"
+      >
+        <UIcon
+          name="i-lucide-x"
+          class="size-4.5"
+        />
+      </button>
     </template>
 
     <!-- «Ссылка»: one field, applied by Enter or «Готово» -->
@@ -139,6 +183,18 @@ function more(h: Hit) {
         @keydown.enter.prevent="applyLink"
         @keydown.esc.prevent="act?.cancelLink()"
       >
+      <button
+        v-if="!isDesktop"
+        type="button"
+        class="flex h-10.5 w-11 shrink-0 cursor-pointer items-center justify-center rounded-card text-toned active:bg-pressed"
+        aria-label="Отменить"
+        @click="act?.cancelLink()"
+      >
+        <UIcon
+          name="i-lucide-x"
+          class="size-4.5"
+        />
+      </button>
     </template>
 
     <template v-else>
@@ -161,7 +217,12 @@ function more(h: Hit) {
         </button>
       </BarTip>
 
-      <div class="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain lg:flex-initial lg:overflow-visible">
+      <div
+        ref="strip"
+        class="no-scrollbar flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden overscroll-x-contain lg:flex-initial lg:overflow-visible"
+        :class="{ 'fade-end': moreTools && !isDesktop }"
+        @scroll.passive="measureTools"
+      >
         <!-- The caret: the kind of its line is pressed, a second tap makes it a paragraph again -->
         <template v-if="face === 'caret'">
           <BarTip
@@ -173,9 +234,9 @@ function more(h: Hit) {
             <button
               type="button"
               class="ebt"
-              :class="st.kind === k.kind ? 'ebt-on' : ''"
+              :class="k.kind !== 'hr' && st.kind === k.kind ? 'ebt-on' : ''"
               :aria-label="k.label"
-              :aria-pressed="st.kind === k.kind"
+              :aria-pressed="k.kind === 'hr' ? undefined : st.kind === k.kind"
               @click="act?.toggle(k.kind)"
             >
               <!-- The heading is the letter «H» (main flow, item 14): the glyph read as a menu -->
@@ -270,7 +331,7 @@ function more(h: Hit) {
         >
           <button
             type="button"
-            class="inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1 rounded-item px-2 text-13 font-medium whitespace-nowrap text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+            class="hit-y-44 relative inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1 rounded-item px-2 text-13 font-medium whitespace-nowrap text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
             :aria-label="s.subLabel"
             @click="act?.toSub()"
           >
@@ -288,7 +349,7 @@ function more(h: Hit) {
     <button
       v-if="face !== 'mention' && !isDesktop"
       type="button"
-      class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-xl pr-3 pl-2 text-sm font-medium text-accent-ink active:bg-pressed"
+      class="h-10.5 shrink-0 cursor-pointer whitespace-nowrap rounded-card pr-3 pl-2 text-sm font-medium text-accent-ink active:bg-pressed"
       @click="face === 'link' ? applyLink() : act?.done()"
     >
       Готово

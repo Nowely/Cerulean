@@ -4,6 +4,7 @@ import { addDays, dayKey, formatDue } from './dates'
 import { clip, fold } from './text'
 import { plainName, searchText, snippet, type NameOf, type Snippet } from './body'
 import { propSearchValues } from './props'
+import { asListed, type Leaving } from './views'
 
 /** A found page or record; `snippet` when it was found in its body or a property, not its name */
 export type Hit = { kind: 'page', page: Page, snippet?: Snippet } | { kind: 'record', rec: Rec, snippet?: Snippet }
@@ -21,6 +22,8 @@ export interface SearchOptions {
   now?: number
   /** How a mention in a body reads */
   nameOf?: NameOf
+  /** Records currently in the 1.5s undo window keep their pre-toggle done state during search filtering */
+  leaving?: Leaving
 }
 
 /** Allow 19 wide characters plus an ellipsis before the 320px phone row clips the match. */
@@ -61,7 +64,10 @@ export function search(q: string, pages: Page[], records: Rec[], opts: SearchOpt
   const status = opts.status ?? 'all'
   const pageById = new Map(pages.map(p => [p.id, p]))
   const inSection = (pageId: Id) => !opts.sectionId || pageById.get(pageId)?.sectionId === opts.sectionId
-  const matchesStatus = (r: Rec) => status === 'all' ? true : status === 'open' ? !r.done : (!r.done && !!r.due)
+  const matchesStatus = (r: Rec) => {
+    const listed = asListed(r, opts.leaving)
+    return status === 'all' ? true : status === 'open' ? !listed.done : (!listed.done && !!listed.due)
+  }
   const bodyHit = (x: Page | Rec) => opts.titlesOnly ? null : snippet(searchText(x, name), q)
   const pageHits: Hit[] = status !== 'all'
     ? []

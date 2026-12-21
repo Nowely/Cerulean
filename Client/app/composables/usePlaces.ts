@@ -11,8 +11,8 @@ export function usePlaces(): ComputedRef<Page[]> {
     const order = [
       data.inbox,
       ...data.favorites.flatMap(f => f.kind === 'page' ? [f.page] : []),
-      ...data.recentlyMade,
-      ...data.sectionList.flatMap(s => data.livePages.filter(p => p.sectionId === s.id))
+      ...data.homePages(null).filter(p => p.favorite === null),
+      ...data.sectionList.flatMap(s => data.homePages(s.id))
     ]
     return order.filter((p, i) => order.indexOf(p) === i && (p.kind === 'inbox' || (p.kind === 'page' && !onlyCollects(p))))
   })

@@ -8,7 +8,7 @@
 // popover or dialog by a click outside or Esc. `#close` is for the rare header button that does something else
 // («Готово» of the property editor). A popover that opens downwards stops short of the notice's room over the composer,
 // so a notice its choice raises shows whole there, never under it (v24 D8).
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useSlots, useTemplateRef, watch } from 'vue'
 import { useScreen } from '~/composables/useScreen'
 import { useLater } from '~/composables/useLater'
 import { useBackLayer } from '~/composables/useBackLayer'
@@ -42,17 +42,23 @@ const props = withDefaults(defineProps<{
    * edge in dark
    */
   windowed?: boolean
-}>(), { subtitle: undefined, width: undefined, align: 'end', side: undefined, anchor: undefined, back: undefined, windowed: false })
+  /** Keep overlay open while a nested editor/dialog or blocking write is active */
+  keepOpen?: boolean
+  /** Allow nested teleported dialogs/menus inside a desktop popover without dismissing it */
+  nestable?: boolean
+  /** Route-backed overlays manage their own history entry and skip pushing an extra Back layer */
+  noBackLayer?: boolean
+}>(), { subtitle: undefined, width: undefined, align: 'end', side: undefined, anchor: undefined, back: undefined, windowed: false, keepOpen: false, nestable: false, noBackLayer: false })
 // `closed`: the overlay is gone and focus is back, so the next one can open (a sheet that leads to another)
 const emit = defineEmits<{ closed: [] }>()
 const open = defineModel<boolean>('open', { default: false })
-useBackLayer(() => open.value, () => {
-  open.value = false
-})
+const slots = useSlots()
 const { isDesktop } = useScreen()
+useBackLayer(() => !isDesktop.value && !props.noBackLayer && open.value, () => {
+  if (!props.keepOpen) open.value = false
+})
 const later = useLater()
 const ui = useUiStore()
-const notice = useNoticeLift(() => open.value && isDesktop.value && props.dialog)
 // Set only when asked: an `undefined` role would take Reka's `dialog` away
 const role = computed(() => props.alert ? { role: 'alertdialog' } : {})
 
@@ -64,7 +70,23 @@ async function openNow() {
   open.value = true
 }
 
-const reference = computed(() => props.anchor?.isConnected ? props.anchor : undefined)
+const anchored = ref(false)
+const cachedRef = ref<{ getBoundingClientRect: () => DOMRect } | undefined>(undefined)
+watch([open, () => props.anchor], ([on, el]) => {
+  if (!on) return
+  if (el?.isConnected) {
+    let last = el.getBoundingClientRect()
+    cachedRef.value = { getBoundingClientRect: () => el.isConnected ? (last = el.getBoundingClientRect()) : last }
+    anchored.value = true
+  } else {
+    cachedRef.value = undefined
+    anchored.value = false
+  }
+}, { immediate: true })
+const reference = computed(() => props.anchor?.isConnected ? props.anchor : cachedRef.value)
+/** Without a trigger or connected anchor, render as a centered dialog on desktop instead of floating at (0, 0). */
+const asDialog = computed(() => props.dialog || (!slots.trigger && !anchored.value && !props.anchor?.isConnected))
+const notice = useNoticeLift(() => open.value && isDesktop.value && asDialog.value)
 
 /** A notice over the composer: 44 high, its 10 under it and 6 between it and the popover */
 const NOTICE_ROOM = 60
@@ -81,9 +103,34 @@ watch(open, (on) => {
   padding.value = room > 12 ? { top: 12, right: 12, bottom: room, left: 12 } : 12
 }, { immediate: true })
 function onEscape(e: KeyboardEvent) {
+  if (props.keepOpen) {
+    e.preventDefault()
+    return
+  }
   if (!props.back) return
   e.preventDefault()
   props.back()
+}
+function onModalOutside(e: Event) {
+  if (props.keepOpen) {
+    e.preventDefault()
+    return
+  }
+  notice.keep(e)
+}
+function onDrawerOutside(e: Event) {
+  if (props.keepOpen) e.preventDefault()
+}
+function keepPopoverOutside(e: Event) {
+  if (props.keepOpen) {
+    e.preventDefault()
+    return
+  }
+  if (!props.nestable) return
+  const target = (e as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent?.target ?? e.target
+  if (target instanceof Element && target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-reka-popper-content-wrapper]')) {
+    e.preventDefault()
+  }
 }
 /** While a notice shows at a sheet's foot, the scroll area ends above it with a 24pt fade (v24 fixes, 17) */
 const sheetNotice = useTemplateRef<{ showing: boolean }>('sheetNotice')
@@ -95,15 +142,23 @@ watch([() => props.title, () => props.back], () => {
   if (popoverBody.value) popoverBody.value.scrollTop = 0
   if (drawerBody.value) drawerBody.value.scrollTop = 0
 })
+function onClosed() {
+  if (!open.value) {
+    anchored.value = false
+    cachedRef.value = undefined
+  }
+  emit('closed')
+}
 </script>
 
 <template>
   <LazyUModal
-    v-if="isDesktop && dialog"
+    v-if="isDesktop && asDialog"
     v-model:open="open"
     :title="title"
+    :dismissible="!keepOpen"
     :ui="{ content: windowed ? 'max-w-110 sm:max-w-110 top-40 translate-y-0 rounded-2xl dark:ring-line2' : 'max-w-md dark:ring-line2' }"
-    :content="{ ...role, onCloseAutoFocus: () => emit('closed'), onPointerDownOutside: notice.keep, onFocusOutside: notice.keep, onEscapeKeyDown: onEscape }"
+    :content="{ ...role, onCloseAutoFocus: onClosed, onPointerDownOutside: onModalOutside, onInteractOutside: onModalOutside, onFocusOutside: onModalOutside, onEscapeKeyDown: onEscape }"
   >
     <template #content>
       <!-- The notice above the composer is hidden from screen readers while the dialog is open: say it here too -->
@@ -161,7 +216,7 @@ watch([() => props.title, () => props.back], () => {
     v-else-if="isDesktop && later.ready.value"
     v-model:open="open"
     :reference="reference"
-    :content="{ side, align, 'sideOffset': 6, 'collisionPadding': padding, 'aria-label': title, 'onCloseAutoFocus': () => emit('closed'), 'onEscapeKeyDown': onEscape }"
+    :content="{ side, align, 'sideOffset': 6, 'collisionPadding': padding, 'aria-label': title, 'onCloseAutoFocus': onClosed, 'onEscapeKeyDown': onEscape, 'onPointerDownOutside': keepPopoverOutside, 'onFocusOutside': keepPopoverOutside }"
   >
     <slot name="trigger" />
     <template #content>
@@ -216,7 +271,8 @@ watch([() => props.title, () => props.back], () => {
       v-if="!isDesktop && (later.ready.value || open)"
       v-model:open="open"
       :title="title"
-      :content="{ ...role, onCloseAutoFocus: () => emit('closed'), onEscapeKeyDown: onEscape }"
+      :dismissible="!keepOpen"
+      :content="{ ...role, onCloseAutoFocus: onClosed, onEscapeKeyDown: onEscape, onPointerDownOutside: onDrawerOutside, onInteractOutside: onDrawerOutside }"
     >
       <template #content>
         <div class="flex max-h-[85dvh] flex-col">
@@ -229,7 +285,7 @@ watch([() => props.title, () => props.back], () => {
               icon="i-lucide-chevron-left"
               variant="ghost"
               square
-              size="sm"
+              size="md"
               aria-label="Назад"
               class="shrink-0 text-toned"
               @click="back"
@@ -249,12 +305,15 @@ watch([() => props.title, () => props.back], () => {
               </p>
             </div>
             <template v-else>
-              <h2 class="min-w-0 shrink-0 truncate text-sheet text-highlighted">
+              <h2
+                class="min-w-0 truncate text-sheet text-highlighted"
+                :class="subtitle ? 'max-w-[65%]' : 'flex-1'"
+              >
                 {{ title }}
               </h2>
               <p
+                v-if="subtitle"
                 class="min-w-0 flex-1 truncate text-right text-13 text-toned"
-                :class="{ invisible: !subtitle }"
               >
                 {{ subtitle }}
               </p>

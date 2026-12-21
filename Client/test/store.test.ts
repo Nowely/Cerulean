@@ -613,9 +613,9 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
   it('importSnapshot synthesizes missing inbox and today pages so malformed backups never crash the app', async () => {
     const { data } = await fresh()
     const custom = newPage({ id: 'p-only', title: 'Только моя' }, Date.now())
-    await data.importSnapshot({
-      app: 'cerulean',
-      version: 1,
+    const snapshot = {
+      app: 'cerulean' as const,
+      version: 1 as const,
       exportedAt: Date.now(),
       pages: [custom],
       records: [],
@@ -623,9 +623,41 @@ describe('drag and the shop loop (v22, Josh #3, N9)', () => {
       entries: [],
       settings: data.snapshot().settings,
       learned: {}
-    })
+    }
+    const before = JSON.stringify(snapshot)
+    await data.importSnapshot(snapshot)
+    expect(JSON.stringify(snapshot)).toBe(before)
     expect(data.inbox).toBeDefined()
     expect(data.livePages.some(p => p.kind === 'today')).toBe(true)
     expect(data.pages['p-only']?.title).toBe('Только моя')
+  })
+
+  it('restorePage clears deleted sectionId, returns false when not deleted, and homePages(null) surfaces orphaned pages', async () => {
+    const { data } = await fresh()
+    const section = data.createSection('Временная')
+    const page = data.createPage({ title: 'Заметки', sectionId: section.id })
+    expect(data.restorePage(page.id)).toBe(false)
+    data.removePage(page.id)
+    data.removeSection(section.id)
+    expect(data.sections[section.id]).toBeUndefined()
+    // Page was still pointing at the deleted section while in trash
+    expect(data.pages[page.id]!.sectionId).toBe(section.id)
+    expect(data.restorePage(page.id)).toBe(true)
+    expect(data.restorePage(page.id)).toBe(false)
+    expect(data.pages[page.id]!.deletedAt).toBeNull()
+    expect(data.pages[page.id]!.sectionId).toBeNull()
+    expect(data.homePages(null).some(p => p.id === page.id)).toBe(true)
+    // Defense-in-depth for S3 LWW merges where a live page still references a missing section
+    data.updatePage(page.id, { sectionId: 'gone-section' })
+    expect(data.homePages(null).some(p => p.id === page.id)).toBe(true)
+    data.createPage({ title: 'Вторая', sectionId: null })
+    const unsectioned = data.homePages(null)
+    const targetBefore = unsectioned[0]!.id === page.id ? null : unsectioned[0]!.id
+    const moved = data.placeHomePage(page.id, null, targetBefore)
+    expect(moved).not.toBeNull()
+    expect(moved!.from).toBeNull()
+    expect(data.pages[page.id]!.sectionId).toBeNull()
+    moved!.undo()
+    expect(data.pages[page.id]!.sectionId).toBe('gone-section')
   })
 })

@@ -4,6 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Id, ViewDef } from '~/domain/types'
 import { LAYOUT_NAMES } from '~/domain/templates'
+import { swallowNextClick } from '~/utils/swallowClick'
 import ActionMenu, { type MenuItem } from '../overlay/ActionMenu.vue'
 
 const props = defineProps<{ views: ViewDef[], current: ViewDef, readonly?: boolean }>()
@@ -28,10 +29,6 @@ defineExpose({ currentTab })
 // ---------- opening the menu ----------
 
 function tap(v: ViewDef) {
-  if (pressed) {
-    pressed = false
-    return
-  }
   if (v.id === props.current.id && !props.readonly) emit('settings')
   else emit('select', v.id)
 }
@@ -43,17 +40,15 @@ async function menuFor(v: ViewDef) {
   menuOpen.value = true
 }
 
-// A long press on a phone: the menu of that tab; the click that follows must not toggle it again
+// A long press on a phone: the menu of that tab; swallowNextClick prevents the release click from toggling it again
 let timer: ReturnType<typeof setTimeout> | undefined
-let pressed = false
 let start: { x: number, y: number } | null = null
 function down(e: PointerEvent, v: ViewDef) {
   if (e.pointerType === 'mouse' || props.readonly) return
   clearTimeout(timer)
-  pressed = false
   start = { x: e.clientX, y: e.clientY }
   timer = setTimeout(() => {
-    pressed = true
+    swallowNextClick(400)
     navigator.vibrate?.(10)
     void menuFor(v)
   }, 450)
@@ -151,7 +146,7 @@ watch([() => props.current.id, () => props.views.map(v => v.name).join()], revea
             role="tab"
             aria-selected="true"
             aria-haspopup="dialog"
-            class="-mb-px flex h-10.5 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 border-accent px-0 text-sm font-medium text-highlighted transition-colors"
+            class="-mb-px flex h-10.5 shrink-0 cursor-pointer select-none items-center whitespace-nowrap border-b-2 border-accent px-0 text-sm font-medium text-highlighted transition-colors [-webkit-touch-callout:none]"
             @click="tap(v)"
             @pointerdown="down($event, v)"
             @pointermove="move"
@@ -168,7 +163,7 @@ watch([() => props.current.id, () => props.views.map(v => v.name).join()], revea
           type="button"
           role="tab"
           :aria-selected="v.id === current.id"
-          class="-mb-px flex h-10.5 shrink-0 cursor-pointer items-center whitespace-nowrap border-b-2 px-0 text-sm transition-colors"
+          class="-mb-px flex h-10.5 shrink-0 cursor-pointer select-none items-center whitespace-nowrap border-b-2 px-0 text-sm transition-colors [-webkit-touch-callout:none]"
           :class="v.id === current.id ? 'border-accent font-medium text-highlighted' : 'border-transparent text-toned hover:text-highlighted'"
           @click="tap(v)"
           @pointerdown="down($event, v)"

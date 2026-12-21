@@ -10,8 +10,6 @@ const props = withDefaults(defineProps<{
   surface?: 'elev' | 'surface'
   /** `sm` for inline option editor; `md` for sheet/popover colour rows */
   size?: 'sm' | 'md'
-  /** Spread across available width on phone sheets */
-  spread?: boolean
   /** Wrap each swatch in a desktop tooltip */
   tooltips?: boolean
   label?: string
@@ -19,7 +17,6 @@ const props = withDefaults(defineProps<{
   choices: () => PAGE_COLORS,
   surface: 'elev',
   size: 'md',
-  spread: false,
   tooltips: false,
   label: 'Цвет'
 })
@@ -43,8 +40,8 @@ function dotStyle(c: PageColor | null) {
 
 <template>
   <div
-    class="flex"
-    :class="spread ? 'justify-between' : size === 'sm' ? 'flex-wrap gap-0.5' : 'gap-0.5'"
+    :class="tooltips ? 'flex gap-0.5' : 'grid'"
+    :style="tooltips ? undefined : { gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))` }"
     role="group"
     :aria-label="label"
   >
@@ -74,8 +71,8 @@ function dotStyle(c: PageColor | null) {
       <button
         v-else
         type="button"
-        class="flex shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hover active:bg-pressed"
-        :class="size === 'sm' ? 'size-7' : 'size-10'"
+        class="flex w-full cursor-pointer items-center justify-center rounded-full hover:bg-hover active:bg-pressed"
+        :class="size === 'sm' ? 'h-11 lg:h-7' : 'h-11 lg:h-10'"
         :aria-label="swatchLabel(c)"
         :aria-pressed="c === modelValue"
         @click="emit('update:modelValue', c)"

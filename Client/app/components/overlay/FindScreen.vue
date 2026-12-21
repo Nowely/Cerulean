@@ -17,18 +17,20 @@ const props = defineProps<{
   /** Back from a result: the results are on screen as they were, so the keyboard stays down */
   restored?: boolean
 }>()
-const emit = defineEmits<{ close: [], pick: [hit: Hit], write: [] }>()
+const emit = defineEmits<{ close: [], flush: [], pick: [hit: Hit], write: [] }>()
 const q = defineModel<string>('q', { required: true })
 const sectionId = defineModel<Id | null>('section', { required: true })
 const status = defineModel<SearchStatus>('status', { default: 'all' })
 
 const data = useDataStore()
 const where = ref(false)
+const root = useTemplateRef<HTMLElement>('root')
 const input = useTemplateRef<HTMLInputElement>('input')
 
 onMounted(async () => {
   await nextTick()
-  if (!props.restored) input.value?.focus()
+  if (props.restored) root.value?.focus({ preventScroll: true })
+  else input.value?.focus()
 })
 
 const query = computed(() => (props.query ?? q.value).trim())
@@ -44,18 +46,25 @@ function choose(id: Id | null) {
   sectionId.value = id
   where.value = false
 }
+
+function submitSearch() {
+  emit('flush')
+  input.value?.blur()
+}
 </script>
 
 <template>
   <div
-    class="fixed inset-x-0 top-0 z-50 flex h-(--vvh,100dvh) flex-col bg-canvas pt-[env(safe-area-inset-top)]"
+    ref="root"
+    tabindex="-1"
+    class="fixed inset-x-0 top-0 z-50 flex h-(--vvh,100dvh) flex-col bg-canvas pt-[env(safe-area-inset-top)] outline-none"
     role="dialog"
     aria-modal="true"
     aria-label="Поиск"
     @keydown.esc="e => { if (!e.defaultPrevented && !where) emit('close') }"
   >
     <div class="flex h-12 shrink-0 items-center gap-1 pr-1 pl-4">
-      <label class="flex h-9.5 min-w-0 flex-1 items-center gap-2 rounded-chip border border-line bg-card pl-3 text-toned transition-colors focus-within:border-accent dark:border-line2 dark:focus-within:border-accent">
+      <label class="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-chip border border-line bg-card pl-3 text-toned transition-colors focus-within:border-accent dark:border-line2 dark:focus-within:border-accent">
         <UIcon
           name="i-lucide-search"
           class="size-4 shrink-0"
@@ -65,14 +74,15 @@ function choose(id: Id | null) {
           v-model="q"
           type="search"
           enterkeyhint="search"
-          class="h-9.5 min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
+          class="h-11 min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
           :placeholder="section ? 'Найти' : 'Поиск по всем страницам'"
           aria-label="Найти"
+          @keydown.enter.prevent="submitSearch"
         >
         <button
           v-if="q"
           type="button"
-          class="flex size-9.5 shrink-0 cursor-pointer items-center justify-center text-toned"
+          class="flex size-11 shrink-0 cursor-pointer items-center justify-center text-toned"
           aria-label="Очистить"
           @click="q = ''; input?.focus()"
         >
@@ -84,13 +94,13 @@ function choose(id: Id | null) {
       </label>
       <button
         type="button"
-        class="hit-44 relative h-9.5 shrink-0 cursor-pointer rounded-item px-2.5 text-sm font-medium text-toned transition-colors hover:text-highlighted active:bg-pressed"
+        class="hit-44 relative h-11 shrink-0 cursor-pointer rounded-item px-2.5 text-sm font-medium text-toned transition-colors hover:text-highlighted active:bg-pressed"
         @click="emit('close')"
       >
         Отмена
       </button>
     </div>
-    <div class="flex shrink-0 flex-wrap gap-1.5 px-4 pb-2">
+    <div class="flex shrink-0 flex-wrap gap-2 px-4 pt-1 pb-2">
       <AdaptiveOverlay
         v-if="data.sectionList.length"
         v-model:open="where"
@@ -99,15 +109,15 @@ function choose(id: Id | null) {
         <template #trigger>
           <button
             type="button"
-            class="hit-44 relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-chip pr-2 pl-2.5 text-sm ring-1 ring-inset transition-colors"
+            class="hit-y-44 relative inline-flex h-9 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-chip pr-2.5 pl-3 text-sm ring-1 ring-inset transition-colors"
             :class="section ? 'bg-accent-soft text-accent-ink ring-accent/40' : 'bg-card text-toned ring-line active:bg-pressed dark:ring-line2'"
             aria-haspopup="dialog"
             :aria-expanded="where"
           >
-            {{ section ? `Секция «${section.name}»` : 'Все секции' }}
+            <span class="truncate">{{ section ? `Секция «${section.name}»` : 'Все секции' }}</span>
             <UIcon
               name="i-lucide-chevron-down"
-              class="size-3.5"
+              class="size-3.5 shrink-0"
               :class="section ? '' : 'text-dimmed'"
             />
           </button>
@@ -136,7 +146,7 @@ function choose(id: Id | null) {
         v-for="st in FIND_STATUSES"
         :key="st.value"
         type="button"
-        class="hit-44 relative inline-flex h-8 cursor-pointer items-center rounded-chip px-2.5 text-sm ring-1 ring-inset transition-colors"
+        class="hit-y-44 relative inline-flex h-9 cursor-pointer items-center rounded-chip px-3 text-sm ring-1 ring-inset transition-colors"
         :class="status === st.value ? 'bg-accent-soft font-medium text-accent-ink ring-accent/40' : 'bg-card text-toned ring-line active:bg-pressed dark:ring-line2'"
         :aria-pressed="status === st.value"
         @click="status = st.value"
@@ -190,7 +200,7 @@ function choose(id: Id | null) {
           <button
             v-if="section"
             type="button"
-            class="h-10 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink active:bg-pressed"
+            class="min-h-11 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink active:bg-pressed"
             @click="sectionId = null"
           >
             Искать везде
@@ -198,14 +208,14 @@ function choose(id: Id | null) {
           <button
             v-if="status !== 'all'"
             type="button"
-            class="h-10 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink active:bg-pressed"
+            class="min-h-11 cursor-pointer whitespace-nowrap rounded-chip px-2.5 text-sm font-medium text-accent-ink active:bg-pressed"
             @click="status = 'all'"
           >
             Показать все
           </button>
           <button
             type="button"
-            class="h-10 min-w-0 cursor-pointer truncate rounded-chip px-2.5 text-sm font-medium text-accent-ink active:bg-pressed"
+            class="min-h-11 min-w-0 cursor-pointer truncate rounded-chip px-2.5 text-sm font-medium text-accent-ink active:bg-pressed"
             @click="emit('write')"
           >
             Записать «{{ query }}»
@@ -222,7 +232,7 @@ function choose(id: Id | null) {
         <button
           v-if="status !== 'all' || section"
           type="button"
-          class="-mx-2.5 mt-1.5 h-10 cursor-pointer rounded-chip px-2.5 text-sm font-medium text-accent-ink active:bg-pressed"
+          class="-mx-2.5 mt-1.5 min-h-11 cursor-pointer rounded-chip px-2.5 text-sm font-medium text-accent-ink active:bg-pressed"
           @click="status = 'all'; sectionId = null"
         >
           Показать все

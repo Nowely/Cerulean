@@ -42,17 +42,18 @@ function measure() {
   if (!el) return
   const r = el.getBoundingClientRect()
   const vpHeight = window.visualViewport?.height ?? window.innerHeight
+  const maxVp = Math.max(88, vpHeight - 96)
   // The tallest status bar and notch is 59px, and 16 more keep it clear of the header's edge
   const above = r.top - 8 - 75
   if (!props.below) {
-    room.value = Math.max(176, Math.min(above, vpHeight - 96))
+    room.value = Math.max(88, Math.min(above, maxVp))
     return
   }
   // The field and its dock take the screen's last 96px
   const below = vpHeight - r.bottom - 8 - 96
   const needs = (box.value?.scrollHeight ?? 0)
   up.value = below < needs && above > below
-  room.value = Math.max(176, up.value ? above : below)
+  room.value = Math.max(88, Math.min(up.value ? above : below, maxVp))
 }
 /** A press outside closes it; the chip's own press toggles it, so it is left to the chip */
 function outside(e: PointerEvent) {
@@ -156,12 +157,13 @@ function startNaming() {
         placeholder="Найти страницу…"
         aria-label="Найти страницу"
         class="min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-13"
+        @keydown.enter.prevent
       >
     </div>
     <button
       v-if="auto && !search.trim()"
       type="button"
-      class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors active:bg-pressed lg:hover:bg-hover"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors active:bg-pressed lg:h-10 lg:min-h-10 lg:hover:bg-hover"
       :class="{ 'bg-accent-soft text-accent-ink': auto.on }"
       :aria-current="auto.on || undefined"
       data-place-auto
@@ -184,7 +186,7 @@ function startNaming() {
       v-for="r in rows"
       :key="r.page.id"
       type="button"
-      class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors active:bg-pressed lg:hover:bg-hover"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors active:bg-pressed lg:h-10 lg:min-h-10 lg:hover:bg-hover"
       :class="r.sug ? 'bg-accent-soft text-accent-ink' : r.on ? 'bg-sel text-highlighted' : 'text-highlighted'"
       :aria-current="r.on || undefined"
       @pointerdown.prevent
@@ -205,7 +207,7 @@ function startNaming() {
     </button>
     <!-- One element for the row and its name field: the tap focuses it natively, so the keyboard never drops -->
     <label
-      class="mt-0.5 flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-sm text-toned transition-colors"
+      class="mt-0.5 flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-sm text-toned transition-colors lg:h-10 lg:min-h-10"
       :class="naming ? 'cursor-text inset-ring inset-ring-accent' : 'active:bg-pressed lg:hover:bg-hover'"
       data-place-new
     >
@@ -217,7 +219,7 @@ function startNaming() {
       <input
         ref="nameEl"
         v-model="name"
-        class="h-10 min-w-0 flex-1 cursor-[inherit] bg-transparent text-input text-highlighted caret-accent outline-none"
+        class="h-11 min-w-0 flex-1 cursor-[inherit] bg-transparent text-input text-highlighted caret-accent outline-none lg:h-10"
         :class="naming ? 'placeholder:text-dimmed' : 'placeholder:text-toned'"
         :placeholder="naming ? 'Название' : 'Новая страница'"
         autocomplete="off"

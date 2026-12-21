@@ -7,6 +7,7 @@ import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 
 const props = defineProps<{ page: Page }>()
 const open = defineModel<boolean>('open', { default: false })
+const emit = defineEmits<{ closed: [] }>()
 const data = useDataStore()
 const draft = ref('')
 
@@ -25,6 +26,7 @@ function save() {
     v-model:open="open"
     :title="`Что сюда класть: ${page.title || 'Без названия'}`"
     dialog
+    @closed="emit('closed')"
   >
     <form
       class="flex flex-col gap-2 px-2 pt-1 pb-2"

@@ -39,10 +39,10 @@ const stepBtn = 'hit-y-44 relative flex shrink-0 cursor-pointer items-center jus
 </script>
 
 <template>
-  <!-- Table cell variant: value pinned at x=0, trailing −/+ always visible on touch, fade-in on desktop hover with 0px shift -->
+  <!-- Table cell variant: value uses full cell width at rest on desktop; hover −/+ overlays cleanly at right edge with 0px shift -->
   <div
     v-if="props.variant === 'cell'"
-    class="flex h-full w-full min-w-0 items-center gap-1 tabular-nums"
+    class="relative flex h-full w-full min-w-0 items-center gap-1 tabular-nums"
   >
     <button
       type="button"
@@ -52,10 +52,10 @@ const stepBtn = 'hit-y-44 relative flex shrink-0 cursor-pointer items-center jus
     >
       {{ props.value }}
     </button>
-    <span class="flex shrink-0 items-center gap-1 transition-opacity lg:opacity-0 lg:group-hover/cell:opacity-100 lg:group-focus-within/cell:opacity-100">
+    <span class="flex shrink-0 items-center gap-1 transition-opacity lg:pointer-events-none lg:absolute lg:inset-y-0 lg:right-0 lg:bg-card lg:pl-1.5 lg:opacity-0 lg:group-hover/cell:pointer-events-auto lg:group-hover/cell:opacity-100 lg:group-focus-within/cell:pointer-events-auto lg:group-focus-within/cell:opacity-100">
       <button
         type="button"
-        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed disabled:cursor-default disabled:opacity-40 dark:border-line2"
+        class="hit-y-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed disabled:cursor-default disabled:opacity-40 dark:border-line2"
         :aria-label="props.minusLabel"
         :disabled="props.empty"
         @click.stop="emit('step', -1)"
@@ -65,7 +65,7 @@ const stepBtn = 'hit-y-44 relative flex shrink-0 cursor-pointer items-center jus
       <button
         ref="plusBtn"
         type="button"
-        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="hit-y-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="props.plusLabel"
         @click.stop="emit('step', 1)"
       >

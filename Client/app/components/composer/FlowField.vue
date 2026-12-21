@@ -128,6 +128,19 @@ const addMenu = ref(false)
 /** Unified DatePicker overlay for custom date, exact time, and repeat rule */
 const duePickerOpen = ref(false)
 const duePickerUsed = ref(false)
+/** «Ещё…» LinkPicker opened from MentionRow keeps the composer active while editor blurs */
+const mentionMoreOpen = ref(false)
+const mentionMoreMounted = ref(false)
+watch(mentionMoreOpen, (v) => {
+  if (v) mentionMoreMounted.value = true
+})
+watch(open, (v) => {
+  if (!v) mentionMoreMounted.value = false
+})
+function onMentionMoreClosed() {
+  mentionMoreMounted.value = false
+  if (open.value) focusTitle()
+}
 /** Target-page property IDs whose offline capture chip the user explicitly dismissed with × */
 const skippedProps = ref<Set<Id>>(new Set())
 useBackLayer(() => !isDesktop.value && addMenu.value, () => {
@@ -159,9 +172,16 @@ const collectView = computed(() => {
 })
 /** The page's calendar has a day selected: a record with no date of its own gets it (v22, G6) */
 const calendar = useCalendarDay()
+const boardStageAim = useBoardStage()
+const activeBoardStage = computed(() => {
+  if (desktopHome.value || props.mode !== 'page' || pickedLive.value) return null
+  const b = boardStageAim.value
+  return b && b.pageId === props.pageId ? b : null
+})
 const day = computed(() => {
   const c = calendar.value
   if (c && props.mode === 'page' && c.pageId === props.pageId && !pickedLive.value) return c.date
+  if (activeBoardStage.value?.dueDate) return activeBoardStage.value.dueDate
   if (collectView.value) return firstDay(collectView.value, now.value)
   return null
 })
@@ -322,7 +342,15 @@ const detectedDept = computed(() => {
   if (!target || !d) return null
   const prop = departmentProp(target)
   if (!prop) return null
+  if (activeBoardStage.value?.pageId === target.id && activeBoardStage.value.propId === prop.id && activeBoardStage.value.optionId) return null
   return optionOf(prop, d.values[prop.id])?.name ?? null
+})
+/** Active mobile Board select column when writing on that board */
+const boardStageLabel = computed(() => {
+  if (list.value) return null
+  const b = activeBoardStage.value
+  if (!b?.propId || !b.optionId || !b.label) return null
+  return chipPage.value === b.pageId ? b.label : null
 })
 /** Calendar or collecting-view day when no explicit due date is set */
 const screenDay = computed(() => {
@@ -330,12 +358,12 @@ const screenDay = computed(() => {
   return day.value ? dayAim(day.value, now.value) : null
 })
 /** Composer input is actively focused or interacting with its menus/dictation. */
-const inputActive = computed(() => open.value || pop.value !== null || addMenu.value || duePickerOpen.value || speech.listening.value)
+const inputActive = computed(() => open.value || pop.value !== null || addMenu.value || duePickerOpen.value || mentionMoreOpen.value || speech.listening.value)
 /** Stacked multi-row form layout while active, showing a split list, or holding an unsent note */
 const expanded = computed(() => inputActive.value || !!list.value || !!(noteOpen.value || note.value.trim()))
 /** Adaptive interior metadata footer: appears only during active input when useful context is present */
 const showAiHint = computed(() => modelOn.value && chipAuto.value && hasWords.value && !due.value && !detectedDept.value && !captured.value.length && !template.value)
-const showTray = computed(() => inputActive.value && !list.value && !!(detectedDept.value || captured.value.length || template.value || screenDay.value || showAiHint.value))
+const showTray = computed(() => inputActive.value && !list.value && !!(detectedDept.value || boardStageLabel.value || captured.value.length || template.value || screenDay.value || showAiHint.value))
 
 const anyRecord = computed(() => data.liveRecords.some(r => !r.seed))
 const hasWords = computed(() => !!title.value.trim())
@@ -368,17 +396,19 @@ function focusTitle() {
   void nextTick(() => field.value?.focus())
 }
 function close() {
+  speech.stop()
   open.value = false
   pop.value = null
   addMenu.value = false
   duePickerOpen.value = false
+  mentionMoreOpen.value = false
   field.value?.blur()
   noteEl.value?.blur()
 }
 function closePop() {
   pop.value = null
   void nextTick(() => {
-    if (!shell.value?.contains(document.activeElement) && !addMenu.value && !duePickerOpen.value) open.value = false
+    if (!shell.value?.contains(document.activeElement) && !addMenu.value && !duePickerOpen.value && !mentionMoreOpen.value) open.value = false
   })
 }
 function target(id: Id | null) {
@@ -393,7 +423,7 @@ function target(id: Id | null) {
 function focusOut(e: FocusEvent) {
   const to = e.relatedTarget as Node | null
   if (to && shell.value?.contains(to)) return
-  if (pop.value !== null || addMenu.value || duePickerOpen.value) return
+  if (pop.value !== null || addMenu.value || duePickerOpen.value || mentionMoreOpen.value) return
   open.value = false
 }
 function outsideAddMenu(e: PointerEvent) {
@@ -402,7 +432,7 @@ function outsideAddMenu(e: PointerEvent) {
   if (addMenuBox.value?.contains(t) || t?.closest('[data-composer-add]')) return
   addMenu.value = false
   void nextTick(() => {
-    if (!shell.value?.contains(document.activeElement) && pop.value === null && !duePickerOpen.value) open.value = false
+    if (!shell.value?.contains(document.activeElement) && pop.value === null && !duePickerOpen.value && !mentionMoreOpen.value) open.value = false
   })
 }
 function addMenuKey(e: KeyboardEvent) {
@@ -559,10 +589,12 @@ watch(speech.error, (e) => {
 // ---------- «@» and completed records ----------
 
 const mention = computed(() => field.value?.mention ?? null)
+useBackLayer(() => !isDesktop.value && speech.listening.value, () => speech.stop(), 1)
+useBackLayer(() => !isDesktop.value && open.value && !!mention.value && !mentionMoreOpen.value, () => field.value?.exitMention(), 1)
 const { suggestions, repeat, dismiss, composing } = useRepeatSuggestions(() => {
   const source = props.repeatSource
   if (!source || !open.value || source.page.id !== place.value?.pageId) return
-  if (pop.value !== null || addMenu.value || duePickerOpen.value || speech.listening.value) return
+  if (pop.value !== null || addMenu.value || duePickerOpen.value || mentionMoreOpen.value || speech.listening.value) return
   if (mention.value || links.value.length || noteOpen.value || note.value || due.value || byTemplate.value) return
   if (list.value || captured.value.length || skippedProps.value.size) return
   return source
@@ -570,7 +602,7 @@ const { suggestions, repeat, dismiss, composing } = useRepeatSuggestions(() => {
 useBackLayer(() => !isDesktop.value && !!suggestions.value, dismiss, 1)
 const dockLine = inject(DOCK_LINE, null)
 watchEffect(() => {
-  if (dockLine) dockLine.value = !!mention.value
+  if (dockLine) dockLine.value = !!mention.value || mentionMoreOpen.value || mentionMoreMounted.value
 })
 let alive = true
 const activeWriteStops = new Set<() => void>()
@@ -701,7 +733,7 @@ onBeforeUnmount(() => {
 function send(stay = true) {
   const t = title.value.trim()
   if (!t) return
-  speech.stop()
+  speech.stop(true)
   pop.value = null
   addMenu.value = false
   duePickerOpen.value = false
@@ -866,11 +898,12 @@ function titleKey(e: KeyboardEvent) {
     @focusout="focusOut"
   >
     <MentionRow
-      v-if="mention && open"
+      v-if="(mention && open) || mentionMoreOpen || mentionMoreMounted"
+      v-model:more="mentionMoreOpen"
       class="relative z-10"
       :mention="mention"
       @pick="t => field?.pick(t)"
-      @closed="focusTitle"
+      @closed="onMentionMoreClosed"
     />
 
     <UpdateBanner
@@ -883,7 +916,7 @@ function titleKey(e: KeyboardEvent) {
       <div
         v-if="addMenu"
         ref="addMenuBox"
-        class="absolute bottom-[calc(100%+8px)] left-0 z-20 max-h-[min(22rem,55dvh)] w-62 overflow-y-auto rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
+        class="absolute bottom-[calc(100%+8px)] left-0 z-20 max-h-[min(22rem,calc(var(--vvh,100dvh)-10rem))] w-62 overflow-y-auto rounded-card border border-line bg-elev p-1.5 shadow-float dark:border-line2"
         role="menu"
         aria-label="Дополнительно к записи"
         data-composer-add-menu
@@ -891,7 +924,7 @@ function titleKey(e: KeyboardEvent) {
         <button
           type="button"
           role="menuitem"
-          class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:h-10 lg:min-h-10"
           @pointerdown.prevent
           @mousedown.prevent
           @click="toggleNoteField"
@@ -905,7 +938,7 @@ function titleKey(e: KeyboardEvent) {
         <button
           type="button"
           role="menuitem"
-          class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:h-10 lg:min-h-10"
           @pointerdown.prevent
           @mousedown.prevent
           @click="insertMention"
@@ -932,7 +965,7 @@ function titleKey(e: KeyboardEvent) {
             :key="c.key"
             type="button"
             role="menuitem"
-            class="flex h-8.5 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-opt px-2 text-xs font-medium transition-colors"
+            class="flex h-10 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-opt px-2 text-xs font-medium transition-colors lg:h-8.5"
             :class="due?.date === c.key ? 'bg-accent-soft text-accent-ink' : 'bg-card text-highlighted hover:bg-hover active:bg-pressed'"
             @pointerdown.prevent
             @mousedown.prevent
@@ -944,7 +977,7 @@ function titleKey(e: KeyboardEvent) {
         <button
           type="button"
           role="menuitem"
-          class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed lg:h-9.5 lg:min-h-9.5"
           :class="due?.repeat || due?.time ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
           data-composer-date-picker-btn
           @pointerdown.prevent
@@ -974,7 +1007,7 @@ function titleKey(e: KeyboardEvent) {
             :key="tpl.id"
             type="button"
             role="menuitem"
-            class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed"
+            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm transition-colors hover:bg-hover active:bg-pressed lg:h-9.5 lg:min-h-9.5"
             :class="byTemplate === tpl.id ? 'bg-accent-soft text-accent-ink' : 'text-highlighted'"
             @pointerdown.prevent
             @mousedown.prevent
@@ -1125,7 +1158,7 @@ function titleKey(e: KeyboardEvent) {
             <button
               v-if="!note.trim()"
               type="button"
-              class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted"
+              class="hit-y-44 relative flex h-7 w-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-hover hover:text-highlighted"
               aria-label="Скрыть заметку"
               @pointerdown.prevent
               @mousedown.prevent
@@ -1182,7 +1215,7 @@ function titleKey(e: KeyboardEvent) {
           <!-- Action bar: inline at rest (mic/send only); bottom bar (+ on left, mic/send on right) during active input -->
           <div
             class="relative flex items-center gap-1"
-            :class="expanded ? 'mt-1' : 'shrink-0'"
+            :class="expanded ? (noteOpen || note ? 'mt-2' : 'mt-1') : 'shrink-0'"
           >
             <button
               v-if="inputActive && !list"
@@ -1212,7 +1245,7 @@ function titleKey(e: KeyboardEvent) {
             <button
               v-if="speech.supported && !isDesktop && (!hasWords || speech.listening.value)"
               type="button"
-              class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors active:bg-pressed"
+              class="hit-y-44 relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors active:bg-pressed lg:size-8"
               :class="speech.listening.value ? 'bg-accent-soft text-accent-ink' : online ? 'text-toned hover:bg-hover' : 'text-dimmed'"
               :aria-label="speech.listening.value ? 'Остановить диктовку' : online ? 'Надиктовать' : 'Надиктовать: без сети не работает'"
               :aria-disabled="!online || undefined"
@@ -1229,10 +1262,10 @@ function titleKey(e: KeyboardEvent) {
 
             <button
               type="submit"
-              class="hit-44 relative flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default"
+              class="hit-y-44 relative flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors disabled:cursor-default lg:h-8"
               :class="[
                 hasWords ? 'bg-accent text-on-accent hover:bg-accent/90 active:bg-accent/85' : 'bg-hover text-dimmed',
-                suggestions ? 'gap-1.5 px-3 text-13 font-medium' : 'w-8'
+                suggestions ? 'gap-1.5 px-3 text-13 font-medium' : 'w-9 lg:w-8'
               ]"
               :disabled="!hasWords"
               :aria-label="suggestions ? 'Создать' : 'Записать'"
@@ -1246,25 +1279,26 @@ function titleKey(e: KeyboardEvent) {
               />
             </button>
           </div>
-
-          <PlacesPopover
-            v-if="typeof pop === 'number'"
-            :pages="places"
-            :current="popCurrent"
-            end
-            :auto="autoRow"
-            @pick="pick"
-            @auto="pickAuto"
-            @create="pickNew"
-            @back="focusTitle"
-            @close="closePop"
-          />
         </form>
+
+        <PlacesPopover
+          v-if="typeof pop === 'number'"
+          :pages="places"
+          :current="popCurrent"
+          end
+          :auto="autoRow"
+          @pick="pick"
+          @auto="pickAuto"
+          @create="pickNew"
+          @back="focusTitle"
+          @close="closePop"
+        />
 
         <!-- Adaptive interior metadata footer inside the single card (hidden when empty) -->
         <ComposerTray
           v-if="showTray"
           :screen-day="screenDay"
+          :board-stage="boardStageLabel"
           :detected-dept="detectedDept"
           :captured="captured"
           :template="template"
@@ -1284,10 +1318,10 @@ function titleKey(e: KeyboardEvent) {
       side="top"
       align="start"
       :anchor="shell"
-      @closed="focusTitle"
+      @closed="open && focusTitle()"
     >
       <DatePicker
-        :date="due?.date ?? (mode === 'today' ? dayKey(now) : null)"
+        :date="due?.date ?? day ?? (mode === 'today' ? dayKey(now) : null)"
         :time="due?.time"
         :repeat="due?.repeat"
         :clear-label="clearLabel"

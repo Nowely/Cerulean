@@ -17,7 +17,7 @@ const ui = useUiStore()
 const notify = useNotify()
 const side = useSide()
 const open = ref(false)
-useBackLayer(() => open.value, () => {
+useBackLayer(() => !side && open.value, () => {
   open.value = false
 })
 
@@ -69,7 +69,7 @@ function closed(event: Event) {
   >
     <button
       type="button"
-      class="relative flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors after:absolute after:-inset-x-1 after:-inset-y-1.5 hover:text-highlighted active:bg-pressed"
+      class="hit-y-44 relative flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:text-highlighted active:bg-pressed lg:w-8"
       :class="side ? 'hover:bg-side-hover' : 'hover:bg-hover'"
       :aria-label="`Действия с секцией «${name}»`"
       :title="`Действия с секцией «${name}»`"
@@ -85,7 +85,7 @@ function closed(event: Event) {
           v-for="item in items"
           :key="item.label"
           type="button"
-          class="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-2.5 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10"
           @click="select(item.run)"
         >
           <UIcon

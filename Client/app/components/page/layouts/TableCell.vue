@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import type { Page, Rec } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
-import { formatRecordProp, formatValue, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
+import { formatRecordProp, formatValue, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepCounterValue } from '~/domain/props'
 import { stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -15,11 +15,13 @@ import PropValue from '../../record/PropValue.vue'
 import StockEditor from '../../record/StockEditor.vue'
 
 const props = defineProps<{ page: Page, rec: Rec, column: ListedProp, readonly?: boolean }>()
+const emit = defineEmits<{ 'open-change': [open: boolean] }>()
 const data = useDataStore()
 const now = useNow()
 const choosing = ref(false)
 const editing = ref(false)
 const stockOpen = ref(false)
+const propOverlayOpen = ref(false)
 const draft = ref('')
 const input = useTemplateRef<HTMLInputElement>('input')
 const prop = computed(() => props.column.prop)
@@ -42,6 +44,8 @@ const stockText = computed(() => {
   return `${String(amount).replace('.', ',')}/${String(norm).replace('.', ',')}${unit ? ` ${unit}` : ''}`
 })
 const text = computed(() => prop.value ? formatRecordProp(prop.value, props.rec, now.value) : '')
+const sessionOpen = computed(() => choosing.value || editing.value || stockOpen.value || propOverlayOpen.value)
+watch(sessionOpen, on => emit('open-change', on))
 
 function setValue(v: string | number | boolean | null) {
   if (!prop.value) return
@@ -65,9 +69,9 @@ async function edit() {
   await nextTick()
   input.value?.focus()
 }
-function stepNumber(delta: -1 | 1) {
-  if (!prop.value || prop.value.type !== 'number') return
-  const next = stepNumberValue(value.value, delta)
+function stepCounter(delta: -1 | 1) {
+  if (props.readonly || !prop.value || !isCounter(props.page, prop.value)) return
+  const next = stepCounterValue(props.page, prop.value, value.value, delta)
   if (next === null) return void edit()
   setValue(next)
 }
@@ -77,11 +81,41 @@ function save() {
   if (next !== undefined) setValue(next)
   editing.value = false
 }
+function onInputKey(e: KeyboardEvent) {
+  if (e.isComposing) return
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    save()
+  } else if (e.key === 'Escape') {
+    editing.value = false
+  }
+}
+function flushHidden() {
+  if (document.visibilityState === 'hidden') save()
+}
+
+watch(() => props.readonly, (ro) => {
+  if (!ro) return
+  if (editing.value) save()
+  choosing.value = false
+  stockOpen.value = false
+})
+onMounted(() => {
+  document.addEventListener('visibilitychange', flushHidden)
+  window.addEventListener('pagehide', save)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', flushHidden)
+  window.removeEventListener('pagehide', save)
+  const wasOpen = sessionOpen.value
+  if (editing.value) save()
+  if (wasOpen) emit('open-change', false)
+})
 </script>
 
 <template>
   <div
-    class="group/cell flex h-[39px] min-w-0 items-center overflow-x-clip px-2.5 lg:h-[43px] lg:px-3"
+    class="group/cell flex h-[43px] min-w-0 items-center overflow-x-clip px-2.5 lg:h-[39px] lg:px-3"
     :class="{ 'whitespace-nowrap': column.key === 'due' || prop?.type === 'date' || system }"
   >
     <PropValue
@@ -90,6 +124,8 @@ function save() {
       :prop="prop"
       :due="column.key === 'due'"
       :readonly="readonly"
+      cell
+      @open-change="v => propOverlayOpen = v"
     />
     <span
       v-else-if="system"
@@ -102,7 +138,7 @@ function save() {
       :aria-checked="checked"
       :aria-label="`${column.name} — ${rec.text}`"
       :disabled="readonly"
-      class="group/chk flex h-10 w-full cursor-pointer items-center disabled:cursor-default lg:h-11"
+      class="group/chk flex h-full w-full cursor-pointer items-center disabled:cursor-default"
       @click="toggleCheckbox"
     >
       <CheckBox
@@ -113,7 +149,7 @@ function save() {
     <button
       v-else-if="stock && stockConfig && !readonly"
       type="button"
-      class="h-10 w-full min-w-0 cursor-pointer truncate text-left text-toned transition-colors hover:text-highlighted lg:h-11"
+      class="h-full w-full min-w-0 cursor-pointer truncate text-left text-toned transition-colors hover:text-highlighted"
       :aria-label="`${column.name}: ${stockText || 'Добавить'} — ${rec.text}`"
       @click="stockOpen = true"
     >
@@ -134,7 +170,7 @@ function save() {
       <template #trigger>
         <button
           type="button"
-          class="flex h-10 w-full min-w-0 cursor-pointer items-center text-left lg:h-11"
+          class="flex h-full w-full min-w-0 cursor-pointer items-center text-left"
           :aria-label="`${prop.name}: ${text || 'Добавить'} — ${rec.text}`"
           :aria-expanded="choosing"
         >
@@ -156,34 +192,33 @@ function save() {
       v-bind="pill"
     />
     <input
-      v-else-if="editing"
+      v-else-if="editing && !readonly"
       ref="input"
       v-model="draft"
       :type="prop?.type === 'url' ? 'url' : 'text'"
-      class="h-8.5 min-w-0 w-full rounded-item bg-default px-1.5 text-input text-highlighted ring ring-accent outline-none placeholder:text-dimmed lg:h-9"
+      class="h-8.5 min-w-0 w-full rounded-item bg-default px-1.5 text-input text-highlighted ring ring-accent outline-none placeholder:text-dimmed lg:h-8"
       :aria-label="`${column.name} — ${rec.text}`"
       :inputmode="prop?.type === 'number' ? 'decimal' : prop?.type === 'url' ? 'url' : undefined"
       :placeholder="prop?.type === 'url' ? 'https://…' : undefined"
-      @keydown.enter.prevent="save"
-      @keydown.esc="editing = false"
+      @keydown="onInputKey"
       @blur="save"
     >
     <div
       v-else-if="prop?.type === 'url' && typeof value === 'string' && value.trim()"
-      class="flex h-10 w-full min-w-0 items-center gap-1 lg:h-11"
+      class="flex h-full w-full min-w-0 items-center gap-1"
     >
       <a
         v-if="href"
         :href="href"
         target="_blank"
         rel="noopener noreferrer"
-        class="min-w-0 flex-1 truncate text-accent-ink underline decoration-accent/40 underline-offset-2 hover:text-accent"
+        class="flex h-full min-w-0 flex-1 items-center truncate text-accent-ink underline decoration-accent/40 underline-offset-2 hover:text-accent"
         :aria-label="`${column.name}: ${shortUrl(value)} — ${rec.text}`"
       >{{ shortUrl(value) }}</a>
       <button
         v-else
         type="button"
-        class="h-10 min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted lg:h-11"
+        class="h-full min-w-0 flex-1 cursor-pointer truncate text-left text-highlighted"
         :disabled="readonly"
         @click="edit"
       >
@@ -192,7 +227,7 @@ function save() {
       <button
         v-if="!readonly"
         type="button"
-        class="flex size-6.5 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-opacity hover:bg-hover hover:text-highlighted lg:opacity-0 lg:group-hover/cell:opacity-100 lg:focus-visible:opacity-100"
+        class="hit-y-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-opacity hover:bg-hover hover:text-highlighted lg:size-6.5 lg:opacity-0 lg:group-hover/cell:opacity-100 lg:focus-visible:opacity-100"
         :aria-label="`Изменить «${column.name}»: ${rec.text}`"
         @click.stop="edit"
       >
@@ -203,19 +238,20 @@ function save() {
       </button>
     </div>
     <InlineStepper
-      v-else-if="prop?.type === 'number' && !readonly && isCounter(page, prop)"
+      v-else-if="prop && !readonly && isCounter(page, prop)"
       variant="cell"
       :value="text"
+      :empty="!text"
       :minus-label="`Уменьшить «${column.name}»: ${rec.text}`"
       :edit-label="`${column.name}: ${text || 'Добавить'} — ${rec.text}`"
       :plus-label="`Увеличить «${column.name}»: ${rec.text}`"
-      @step="stepNumber"
+      @step="stepCounter"
       @edit="edit"
     />
     <button
       v-else
       type="button"
-      class="h-10 w-full min-w-0 truncate text-left text-highlighted disabled:cursor-default lg:h-11"
+      class="h-full w-full min-w-0 truncate text-left text-highlighted disabled:cursor-default"
       :disabled="readonly"
       :aria-label="`${column.name}: ${text || 'Добавить'} — ${rec.text}`"
       @click="edit"
@@ -223,7 +259,7 @@ function save() {
       {{ text }}
     </button>
     <StockEditor
-      v-if="stockConfig"
+      v-if="stockConfig && !readonly"
       v-model:open="stockOpen"
       :page="page"
       :rec="rec"

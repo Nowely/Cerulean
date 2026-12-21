@@ -6,7 +6,7 @@ import type { Id, Page, PageColor, PropDef, PropOption } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { nextColor, optionColor } from '~/domain/props'
-import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
+import { fold, ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import OptionPill from '../common/OptionPill.vue'
 import ColorSwatches from '../common/ColorSwatches.vue'
 
@@ -22,6 +22,7 @@ const { undoNotice, applyPropertyChange } = useRecordActions()
 const query = ref('')
 const editingId = ref<Id | null>(null)
 const editName = ref<string>()
+const busy = ref(false)
 // The editor is inside v-for, with just the active option rendering an input.
 const editInput = useTemplateRef<HTMLInputElement[]>('editInput')
 
@@ -30,14 +31,14 @@ const options = computed(() => liveProp.value.options ?? [])
 const trimmed = computed(() => query.value.trim())
 
 const filtered = computed(() => {
-  const q = trimmed.value.toLowerCase()
+  const q = fold(trimmed.value)
   if (!q) return options.value
-  return options.value.filter(o => o.name.toLowerCase().includes(q))
+  return options.value.filter(o => fold(o.name).includes(q))
 })
 
 const exactMatch = computed(() => {
-  const q = trimmed.value.toLowerCase()
-  return q ? options.value.find(o => o.name.trim().toLowerCase() === q) : undefined
+  const q = fold(trimmed.value)
+  return q ? options.value.find(o => fold(o.name.trim()) === q) : undefined
 })
 
 const previewColor = computed(() => nextColor(options.value))
@@ -62,7 +63,7 @@ function onSearchEnter() {
     query.value = ''
     return
   }
-  if (filtered.value.length === 1 && filtered.value[0]!.name.toLowerCase() === trimmed.value.toLowerCase()) {
+  if (filtered.value.length === 1 && fold(filtered.value[0]!.name) === fold(trimmed.value)) {
     emit('pick', filtered.value[0]!.id)
     query.value = ''
     return
@@ -97,11 +98,12 @@ function cancelEdit() {
 function saveEdit(option: PropOption) {
   const clean = editName.value?.trim()
   editName.value = undefined
-  if (clean && clean !== option.name) {
-    data.updateProp(props.page.id, liveProp.value.id, {
-      options: options.value.map(o => o.id === option.id ? { ...o, name: clean } : o)
-    })
-  }
+  if (!clean || clean === option.name) return
+  const folded = fold(clean)
+  if (options.value.some(o => o.id !== option.id && fold(o.name.trim()) === folded)) return
+  data.updateProp(props.page.id, liveProp.value.id, {
+    options: options.value.map(o => o.id === option.id ? { ...o, name: clean } : o)
+  })
 }
 
 function setOptionColor(option: PropOption, color: PageColor) {
@@ -111,18 +113,24 @@ function setOptionColor(option: PropOption, color: PageColor) {
 }
 
 async function deleteOption(option: PropOption) {
+  if (busy.value) return
   editingId.value = null
-  const done = await applyPropertyChange(data.removeOption(props.page.id, liveProp.value.id, option.id))
-  if (!done) return
-  const what = done.count ? `, ${done.count} ${plural(done.count, RECORD_FORMS)} без ${ofProp(liveProp.value.name)}` : ''
-  undoNotice(`Вариант «${option.name}» удалён${what}`, done.undo)
+  busy.value = true
+  try {
+    const done = await applyPropertyChange(data.removeOption(props.page.id, liveProp.value.id, option.id))
+    if (!done) return
+    const what = done.count ? `, ${done.count} ${plural(done.count, RECORD_FORMS)} без ${ofProp(liveProp.value.name)}` : ''
+    undoNotice(`Вариант «${option.name}» удалён${what}`, done.undo)
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
 <template>
   <div class="flex flex-col pb-1">
     <div class="px-2 pt-1 pb-2">
-      <div class="flex h-9 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent">
+      <div class="flex h-10 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent lg:h-9">
         <UIcon
           name="i-lucide-search"
           class="size-3.75 shrink-0 text-dimmed"
@@ -131,7 +139,7 @@ async function deleteOption(option: PropOption) {
           v-model="query"
           type="text"
           autocomplete="off"
-          class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed"
+          class="h-full min-w-0 flex-1 bg-transparent text-input text-highlighted outline-none placeholder:text-dimmed lg:text-sm"
           placeholder="Найти или создать…"
           aria-label="Найти или создать вариант"
           @keydown.enter.prevent="onSearchEnter"
@@ -143,7 +151,7 @@ async function deleteOption(option: PropOption) {
     <button
       v-if="trimmed && !exactMatch"
       type="button"
-      class="flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+      class="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-10"
       @click="createAndPick"
     >
       <span class="shrink-0 text-13 text-toned">Создать</span>
@@ -158,10 +166,10 @@ async function deleteOption(option: PropOption) {
       :key="o.id"
       class="flex flex-col"
     >
-      <div class="group/opt flex min-h-10 items-center rounded-chip pr-1 transition-colors hover:bg-hover">
+      <div class="group/opt flex min-h-11 items-center rounded-chip pr-0.5 transition-colors hover:bg-hover lg:min-h-9.5">
         <button
           type="button"
-          class="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-3 text-left text-sm text-highlighted active:bg-pressed lg:min-h-9.5"
+          class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-3 text-left text-sm text-highlighted active:bg-pressed lg:min-h-9.5"
           :aria-pressed="o.id === value"
           @click="emit('pick', o.id)"
         >
@@ -179,7 +187,7 @@ async function deleteOption(option: PropOption) {
         </button>
         <button
           type="button"
-          class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-pressed hover:text-highlighted"
+          class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item text-dimmed transition-colors hover:bg-pressed hover:text-highlighted active:bg-pressed lg:size-8"
           aria-label="Параметры варианта"
           :aria-expanded="editingId === o.id"
           @click.stop="openEdit(o)"
@@ -194,40 +202,40 @@ async function deleteOption(option: PropOption) {
       <div
         v-if="editingId === o.id"
         class="mx-2 mb-1.5 flex flex-col gap-2 rounded-item border border-line bg-card p-2"
+        @keydown.esc.prevent.stop="cancelEdit"
       >
         <input
           ref="editInput"
           :value="editName ?? o.name"
           type="text"
           autocomplete="off"
-          class="h-8.5 w-full rounded-opt bg-default px-2 text-input text-highlighted ring-1 ring-inset ring-line outline-none focus:ring-accent"
+          class="h-11 w-full rounded-opt bg-default px-2.5 text-input text-highlighted ring-1 ring-inset ring-line outline-none focus:ring-accent lg:h-8.5"
           aria-label="Название варианта"
           @input="e => editName = (e.target as HTMLInputElement).value"
           @blur="saveEdit(o)"
           @keydown.enter.prevent="saveEdit(o); editingId = null"
-          @keydown.esc.prevent.stop="cancelEdit"
         >
-        <div class="flex items-center justify-between gap-1">
-          <ColorSwatches
-            :model-value="optionColor(options, o)"
-            surface="surface"
-            size="sm"
-            :label="`Цвет варианта «${o.name}»`"
-            @update:model-value="c => c && setOptionColor(o, c)"
-          />
-          <div class="ml-2 border-l border-line pl-2">
-            <button
-              type="button"
-              class="hit-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-opt text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
-              :aria-label="`Удалить вариант «${o.name}»`"
-              @click="deleteOption(o)"
-            >
-              <UIcon
-                name="i-lucide-trash-2"
-                class="size-4"
-              />
-            </button>
-          </div>
+        <ColorSwatches
+          :model-value="optionColor(options, o)"
+          surface="surface"
+          size="sm"
+          :label="`Цвет варианта «${o.name}»`"
+          @update:model-value="c => c && setOptionColor(o, c)"
+        />
+        <div class="flex justify-end border-t border-line pt-1.5">
+          <button
+            type="button"
+            class="flex min-h-11 cursor-pointer items-center gap-1.5 rounded-opt px-2.5 text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed disabled:opacity-40 lg:min-h-8 lg:text-xs"
+            :disabled="busy"
+            :aria-label="`Удалить вариант «${o.name}»`"
+            @click="deleteOption(o)"
+          >
+            <UIcon
+              name="i-lucide-trash-2"
+              class="size-3.5 shrink-0"
+            />
+            <span>Удалить вариант</span>
+          </button>
         </div>
       </div>
     </div>
@@ -239,13 +247,18 @@ async function deleteOption(option: PropOption) {
       Введите название выше, чтобы создать первый вариант
     </p>
 
-    <button
-      v-if="value"
-      type="button"
-      class="mt-0.5 flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-chip border-t border-default px-3 text-left text-sm text-toned transition-colors hover:bg-hover active:bg-pressed"
-      @click="emit('pick', null)"
-    >
-      Убрать
-    </button>
+    <template v-if="value">
+      <div
+        class="mx-2 my-1 border-t border-line"
+        role="separator"
+      />
+      <button
+        type="button"
+        class="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+        @click="emit('pick', null)"
+      >
+        Убрать
+      </button>
+    </template>
   </div>
 </template>
