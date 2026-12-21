@@ -78,7 +78,7 @@ describe('demo summaries match the spec', () => {
   })
 
   it('page sub-lines', () => {
-    expect(pageSubline(page('Покупки'), top('Покупки'), NOW)).toBe('8 записей · 2 заканчиваются')
+    expect(pageSubline(page('Покупки'), top('Покупки'), NOW)).toBe('8 записей · 2 ниже нормы')
     expect(pageSubline(page('Задачи'), top('Задачи'), NOW)).toBe('3 записи · 1 просрочено')
     expect(pageSubline(page('Входящие'), top('Входящие'), NOW)).toBe('2 записи')
     expect(pageSubline(page('Сегодня'), [], NOW, d.records)).toBe('3 дела со всех страниц · 1 просрочено')

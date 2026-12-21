@@ -51,7 +51,6 @@ const href = computed(() => props.prop?.type === 'url' && typeof value.value ===
 const pill = computed(() => optionOf(props.prop, value.value))
 const norm = computed(() => props.prop?.normProp ? props.rec.values[props.prop.normProp] : null)
 const hasNorm = computed(() => props.prop?.type === 'number' && hasValue(value.value) && typeof norm.value === 'number' && typeof value.value === 'number')
-const low = computed(() => hasNorm.value && Number(norm.value) > 0 && Number(value.value) < Number(norm.value))
 const display = computed(() => hasNorm.value
   ? `${String(value.value).replace('.', ',')} из ${String(norm.value).replace('.', ',')}${unit.value ? ` ${unit.value}` : ''}`
   : text.value)
@@ -81,7 +80,7 @@ function step(direction: -1 | 1) {
     data.updateRecord(props.rec.id, result.patch)
     if (result.becameLow) {
       const buy = stockView(page.value, stock.value, 'buy')
-      notify(buy && !stockSection(page.value, buy) ? `${props.rec.text} теперь в «${buy.name}»` : `${props.rec.text}: запас заканчивается`)
+      if (buy && !stockSection(page.value, buy)) notify(`${props.rec.text} теперь в «${buy.name}»`)
     }
     return
   }
@@ -332,17 +331,12 @@ defineExpose({
     <InlineStepper
       variant="card"
       :value="display || 'Добавить'"
-      :low="low"
       :minus-label="`Уменьшить «${prop!.name}»`"
       :edit-label="`${prop?.name}: ${display || 'Добавить'}`"
       :plus-label="`Увеличить «${prop!.name}»`"
       @step="step"
       @edit="edit"
     />
-    <span
-      v-if="low"
-      class="ml-1 rounded-opt bg-warn-soft px-1.5 py-0.5 text-xs font-medium text-warn-ink"
-    >мало</span>
   </div>
 
   <button
@@ -350,7 +344,7 @@ defineExpose({
     type="button"
     class="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent"
     :class="[
-      low ? 'text-warn' : text ? 'text-highlighted' : 'text-toned',
+      text ? 'text-highlighted' : 'text-toned',
       table ? '-ml-2 min-h-8 px-2' : '-mx-0.5 min-h-7 px-0.5'
     ]"
     :disabled="readonly"

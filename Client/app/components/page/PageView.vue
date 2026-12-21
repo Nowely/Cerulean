@@ -23,7 +23,6 @@ import { useCollecting } from '~/composables/useCollecting'
 import { dayKey, formatDue, weekday } from '~/domain/dates'
 import { bodyOf, docText } from '~/domain/body'
 import { filterRecords, groupByDue, listGroups, matchesQuery } from '~/domain/views'
-import { isCounter } from '~/domain/props'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
 import { isInventoryRecord, removePageView, undoPageView } from '~/domain/stock'
@@ -46,7 +45,6 @@ import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import ListLayout from './layouts/ListLayout.vue'
 import { matchTree } from './layouts/listTree'
 import ViewTabs from './ViewTabs.vue'
-import CounterTool from './CounterTool.vue'
 import NewViewTiles from './NewViewTiles.vue'
 import { insertView, isUnconfiguredPage, listGroupLabel } from './viewTabsModel'
 import RecordLine from '../record/RecordLine.vue'
@@ -719,19 +717,6 @@ function todayMenu(r: Rec): MenuItem[][] {
 // ---------- Page multi-select & atomic bulk actions ----------
 
 const selecting = ref(false)
-const activeCounterId = ref<Id | null>(null)
-const counters = computed(() => {
-  const page = props.page
-  if (!full.value || today.value || collecting.value || layout.value !== 'list' || !openView.value || searching.value || selecting.value) return []
-  return page.props.filter(p => view.value.shown.includes(p.id) && (isCounter(page, p)
-    || (p.type === 'number' && page.stocks?.some(s => s.amountProp === p.id && s.normProp === p.normProp))))
-})
-watch([() => props.page.id, () => view.value.id, counters], ([page, view, fields], [prevPage, prevView]) => {
-  if (page !== prevPage || view !== prevView || !fields.some(p => p.id === activeCounterId.value)) activeCounterId.value = null
-})
-useBackLayer(() => !isDesktop.value && !!activeCounterId.value, () => {
-  activeCounterId.value = null
-}, 0)
 const selectedIds = shallowRef<Set<Id>>(new Set())
 const lastSelectedId = ref<Id | null>(null)
 const layoutVisibleIds = ref<Id[]>([])
@@ -1135,17 +1120,11 @@ defineExpose({
         >
       </div>
       <TriageButton
-        v-if="canTriage && !triageInTitle && !searching && !activeCounterId"
+        v-if="canTriage && !triageInTitle && !searching"
         class="mr-1"
       />
-      <CounterTool
-        v-if="counters.length"
-        v-model="activeCounterId"
-        :fields="counters"
-        :compact="multiView || !!activeGroupLabel || !!activeSortLabel || canTriage"
-      />
       <button
-        v-if="!activeCounterId && (searching || !undecided)"
+        v-if="searching || !undecided"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         :class="toolSize"
@@ -1158,7 +1137,7 @@ defineExpose({
         />
       </button>
       <button
-        v-if="!today && full && !activeCounterId"
+        v-if="!today && full"
         ref="settingsButton"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
@@ -1173,7 +1152,7 @@ defineExpose({
         />
       </button>
       <button
-        v-if="!today && full && !activeCounterId"
+        v-if="!today && full"
         ref="customizeButton"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
@@ -1212,6 +1191,7 @@ defineExpose({
           v-model:confirming="propConfirming"
           v-model:picking-type="propPickingType"
           :page="page"
+          :view="view"
           :prop-id="currentSettings.kind === 'prop-edit' ? currentSettings.id : null"
           @back="settingsBack"
           @created="onInlinePropCreated"
@@ -1456,7 +1436,6 @@ defineExpose({
           :repeat-source="repeatSource"
           :done-view="doneView"
           :done-label="inlineDoneLabel"
-          :counter-id="activeCounterId"
           :can-add="full && !collecting && openView && !hasQuery"
           :preview="preview"
           :matches="treeMatches"

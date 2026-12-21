@@ -529,6 +529,7 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
           ...(typeof rule.value === 'string' ? { value: out.get(rule.field)?.options.get(rule.value) ?? rule.value } : {}) })),
         ...(selectFilters ? { selectFilters } : {}),
         groupBy: v.groupBy ? field(v.groupBy) : null, shown: v.shown.map(field),
+        ...(v.emptyCounters ? { emptyCounters: v.emptyCounters.map(field) } : {}),
         stock: v.stock ? { ...v.stock, amountProp: amount, normProp: norm } : undefined }
       views = [...views, made]
       return id

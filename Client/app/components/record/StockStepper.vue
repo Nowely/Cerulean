@@ -1,62 +1,62 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Page, Rec, StockConfig } from '~/domain/types'
-import { stockLow, stockSection, stockView } from '~/domain/stock'
+import { stockSection, stockView } from '~/domain/stock'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { stepperPatch, stepperText } from './stock-stepper'
 import StockEditor from './StockEditor.vue'
 import QuantityChip from './QuantityChip.vue'
-import InlineStepper from '../common/InlineStepper.vue'
+import CounterSteps from './CounterSteps.vue'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, forceCounter?: boolean }>()
-const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean] }>()
+const props = defineProps<{ page: Page, rec: Rec, stock: StockConfig, readonly?: boolean, startEmpty?: boolean, autoFocus?: boolean }>()
+const emit = defineEmits<{ 'open-change': [recordId: string, open: boolean], 'escape-close': [] }>()
 const data = useDataStore()
 const notify = useNotify()
 const open = ref(false)
 const editorOpen = ref(false)
-let timer: ReturnType<typeof setTimeout> | undefined
+const editorMounted = ref(false)
+const openedByKeyboard = ref(false)
+const openedViaEditor = ref(false)
+const triggerBtn = useTemplateRef<HTMLButtonElement>('triggerBtn')
 let session: { pageId: string, recId: string, stock: StockConfig } | undefined
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const page = computed(() => data.pages[props.page.id] ?? props.page)
 const text = computed(() => stepperText(current.value, page.value, props.stock))
 const amountName = computed(() => page.value.props.find(p => p.id === props.stock.amountProp)?.name)
-const low = computed(() => stockLow(current.value, props.stock))
 
-function close() {
-  clearTimeout(timer)
-  timer = undefined
+function close(reason?: 'outside' | 'escape' | 'timeout' | 'back') {
   if (open.value && session) emit('open-change', session.recId, false)
   open.value = false
+  editorOpen.value = false
+  openedViaEditor.value = false
+  openedByKeyboard.value = false
   session = undefined
-}
-
-function touch() {
-  if (!open.value || editorOpen.value) return
-  clearTimeout(timer)
-  timer = setTimeout(close, 3000)
-}
-
-function show() {
-  // A list can show every stepper at once. Freeze only the row being edited.
-  if (!session) {
-    session = { pageId: props.page.id, recId: props.rec.id, stock: { ...props.stock } }
-    open.value = true
-    emit('open-change', session.recId, true)
+  if (reason === 'escape') {
+    if (text.value) void nextTick(() => triggerBtn.value?.focus({ preventScroll: true }))
+    else emit('escape-close')
   }
-  touch()
 }
 
-function openEditor() {
+function show(event?: MouseEvent) {
+  if (session) return
+  session = { pageId: props.page.id, recId: props.rec.id, stock: { ...props.stock } }
+  openedByKeyboard.value = event?.detail === 0
+  open.value = true
+  emit('open-change', session.recId, true)
+}
+
+function openEditor(direct = false) {
+  openedViaEditor.value = direct
+  editorMounted.value = true
   show()
-  clearTimeout(timer)
-  timer = undefined
   editorOpen.value = true
 }
 
-watch(editorOpen, (editing) => {
-  if (!editing) touch()
+// Closing the exact stock editor finishes the edit cleanly (both on cancel and save).
+watch(editorOpen, (editing, was) => {
+  if (was && !editing) close()
 })
 
 function step(direction: -1 | 1) {
@@ -69,32 +69,21 @@ function step(direction: -1 | 1) {
   if (result.becameLow) {
     const currentPage = data.pages[session.pageId]
     const buy = currentPage && stockView(currentPage, session.stock, 'buy')
-    notify(buy && currentPage && !stockSection(currentPage, buy) ? `${rec.text} теперь в «${buy.name}»` : `${rec.text}: запас заканчивается`)
+    if (buy && currentPage && !stockSection(currentPage, buy)) notify(`${rec.text} теперь в «${buy.name}»`)
   }
 }
 
-watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly, props.forceCounter], close, { flush: 'sync' })
-onBeforeUnmount(close)
+watch(() => props.startEmpty, (start, was) => {
+  if (start) openEditor(true)
+  else if (was && !text.value) close()
+}, { immediate: true })
+watch(() => [props.page.id, props.rec.id, props.stock.amountProp, props.stock.normProp, props.stock.buyViewId, props.stock.stockViewId, props.readonly], () => close(), { flush: 'sync' })
+onBeforeUnmount(() => close())
 </script>
 
 <template>
-  <button
-    v-if="forceCounter && !readonly && !text"
-    v-bind="$attrs"
-    type="button"
-    class="hit-44 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-item bg-card px-2 text-13 text-toned hover:bg-hover active:bg-pressed"
-    :aria-label="`Добавить запас: ${rec.text}`"
-    @pointerdown.stop
-    @click.stop="openEditor"
-  >
-    <UIcon
-      name="i-lucide-plus"
-      class="size-3.5"
-    />
-    Запас
-  </button>
   <QuantityChip
-    v-else-if="!text"
+    v-if="!text && !startEmpty"
     v-bind="$attrs"
     class="mb-1 lg:mb-0"
     :page="page"
@@ -104,36 +93,36 @@ onBeforeUnmount(close)
     @open-change="(id, open) => emit('open-change', id, open)"
   />
   <span
-    v-else-if="readonly"
+    v-else-if="text && readonly"
     v-bind="$attrs"
-    class="inline-flex h-7 shrink-0 items-center rounded-item px-2 text-13 font-medium tabular-nums"
-    :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
+    class="inline-flex h-7 shrink-0 items-center rounded-item px-2 text-13 font-medium text-toned tabular-nums"
   >{{ text }}</span>
   <span
-    v-else
+    v-else-if="text"
     v-bind="$attrs"
-    class="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
-    :class="low ? 'text-warn-ink' : 'text-toned'"
+    class="inline-flex shrink-0 items-center gap-0.5 text-toned tabular-nums"
     @click.stop
-    @pointerdown.stop="touch"
+    @pointerdown.stop
     @keydown.stop
   >
-    <InlineStepper
-      v-if="open || forceCounter"
+    <CounterSteps
+      v-if="open && !openedViaEditor"
       :value="text"
-      :label="!forceCounter ? amountName : undefined"
-      :low="low"
-      :minus-label="`Уменьшить остаток: ${rec.text}`"
-      :edit-label="`Настроить остаток и норму: ${rec.text}`"
-      :plus-label="`Увеличить остаток: ${rec.text}`"
+      :name="amountName"
+      :decrease="`Уменьшить остаток: ${rec.text}`"
+      :edit="`Настроить остаток и норму: ${rec.text}`"
+      :increase="`Увеличить остаток: ${rec.text}`"
+      :editing="editorOpen"
+      :auto-focus="openedByKeyboard || autoFocus"
       @step="step"
-      @edit="openEditor"
+      @edit="openEditor(false)"
+      @close="close"
     />
     <button
       v-else
+      ref="triggerBtn"
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
-      :class="low ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
       :aria-label="`${amountName} ${text}: ${rec.text}`"
       :aria-expanded="false"
       @click="show"
@@ -142,10 +131,11 @@ onBeforeUnmount(close)
     </button>
   </span>
   <StockEditor
-    v-if="editorOpen"
+    v-if="editorMounted"
     v-model:open="editorOpen"
     :page="page"
     :rec="current"
     :stock="stock"
+    @closed="editorMounted = false"
   />
 </template>

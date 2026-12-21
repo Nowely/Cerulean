@@ -5,7 +5,7 @@ import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { formatRecordProp, formatValue, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
-import { stockLow, stockUnit } from '~/domain/stock'
+import { stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
 import CheckBox from '../../common/CheckBox.vue'
@@ -113,8 +113,7 @@ function save() {
     <button
       v-else-if="stock && stockConfig && !readonly"
       type="button"
-      class="h-10 w-full min-w-0 cursor-pointer truncate text-left transition-colors hover:text-highlighted lg:h-11"
-      :class="stockLow(rec, stock) ? 'text-warn' : 'text-toned'"
+      class="h-10 w-full min-w-0 cursor-pointer truncate text-left text-toned transition-colors hover:text-highlighted lg:h-11"
       :aria-label="`${column.name}: ${stockText || 'Добавить'} — ${rec.text}`"
       @click="stockOpen = true"
     >
@@ -122,8 +121,7 @@ function save() {
     </button>
     <span
       v-else-if="stock"
-      class="truncate"
-      :class="stockLow(rec, stock) ? 'text-warn' : 'text-toned'"
+      class="truncate text-toned"
     >{{ stockText }}</span>
     <AdaptiveOverlay
       v-else-if="prop?.type === 'select' && !readonly"

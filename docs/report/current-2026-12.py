@@ -28,17 +28,22 @@ STATES = [
 
 CHECKS = [
     ('ag-1..8', 'Поверхности, композер и автоскрытие шапки (PR #21, #28)', 'Чистые темы, единый контекст, автоскрытие мобильной шапки при скролле и сквозной скролл горизонтальных лент.', 'pass'),
-    ('np-*', 'Гибкие страницы, свойства, InlineStepper и таблица (PR #22–#37)', 'Единая настройка, сворачиваемое «Сделано», общий примитив InlineStepper во всех 5 местах, системные свойства, повторное добавление и таблица (np-counter-fields, np-stock-table-record, repeat-recent перепроверены).', 'pass'),
+    ('np-*', 'Гибкие страницы, свойства, CounterSteps + InlineStepper и таблица (PR #22–#37)', 'Единая настройка, сворачиваемое «Сделано», один степпер за раз и нейтральные запасы (#36), общий примитив InlineStepper во всех 5 местах с hit-y-44, системные свойства и таблица (np-5-counter-and-stock, np-group-counters, np-counter-fields, repeat-recent перепроверены).', 'pass'),
     ('cbn-*', 'DatePicker/повтор, Kanban DnD, rich-блоки, поиск, триаж и шаблоны (PR #24–#37)', 'Единая галерея «Шаблоны» с живым превью, пользовательские шаблоны страниц (FORMAT = 1) и атомарная запись страницы со стартовыми записями.', 'pass'),
     ('s3 + pwa', 'Синхронизация S3 (QR/AES-256-GCM) и PWA-обновления (PR #26–#37)', 'Перенос подключения через QR/#sync=/AES-GCM, ограниченные 12-секундным бюджетом проверки обновлений и защита от блокировки форсированного обновления.', 'pass'),
-    ('unit + invariants', 'Статический гейт, инварианты и модульный store (PR #33–#37)', 'pnpm lint (0 ошибок), pnpm typecheck (0 ошибок), pnpm test (877/877 тестов в 54 файлах), включая test/invariants.test.ts (чистый domain/, единая граница db/ в stores/data.ts + 4 подмодуля без db-импортов).', 'pass')
+    ('unit + invariants', 'Статический гейт, инварианты и модульный store (PR #33–#37)', 'pnpm lint (0 ошибок), pnpm typecheck (0 ошибок), pnpm test (879/879 тестов в 54 файлах), включая test/invariants.test.ts (чистый domain/, единая граница db/ в stores/data.ts + 4 подмодуля без db-импортов).', 'pass')
 ]
 
 
 def make_sprite(name: str, desktop: bool) -> tuple[str, int, int]:
     w = 1440 if desktop else 780
+    out_file = f'{name}.webp'
+    out_path = frame_dir / out_file
     srcs = [shots_dir / f'{name}-{theme}.png' for theme in ('light', 'dark')]
     if not all(p.is_file() for p in srcs):
+        if out_path.is_file():
+            with Image.open(out_path) as existing:
+                return out_file, existing.width, existing.height // 2
         raise FileNotFoundError(f'Missing light/dark pair for {name} in {shots_dir}')
     ims = []
     for src in srcs:
@@ -51,8 +56,7 @@ def make_sprite(name: str, desktop: bool) -> tuple[str, int, int]:
     for i, im in enumerate(ims):
         sheet.paste(im if im.height == h else im.resize((w, h), Image.LANCZOS), (0, h * i))
     frame_dir.mkdir(parents=True, exist_ok=True)
-    out_file = f'{name}.webp'
-    sheet.save(frame_dir / out_file, 'WEBP', quality=80, method=6)
+    sheet.save(out_path, 'WEBP', quality=80, method=6)
     return out_file, w, h
 
 

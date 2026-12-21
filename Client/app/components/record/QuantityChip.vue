@@ -6,8 +6,8 @@ import { useDataStore } from '~/stores/data'
 import { readNumberInput, stepCounterValue, stepNumberValue } from '~/domain/props'
 import { formatQuantity, formatTextQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
-import InlineStepper from '../common/InlineStepper.vue'
 import StockEditor from './StockEditor.vue'
+import CounterSteps from './CounterSteps.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
@@ -16,9 +16,10 @@ const props = defineProps<{
   prop?: PropDef
   stock?: StockConfig
   readonly?: boolean
-  forceCounter?: boolean
+  startEmpty?: boolean
+  autoFocus?: boolean
 }>()
-const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
+const emit = defineEmits<{ 'open-change': [id: Id, open: boolean], 'escape-close': [] }>()
 
 const data = useDataStore()
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
@@ -32,11 +33,13 @@ const text = computed(() => {
   return unit ? `${rawText.value} ${unit}` : rawText.value
 })
 const canStartEmpty = computed(() => !props.readonly && !current.value.done && !current.value.parentId && (!!props.prop || !!props.stock))
-const persistent = computed(() => props.forceCounter && !!props.prop && canStartEmpty.value)
 
 const open = ref(false)
 const editOpen = ref(false)
+const editMounted = ref(false)
 const stockOpen = ref(false)
+const stockMounted = ref(false)
+const openedByKeyboard = ref(false)
 const draft = ref('')
 const numberDraft = computed(() => {
   const clean = draft.value.trim()
@@ -48,18 +51,15 @@ const numberDraft = computed(() => {
 })
 const invalidDraft = computed(() => props.prop?.type === 'number' && numberDraft.value === undefined)
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
-let timer: ReturnType<typeof setTimeout> | undefined
+const triggerBtn = useTemplateRef<HTMLButtonElement>('triggerBtn')
 
-function closeStepper() {
-  clearTimeout(timer)
-  timer = undefined
+function closeStepper(reason?: 'outside' | 'escape' | 'timeout' | 'back') {
   open.value = false
-}
-
-function touch() {
-  if (!open.value || editOpen.value || stockOpen.value) return
-  clearTimeout(timer)
-  timer = setTimeout(closeStepper, 3000)
+  openedByKeyboard.value = false
+  if (reason === 'escape') {
+    if (text.value) void nextTick(() => triggerBtn.value?.focus({ preventScroll: true }))
+    else emit('escape-close')
+  }
 }
 
 function write(next: string | number | null) {
@@ -73,13 +73,12 @@ function write(next: string | number | null) {
 
 function step(direction: -1 | 1) {
   if (props.readonly || !props.prop) return
-  touch()
   const next = stepCounterValue(props.page, props.prop, rawValue.value, direction)
   if (next === null) return void openEditor()
   write(next)
 }
 
-function startCount() {
+function startCount(event?: MouseEvent) {
   if (props.readonly) return
   if (props.prop) {
     // Both free-form shopping text and malformed legacy numbers need an explicit edit.
@@ -88,17 +87,17 @@ function startCount() {
       return
     }
     if (!text.value) write(props.prop.type === 'number' ? 1 : '1')
+    openedByKeyboard.value = event?.detail === 0
     open.value = true
-    touch()
   } else if (props.stock) {
+    stockMounted.value = true
     stockOpen.value = true
   }
 }
 
 async function openEditor() {
-  clearTimeout(timer)
-  timer = undefined
   draft.value = props.prop?.type === 'number' ? text.value : rawText.value
+  editMounted.value = true
   editOpen.value = true
   await nextTick()
   draftInput.value?.focus()
@@ -129,6 +128,7 @@ function stepDraft(direction: -1 | 1) {
 function openStockBridge() {
   editOpen.value = false
   closeStepper()
+  stockMounted.value = true
   stockOpen.value = true
 }
 
@@ -152,7 +152,14 @@ watch([editorOpen, () => props.rec.id], ([active, id]) => {
     emit('open-change', id, true)
   }
 })
-watch([() => props.page.id, () => props.rec.id, persistent, () => props.readonly], closeStepper)
+watch(editOpen, (editing, was) => {
+  if (was && !editing) closeStepper()
+})
+watch(() => props.startEmpty, (start, was) => {
+  if (start) open.value = true
+  else if (was && !text.value) closeStepper()
+}, { immediate: true })
+watch([() => props.page.id, () => props.rec.id, () => props.readonly], () => closeStepper())
 onBeforeUnmount(() => {
   closeStepper()
   if (reportedId) {
@@ -168,35 +175,40 @@ onBeforeUnmount(() => {
     v-bind="$attrs"
     class="mt-2 inline-flex shrink-0 items-center gap-0.5 tabular-nums lg:mt-1.75"
     @click.stop
-    @pointerdown.stop="touch"
+    @pointerdown.stop
     @keydown.stop
   >
     <template v-if="readonly">
       <span
         v-if="text"
-        class="inline-flex h-7 items-center rounded-item bg-card px-2 text-13 text-toned"
+        class="inline-flex h-7 items-center rounded-item px-2 text-13 text-toned"
         :class="{ 'line-through': rec.done }"
         data-row-qty
       >{{ text }}</span>
     </template>
 
-    <InlineStepper
-      v-else-if="persistent || (open && text)"
+    <CounterSteps
+      v-else-if="open"
       :value="text || '—'"
-      :label="!persistent ? prop?.name : undefined"
-      :minus-label="`Меньше: ${rec.text}`"
-      :edit-label="`Изменить количество: ${rec.text}`"
-      :plus-label="`Больше: ${rec.text}`"
+      :name="prop?.name"
+      :decrease="`Меньше: ${rec.text}`"
+      :edit="`Изменить количество: ${rec.text}`"
+      :increase="`Больше: ${rec.text}`"
+      :editing="editOpen || stockOpen"
+      :empty="!text"
+      :auto-focus="openedByKeyboard || autoFocus"
       qty-attr
       @step="step"
       @edit="openEditor"
+      @close="closeStepper"
     />
 
     <button
       v-else-if="text"
+      ref="triggerBtn"
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item bg-card px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-      :class="{ 'line-through opacity-75': rec.done }"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 text-toned transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+      :class="{ 'line-through opacity-75': rec.done, 'bg-pressed': editOpen || stockOpen }"
       :aria-label="`Количество ${text}: ${rec.text}`"
       :aria-expanded="false"
       data-row-qty
@@ -205,7 +217,6 @@ onBeforeUnmount(() => {
       {{ text }}
     </button>
 
-    <!-- Quiet 1-tap starter on top-level uncounted items of shopping/stock pages -->
     <button
       v-else
       type="button"
@@ -219,12 +230,12 @@ onBeforeUnmount(() => {
   </span>
 
   <AdaptiveOverlay
-    v-if="prop && (text || editOpen)"
+    v-if="prop && editMounted"
     v-model:open="editOpen"
     :title="prop.name"
     :subtitle="rec.text"
     dialog
-    @closed="closeStepper"
+    @closed="editMounted = false; closeStepper()"
   >
     <form
       class="flex flex-col gap-3 px-2 pt-1 pb-3"
@@ -308,12 +319,13 @@ onBeforeUnmount(() => {
   </AdaptiveOverlay>
 
   <StockEditor
-    v-if="stock && stockOpen"
+    v-if="stock && stockMounted"
     v-model:open="stockOpen"
     :page="page"
     :rec="current"
     :stock="stock"
     :prefill-amount="prefill.amount"
     :prefill-unit="prefill.unit"
+    @closed="stockMounted = false"
   />
 </template>

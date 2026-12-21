@@ -5,6 +5,7 @@ import { formatAdded } from '~/domain/dates'
 import {
   canCount,
   convertValues,
+  emptyListCounters,
   formatRecordProp,
   formatValue,
   hasValue,
@@ -31,6 +32,7 @@ import { departmentProp } from '~/domain/departmentMemory'
 import { emptySide, fileOf, mergeSides, parseFile } from '~/domain/bucket'
 import { mergeSnapshot, parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { applyTemplate, listView } from '~/domain/templates'
+import { disableStock, enableStock } from '~/domain/stock'
 import { newPage, newRecord } from '~/domain/factory'
 import { useDataStore } from '~/stores/data'
 
@@ -328,6 +330,79 @@ describe('Counter format', () => {
     expect(canCount(page, norm)).toBe(false)
   })
 
+  it('offers only opted-in visible counters on rows without a quantity, number or stock', () => {
+    const weight: PropDef = { id: 'w', name: 'Weight', type: 'number' }
+    const reps: PropDef = { id: 'r', name: 'Reps', type: 'number' }
+    const price: PropDef = { id: 'price', name: 'Price', type: 'number', counter: false }
+    const qty: PropDef = { id: 'q', name: 'Size', type: 'text' }
+    const stock: PropDef = { id: 'stock', name: 'Left', type: 'number', normProp: 'norm' }
+    const norm: PropDef = { id: 'norm', name: 'Target', type: 'number' }
+    const page = makePage({ props: [weight, reps, price, qty, stock, norm], quantityPropId: qty.id,
+      stocks: [{ amountProp: stock.id, normProp: norm.id }] })
+    const view = listView('Training', { shown: ['w', 'r', 'q', 'price', 'stock'] })
+    const rec = newRecord({ pageId: page.id, text: 'Row' })
+    const choices = (values: Rec['values']) => emptyListCounters(page, view, { ...rec, values })
+    expect(choices({})).toEqual([])
+    view.emptyCounters = ['w', 'price', 'stock', 'norm']
+    expect(choices({ price: 42, norm: 2 })).toEqual([weight, stock])
+    const filled: Rec['values'][] = [{ r: 0 }, { stock: 0 }, { q: '2' }, { w: 45 }]
+    for (const values of filled) expect(choices(values)).toEqual([])
+    view.shown = ['w', 'price']
+    expect(choices({ stock: 1, r: 12 })).toEqual([weight])
+    expect(emptyListCounters(page, view, { ...rec, done: true })).toEqual([])
+    expect(emptyListCounters(page, view, { ...rec, parentId: 'parent' })).toEqual([])
+    expect(emptyListCounters(page, { ...view, layout: 'board' }, rec)).toEqual([])
+    expect(emptyListCounters(page, { ...view, from: 'all' }, rec)).toEqual([])
+    // Non-finite numbers and whitespace-only text quantities do not count as filled
+    view.shown = ['w', 'q', 'stock']
+    expect(choices({ w: Number.NaN, stock: Number.POSITIVE_INFINITY, q: '   ' })).toEqual([weight, stock])
+  })
+
+  it('scrubs and normalizes view.emptyCounters across updateView, updateProp, retypeProp, removeProp, and disableStock', async () => {
+    const data = useDataStore(createPinia())
+    const page = data.createPage({
+      title: 'Инвентарь',
+      props: [{ id: 'takes', name: 'Дубли', type: 'number' }]
+    })
+    const viewId = page.views[0]!.id
+    data.updateView(page.id, viewId, { shown: ['takes'], emptyCounters: ['takes'] })
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toEqual(['takes'])
+
+    // updateView normalizes empty array to undefined
+    data.updateView(page.id, viewId, { emptyCounters: [] })
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toBeUndefined()
+
+    // updateProp({ counter: false }) clears emptyCounters so switching back does not resurrect «С плюсом»
+    data.updateView(page.id, viewId, { emptyCounters: ['takes'] })
+    data.updateProp(page.id, 'takes', { counter: false })
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toBeUndefined()
+    data.updateProp(page.id, 'takes', { counter: true })
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toBeUndefined()
+
+    // retypeProp to non-counter scrubs emptyCounters and undo restores it cleanly
+    data.updateView(page.id, viewId, { emptyCounters: ['takes'] })
+    const retyped = await data.retypeProp(page.id, 'takes', 'select')
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toBeUndefined()
+    expect(await retyped!.undo()).toBe(true)
+    expect(data.pages[page.id]!.views[0]!.emptyCounters).toEqual(['takes'])
+
+    // disableStock scrubs removed stock amountProp from emptyCounters across all views
+    const withStock = enableStock(data.pages[page.id]!, { amount: 'Осталось', norm: 'Норма', buy: 'Купить', stock: 'Запасы' })
+    const stockAmt = withStock.stocks![0]!.amountProp
+    const withEmpty = {
+      ...withStock,
+      views: withStock.views.map(v => ({
+        ...v,
+        emptyCounters: v.id === viewId ? ['takes', stockAmt] : [stockAmt]
+      }))
+    }
+    const disabled = disableStock(withEmpty)
+    expect(disabled.views.find(v => v.id === viewId)?.emptyCounters).toEqual(['takes'])
+    for (const v of disabled.views.filter(x => x.id !== viewId)) {
+      expect(v.emptyCounters).toBeUndefined()
+    }
+  })
+
   it('steps empty and filled counters without appending display units or replacing malformed values', () => {
     const text: PropDef = { id: 'q', type: 'text', name: 'Volume', unit: 'L' }
     const number: PropDef = { ...text, id: 'n', type: 'number' }
@@ -393,6 +468,7 @@ describe('Quantity role', () => {
     await data.init({ dbName })
     const { id } = data.createPage({ title: 'Продукты', props: [qty] })
     expect(data.pages[id]!.quantityPropId).toBeUndefined()
+    data.updateView(id, data.pages[id]!.views[0]!.id, { shown: [qty.id], emptyCounters: [qty.id] })
     const rec = data.addRecord({ pageId: id, text: 'Молоко', values: { qty: '2 л' } })
     data.updateProp(id, qty.id, { name: 'Объём' })
     const other = data.addProp(id, { name: qty.name, type: 'text' })!
@@ -407,6 +483,8 @@ describe('Quantity role', () => {
     const [remote] = mergeSides(emptySide(), parseFile(JSON.stringify(file)).side).take.pages
     for (const page of [reopened.pages[id]!, copy, remote!]) {
       expect(page.quantityPropId).toBe(qty.id)
+      expect(page.views[0]!.emptyCounters).toEqual([qty.id])
+      expect(page.views[1]!.emptyCounters).toBeUndefined()
       const input = readLine('Кефир 2 л', '', context(page))
       expect(input.drafts[0]?.text).toBe('Кефир 2 л')
       expect(input.drafts[0]?.values).toEqual({})
@@ -427,9 +505,12 @@ describe('Quantity role', () => {
     expect(departmentProp(page)).toBeUndefined()
     expect(await changed!.undo()).toBe(true)
     expect(quantityProp(page)?.id).toBe(qty.id)
+    data.updateView(page.id, page.views[0]!.id, { emptyCounters: [qty.id] })
     const removed = await data.removeProp(page.id, qty.id)
+    expect(page.views[0]!.emptyCounters).toBeUndefined()
     expect(page.quantityPropId).toBeUndefined()
     expect(await removed!.undo()).toBe(true)
+    expect(page.views[0]!.emptyCounters).toEqual([qty.id])
     expect(quantityProp(page)?.id).toBe(qty.id)
   })
 

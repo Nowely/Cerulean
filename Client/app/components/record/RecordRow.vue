@@ -21,7 +21,7 @@ import { useToggleDone } from '~/composables/useToggleDone'
 import { usePlaces } from '~/composables/usePlaces'
 import { isOverdue } from '~/domain/dates'
 import { nb } from '~/domain/text'
-import { hasValue, isCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
+import { emptyListCounters, hasValue, isCounter, isListCounter, isNorm, isSystemPropType, optionOf, quantityProp } from '~/domain/props'
 import { bodyOf, docText } from '~/domain/body'
 import { isInventoryRecord } from '~/domain/stock'
 import { asListed } from '~/domain/views'
@@ -34,6 +34,7 @@ import StockStepper from './StockStepper.vue'
 import DueButton from './DueButton.vue'
 import InlinePropChip from './InlinePropChip.vue'
 import QuantityChip from './QuantityChip.vue'
+import CounterStart from './CounterStart.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
@@ -64,7 +65,6 @@ const props = withDefaults(defineProps<{
   nestUnder?: Rec
   purchase?: boolean
   inStockSection?: boolean
-  counterId?: Id | null
   dropTarget?: boolean
 }>(), { readonly: false, selected: false, selectable: false, selecting: false, reveal: false, day: false, lifted: false, grip: undefined, tint: false, leaving: false })
 
@@ -139,7 +139,51 @@ const qtyProp = computed(() => {
   return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
 })
 const canStart = computed(() => !props.readonly && !props.selecting && !props.rec.done && !props.rec.parentId)
-const editingQty = computed(() => canStart.value && !!qtyProp.value && props.counterId === qtyProp.value.id)
+const starting = ref<Id>()
+const startingKeyboard = ref(false)
+const counterStart = useTemplateRef<InstanceType<typeof CounterStart>>('counterStart')
+const emptyFields = computed(() => canStart.value && props.view?.emptyCounters?.length
+  ? emptyListCounters(props.page, props.view, props.rec)
+  : [])
+function startCounter(id: Id, keyboard = false) {
+  // A menu choice may arrive after a sync changed the available fields.
+  if (emptyFields.value.some(p => p.id === id)) {
+    starting.value = id
+    startingKeyboard.value = keyboard
+  }
+}
+function showEmpty(id: Id) {
+  return starting.value === id && emptyFields.value.some(p => p.id === id)
+}
+function counterOpen(propId: Id | undefined, id: Id, open: boolean, source: 'inline' | 'stock') {
+  if (!open && (!propId || starting.value === propId)) {
+    starting.value = undefined
+    startingKeyboard.value = false
+  }
+  if (source === 'inline') emit('due-open', id, open)
+  else emit('stock-open', id, open)
+}
+function restoreStarterFocus() {
+  void nextTick(() => counterStart.value?.focus())
+}
+watch([() => props.rec.id, () => props.view?.id, canStart], () => {
+  starting.value = undefined
+  startingKeyboard.value = false
+})
+watch([() => props.page.props, () => props.view?.shown, () => props.page.stocks], () => {
+  if (!starting.value) return
+  const prop = props.page.props.find(p => p.id === starting.value)
+  if (!prop || !props.view?.shown.includes(prop.id) || !isListCounter(props.page, prop)) {
+    starting.value = undefined
+    startingKeyboard.value = false
+  }
+})
+const hasQtyValue = computed(() => {
+  if (!qtyProp.value) return false
+  const value = props.rec.values[qtyProp.value.id]
+  return typeof value === 'string' ? value.trim().length > 0 : hasValue(value)
+})
+const showQuantity = computed(() => !!qtyProp.value && (hasQtyValue.value || showEmpty(qtyProp.value.id)))
 const starters = computed(() => canStart.value && props.view?.layout !== 'list')
 const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
 const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
@@ -156,8 +200,8 @@ const right = computed(() => {
       continue
     }
     if (key === 'note') continue
-    // At rest a filled quantity can share the wrapping fields with stock.
-    if (key === qtyProp.value?.id && (!hasStock.value || editingQty.value || !hasValue(props.rec.values[key]))) continue
+    // List quantities keep their own stepper even when an inventory field shares the row.
+    if (key === qtyProp.value?.id && (props.view?.layout === 'list' || !hasStock.value || !hasValue(props.rec.values[key]))) continue
     const prop = props.page.props.find(p => p.id === key)
     if (!prop) continue
     if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
@@ -172,7 +216,7 @@ const right = computed(() => {
     }
     if (!hasValue(value)) {
       if (prop.type === 'number' && isCounter(props.page, prop)
-        && (starters.value || (canStart.value && props.counterId === key))) out.push({ key, prop })
+        && (starters.value || showEmpty(key))) out.push({ key, prop })
       continue
     }
     if (prop.type === 'select') {
@@ -192,13 +236,13 @@ const stock = computed(() => {
   const value = props.rec.values[prop.id]
   if (typeof value !== 'number') return null
   const norm = props.rec.values[prop.normProp!]
-  return { prop, value, norm: typeof norm === 'number' ? norm : null, low: typeof norm === 'number' && value < norm }
+  return { prop, value, norm: typeof norm === 'number' ? norm : null }
 })
 const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => {
   const prop = props.page.props.find(p => p.id === s.amountProp)
   return (props.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
     && ((typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp]))
-      || (canStart.value && props.counterId === s.amountProp))
+      || showEmpty(s.amountProp))
 }))
 const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
 const inventory = computed(() => isInventoryRecord(props.page, props.view, asListed(props.rec, data.leaving)))
@@ -209,8 +253,7 @@ const showMark = computed(() => {
   return !stock.value || (props.purchase && props.view?.stock?.mode === 'buy')
 })
 const showQtyChip = computed(() => !hasStock.value && (
-  (!!qtyProp.value && hasValue(props.rec.values[qtyProp.value.id]))
-  || editingQty.value
+  showQuantity.value
   || (starters.value && (!!qtyProp.value || !!primaryStockShown.value))
 ))
 
@@ -488,26 +531,20 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               data-row-note
             >{{ noteLine }}</span>
             <span
-              v-if="stock && (stock.low || stock.norm !== null)"
-              class="flex items-center gap-1 text-13 text-toned"
-            >
-              <UIcon
-                v-if="stock.low"
-                name="i-lucide-arrow-down"
-                class="size-3.5"
-              />{{ [stock.low ? 'мало' : '', stock.norm !== null ? `норма ${stock.norm}` : ''].filter(Boolean).join(' · ') }}
-            </span>
+              v-if="stock && stock.norm !== null"
+              class="text-13 text-toned"
+            >норма {{ stock.norm }}</span>
           </button>
 
           <!-- Keep the stock slot and let the selected quantity wrap below the title on narrow rows. -->
           <QuantityChip
-            v-if="hasStock && editingQty"
+            v-if="hasStock && view?.layout === 'list' && showQuantity"
             class="max-w-full self-start wrap-anywhere"
             :page="page"
             :rec="rec"
             :prop="qtyProp"
-            force-counter
-            @open-change="(id, open) => emit('stock-open', id, open)"
+            :readonly="readonly || selecting"
+            @open-change="(id, open) => counterOpen(qtyProp?.id ?? starting, id, open, 'stock')"
           />
 
           <!-- On a phone, 26px controls plus 18px between lines keep the 44px hit areas apart. -->
@@ -546,8 +583,10 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
               :due="r.due"
               :day="day"
               :readonly="readonly || selecting"
-              :force-counter="counterId === r.key"
-              @open-change="(id, open) => emit('due-open', id, open)"
+              :start-empty="starting === r.key"
+              :auto-focus="starting === r.key && startingKeyboard"
+              @open-change="(id, open) => counterOpen(r.key, id, open, 'inline')"
+              @escape-close="restoreStarterFocus"
             />
             <DueButton
               v-if="inboxDue"
@@ -557,6 +596,15 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           </span>
         </div>
 
+        <CounterStart
+          v-if="!starting && emptyFields.length"
+          ref="counterStart"
+          class="mt-2 ml-1.5 self-start lg:mt-1.75"
+          :fields="emptyFields"
+          :title="rec.text"
+          @choose="startCounter"
+        />
+
         <QuantityChip
           v-if="showQtyChip"
           class="ml-1.5 self-start"
@@ -565,9 +613,11 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :rec="rec"
           :prop="qtyProp"
           :stock="primaryStock"
-          :force-counter="editingQty"
+          :start-empty="!!qtyProp && starting === qtyProp.id"
+          :auto-focus="!!qtyProp && starting === qtyProp.id && startingKeyboard"
           :readonly="readonly || selecting"
-          @open-change="(id, open) => emit('stock-open', id, open)"
+          @open-change="(id, open) => counterOpen(qtyProp?.id ?? starting, id, open, 'stock')"
+          @escape-close="restoreStarterFocus"
         />
 
         <StockStepper
@@ -577,9 +627,11 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           :page="page"
           :rec="rec"
           :stock="config"
-          :force-counter="counterId === config.amountProp"
+          :start-empty="starting === config.amountProp"
+          :auto-focus="starting === config.amountProp && startingKeyboard"
           :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
-          @open-change="(id, open) => emit('stock-open', id, open)"
+          @open-change="(id, open) => counterOpen(config.amountProp, id, open, 'stock')"
+          @escape-close="restoreStarterFocus"
         />
 
         <!-- Older pages without an explicit stock configuration keep their existing stepper. -->

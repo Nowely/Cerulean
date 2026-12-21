@@ -4,8 +4,17 @@ import type { ComputedRef, Ref } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, Rec, ViewDef } from '~/domain/types'
 import { uid } from '~/domain/ids'
 import { undoProps, type PropertyState } from '~/domain/propUndo'
-import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList, quantityProp } from '~/domain/props'
+import { convertValues, hasValue, isListCounter, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList, quantityProp } from '~/domain/props'
 import { clonePlain, same } from './helpers'
+
+function withoutEmptyCounters(views: ViewDef[], ids: Id[]): ViewDef[] {
+  return views.map((v) => {
+    if (v.emptyCounters === undefined) return v
+    const kept = v.emptyCounters.filter(k => !ids.includes(k))
+    if (kept.length === v.emptyCounters.length && kept.length > 0) return v
+    return { ...v, emptyCounters: kept.length ? kept : undefined }
+  })
+}
 
 export type PropertyRecordChange = (
   rows: Record<Id, Rec>,
@@ -110,10 +119,15 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
     const props = page.props.map(p => p.id === propId ? { ...p, ...patch } : p)
     // Pin an older page's counter before its original name disappears.
     const pin = patch.name !== undefined && patch.name !== prop?.name && quantityProp(page)?.id === propId
+    const nextPatch: Partial<Page> = { props }
     if (pin || page.quantityPropId === propId) {
-      const quantityPropId = quantityProp({ ...page, props, quantityPropId: propId })?.id
-      updatePage(pageId, { props, quantityPropId })
-    } else updatePage(pageId, { props })
+      nextPatch.quantityPropId = quantityProp({ ...page, props, quantityPropId: propId })?.id
+    }
+    const updatedProp = props.find(p => p.id === propId)
+    if (updatedProp && !isListCounter({ ...page, ...nextPatch }, updatedProp) && page.views.some(v => v.emptyCounters?.includes(propId))) {
+      nextPatch.views = withoutEmptyCounters(page.views, [propId])
+    }
+    updatePage(pageId, nextPatch)
   }
 
   function setPropDisplay(pageId: Id, key: Id, display: PropDisplay) {
@@ -168,7 +182,10 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
   function updateView(pageId: Id, viewId: Id, patch: Partial<ViewDef>) {
     const page = pages.value[pageId]
     if (!page) return
-    updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, ...patch } : v) })
+    const normalized = 'emptyCounters' in patch
+      ? { ...patch, emptyCounters: patch.emptyCounters?.length ? patch.emptyCounters : undefined }
+      : patch
+    updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, ...normalized } : v) })
   }
 
   /** Deleting an option: records and templates that had it lose the value */
@@ -219,20 +236,27 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
       const nextValues = hasValue(converted) ? { ...rest, [propId]: converted! } : rest
       return { ...t, values: Object.keys(nextValues).length ? nextValues : undefined }
     })
+    const nextProps = page.props.map(p => p.id === propId ? out.prop : p)
+    const nextPagePreview = { ...page, props: nextProps }
+    const stillCounter = isListCounter(nextPagePreview, out.prop)
     const filtersRemoved = type === 'select' ? 0 : page.views.filter(v => (v.selectFilters?.[propId]?.length ?? 0) > 0).length
     const live = new Set(liveRecords.value.map(r => r.id))
     const undo = await changeProps(page, [propId], {
-      props: page.props.map(p => p.id === propId ? out.prop : p),
+      props: nextProps,
       ...(templates ? { templates } : {}),
       // A filter on one value no longer matches anything; «пусто» and «не пусто» still mean the same
       views: page.views.map((v) => {
         const selectFilters = v.selectFilters && { ...v.selectFilters }
         if (type !== 'select' && selectFilters) delete selectFilters[propId]
         const dropSummary = v.summary?.propId === propId && type !== 'number'
+        const nextEmpty = !stillCounter && v.emptyCounters !== undefined
+          ? v.emptyCounters.filter(k => k !== propId)
+          : undefined
         return {
           ...v,
           ...(selectFilters ? { selectFilters } : {}),
           ...(dropSummary ? { summary: null } : {}),
+          ...(nextEmpty !== undefined ? { emptyCounters: nextEmpty.length ? nextEmpty : undefined } : {}),
           filter: v.filter.filter(f => f.field !== propId || f.op === 'empty' || f.op === 'notEmpty'),
           groupBy: v.groupBy === propId && type !== 'select' ? null : v.groupBy
         }
@@ -263,12 +287,14 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
         const selectFilters = v.selectFilters && { ...v.selectFilters }
         if (selectFilters) for (const id of ids) delete selectFilters[id]
         const hiddenCols = v.hiddenCols?.filter(k => !ids.includes(k))
+        const nextEmpty = v.emptyCounters?.filter(k => !ids.includes(k))
         const dropSort = v.sortProp && ids.includes(v.sortProp)
         const dropSummary = v.summary && ids.includes(v.summary.propId)
         return {
           ...v,
           ...(selectFilters ? { selectFilters } : {}),
           ...(hiddenCols ? { hiddenCols } : {}),
+          ...(v.emptyCounters !== undefined ? { emptyCounters: nextEmpty?.length ? nextEmpty : undefined } : {}),
           ...(dropSort ? { sortProp: undefined, sortDir: undefined } : {}),
           ...(dropSummary ? { summary: null } : {}),
           shown: v.shown.filter(k => !ids.includes(k)),

@@ -233,6 +233,11 @@ function toggleShown(key: string, on: boolean) {
     return
   }
   const shown = props.view.shown.filter(k => k !== key)
+  if (!on && props.view.emptyCounters?.includes(key)) {
+    const nextEmpty = props.view.emptyCounters.filter(k => k !== key)
+    patch({ shown, emptyCounters: nextEmpty.length ? nextEmpty : undefined })
+    return
+  }
   patch({ shown: on ? [...shown, key] : shown })
 }
 
@@ -760,6 +765,10 @@ function turnOffStocks() {
             class="size-4 shrink-0 text-toned"
           />
           <span class="min-w-0 flex-1 truncate text-highlighted">{{ r.name }}</span>
+          <span
+            v-if="view.layout === 'list' && view.stock?.mode !== 'stock' && isShown(r.key) && view.emptyCounters?.includes(r.key)"
+            class="shrink-0 rounded-opt bg-chip px-1.5 py-0.5 text-11 leading-3.5 text-toned"
+          >С плюсом</span>
           <span class="shrink-0 text-xs text-dimmed">{{ r.type }}</span>
           <UIcon
             name="i-lucide-chevron-right"

@@ -93,6 +93,13 @@ function scrubViewRefs(view: ViewDef, propIds: Set<Id>, numIds: Set<Id>): { view
     changed = true
   }
 
+  // Empty counter controls always belong to local properties, even if a different source temporarily hides them.
+  if (next.emptyCounters !== undefined && (!Array.isArray(next.emptyCounters) || !next.emptyCounters.length || next.emptyCounters.some(id => !propIds.has(id)))) {
+    const kept = Array.isArray(next.emptyCounters) ? next.emptyCounters.filter(id => propIds.has(id)) : []
+    next = { ...next, emptyCounters: kept.length ? kept : undefined }
+    changed = true
+  }
+
   // Collecting views pull from other pages, so only self-page views scrub against local `page.props`
   if (next.from && next.from !== 'self') return { view: next, changed }
 
