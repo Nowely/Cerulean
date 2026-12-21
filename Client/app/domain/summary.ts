@@ -54,9 +54,9 @@ export function dueToday(records: Rec[], now: number, leaving?: Leaving): Rec[] 
 }
 
 /** Records the first view shows, in its order: the counter and the names come from here */
-function firstView(page: Page, records: Rec[]): Rec[] {
+function firstView(page: Page, records: Rec[], now: number): Rec[] {
   const view = page.views[0]
-  return view ? sortRecords(filterRecords(records, view), view.sort) : records
+  return view ? sortRecords(filterRecords(records, view, undefined, now, page), view.sort, { page, propId: view.sortProp, dir: view.sortDir }) : records
 }
 
 /**
@@ -100,7 +100,7 @@ export function pageSubline(page: Page, records: Rec[], now: number, today: Rec[
   }
   if (!records.length) return ''
   if (!page.hasDone) return count(records.length, RECORD_FORMS)
-  const shown = firstView(page, records)
+  const shown = firstView(page, records, now)
   const low = lowStock(page, records).length
   const late = overdue(records, now).length
   return [

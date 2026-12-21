@@ -288,10 +288,13 @@ export function stepCounterValue(page: Page, prop: PropDef, value: Value | undef
   return typeof value === 'boolean' ? null : stepQuantity(value, direction)
 }
 
-/** Only explicit ISO dates convert without a model. */
+/** Only explicit valid ISO calendar dates convert without a model. */
 export function readDate(text: string): string | null {
   const t = text.trim()
-  return ISO.test(t) ? t : null
+  if (!ISO.test(t)) return null
+  const [y, m, d] = t.split('-').map(Number) as [number, number, number]
+  const dt = new Date(y, m - 1, d)
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d ? t : null
 }
 
 export function readCheckbox(text: string): boolean {
@@ -312,7 +315,8 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
     if (!hasValue(value)) continue
     // URL chips hide parts of the address. Keep the full string and match paths case-sensitively.
     const keepUrl = prop.type === 'url' && typeof value === 'string' && (type === 'text' || type === 'select')
-    const text = keepUrl ? value : formatValue(prop, value, now).trim()
+    const rawText = keepUrl ? value : formatValue(prop, value, now).trim()
+    const text = prop.type === 'text' && prop.unit && type === 'select' ? formatTextQuantity(rawText, prop.unit) : rawText
     let next: Value = null
     if (isSystemPropType(type)) next = null
     else if (type === 'text' || type === 'url') next = text || null

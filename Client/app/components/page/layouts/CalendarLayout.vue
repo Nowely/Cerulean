@@ -208,6 +208,7 @@ const dayLabel = (d: string) => {
         :leaving="r.id in data.leaving"
         day
         @stock-open="stockOpen"
+        @due-open="stockOpen"
         @open="emit('open', r)"
       />
       <p

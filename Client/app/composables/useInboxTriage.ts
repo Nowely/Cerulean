@@ -32,6 +32,7 @@ export function useInboxTriage(input: Rec[]) {
   const missing = computed(() => selected.value.filter(r => !destination(r)))
   const controller = new AbortController()
   const loading = ref(false)
+  const applying = ref(false)
   const failed = ref(false)
   let cleared = false
 
@@ -97,12 +98,16 @@ export function useInboxTriage(input: Rec[]) {
     }
   }
 
-  function apply() {
-    if (!selected.value.length || missing.value.length) return false
+  async function apply(): Promise<'moved' | 'stale' | 'retry' | false> {
+    if (applying.value || !selected.value.length || missing.value.length) return false
     controller.abort()
-    void move(new Map(selected.value.map(row => [row.rec.id, row.pageId!])))
-    return true
+    applying.value = true
+    try {
+      return await move(new Map(selected.value.map(row => [row.rec.id, row.pageId!])))
+    } finally {
+      applying.value = false
+    }
   }
 
-  return { rows, targets, destination, selected, missing, loading, failed, moreCount, showMore, assign, toggle, toggleAll, apply }
+  return { rows, targets, destination, selected, missing, loading, applying, failed, moreCount, showMore, assign, toggle, toggleAll, apply }
 }

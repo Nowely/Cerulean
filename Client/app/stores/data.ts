@@ -343,7 +343,10 @@ export const useDataStore = defineStore('data', () => {
       const { kind, value } = copy
       const stored = kind === 'pages' ? pages.value[value.id] : storedRecords.value[value.id]
       if (copy.conflict || !matchesBase(copy, stored, gone.value)) return false
-      return !('pageId' in value) || hasDestination(value, pages.value[value.pageId], value.parentId ? storedRecords.value[value.parentId] : undefined)
+      if (!('pageId' in value)) return true
+      const targetPageId = pages.value[value.pageId] ? value.pageId : (cloud.value?.system?.[value.pageId] ?? value.pageId)
+      const candidate = targetPageId === value.pageId ? value : remapRecord(value, new Map([[value.pageId, targetPageId]]))
+      return hasDestination(candidate, pages.value[candidate.pageId], candidate.parentId ? storedRecords.value[candidate.parentId] : undefined)
     })
     const copy = available ?? pendingCopies.value[0]
     return copy ? { ...copy, conflict: !available, more: pendingCopies.value.length - 1 } : null
@@ -357,6 +360,50 @@ export const useDataStore = defineStore('data', () => {
   function discardRecovery(copy: Recovery) {
     copies.discard(copy)
     refreshRecovery()
+  }
+
+  async function discardConflictedEdits() {
+    const conflicted = [...edits.entries()].filter(([, edit]) => edit.conflict)
+    if (!conflicted.length) return
+    const db = storage.value
+    const dataset = datasetId
+    const pageIds: Id[] = []
+    const recIds: Id[] = []
+    for (const [key, edit] of conflicted) {
+      forget(key)
+      if (edit.kind === 'records' && edit.id in waiting.value) {
+        takeWaiting(edit.id)
+      } else if (edit.kind === 'pages') {
+        pageIds.push(edit.id)
+      } else {
+        recIds.push(edit.id)
+      }
+    }
+    if (!db) {
+      for (const [, edit] of conflicted) {
+        if (edit.kind === 'records' && edit.path) into(records.value, edit.id, undefined)
+      }
+      return
+    }
+    const start = seq
+    const [savedPages, savedRecs] = await Promise.all([
+      pageIds.length ? db.getMany('pages', pageIds) : [],
+      recIds.length ? db.getMany('records', recIds) : []
+    ])
+    if (datasetId !== dataset || replacing) return
+    pageIds.forEach((id, i) => {
+      if ((touched.get(`pages:${id}`) ?? 0) <= start && !edits.has(`pages:${id}`)) {
+        const p = savedPages[i]
+        into(pages.value, id, p ? migratePage(p).page : undefined)
+      }
+    })
+    recIds.forEach((id, i) => {
+      if ((touched.get(`records:${id}`) ?? 0) <= start && !edits.has(`records:${id}`)) {
+        const r = savedRecs[i]
+        delete waiting.value[id]
+        into(records.value, id, r ? migrateRecord(r).rec : undefined)
+      }
+    })
   }
 
   async function restoreRecovery() {
@@ -376,13 +423,27 @@ export const useDataStore = defineStore('data', () => {
         const [stored] = await getAll(kind, value.id)
         const deleted = copy.base === null ? await getMeta('gone') as Gone | undefined : undefined
         if (!matchesBase(copy, stored, deleted)) return 'conflict'
+        let nextValue: Page | Rec = value
         if ('pageId' in value) {
-          const [host] = await getAll('pages', value.pageId)
-          const [parent] = value.parentId ? await getAll('records', value.parentId) : []
-          if (!hasDestination(value, host, parent)) return 'conflict'
+          let nextRec: Rec = value
+          let [host] = await getAll('pages', value.pageId)
+          if (!host) {
+            const connection = await getMeta('cloud') as CloudMeta | undefined
+            const target = connection?.system?.[value.pageId]
+            if (target) {
+              const [switchedHost] = await getAll('pages', target)
+              if (switchedHost && !switchedHost.deletedAt) {
+                host = switchedHost
+                nextRec = remapRecord(value, new Map([[value.pageId, target]]))
+              }
+            }
+          }
+          const [parent] = nextRec.parentId ? await getAll('records', nextRec.parentId) : []
+          if (!hasDestination(nextRec, host, parent)) return 'conflict'
+          nextValue = nextRec
         }
         if (!current()) return 'changed'
-        saveMany(kind, [{ ...value }], {
+        saveMany(kind, [{ ...nextValue }], {
           writer, publish, start,
           publishHeld: (row) => {
             delete waiting.value[row.id]
@@ -481,7 +542,7 @@ export const useDataStore = defineStore('data', () => {
     try {
       const saved = await db.batch(async (writer, getMeta, getAll) => {
         if (await getMeta('datasetId') !== dataset) return null
-        const written: [string, Edit, number][] = []
+        const written: [string, Edit, number, Map<Id, Id>?][] = []
         for (const key of keys) {
           const edit = edits.get(key)
           if (!edit || edit.conflict || edit.path) continue
@@ -494,6 +555,7 @@ export const useDataStore = defineStore('data', () => {
             take(kind, id, stored)
             continue
           }
+          let remapped: Map<Id, Id> | undefined
           if (kind === 'records') {
             const row = plain(value as Rec)
             const replaced = await committedSwitch(systemPagesOf(row), getMeta, getAll)
@@ -502,10 +564,13 @@ export const useDataStore = defineStore('data', () => {
               remember(key, { ...edit, conflict: true })
               continue
             }
-            value = remapRecord(row, replaced)
+            if (replaced.size) {
+              value = remapRecord(row, replaced)
+              remapped = replaced
+            }
           }
           writer.putMany(kind, [value])
-          written.push([key, edit, stampOf(value)])
+          written.push([key, edit, stampOf(value), remapped])
         }
         return written
       })
@@ -513,9 +578,12 @@ export const useDataStore = defineStore('data', () => {
         if (datasetId === dataset) await receive({ all: true })
         return
       }
-      for (const [key, edit, base] of saved) {
+      for (const [key, edit, base, remapped] of saved) {
         if (edits.get(key) !== edit) continue
         const value = (edit.kind === 'pages' ? pages.value : records.value)[edit.id]
+        if (edit.kind === 'records' && value && remapped?.size) {
+          Object.assign(value, remapRecord(plain(value as Rec), remapped))
+        }
         // A correction queued while the put was in flight now has a newer base.
         if (value && stampOf(value) !== base) remember(key, { kind: edit.kind, id: edit.id, base })
         else forget(key)
@@ -579,15 +647,28 @@ export const useDataStore = defineStore('data', () => {
     const { dataset, host, group, parents } = path
     const publish: (() => void)[] = []
     const kept: Retained = { pages: 0, records: 0, sections: 0, words: 0, edits: [] }
-    const child = plain(rec)
+    let child = plain(rec)
+    let remapped: Map<Id, Id> | undefined
     await db.batch(async (writer, getMeta, getAll) => {
-      const [id, [savedPage], rows, [savedSection], [existing]] = await Promise.all([
+      const [id, [initialSavedPage], rows, [savedSection], [existing]] = await Promise.all([
         getMeta('datasetId'), getAll('pages', child.pageId),
         Promise.all([...parents.keys()].map(key => getAll('records', key))),
         host?.sectionId ? getAll('sections', host.sectionId) : [],
         retry ? getAll('records', child.id) : []
       ])
       if (existing || id !== dataset) throw new DestinationConflict('Data replaced before creation')
+      let savedPage = initialSavedPage
+      if (!savedPage && host && host.kind !== 'page') {
+        const system = systemPagesOf(child)
+        system.set(child.pageId, host.kind)
+        const replaced = await committedSwitch(system, getMeta, getAll)
+        const nextPageId = replaced?.get(child.pageId)
+        if (replaced && nextPageId) {
+          child = remapRecord(child, replaced)
+          remapped = replaced
+          ;[savedPage] = await getAll('pages', nextPageId)
+        }
+      }
       const missing: { kind: 'pages' | 'records' | 'sections', value: Page | Rec | Section }[] = []
       const current = savedPage ?? host
       if (!current || current.deletedAt) throw new DestinationConflict('Missing destination')
@@ -628,7 +709,7 @@ export const useDataStore = defineStore('data', () => {
         }
         // A later manual change to the page ends recovery, even if an old tab still has the choice.
         const mark = marks[`schema:${child.pageId}`]
-        if (schema && mark && mark[0] === host.updatedAt && mark[1] === schema.updatedAt) {
+        if (savedPage && schema && mark && mark[0] === host.updatedAt && mark[1] === schema.updatedAt) {
           see(mark[1])
           saveMany('pages', [schema], { writer, publish, start })
           mark[1] = schema.updatedAt!
@@ -638,6 +719,10 @@ export const useDataStore = defineStore('data', () => {
       }
       writer.putMany('records', [child])
     }, undefined, { kinds: ['records'], ids: [child.id] })
+    if (remapped?.size && datasetId === dataset) {
+      const live = records.value[child.id]
+      if (live) Object.assign(live, remapRecord(plain(live), remapped))
+    }
     if (publish.length && datasetId === dataset) {
       for (const update of publish) update()
       restoredImport.value = kept
@@ -760,24 +845,43 @@ export const useDataStore = defineStore('data', () => {
       const pending = ids.filter(id => creating.has(id))
       const copy = plain(values as Rec[])
       const dataset = datasetId
+      seq++
+      for (const id of ids) touched.set(`${kind}:${id}`, seq)
       void db.batch(async (writer, getMeta, getAll) => {
         if (await getMeta('datasetId') !== dataset) throw new Error('Data replaced before edit')
         for (const id of pending) if (!(await getAll('records', id)).length) throw new Error('Creation was refused')
+        let replaced: Map<Id, Id> | undefined
         if (systemEdit) {
-          const replaced = await committedSwitch(systemEdit.pages, getMeta, getAll)
-          if (!replaced) return false
-          if (replaced.size) {
+          const switched = await committedSwitch(systemEdit.pages, getMeta, getAll)
+          if (!switched) return { ok: false as const }
+          if (switched.size) {
             const row = copy[0]!
             const [saved] = await getAll('records', row.id)
-            if (!saved || saved.deletedAt || stampOf(saved) !== bases[0]) return false
-            if (saved.pageId !== (replaced.get(row.pageId) ?? row.pageId)) return false
+            if (!saved || (saved.deletedAt && row.deletedAt !== null) || stampOf(saved) !== bases[0]) return { ok: false as const, saved }
+            if (saved.pageId !== (switched.get(row.pageId) ?? row.pageId)) return { ok: false as const, saved }
             const fields = Object.fromEntries(systemEdit.fields.map(k => [k, row[k]]))
-            copy[0] = remapRecord({ ...saved, ...fields, updatedAt: row.updatedAt }, replaced)
+            copy[0] = remapRecord({ ...saved, ...fields, updatedAt: row.updatedAt }, switched)
+            replaced = switched
           }
         }
         writer.putMany(kind, copy)
-        return true
-      }, undefined, { kinds: [kind], ids }, (ok, written) => settled(ok && !!written, written === false)).catch(() => {})
+        return { ok: true as const, replaced }
+      }, undefined, { kinds: [kind], ids }, (ok, res) => {
+        const written = ok && !!res?.ok
+        settled(written, res?.ok === false)
+        if (written) {
+          if (res?.replaced?.size) {
+            const row = records.value[copy[0]!.id]
+            if (row) Object.assign(row, remapRecord(plain(row), res.replaced))
+          }
+          sync?.post({ [kind]: ids })
+          if (mode !== 'visit') changed()
+        } else if (res?.ok === false && res.saved !== undefined) {
+          const id = copy[0]!.id
+          if (id === holding.value || id in waiting.value) waiting.value[id] = res.saved
+        }
+      }).catch(() => {})
+      return
     } else void db?.putMany(kind, values, settled)
     tell(kind, ids)
     if (mode !== 'visit') changed()
@@ -845,7 +949,7 @@ export const useDataStore = defineStore('data', () => {
       start = seq
       await storage.value?.flush()
     } while (start !== seq)
-    return !unsaved.value
+    return !unsaved.value && !storageError.value
   }
 
   // ---------- other tabs ----------
@@ -923,11 +1027,16 @@ export const useDataStore = defineStore('data', () => {
     pages.value = next
   }
 
+  let reloadSeq = 0
+
   async function receive(change: Change, start = seq) {
     const db = storage.value
     if (!db) return
     if (change.all) {
+      if (replacing) return
+      const ticket = ++reloadSeq
       const loaded = await db.load()
+      if (replacing || ticket !== reloadSeq || storage.value !== db) return
       apply(loaded)
       readMeta(loaded.meta, true)
       copies = copies.replace(datasetId)
@@ -989,7 +1098,8 @@ export const useDataStore = defineStore('data', () => {
     const edit = edits.get(key)
     if (edit) {
       if (!value || stampOf(value) !== edit.base) {
-        edits.set(key, { ...edit, conflict: true })
+        if (copies.hasOwn(key)) remember(key, { ...edit, conflict: true })
+        else edits.set(key, { ...edit, conflict: true })
         // A refused edit can keep its pending refresh even after the card closes.
         if (kind === 'records' && (id === holding.value || id in waiting.value)) waiting.value[id] = value as Rec ?? null
       }
@@ -1055,6 +1165,11 @@ export const useDataStore = defineStore('data', () => {
     unprotected.clear()
     pendingCopies.value = []
     startupPurge = false
+    for (const timer of leaveTimers.values()) clearTimeout(timer)
+    leaveTimers.clear()
+    purchases.clear()
+    repeats.clear()
+    leaving.value = {}
     // A replacement in either tab can be uploaded before the next startup.
     for (const kind of SYNC_KINDS) for (const x of data[kind]) see(x.updatedAt)
     // Stored pages read as today's shape, with lossless migration of legacy structures
@@ -1094,10 +1209,14 @@ export const useDataStore = defineStore('data', () => {
         await storage.value.replaceAll(data, new Map<string, unknown>([['settings', settings.value], ['schemaVersion', MIGRATION_VERSION], ['datasetId', datasetId]]))
       }
       copies = new RecoveryCopies(name, datasetId)
+      if (datasetId) copies.pruneOtherDatasets()
       pendingCopies.value = copies.load()
       sync = new TabSync(name, change => void receive(change))
       void readPersisted()
     } catch (e) {
+      storage.value?.close()
+      storage.value = null
+      datasetId = undefined
       copies = new RecoveryCopies(name, datasetId)
       storageError.value = e instanceof Error ? e.message : String(e)
       apply(opts.demo ? demo() : firstRun(Date.now(), madeOnDesk()))
@@ -1175,15 +1294,18 @@ export const useDataStore = defineStore('data', () => {
     const was = page.title
     const shopPage = livePages.value.find(p => p.id !== id && (p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки'))
     const todoPage = livePages.value.find(p => p.id !== id && (p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи'))
+    const now = Date.now()
     const built = buildQuickStart(id, {
-      now: Date.now(),
+      now,
       desk: madeOnDesk(),
       seed: false,
       title: page.title.trim() ? page.title : 'Быстрый старт',
       shopPage,
       todoPage
     })
-    Object.assign(page, built.patch, { autoGlyph: false })
+    // Backdate newly applied Quick Start rows past the 5 s fresh window so they never flash as "just added"
+    for (const r of built.records) r.addedAt = Math.min(r.addedAt, now) - 10_000
+    Object.assign(page, built.patch, { autoGlyph: false, seenAt: now })
     for (const r of built.records) records.value[r.id] = r
     save('pages', page)
     saveMany('records', built.records, 'create')
@@ -2917,6 +3039,7 @@ export const useDataStore = defineStore('data', () => {
       ['schemaVersion', MIGRATION_VERSION]
     ])
     if (kept) for (const [k, v] of Object.entries(kept)) meta.set(k, v)
+    reloadSeq++
     replacing = true
     try {
       await storage.value.replaceAll(safeData, meta)
@@ -2994,10 +3117,11 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function addSnapshot(s: Snapshot): Promise<Added> {
+    const normalized: Snapshot = { ...s, ...migrateDataset(s, s.schemaVersion ?? 0).data }
     const result = await datasetBatch<Added | StockImportConflict>(datasetId, (here, batch) => {
       let m
       try {
-        m = mergeSnapshot(here, s)
+        m = mergeSnapshot(here, normalized)
       } catch (e) {
         if (e instanceof StockImportConflict) return { result: e, learned: here.learned }
         throw e
@@ -3285,7 +3409,7 @@ export const useDataStore = defineStore('data', () => {
         const upload = merged.ahead && !connection.newer
         const publish = writeRemote(merged, writer, first)
         const at = Math.max(clock, merged.top)
-        const next = { ...connection, system: first.system, synced: upload ? 0 : at }
+        const next = { ...connection, system: first.system, synced: merged.ahead ? 0 : at }
         writer.setMeta('cloud', next)
         return { publish, next, upload, at, added: first.added }
       }, { dataset: initial })
@@ -3299,7 +3423,7 @@ export const useDataStore = defineStore('data', () => {
 
   return {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
-    unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, canReload,
+    unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, discardConflictedEdits, canReload,
     noBackup, recovery, restoreRecovery, discardRecovery,
     livePages, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,

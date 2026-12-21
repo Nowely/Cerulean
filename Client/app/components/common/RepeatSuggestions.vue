@@ -48,7 +48,7 @@ const rows = computed(() => (all.value ? props.matches : props.matches.slice(0, 
       </span>
       <span
         v-if="row.detail"
-        class="max-w-[35%] truncate rounded-item bg-chip px-2 py-1 text-13 tabular-nums text-toned"
+        class="max-w-[35%] truncate rounded-item bg-chip-elev px-2 py-1 text-13 tabular-nums text-toned"
       >{{ row.detail }}</span>
       <span class="flex size-7 shrink-0 items-center justify-center rounded-item bg-accent-soft text-accent-ink">
         <UIcon

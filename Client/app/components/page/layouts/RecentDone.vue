@@ -4,12 +4,18 @@ import type { Id, Rec } from '~/domain/types'
 import { repeatDetail, type RepeatSource } from '~/domain/repeat'
 import { searchText } from '~/domain/body'
 import { nb } from '~/domain/text'
+import { useBackLayer } from '~/composables/useBackLayer'
+import { useScreen } from '~/composables/useScreen'
 import { useDataStore } from '~/stores/data'
 import CheckBox from '../../common/CheckBox.vue'
 
 const props = defineProps<{ source: RepeatSource, records: Rec[] }>()
 const emit = defineEmits<{ open: [rec: Rec], more: [] }>()
 const picking = defineModel<boolean>('picking', { required: true })
+const { isDesktop } = useScreen()
+useBackLayer(() => !isDesktop.value && picking.value, () => {
+  picking.value = false
+}, 0)
 const data = useDataStore()
 const rows = computed(() => props.records.map(rec => ({
   rec,

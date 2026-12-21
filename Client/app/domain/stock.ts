@@ -155,9 +155,9 @@ export function restoreStockView(page: Page, config: StockConfig, mode: StockMod
   if (!pair || stockView(page, pair, mode) || page.views.some(v => v.id === id)) return null
   const view: ViewDef = {
     id, name: uniqueStockName(mode === 'buy' ? 'Купить' : 'Запасы', page.views.map(v => v.name)), layout: 'list',
-    filter: mode === 'buy' ? [{ field: 'done', op: 'is', value: false }] : [{ field: config.amountProp, op: 'notEmpty' }],
+    filter: mode === 'buy' ? (page.hasDone ? [{ field: 'done', op: 'is', value: false }] : []) : [{ field: config.amountProp, op: 'notEmpty' }],
     groupBy: null, sort: 'manual', shown: [config.amountProp],
-    stock: { mode, amountProp: config.amountProp, normProp: config.normProp }
+    stock: { mode, amountProp: config.amountProp, normProp: config.normProp, ...(mode === 'buy' && !pair.stockViewId ? { section: true } : {}) }
   }
   return { ...page, views: [...page.views, view], stocks: page.stocks!.map(s => s === pair ? { ...s, [viewKey(mode)]: id } : s) }
 }
@@ -203,7 +203,7 @@ export function undoPageView(page: Page, removed: RemovedView): Page | null {
 /** Only upgrade the chosen list with its default filters. Never infer intent from a name. */
 function adoptableBuyView(page: Page, baseView?: ViewDef): ViewDef | undefined {
   const view = baseView && page.views.find(v => v.id === baseView.id)
-  if (!view || view.layout !== 'list' || view.stock || (view.from && view.from !== 'self') || view.dues?.length || view.asking
+  if (!view || view.layout !== 'list' || view.stock || (view.from && view.from !== 'self') || view.dues?.length
     || Object.values(view.selectFilters ?? {}).some(options => options.length)) return
   const [rule] = view.filter
   const defaultFilter = page.hasDone

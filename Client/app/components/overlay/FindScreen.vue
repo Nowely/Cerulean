@@ -12,6 +12,8 @@ import FindHitRow from './FindHitRow.vue'
 
 const props = defineProps<{
   groups: { label: string, hits: Hit[] }[]
+  /** Debounced query matching `groups` so highlights and empty states never flash ahead of search results */
+  query?: string
   /** Back from a result: the results are on screen as they were, so the keyboard stays down */
   restored?: boolean
 }>()
@@ -29,7 +31,7 @@ onMounted(async () => {
   if (!props.restored) input.value?.focus()
 })
 
-const query = computed(() => q.value.trim())
+const query = computed(() => (props.query ?? q.value).trim())
 const total = computed(() => props.groups.reduce((n, g) => n + g.hits.length, 0))
 const section = computed(() => sectionId.value ? data.sections[sectionId.value] : undefined)
 const emptyCopy = computed(() => findEmptyMessage({

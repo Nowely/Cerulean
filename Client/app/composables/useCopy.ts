@@ -27,7 +27,7 @@ export function useCopy() {
       const live = data.livePages.filter(p => p.kind === 'page' || p.kind === 'inbox')
       download(`cerulean-${stamp}.md`, toMarkdown(live, data.liveRecords, data.sectionList, Date.now(), data.nameOf), 'text/markdown')
     }
-    data.setSettings({ copiedAt: Date.now() })
+    if (!data.storageError && !data.unsaved) data.setSettings({ copiedAt: Date.now() })
   }
 
   /** One local edit, not a database snapshot. Do not reset the ordinary copy reminder. */

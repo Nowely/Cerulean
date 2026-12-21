@@ -37,7 +37,7 @@ describe('Inbox triage', () => {
     const s = open()
     const rows = s.rows.value
     s.toggle(rows[1]!)
-    expect(s.apply()).toBe(false)
+    expect(await s.apply()).toBe(false)
     expect(records.every(r => r.pageId === inbox)).toBe(true)
     s.assign(s.missing.value, b)
     expect(s.selected.value.map(r => r.pageId)).toEqual([a, b, a])
@@ -54,7 +54,7 @@ describe('Inbox triage', () => {
     const { ask, a, inbox, records, open, suggestB } = setup()
     const s = open()
     expect(s.loading.value).toBe(true)
-    expect(s.apply()).toBe(true)
+    expect(await s.apply()).toBe('moved')
     expect(ask.mock.calls[0]![3]?.aborted).toBe(true)
     await suggestB()
     expect(records.map(r => r.pageId)).toEqual([a, inbox, a])
@@ -114,14 +114,24 @@ describe('Inbox triage', () => {
     expect(s.rows.value.map(r => [r.pageId, r.checked])).toEqual([[null, false], [null, false], [a, true]])
   })
 
-  it('treats a removed destination as a gap instead of moving the rest', () => {
+  it('treats a removed destination as a gap instead of moving the rest', async () => {
     const { data, a, b, inbox, records, open } = setup()
     data.setSettings({ aiRoute: false })
     const s = open()
     s.assign([s.rows.value[0]!], b)
     data.removePage(a)
     expect(s.missing.value.map(r => r.rec.id)).toEqual([records[2]!.id])
-    expect(s.apply()).toBe(false)
+    expect(await s.apply()).toBe(false)
+    expect(records.every(r => r.pageId === inbox)).toBe(true)
+  })
+
+  it('returns stale when a selected record changed before confirmation', async () => {
+    const { data, inbox, records, open } = setup()
+    data.setSettings({ aiRoute: false })
+    const s = open()
+    data.updateRecord(records[0]!.id, { text: 'Edited elsewhere' })
+    expect(await s.apply()).toBe('stale')
+    expect(s.applying.value).toBe(false)
     expect(records.every(r => r.pageId === inbox)).toBe(true)
   })
 

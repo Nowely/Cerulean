@@ -53,29 +53,35 @@ export function useRecordActions() {
       result = await move.run(plan)
     } catch {
       notify('Не удалось переместить. Попробуйте ещё раз')
-      return
+      return 'error' as const
     }
     if (typeof result !== 'string') return result
     if (result === 'missing') notify('Не удалось переместить: страница не найдена.')
     if (result === 'schema') notify('Страница изменилась. Выберите её заново')
     if (result === 'replaced') notify('Данные изменились. Обновите страницу')
     if (result === 'stale') notify(move.total === 1 ? 'Запись изменилась. Проверьте выбор' : 'Записи изменились. Проверьте выбор')
+    return result
   }
 
   function prepareInboxMove(id: Id) {
     const move = data.prepareMove({ inbox: id })
     return async (choice: Choice) => {
       const result = await applyMove(move, journal.planTarget(choice))
-      if (result) undoNotice(`Перемещено ${into(result.page.title || 'Без названия')}`, result.undo)
+      if (!result || typeof result === 'string') return undefined
+      undoNotice(`Перемещено ${into(result.page.title || 'Без названия')}`, result.undo)
       return result
     }
   }
 
   function prepareTriage(ids: Id[]) {
     const move = data.prepareMove(ids)
-    return async (choices: Map<Id, Id>) => {
+    return async (choices: Map<Id, Id>): Promise<'moved' | 'stale' | 'retry'> => {
       const result = await applyMove(move, choices)
-      if (result) undoNotice(`Разобрано: ${count(result.roots, RECORD_FORMS)}`, result.undo)
+      if (result && typeof result !== 'string') {
+        undoNotice(`Разобрано: ${count(result.roots, RECORD_FORMS)}`, result.undo)
+        return 'moved'
+      }
+      return result === 'stale' || result === 'replaced' ? 'stale' : 'retry'
     }
   }
 
@@ -95,7 +101,7 @@ export function useRecordActions() {
       current: allSamePage ? first.pageId : undefined,
       run: async (choice) => {
         const result = await applyMove(prepared, journal.planTarget(choice))
-        if (!result) return
+        if (!result || typeof result === 'string') return
         const { moved, page, undo } = result
         opts?.onMoved?.()
         // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)

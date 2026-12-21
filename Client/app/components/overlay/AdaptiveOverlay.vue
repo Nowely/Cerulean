@@ -70,7 +70,9 @@ const reference = computed(() => props.anchor?.isConnected ? props.anchor : unde
 const NOTICE_ROOM = 60
 const padding = ref<number | { top: number, right: number, bottom: number, left: number }>(12)
 watch(open, (on) => {
-  if (!on || !isDesktop.value || props.side === 'top') return
+  if (!on || !isDesktop.value) return
+  if (!later.ready.value) void later.load()
+  if (props.side === 'top') return
   let room = 0
   document.querySelectorAll('[data-notice-slot="dock"]').forEach((el) => {
     const r = el.getBoundingClientRect()

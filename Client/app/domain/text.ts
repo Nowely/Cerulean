@@ -44,12 +44,12 @@ export function nb(s: string): string {
   return s.replace(/(?<=^|[\s(«„"])([вксуоиаВКСУОИА]) (?=\S)/g, '$1 ')
 }
 
-/** Lower case without ё, same length as the input (safe for index math) */
 /** A name cut to `max` characters with «…», for notices that must keep what comes after it */
 export function clip(s: string, max = 24): string {
   return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s
 }
 
+/** Lower case without ё, same length as the input (safe for index math) */
 export function fold(s: string): string {
   return s.toLowerCase().replace(/ё/g, 'е')
 }
@@ -59,7 +59,7 @@ export function normalize(s: string): string {
 }
 
 export function words(s: string): string[] {
-  return s.toLowerCase().normalize().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? []
+  return fold(s.normalize()).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? []
 }
 
 /** Keep the five-character history keys. A short word can be the whole title. */

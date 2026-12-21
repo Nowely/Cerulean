@@ -341,6 +341,7 @@ const doneOpen = ref(false)
 watch([() => props.page.id, () => props.view.id], () => {
   doneOpen.value = false
   lastPlaced.value = undefined
+  limit.value = STEP
 })
 const inlineDone = computed(() => {
   const roots = props.doneRecords ?? []
@@ -625,6 +626,7 @@ function clearDone(ids?: Id[]) {
             type="button"
             class="h-11 shrink-0 cursor-pointer px-1 text-13 font-medium text-accent-ink hover:underline"
             data-repeat-select
+            :data-bulk-cancel="picking ? '' : undefined"
             @click="picking = !picking"
           >
             {{ picking ? 'Отмена' : 'Выбрать' }}

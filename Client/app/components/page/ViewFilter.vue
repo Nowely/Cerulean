@@ -86,7 +86,7 @@ const matchLabel = (label: string) => !foldedQuery.value || fold(label).includes
 const showDoneRow = computed(() => hasDone.value && matchLabel(shop.value ? 'Куплено' : 'Сделано'))
 const filteredSelectProps = computed(() => foldedQuery.value ? selectProps.value.filter(p => fold(p.name).includes(foldedQuery.value)) : selectProps.value)
 const filteredOtherProps = computed(() => foldedQuery.value ? otherProps.value.filter(p => fold(p.name).includes(foldedQuery.value)) : otherProps.value)
-const filteredOrphanFields = computed(() => foldedQuery.value ? orphanFields.value.filter(([id]) => fold(`Удалённое свойство ${id}`).includes(foldedQuery.value)) : orphanFields.value)
+const filteredOrphanFields = computed(() => foldedQuery.value ? orphanFields.value.filter(() => fold('Удалённое свойство').includes(foldedQuery.value)) : orphanFields.value)
 const showDueRow = computed(() => matchLabel('Срок'))
 const hasFilteredRows = computed(() =>
   showDoneRow.value
@@ -155,7 +155,7 @@ const dueCounts = computed(() => Object.fromEntries(DUE_CHIPS.map(c => [c.key,
 function selectionWords(id: Id): string {
   const values = selections.value[id] ?? []
   const prop = selectProps.value.find(p => p.id === id)
-  return values.map(id => prop?.options?.find(o => o.id === id)?.name ?? `Удалённый вариант: ${id}`).join(', ') || 'Любой'
+  return values.map(id => prop?.options?.find(o => o.id === id)?.name ?? 'Удалённый вариант').join(', ') || 'Любой'
 }
 function setChoices(field: Id, values: Id[]) {
   const next = { ...selections.value }
@@ -372,7 +372,7 @@ const choiceCounts = computed(() => {
           name="i-lucide-circle-alert"
           class="size-4 shrink-0 text-dimmed"
         />
-        <span class="flex-1 truncate">Удалённое свойство: {{ id }}</span>
+        <span class="flex-1 truncate">Удалённое свойство</span>
         <UIcon
           name="i-lucide-chevron-right"
           class="size-4 shrink-0 text-dimmed"
@@ -479,7 +479,7 @@ const choiceCounts = computed(() => {
           class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="toggleChoice(id)"
         >
-          <span class="min-w-0 flex-1 truncate">Удалённый вариант: {{ id }}</span>
+          <span class="min-w-0 flex-1 truncate">Удалённый вариант</span>
           <UIcon
             name="i-lucide-check"
             class="size-4 shrink-0 text-accent-ink"

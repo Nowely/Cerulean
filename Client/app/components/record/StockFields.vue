@@ -51,7 +51,7 @@ function bump(field: 'amount' | 'norm', delta: -1 | 1) {
           type="text"
           inputmode="decimal"
           :placeholder="field.placeholder"
-          class="h-10 min-w-0 flex-1 rounded-item bg-default px-2 text-center text-input text-highlighted tabular-nums ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
+          class="h-10 min-w-0 flex-1 rounded-item bg-default px-2 text-center text-input text-highlighted tabular-nums ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
         >
         <button
           type="button"
@@ -75,7 +75,7 @@ function bump(field: 'amount' | 'norm', delta: -1 | 1) {
       v-model="draft.unit"
       type="text"
       :placeholder="amountProp?.unit"
-      class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
+      class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
     >
   </div>
 </template>

@@ -70,12 +70,20 @@ function moveBranch(branch: Rec[], hosts: Record<Id, Page>, target: Page, order:
       const prop = from?.props.find(p => p.id === propId)
       const to = prop && target.props.find(p => !targetStockIds.has(p.id) && p.name === prop.name && p.type === prop.type)
       if (!prop || !to) continue
-      const mapped = prop.type === 'select'
-        ? to.options?.find(o => o.name === prop.options?.find(option => option.id === value)?.name)?.id
-        : value
+      if (prop.type === 'select') {
+        if (to.id === propId && to.options?.some(o => o.id === value)) continue
+        const srcName = prop.options?.find(option => option.id === value)?.name
+        const mapped = srcName
+          ? (to.options?.find(o => o.name === srcName) ?? to.options?.find(o => o.name.toLowerCase() === srcName.toLowerCase()))?.id
+          : undefined
+        if (mapped === undefined || (to.id !== propId && to.id in values)) continue
+        values[to.id] = mapped
+        changedValues = true
+        continue
+      }
       // Never overwrite an existing value belonging to another source property.
-      if (mapped === undefined || to.id in values) continue
-      values[to.id] = mapped
+      if (to.id in values) continue
+      values[to.id] = value
       changedValues = true
     }
     const nextUnits = clearStockMeta && record.stockUnits

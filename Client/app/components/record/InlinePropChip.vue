@@ -2,7 +2,7 @@
 // Inline editable property pill rendered directly on list rows (due date, select option, number counter, date, text).
 // At rest it stays quiet Notion metadata; one tap edits right in place without navigating away from the list.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import type { Page, PropDef, Rec } from '~/domain/types'
+import type { Id, Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
 import { formatDue, isOverdue } from '~/domain/dates'
@@ -24,6 +24,7 @@ const props = defineProps<{
   readonly?: boolean
   forceCounter?: boolean
 }>()
+const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
 
 const data = useDataStore()
 const now = useNow()
@@ -137,8 +138,26 @@ function saveDraft() {
   closeStep()
 }
 
+const editorOpen = computed(() => choosing.value || stepOpen.value || editOpen.value)
+let reportedId: Id | null = null
+watch([editorOpen, () => props.rec.id], ([open, id]) => {
+  if (reportedId && (!open || reportedId !== id)) {
+    emit('open-change', reportedId, false)
+    reportedId = null
+  }
+  if (open && !reportedId) {
+    reportedId = id
+    emit('open-change', id, true)
+  }
+})
 watch([() => props.page.id, () => props.rec.id, persistent, counter, () => props.readonly], closeStep)
-onBeforeUnmount(closeStep)
+onBeforeUnmount(() => {
+  closeStep()
+  if (reportedId) {
+    emit('open-change', reportedId, false)
+    reportedId = null
+  }
+})
 </script>
 
 <template>
@@ -160,6 +179,7 @@ onBeforeUnmount(closeStep)
         :rec="current"
         variant="line"
         :day="day"
+        @open-change="open => emit('open-change', rec.id, open)"
       />
     </template>
 
@@ -267,7 +287,7 @@ onBeforeUnmount(closeStep)
       <template v-else-if="persistent || (stepOpen && text)">
         <button
           type="button"
-          class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+          class="hit-44 relative flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
           :aria-label="`Уменьшить «${prop.name}»: ${rec.text}`"
           @click="stepNumber(-1)"
         >
@@ -289,7 +309,7 @@ onBeforeUnmount(closeStep)
         </button>
         <button
           type="button"
-          class="flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+          class="hit-44 relative flex h-7.5 w-8 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
           :aria-label="`Увеличить «${prop.name}»: ${rec.text}`"
           @click="stepNumber(1)"
         >
@@ -388,7 +408,7 @@ onBeforeUnmount(closeStep)
         :type="prop.type === 'url' ? 'url' : 'text'"
         :inputmode="prop.type === 'number' ? 'decimal' : prop.type === 'url' ? 'url' : undefined"
         :placeholder="prop.type === 'url' ? 'https://…' : prop.name"
-        class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
+        class="h-10 rounded-item bg-default px-3 text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
       >
       <div class="flex items-center justify-between gap-2">
         <button

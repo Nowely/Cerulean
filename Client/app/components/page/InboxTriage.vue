@@ -20,7 +20,7 @@ const later = useLater()
 const now = useNow()
 usePinHeader('inbox-triage', () => true)
 const {
-  rows, targets, destination, selected, missing, loading, failed, moreCount, showMore, assign, toggle, toggleAll, apply
+  rows, targets, destination, selected, missing, loading, applying, failed, moreCount, showMore, assign, toggle, toggleAll, apply
 } = useInboxTriage(props.records)
 
 const source = computed(() => {
@@ -69,8 +69,12 @@ defineExpose({
   missing: computed(() => missing.value.length),
   allMissing: computed(() => missing.value.length > 1 && missing.value.length === selected.value.length),
   hasTargets: computed(() => targets.value.length > 0),
+  applying: computed(() => applying.value),
   pick,
-  confirm: () => { if (apply()) emit('close') }
+  confirm: async () => {
+    const res = await apply()
+    if (res === 'moved' || res === 'stale') emit('close')
+  }
 })
 </script>
 

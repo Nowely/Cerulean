@@ -5,7 +5,7 @@ import { cleanRecordText } from './parse'
 import { dayKey } from './dates'
 import { capitalize } from './text'
 import { applyDepartment, departmentProp } from './departmentMemory'
-import { isSystemPropType, quantityProp, readCheckbox, readDate, readNumber, safeHref } from './props'
+import { isNorm, isStockProperty, isSystemPropType, quantityProp, readCheckbox, readDate, readNumber, safeHref } from './props'
 import { extractCapture, type CaptureResult } from './capture'
 
 export { isListPage } from './props'
@@ -80,14 +80,32 @@ export function readLine(title: string, note: string, ctx: LineContext): LineRea
   return { drafts: [draft], capture }
 }
 
-/** Highlight only a complete sequence of literal fragments in title order. */
+const ALPHA_CHAR = /[\p{Script=Latin}\p{Script=Cyrillic}\p{M}]/u
+const DIGIT_CHAR = /\p{Nd}/u
+const URL_LIKE = /^(?:https?:\/\/|mailto:)|^[^\s/]+\.[a-z]{2,}(?:[/:?#]|$)/i
+
+function joinsToken(a: string, b: string) {
+  return (ALPHA_CHAR.test(a) && ALPHA_CHAR.test(b)) || (DIGIT_CHAR.test(a) && DIGIT_CHAR.test(b))
+}
+
+/** Highlight only a complete sequence of token-bounded literal fragments in title order. */
 export function modelDateSpans(title: string, item: ModelItem): [number, number][] {
   if (!item.repeat && !readDate(item.date ?? '')) return []
   const spans: [number, number][] = []
   let from = 0
   for (const part of item.dateParts ?? []) {
-    const start = title.indexOf(part, from)
-    if (start < 0 || !part.trim()) return []
+    if (!part.trim()) return []
+    const first = part[0]!
+    const last = part[part.length - 1]!
+    let start = title.indexOf(part, from)
+    while (start >= 0) {
+      const end = start + part.length
+      const leftOk = start === 0 || !joinsToken(title[start - 1]!, first)
+      const rightOk = end === title.length || !joinsToken(last, title[end]!)
+      if (leftOk && rightOk) break
+      start = title.indexOf(part, start + 1)
+    }
+    if (start < 0) return []
     from = start + part.length
     spans.push([start, from])
   }
@@ -99,7 +117,7 @@ export function modelDue(title: string, item: ModelItem, now: number): Due | nul
   const date = readDate(item.date ?? '') ?? (item.repeat ? dayKey(now) : null)
   if (!date) return null
   const phrase = modelDateSpans(title, item).map(([a, b]) => title.slice(a, b)).join(' ')
-  const clock = phrase.match(/(?<!\d)(?:[01]\d|2[0-3]):[0-5]\d(?!\d)/)?.[0]
+  const clock = phrase.match(/(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/)?.[0]
   const time = clock ?? item.time?.match(/^(?:[01]?\d|2[0-3]):[0-5]\d$/)?.[0]
   return { date, ...(time ? { time: time.replace(/^0(\d)/, '$1') } : {}), ...(item.repeat ? { repeat: item.repeat } : {}) }
 }
@@ -137,13 +155,24 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
   })
   // Dismissing a URL on the first item must not discard a second item's own link.
   if (skip?.size) {
-    const host = chosen ?? page(drafts[0]!.pageId)
-    for (const { propId, value, raw } of extractCapture(title, host, { firstMatch: true }).chips) {
-      if (!skip.has(propId)) continue
-      const draft = drafts.find(d => d.values[propId] === value)
-        ?? drafts.find(d => d.text.includes(raw)) ?? drafts[0]!
-      if (single || draft.values[propId] === value) delete draft.values[propId]
-      if (!draft.text.includes(raw)) draft.text += ` ${raw}`
+    const hosts = new Set<Page>()
+    if (chosen) hosts.add(chosen)
+    for (const d of drafts) {
+      const p = page(d.pageId)
+      if (p) hosts.add(p)
+    }
+    const seenSkip = new Set<Id>()
+    for (const host of hosts) {
+      for (const { propId, value, raw } of extractCapture(title, host, { firstMatch: true }).chips) {
+        if (!skip.has(propId) || seenSkip.has(propId)) continue
+        seenSkip.add(propId)
+        const expectedHref = typeof value === 'string' ? safeHref(value) : null
+        const matchesVal = (v: unknown) => v === value || (expectedHref !== null && typeof v === 'string' && safeHref(v) === expectedHref)
+        const draft = drafts.find(d => matchesVal(d.values[propId]))
+          ?? drafts.find(d => d.text.includes(raw)) ?? drafts[0]!
+        if (single || matchesVal(draft.values[propId])) delete draft.values[propId]
+        if (!draft.text.includes(raw)) draft.text += ` ${raw}`
+      }
     }
   }
   return drafts
@@ -156,7 +185,7 @@ function modelValues(item: ModelItem, page: Page, department: boolean): Rec['val
   if (item.values) {
     for (const [propId, raw] of Object.entries(item.values)) {
       const prop = page.props.find(p => p.id === propId)
-      if (!prop || isSystemPropType(prop.type)) continue
+      if (!prop || isSystemPropType(prop.type) || isNorm(page, prop) || prop.normProp || isStockProperty(page, prop.id)) continue
       if (!department && prop.id === deptProp?.id) continue
       const clean = raw.trim()
       if (!clean) continue
@@ -172,7 +201,7 @@ function modelValues(item: ModelItem, page: Page, department: boolean): Rec['val
         const d = readDate(clean)
         if (d) values[prop.id] = d
       } else if (prop.type === 'url') {
-        if (safeHref(clean)) values[prop.id] = clean
+        if (URL_LIKE.test(clean) && safeHref(clean)) values[prop.id] = clean
       } else {
         values[prop.id] = clean
       }

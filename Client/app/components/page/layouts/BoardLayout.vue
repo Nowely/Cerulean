@@ -551,6 +551,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                   :rec="r"
                   variant="line"
                   :readonly="readonly || selecting"
+                  @open-change="open => stockOpen(r.id, open)"
                 />
                 <template
                   v-for="{ field, stock } in shownProps"
@@ -571,6 +572,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
                     :rec="r"
                     :prop="field"
                     :readonly="readonly || selecting"
+                    @open-change="stockOpen"
                   />
                 </template>
               </div>

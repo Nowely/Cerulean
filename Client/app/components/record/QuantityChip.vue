@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Tap a quantity to step it, then tap the value to edit it or switch to tracked stock.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import type { Page, PropDef, Rec, StockConfig } from '~/domain/types'
+import type { Id, Page, PropDef, Rec, StockConfig } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { readNumberInput, stepCounterValue, stepNumberValue } from '~/domain/props'
 import { formatQuantity, formatTextQuantity, parseQuantity, stepQuantity } from '~/domain/quantity'
@@ -17,6 +17,7 @@ const props = defineProps<{
   readonly?: boolean
   forceCounter?: boolean
 }>()
+const emit = defineEmits<{ 'open-change': [id: Id, open: boolean] }>()
 
 const data = useDataStore()
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
@@ -138,8 +139,26 @@ const prefill = computed(() => {
   }
 })
 
+const editorOpen = computed(() => open.value || editOpen.value || stockOpen.value)
+let reportedId: Id | null = null
+watch([editorOpen, () => props.rec.id], ([active, id]) => {
+  if (reportedId && (!active || reportedId !== id)) {
+    emit('open-change', reportedId, false)
+    reportedId = null
+  }
+  if (active && !reportedId) {
+    reportedId = id
+    emit('open-change', id, true)
+  }
+})
 watch([() => props.page.id, () => props.rec.id, persistent, () => props.readonly], closeStepper)
-onBeforeUnmount(closeStepper)
+onBeforeUnmount(() => {
+  closeStepper()
+  if (reportedId) {
+    emit('open-change', reportedId, false)
+    reportedId = null
+  }
+})
 </script>
 
 <template>
@@ -163,7 +182,7 @@ onBeforeUnmount(closeStepper)
     <template v-else-if="persistent || (open && text)">
       <button
         type="button"
-        class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Меньше: ${rec.text}`"
         @click="step(-1)"
       >
@@ -177,14 +196,14 @@ onBeforeUnmount(closeStepper)
       >
         <span
           v-if="!persistent"
-          class="max-w-20 truncate text-11 text-accent-ink"
+          class="-my-px max-w-20 truncate py-px text-11 text-accent-ink"
           :title="prop?.name"
         >{{ prop?.name }}</span>
         <span data-row-qty>{{ text || '—' }}</span>
       </button>
       <button
         type="button"
-        class="flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="hit-44 relative flex h-7 w-7.5 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-sm text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="`Больше: ${rec.text}`"
         @click="step(1)"
       >
@@ -246,7 +265,7 @@ onBeforeUnmount(closeStepper)
           type="text"
           :placeholder="formatQuantity(2, prop.unit)"
           :aria-invalid="invalidDraft"
-          class="h-10 min-w-0 flex-1 rounded-item bg-default px-3 text-center text-input text-highlighted ring ring-inset ring-default outline-none placeholder:text-dimmed focus-visible:ring-accent"
+          class="h-10 min-w-0 flex-1 rounded-item bg-default px-3 text-center text-input text-highlighted ring ring-inset ring-line outline-none placeholder:text-dimmed focus-visible:ring-accent"
         >
         <button
           type="button"
