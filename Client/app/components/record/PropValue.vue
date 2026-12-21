@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { formatRecordProp, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepCounterValue, TYPE_ICONS } from '~/domain/props'
 import { stockSection, stockUnit, stockView } from '~/domain/stock'
@@ -28,7 +28,7 @@ const props = withDefaults(defineProps<{
 }>(), { due: false, readonly: false, table: false, cell: false })
 const emit = defineEmits<{ 'closed': [], 'open-change': [open: boolean] }>()
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const notify = useNotify()
 const editing = ref(false)
 const draft = ref('')
@@ -52,7 +52,8 @@ const unit = computed(() => stock.value && page.value ? stockUnit(props.rec, pag
 const text = computed(() => {
   if (!props.prop) return ''
   const prop = stock.value ? { ...props.prop, unit: unit.value } : props.prop
-  return formatRecordProp(prop, props.rec, now.value)
+  const ts = prop.type === 'date' || system.value ? today.value : 0
+  return formatRecordProp(prop, props.rec, ts)
 })
 const href = computed(() => props.prop?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
 /** A «Выбор» value reads as its pill, here as on the row */

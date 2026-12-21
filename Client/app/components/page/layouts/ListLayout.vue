@@ -10,7 +10,7 @@ import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
 import type { RepeatSource } from '~/domain/repeat'
 import type { CapturePreview } from '~/composables/useInlineCapture'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useScreen } from '~/composables/useScreen'
 import { useScreenScroll } from '~/composables/useBackLayer'
@@ -63,13 +63,13 @@ const emit = defineEmits<{
 
 const data = useDataStore()
 const { undoNotice } = useRecordActions()
-const now = useNow()
+const today = useToday()
 const { isDesktop } = useScreen()
 // A date can change a row's group or filter just as a stock edit can. Keep its place until the editor closes.
 const { stockSessions, stockOpen: inlineOpen, stockRecords, liveRecords } = useStockSessions(props)
 const section = computed(() => stockSection(props.page, props.view))
 const groups = computed(() => {
-  const result = listGroups(props.page, stockRecords(props.records), props.view, now.value, data.leaving)
+  const result = listGroups(props.page, stockRecords(props.records), props.view, today.value, data.leaving)
   return stockSessions.value.size ? result.map(g => ({ ...g, records: liveRecords(g.records) })) : result
 })
 const summary = computed(() => {
@@ -152,7 +152,7 @@ const controller = useListDrag({
   selecting: () => props.selecting,
   matches: () => props.matches,
   isDesktop: () => isDesktop.value,
-  now: () => now.value,
+  now: () => today.value,
   root,
   shown,
   visibleGroups,

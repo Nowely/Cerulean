@@ -6,7 +6,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
 import { usePeek } from '~/composables/usePeek'
@@ -56,7 +56,7 @@ const emit = defineEmits<{
 }>()
 
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const { isDesktop } = useScreen()
 const notify = useNotify()
 const peek = usePeek()
@@ -81,14 +81,14 @@ const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions
 const columns = computed<BoardColumn[]>(() => {
   // Bucket using frozen stock/edit snapshots first, then map live records per column (matches ListLayout)
   const list = sortRecords(
-    filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page),
+    filterRecords(stockRecords(props.records), props.view, data.leaving, today.value, props.page),
     props.view.sort,
     { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
   )
   const live = (recs: Rec[]) => stockSessions.value.size ? liveRecords(recs) : recs
   return buildBoardColumns({
     list, live, byDue: byDue.value, prop: prop.value, view: props.view,
-    stage: stage.value, isDesktop: isDesktop.value, now: now.value
+    stage: stage.value, isDesktop: isDesktop.value, now: today.value
   })
 })
 
@@ -104,7 +104,7 @@ watch(columns, (c) => {
 
 // Keep FlowField aware of the active stage on phone so new notes land in this column
 const boardAim = useBoardStage()
-watch([() => props.page.id, byDue, prop, stage, () => props.readonly, isDesktop, now], ([pageId, dueMode, p, col, ro, desk, ts]) => {
+watch([() => props.page.id, byDue, prop, stage, () => props.readonly, isDesktop, today], ([pageId, dueMode, p, col, ro, desk, ts]) => {
   if (ro || desk || (!dueMode && !p)) {
     if (boardAim.value?.pageId === pageId) boardAim.value = null
     return
@@ -139,7 +139,7 @@ const hasCardProps = (r: Rec) => hasBoardCardProps(props.page, r, shownProps.val
 function subsOf(r: Rec): string | null {
   const subs = data.subitemsOf(r.id)
   if (!subs.length) return null
-  const s = recordSummary(subs, now.value)
+  const s = recordSummary(subs, today.value)
   return s.names ? `${s.lead} · ${s.names}` : s.lead
 }
 
@@ -161,7 +161,7 @@ function placeCard(rec: Rec, fromColId: string, toColId: string, index: number |
     if (origIndex === index) return
   }
   const dueTarget = byDue.value && fromColId !== toColId
-    ? dueForBoardColumn(toColId as DueBucket, rec.due, now.value)
+    ? dueForBoardColumn(toColId as DueBucket, rec.due, today.value)
     : undefined
   if (byDue.value && fromColId !== toColId && dueTarget === undefined) return
   const result = data.placeRecord(
@@ -457,7 +457,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           label="Новая запись"
           :preview="preview"
           class="pt-0.5"
-          @add="(text, skipped) => emit('add', text, skipped, boardColumnSeed(c, byDue, prop, now))"
+          @add="(text, skipped) => emit('add', text, skipped, boardColumnSeed(c, byDue, prop, today))"
         />
       </section>
 

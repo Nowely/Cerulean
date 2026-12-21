@@ -3,7 +3,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, Rec, ViewDef } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { useNotify } from '~/composables/useNotify'
@@ -26,6 +26,7 @@ const props = defineProps<{
   view: ViewDef
   records: Rec[]
   matches?: TreeMatches
+  since?: number
   readonly?: boolean
   canAdd?: boolean
   preview?: CapturePreview
@@ -40,7 +41,7 @@ const emit = defineEmits<{
   'visible-ids': [ids: Id[]]
 }>()
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const propSheets = usePropSheets()
 const toggleRec = useToggleDone()
 const notify = useNotify()
@@ -187,8 +188,14 @@ function cancelAdd() {
   adding.value = false
 }
 
+const STEP = 100
+const limit = ref(STEP)
+watch([() => props.page.id, () => props.view.id], () => {
+  limit.value = STEP
+})
+
 const topRecords = computed(() => sortRecords(
-  filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page),
+  filterRecords(stockRecords(props.records), props.view, data.leaving, today.value, props.page),
   props.view.sort,
   { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
 ))
@@ -199,10 +206,19 @@ const rows = computed(() => {
   if (props.matches) return matchedRows(records, props.matches)
   return listTree(records, id => liveRecords(data.subitemsOf(id).filter(r => r.pageId === props.page.id)), new Set())
 })
+const visibleRows = computed(() => {
+  const list = rows.value
+  if (list.length <= limit.value) return list
+  const head = list.slice(0, limit.value)
+  if (!props.since) return head
+  const tail = list.slice(limit.value).filter(r => r.rec.addedAt >= props.since!)
+  return tail.length ? [...head, ...tail] : head
+})
+const hidden = computed(() => rows.value.length - visibleRows.value.length)
 const summary = computed(() => props.view.summary && computeViewSummary(
   props.page, props.matches ? rows.value.map(row => row.rec) : liveTopRecords.value, props.view.summary
 ))
-watch(() => rows.value.map(r => r.rec.id), ids => emit('visible-ids', ids), { immediate: true })
+watch(() => visibleRows.value.map(r => r.rec.id), ids => emit('visible-ids', ids), { immediate: true })
 watch(() => props.selecting, (on) => {
   if (on) {
     pendingColAction = null
@@ -210,7 +226,7 @@ watch(() => props.selecting, (on) => {
     cancelAdd()
   }
 })
-const allSelected = computed(() => rows.value.length > 0 && rows.value.every(r => props.selectedIds?.has(r.rec.id)))
+const allSelected = computed(() => visibleRows.value.length > 0 && visibleRows.value.every(r => props.selectedIds?.has(r.rec.id)))
 const cols = computed(() => propList(props.page).filter(p =>
   p.key !== 'note'
   && (p.key !== 'due' || props.view.shown.includes('due'))
@@ -485,7 +501,7 @@ function width(col: ListedProp): number {
       </thead>
       <tbody>
         <tr
-          v-for="{ rec: r, depth } in rows"
+          v-for="{ rec: r, depth } in visibleRows"
           :key="r.id"
           class="group/trow transition-colors"
           :class="[selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'hover:bg-card', { 'animate-leave': r.id in data.leaving }]"
@@ -612,6 +628,14 @@ function width(col: ListedProp): number {
       </tfoot>
     </table>
   </div>
+  <button
+    v-if="hidden > 0"
+    type="button"
+    class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
+    @click="limit += STEP * 2"
+  >
+    Показать ещё {{ hidden }}
+  </button>
   <slot v-if="!rows.length" />
   <div
     v-if="summary"

@@ -4,7 +4,7 @@
 import { computed, onBeforeUnmount, ref, watch, type FunctionalComponent } from 'vue'
 import type { Due, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { formatDue, formatDueLong, formatRepeat, isOverdue } from '~/domain/dates'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import DatePicker from './DatePicker.vue'
@@ -23,7 +23,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ 'closed': [], 'open-change': [open: boolean] }>()
 
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 // An undated Inbox or table can have hundreds of rows. Mount the overlay only on the first tap.
 const TriggerOnly: FunctionalComponent = (_, { slots }) => slots.trigger?.()
 TriggerOnly.inheritAttrs = false
@@ -35,22 +35,22 @@ onBeforeUnmount(() => {
   if (open.value) emit('open-change', false)
 })
 
-const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
+const late = computed(() => !props.rec.done && isOverdue(props.rec.due, today.value))
 const repeatText = computed(() => formatRepeat(props.rec.due?.repeat))
 const repeatOnly = computed(() => props.variant === 'line' && props.day && !late.value && !props.rec.due?.time && !!props.rec.due?.repeat)
 const text = computed(() => {
   const due = props.rec.due
   if (!due) return props.variant === 'cell' ? '' : props.variant === 'table' ? 'Выбрать дату' : 'Добавить срок'
-  if (props.variant === 'table') return late.value ? `было ${formatDue(due, now.value)}` : formatDueLong(due, now.value).split(' · ')[0]!
-  if (props.day && !late.value) return due.time ?? (due.repeat ? '' : formatDue(due, now.value))
-  return late.value ? `было ${formatDue(due, now.value)}` : formatDue(due, now.value)
+  if (props.variant === 'table') return late.value ? `было ${formatDue(due, today.value)}` : formatDueLong(due, today.value).split(' · ')[0]!
+  if (props.day && !late.value) return due.time ?? (due.repeat ? '' : formatDue(due, today.value))
+  return late.value ? `было ${formatDue(due, today.value)}` : formatDue(due, today.value)
 })
 /** «· через 7 месяцев» or recurrence cadence after the date on the record page */
 const after = computed(() => {
   if (props.variant !== 'table' || !props.rec.due) return ''
   const parts: string[] = []
   if (!late.value) {
-    const rel = formatDueLong(props.rec.due, now.value).split(' · ')[1]
+    const rel = formatDueLong(props.rec.due, today.value).split(' · ')[1]
     if (rel) parts.push(rel)
   }
   if (repeatText.value) parts.push(repeatText.value)

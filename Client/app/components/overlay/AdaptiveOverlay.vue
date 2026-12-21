@@ -62,11 +62,15 @@ const ui = useUiStore()
 // Set only when asked: an `undefined` role would take Reka's `dialog` away
 const role = computed(() => props.alert ? { role: 'alertdialog' } : {})
 
+const used = ref(open.value)
+watch(open, (on) => {
+  if (on) used.value = true
+}, { immediate: true })
+
 async function openNow() {
-  if (!later.ready.value) {
-    await later.load()
-    await nextTick()
-  }
+  used.value = true
+  if (!later.ready.value) await later.load()
+  await nextTick()
   open.value = true
 }
 
@@ -153,7 +157,7 @@ function onClosed() {
 
 <template>
   <LazyUModal
-    v-if="isDesktop && asDialog"
+    v-if="isDesktop && asDialog && used"
     v-model:open="open"
     :title="title"
     :dismissible="!keepOpen"
@@ -213,7 +217,7 @@ function onClosed() {
     </template>
   </LazyUModal>
   <LazyUPopover
-    v-else-if="isDesktop && later.ready.value"
+    v-else-if="isDesktop && !asDialog && later.ready.value && used"
     v-model:open="open"
     :reference="reference"
     :content="{ side, align, 'sideOffset': 6, 'collisionPadding': padding, 'aria-label': title, 'onCloseAutoFocus': onClosed, 'onEscapeKeyDown': onEscape, 'onPointerDownOutside': keepPopoverOutside, 'onFocusOutside': keepPopoverOutside }"
@@ -268,7 +272,7 @@ function onClosed() {
       <slot name="trigger" />
     </span>
     <LazyUDrawer
-      v-if="!isDesktop && (later.ready.value || open)"
+      v-if="!isDesktop && used"
       v-model:open="open"
       :title="title"
       :dismissible="!keepOpen"

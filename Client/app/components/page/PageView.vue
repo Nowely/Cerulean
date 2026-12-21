@@ -10,7 +10,7 @@ import type { RepeatSource } from '~/domain/repeat'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
 import { useUiStore } from '~/stores/ui'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useBodyEditing } from '~/composables/useBodyEditing'
 import { takePlaceholder } from '~/composables/useCreatePage'
@@ -70,7 +70,7 @@ const journal = useJournalStore()
 const notify = useNotify()
 const recordActions = useRecordActions()
 const ui = useUiStore()
-const now = useNow()
+const todayTs = useToday()
 const online = useOnline()
 const router = useRouter()
 const peek = usePeek()
@@ -106,9 +106,9 @@ const undecided = computed(() => blank.value && isUnconfiguredPage(props.page))
  * shows itself, and the count is on Главная's card
  */
 const late = computed(() => {
-  if (collecting.value) return overdue(collectedAll.value, now.value).length
-  if (today.value) return overdue(dueToday(data.liveRecords, now.value), now.value).length
-  return overdue(records.value, now.value).length
+  if (collecting.value) return overdue(collectedAll.value, todayTs.value).length
+  if (today.value) return overdue(dueToday(data.liveRecords, todayTs.value), todayTs.value).length
+  return overdue(records.value, todayTs.value).length
 })
 
 // «Открыть» also works when renaming an existing page. Only «+» can leave a disposable placeholder.
@@ -240,8 +240,12 @@ watch(() => props.page.id, () => {
  * «Фильтр»; the rows open as a preview over this page. The page's composer follows it (useCollecting)
  */
 const collecting = computed(() => !today.value && collects(view.value))
-const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, now.value, props.page, data.leaving) : [])
+const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, todayTs.value, props.page, data.leaving) : [])
 const collectedRows = computed(() => hasQuery.value ? collectedAll.value.filter(matchesOwnerQuery) : collectedAll.value)
+const COLLECT_STEP = 100
+const collectedLimit = ref(COLLECT_STEP)
+const visibleCollectedRows = computed(() => collectedRows.value.length <= collectedLimit.value ? collectedRows.value : collectedRows.value.slice(0, collectedLimit.value))
+const hiddenCollected = computed(() => collectedRows.value.length - visibleCollectedRows.value.length)
 const collectingNow = useCollecting()
 watch([() => props.page.id, () => view.value.id, collecting, full], ([pageId, id, on, isFull]) => {
   if (!isFull) return
@@ -315,8 +319,11 @@ const bar = computed(() => !glance.value && (!today.value || searching.value))
 const [DefineTriage, TriageButton] = createReusableTemplate()
 const query = ref('')
 const hasQuery = computed(() => Boolean(query.value.trim()))
+watch([() => props.page.id, () => view.value.id, query], () => {
+  collectedLimit.value = COLLECT_STEP
+})
 function matchesOwnerQuery(r: Rec) {
-  return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], now.value, data.nameOf)
+  return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], todayTs.value, data.nameOf)
 }
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
 async function toggleSearch() {
@@ -341,7 +348,7 @@ const {
   today,
   collecting,
   hasQuery,
-  collectedRows,
+  collectedRows: visibleCollectedRows,
   layoutVisibleIds
 })
 usePinHeader('page-active', () => selecting.value || searching.value)
@@ -369,7 +376,7 @@ const inlineDoneRecords = computed(() => {
   filter.push(...(archive?.filter ?? [{ field: 'done', op: 'is' as const, value: true }]))
   const stock = view.value.stock
   if (stock?.mode === 'buy') filter.push({ field: stock.amountProp, op: 'empty' })
-  const list = filterRecords(shown.value, { ...view.value, filter, stock: undefined }, data.leaving, now.value, props.page)
+  const list = filterRecords(shown.value, { ...view.value, filter, stock: undefined }, data.leaving, todayTs.value, props.page)
   return [...list].sort((a, b) => (b.doneAt ?? b.tickedAt ?? b.addedAt) - (a.doneAt ?? a.tickedAt ?? a.addedAt))
 })
 const inlineDoneLabel = computed(() => doneView.value?.name || (props.page.template === 'shop' ? 'Куплено' : 'Сделано'))
@@ -872,7 +879,7 @@ defineExpose({
         :class="glance ? 'pt-3' : bar ? '' : 'lg:pt-1'"
       >
         <CollectRow
-          v-for="r in collectedRows"
+          v-for="r in visibleCollectedRows"
           :key="r.id"
           :rec="r"
           :view="view"
@@ -884,6 +891,14 @@ defineExpose({
           @select="startSelect(r.id)"
           @toggle-select="s => toggleSelect(r.id, s)"
         />
+        <button
+          v-if="hiddenCollected > 0"
+          type="button"
+          class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
+          @click="collectedLimit += COLLECT_STEP * 2"
+        >
+          Показать ещё {{ hiddenCollected }}
+        </button>
         <EmptyRows v-if="!collectedRows.length" />
       </div>
       <template v-else-if="layout === 'list'">
@@ -950,6 +965,7 @@ defineExpose({
       <TableLayout
         v-else-if="layout === 'table'"
         :matches="treeMatches"
+        :since="openedAt"
         :page="page"
         :view="view"
         :records="collecting ? collectedRows : shown"

@@ -2,7 +2,7 @@
 import type { Page, Rec } from '~/domain/types'
 import type { Hit, SearchStatus } from '~/domain/search'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { formatDue, isOverdue } from '~/domain/dates'
 
 export const FIND_STATUSES: { value: SearchStatus, label: string }[] = [
@@ -29,7 +29,7 @@ export function findEmptyMessage(opts: { hasQuery: boolean, sectionName?: string
 
 export function useFindRows() {
   const data = useDataStore()
-  const now = useNow()
+  const today = useToday()
 
   function pageLine(p: Page): string {
     if (p.kind === 'inbox') return ''
@@ -38,7 +38,7 @@ export function useFindRows() {
 
   function recLine(r: Rec): string {
     const place = data.placeOf(r).title
-    const due = r.due ? `${!r.done && isOverdue(r.due, now.value) ? 'было ' : ''}${formatDue(r.due, now.value)}` : ''
+    const due = r.due ? `${!r.done && isOverdue(r.due, today.value) ? 'было ' : ''}${formatDue(r.due, today.value)}` : ''
     return [place, due].filter(Boolean).join(' · ')
   }
 

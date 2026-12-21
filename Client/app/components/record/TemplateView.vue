@@ -7,7 +7,7 @@ import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 import { isStockProperty, isSystemPropType, optionColor, pageHasSubitems, readNumberInput, TYPE_ICONS } from '~/domain/props'
 import { formatDue } from '~/domain/dates'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import TitleField from '../common/TitleField.vue'
 import CheckBox from '../common/CheckBox.vue'
 import OptionPill from '../common/OptionPill.vue'
@@ -20,7 +20,7 @@ import TemplateSub from './TemplateSub.vue'
 const props = defineProps<{ tpl: RecTemplate, page: Page }>()
 const data = useDataStore()
 const ui = useUiStore()
-const now = useNow()
+const today = useToday()
 const openDateProp = ref<Id | null>(null)
 
 const titleField = useTemplateRef<InstanceType<typeof TitleField>>('titleField')
@@ -51,7 +51,7 @@ function setNumber(propId: Id, input: HTMLInputElement) {
 
 function dateLabel(prop: PropDef): string {
   const v = values.value[prop.id]
-  return typeof v === 'string' && v ? formatDue({ date: v }, now.value) : 'Пусто'
+  return typeof v === 'string' && v ? formatDue({ date: v }, today.value) : 'Пусто'
 }
 
 const subs = computed(() => props.tpl.subs)

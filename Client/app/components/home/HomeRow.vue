@@ -10,7 +10,7 @@ import { useRouter } from '#imports'
 import type { Page, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useSide } from '~/composables/useSide'
 import { useOpenCard } from '~/composables/useRightPage'
@@ -41,7 +41,7 @@ const emit = defineEmits<{
 }>()
 const data = useDataStore()
 const ui = useUiStore()
-const now = useNow()
+const today = useToday()
 const router = useRouter()
 const { isDesktop } = useScreen()
 const side = useSide()
@@ -56,7 +56,7 @@ const glyph = computed(() => props.page ? props.page.glyph : props.rec!.glyph ??
 const card = computed<CardLine>(() => {
   if (props.page) {
     const needsAll = props.page.kind === 'today' || firstCollects(props.page)
-    return cardLine(props.page, data.recordsOf(props.page.id), now.value, needsAll ? data.liveRecords : [], props.compact)
+    return cardLine(props.page, data.recordsOf(props.page.id), today.value, needsAll ? data.liveRecords : [], props.compact)
   }
   // A starred record: its open subitems, as a page's records
   const open = data.subitemsOf(props.rec!.id).filter(r => !r.done)

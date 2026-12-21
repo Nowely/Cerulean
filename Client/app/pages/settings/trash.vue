@@ -6,7 +6,7 @@ import { useHead, useRouter } from '#imports'
 import type { Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { formatDayShort } from '~/domain/dates'
 import { count, into, plural, RECORD_FORMS } from '~/domain/text'
@@ -20,7 +20,7 @@ import ActionMenu, { type MenuItem } from '~/components/overlay/ActionMenu.vue'
 useHead({ title: 'Корзина · Cerulean' })
 const data = useDataStore()
 const ui = useUiStore()
-const now = useNow()
+const today = useToday()
 const notify = useNotify()
 const router = useRouter()
 /** Корзина goes back where it came from: «⋯» of Главная or Настройки (opened by its address: Настройки) */
@@ -40,7 +40,7 @@ function inside(page: Page): number {
 
 /** «Задачи · удалено вчера», «4 записи · удалено 14 окт» (a page: its glyph says so): only the day, on one line; it wraps after a «·», never inside a date */
 function detail(i: Item): string {
-  const when = `удалено ${formatDayShort(i.at, now.value).replace(/ /g, '\u00a0')}`
+  const when = `удалено ${formatDayShort(i.at, today.value).replace(/ /g, '\u00a0')}`
   if (i.kind === 'page') return `${count(inside(i.page), RECORD_FORMS).replace(' ', '\u00a0')} · ${when}`
   const page = data.pages[i.rec.pageId]
   return `${!page || page.deletedAt ? 'страница удалена' : page.title || 'Без названия'} · ${when}`

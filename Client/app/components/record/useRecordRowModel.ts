@@ -3,7 +3,7 @@
 import { computed, ref, watch, type FunctionalComponent, type Ref } from 'vue'
 import type { Id, Page, PropDef, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useTemplates } from '~/composables/useTemplates'
 import { useToggleDone } from '~/composables/useToggleDone'
@@ -47,7 +47,7 @@ export interface RecordRowModelCallbacks {
 
 export function useRecordRowModel(props: RecordRowModelInput, cb: RecordRowModelCallbacks) {
   const data = useDataStore()
-  const now = useNow()
+  const today = useToday()
   const actions = useRecordActions()
   const templates = useTemplates()
   const toggleRec = useToggleDone()
@@ -58,7 +58,7 @@ export function useRecordRowModel(props: RecordRowModelInput, cb: RecordRowModel
   // The rows of the latest send carry the fresh tint, which fades by itself (fresh-tint); nothing says «только что».
   // «Быстрый старт» was made by the first run, not written, so it never lights up
   const fresh = computed(() => (props.tint || (!props.rec.seed && Date.now() - props.rec.addedAt < 5000)) && !props.rec.done)
-  const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
+  const late = computed(() => !props.rec.done && isOverdue(props.rec.due, today.value))
   const inbox = computed(() => props.page.kind === 'inbox')
   const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
   const inboxDue = computed(() => moving.value && props.view?.layout === 'list' && props.view.shown.includes('due'))

@@ -4,7 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { formatDue, formatRepeat, isOverdue } from '~/domain/dates'
 import { formatRecordProp, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepNumberValue } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
@@ -30,7 +30,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'open-change': [id: Id, open: boolean], 'escape-close': [] }>()
 
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const current = computed(() => data.records[props.rec.id] ?? props.rec)
 const system = computed(() => isSystemPropType(props.prop?.type))
 const isCheckbox = computed(() => props.prop?.type === 'checkbox')
@@ -38,22 +38,22 @@ const value = computed(() => props.prop ? current.value.values[props.prop.id] ??
 const checked = computed(() => value.value === true)
 const href = computed(() => props.prop?.type === 'url' && typeof value.value === 'string' ? safeHref(value.value) : null)
 const pill = computed(() => optionOf(props.prop, value.value))
-const late = computed(() => !current.value.done && isOverdue(current.value.due, now.value))
+const late = computed(() => Boolean(props.due) && !current.value.done && isOverdue(current.value.due, today.value))
 const text = computed(() => {
   if (props.due) {
     const due = current.value.due
     if (!due) return ''
-    if (late.value) return `было ${formatDue(due, now.value)}`
-    if (!props.day) return formatDue(due, now.value)
+    if (late.value) return `было ${formatDue(due, today.value)}`
+    if (!props.day) return formatDue(due, today.value)
     return due.time ?? (due.repeat ? formatRepeat(due.repeat) : '')
   }
   if (!props.prop) return ''
-  if (system.value) return formatRecordProp(props.prop, current.value, now.value)
+  if (system.value) return formatRecordProp(props.prop, current.value, today.value)
   if (!hasValue(value.value)) return ''
   if (props.prop.type === 'date' && typeof value.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.value)) {
-    return formatDue({ date: value.value }, now.value)
+    return formatDue({ date: value.value }, today.value)
   }
-  return formatRecordProp(props.prop, current.value, now.value)
+  return formatRecordProp(props.prop, current.value, 0)
 })
 const counter = computed(() => props.prop?.type === 'number' && isCounter(props.page, props.prop))
 const canStartEmptyNumber = computed(() => !props.hideEmpty && counter.value && !props.readonly && !current.value.done && !current.value.parentId)

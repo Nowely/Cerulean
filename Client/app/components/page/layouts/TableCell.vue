@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Page, Rec } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { formatRecordProp, formatValue, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepCounterValue } from '~/domain/props'
 import { stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
@@ -17,10 +17,11 @@ import StockEditor from '../../record/StockEditor.vue'
 const props = defineProps<{ page: Page, rec: Rec, column: ListedProp, readonly?: boolean }>()
 const emit = defineEmits<{ 'open-change': [open: boolean] }>()
 const data = useDataStore()
-const now = useNow()
+const today = useToday()
 const choosing = ref(false)
 const editing = ref(false)
 const stockOpen = ref(false)
+const stockMounted = ref(false)
 const propOverlayOpen = ref(false)
 const draft = ref('')
 const input = useTemplateRef<HTMLInputElement>('input')
@@ -39,13 +40,20 @@ const stockText = computed(() => {
   const unit = stockUnit(props.rec, props.page, stock.value.amountProp)
   if (typeof amount !== 'number' || typeof norm !== 'number') {
     if (!prop.value) return ''
-    return formatValue(stockConfig.value ? { ...prop.value, unit } : prop.value, amount, now.value)
+    return formatValue(stockConfig.value ? { ...prop.value, unit } : prop.value, amount, 0)
   }
   return `${String(amount).replace('.', ',')}/${String(norm).replace('.', ',')}${unit ? ` ${unit}` : ''}`
 })
-const text = computed(() => prop.value ? formatRecordProp(prop.value, props.rec, now.value) : '')
+const text = computed(() => {
+  if (!prop.value) return ''
+  const ts = prop.value.type === 'date' || system.value ? today.value : 0
+  return formatRecordProp(prop.value, props.rec, ts)
+})
 const sessionOpen = computed(() => choosing.value || editing.value || stockOpen.value || propOverlayOpen.value)
 watch(sessionOpen, on => emit('open-change', on))
+watch(stockOpen, (on) => {
+  if (on) stockMounted.value = true
+})
 
 function setValue(v: string | number | boolean | null) {
   if (!prop.value) return
@@ -94,19 +102,22 @@ function flushHidden() {
   if (document.visibilityState === 'hidden') save()
 }
 
+watch(editing, (on, _prev, onCleanup) => {
+  if (!on) return
+  document.addEventListener('visibilitychange', flushHidden)
+  window.addEventListener('pagehide', save)
+  onCleanup(() => {
+    document.removeEventListener('visibilitychange', flushHidden)
+    window.removeEventListener('pagehide', save)
+  })
+})
 watch(() => props.readonly, (ro) => {
   if (!ro) return
   if (editing.value) save()
   choosing.value = false
   stockOpen.value = false
 })
-onMounted(() => {
-  document.addEventListener('visibilitychange', flushHidden)
-  window.addEventListener('pagehide', save)
-})
 onBeforeUnmount(() => {
-  document.removeEventListener('visibilitychange', flushHidden)
-  window.removeEventListener('pagehide', save)
   const wasOpen = sessionOpen.value
   if (editing.value) save()
   if (wasOpen) emit('open-change', false)
@@ -259,7 +270,7 @@ onBeforeUnmount(() => {
       {{ text }}
     </button>
     <StockEditor
-      v-if="stockConfig && !readonly"
+      v-if="stockConfig && !readonly && stockMounted"
       v-model:open="stockOpen"
       :page="page"
       :rec="rec"

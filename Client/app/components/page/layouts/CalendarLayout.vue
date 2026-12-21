@@ -4,7 +4,7 @@
 // buttons, a clickable «+N» day popover listing all records for that day, and inline quick-add on any day.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
-import { useNow } from '~/composables/useNow'
+import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useCalendarDay } from '~/composables/useCalendarDay'
 import type { CapturePreview } from '~/composables/useInlineCapture'
@@ -21,18 +21,20 @@ import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 
 const props = withDefaults(defineProps<{ page: Page, view: ViewDef, records: Rec[], searching?: boolean, readonly?: boolean, canAdd?: boolean, preview?: CapturePreview }>(), { canAdd: true })
 const emit = defineEmits<{ open: [rec: Rec], add: [text: string, skippedProps?: ReadonlySet<Id>, seed?: { due?: Due }] }>()
-const now = useNow()
+const todayTs = useToday()
 const data = useDataStore()
 const { isDesktop } = useScreen()
 
 const WEEK = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
-const today = computed(() => dayKey(now.value))
+const STEP = 100
+const today = computed(() => dayKey(todayTs.value))
 const picked = ref(today.value)
 const month = computed(() => picked.value.slice(0, 7))
 // Keep the preferred day across shorter months (Jan 31 → Feb 28 → Mar 31).
 let anchorDay = keyToDate(picked.value).getDate()
 /** Folded to the selected week (a phone gives the day's list the screen) */
 const week = ref(false)
+const undatedLimit = ref(STEP)
 /** Desktop day popover: opens when clicking «+N», «+», or an already-selected cell */
 const daySheet = ref<string | null>(null)
 const daySheetAnchor = ref<HTMLElement | null>(null)
@@ -48,6 +50,7 @@ const daySheetOpen = computed({
 watch([() => props.page.id, () => props.view.id, () => props.searching, isDesktop], () => {
   daySheet.value = null
   daySheetAnchor.value = null
+  undatedLimit.value = STEP
 })
 
 // The composer of this page writes on the selected day while the calendar is on screen
@@ -68,7 +71,7 @@ const { stockSessions, stockOpen, stockRecords, liveRecords } = useStockSessions
 // Calendar rows can show the field that labels groups in the list.
 const rowView = computed(() => props.view.groupBy ? { ...props.view, groupBy: null } : props.view)
 const sorted = computed(() => {
-  const filtered = filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page)
+  const filtered = filterRecords(stockRecords(props.records), props.view, data.leaving, todayTs.value, props.page)
   return sortRecords(filtered, 'due')
 })
 const list = computed(() => stockSessions.value.size ? liveRecords(sorted.value) : sorted.value)
@@ -89,6 +92,8 @@ const undated = computed(() => {
   const rows = sorted.value.filter(r => !r.due)
   return stockSessions.value.size ? liveRecords(rows) : rows
 })
+const visibleUndated = computed(() => undated.value.length <= undatedLimit.value ? undated.value : undated.value.slice(0, undatedLimit.value))
+const hiddenUndated = computed(() => undated.value.length - visibleUndated.value.length)
 
 const folded = computed(() => week.value && !isDesktop.value)
 const days = computed(() => {
@@ -98,7 +103,7 @@ const days = computed(() => {
 })
 const visibleDays = computed(() => new Set(days.value))
 const offRangeOverdue = computed(() =>
-  list.value.filter(r => !r.done && isOverdue(r.due, now.value) && !visibleDays.value.has(r.due!.date))
+  list.value.filter(r => !r.done && isOverdue(r.due, todayTs.value) && !visibleDays.value.has(r.due!.date))
 )
 const title = computed(() => {
   const d = keyToDate(picked.value)
@@ -147,7 +152,7 @@ function onGridCancel() {
 }
 
 /** One dot a day: warn while something on it is overdue, as «было вчера» says everywhere else */
-const late = (d: string) => (byDay.value.get(d) ?? []).some(r => !r.done && isOverdue(r.due, now.value))
+const late = (d: string) => (byDay.value.get(d) ?? []).some(r => !r.done && isOverdue(r.due, todayTs.value))
 // Search spans the whole calendar without touching the composer's chosen day or month anchor.
 const rowsByDay = computed<[string, Rec[]][]>(() => {
   if (props.searching) return [...byDay.value]
@@ -353,7 +358,7 @@ const dayLabel = (d: string) => {
           type="button"
           class="flex w-full cursor-pointer items-start gap-1 rounded-opt px-1.5 py-0.5 text-left text-xs leading-tight transition-colors hover:opacity-85"
           :class="[
-            !r.done && isOverdue(r.due, now) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-highlighted',
+            !r.done && isOverdue(r.due, todayTs) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-highlighted',
             { 'line-through opacity-60': r.done }
           ]"
           @click.stop="emit('open', r)"
@@ -429,7 +434,7 @@ const dayLabel = (d: string) => {
         Без срока
       </h3>
       <RecordRow
-        v-for="r in undated"
+        v-for="r in visibleUndated"
         :key="r.id"
         :rec="r"
         :page="data.pages[r.pageId] ?? page"
@@ -443,6 +448,14 @@ const dayLabel = (d: string) => {
         @due-open="stockOpen"
         @open="emit('open', r)"
       />
+      <button
+        v-if="hiddenUndated > 0"
+        type="button"
+        class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
+        @click="undatedLimit += STEP * 2"
+      >
+        Показать ещё {{ hiddenUndated }}
+      </button>
     </template>
   </div>
 </template>
