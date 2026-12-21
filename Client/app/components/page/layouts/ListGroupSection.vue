@@ -139,7 +139,7 @@ function enableEntering(el: Element) {
             data-tree-drop-line
           />
           <RecordRow
-            :ref="el => controller.bindRow(row.rec.id, el)"
+            :ref="el => controller.bindRow(group.key, row.rec.id, el)"
             :rec="row.rec"
             :page="page"
             :view="view"

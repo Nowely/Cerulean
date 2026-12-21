@@ -41,10 +41,10 @@ export function useListDrag(opts: ListDragOptions) {
   const data = useDataStore()
   const notify = useNotify()
 
-  const rows = new Map<Id, InstanceType<typeof RecordRow>>()
-  function bindRow(id: Id, el: unknown) {
-    if (el) rows.set(id, el as InstanceType<typeof RecordRow>)
-    else rows.delete(id)
+  const rows = new Map<Id, { group: string, el: InstanceType<typeof RecordRow> }>()
+  function bindRow(group: string, id: Id, el: unknown) {
+    if (el) rows.set(id, { group, el: el as InstanceType<typeof RecordRow> })
+    else if (rows.get(id)?.group === group) rows.delete(id)
   }
 
   function undoPlacement(undo: () => 'restored' | 'partial' | 'conflict') {
@@ -113,7 +113,7 @@ export function useListDrag(opts: ListDragOptions) {
   // A long press lifts a row on a phone; desktop drags by the ⋮⋮ handle only, so a slow click still opens the row
   const drag = useDragSort({
     onDrop: place,
-    onPress: id => rows.get(id)?.openMenu(),
+    onPress: id => rows.get(id)?.el.openMenu(),
     // Groups by date, and a list without groups, take no rows from another group: the row goes back
     accepts: (_id, from, to) => from === to || (!!opts.groupProp.value && from !== opts.stockGroup.value?.key && to !== opts.stockGroup.value?.key),
     disabled: () => !!opts.readonly() || !!opts.selecting() || !!opts.matches() || opts.stockSessions.value.size > 0
@@ -218,7 +218,7 @@ export function useListDrag(opts: ListDragOptions) {
   useFreezeHeader('list-drag', () => Boolean(drag.lifted.value || tree.held.value))
 
   const heldRecord = computed(() => tree.held.value ? data.records[tree.held.value.id] : undefined)
-  const heldItems = computed(() => tree.held.value ? rows.get(tree.held.value.id)?.holdItems ?? [] : [])
+  const heldItems = computed(() => tree.held.value ? rows.get(tree.held.value.id)?.el.holdItems ?? [] : [])
   const treeLine = computed(() => {
     const dest = tree.over.value && tree.over.value.zone !== 'inside' ? treeDestination(tree.over.value) : null
     return dest?.badDue ? null : dest

@@ -138,21 +138,21 @@ const {
   subs, subsDone, subsFolded, fresh, moving, addDue, qtyProp, starting, startingKeyboard,
   emptyFields, startCounter, counterOpen, showQuantity, primaryStock, right, stock,
   configuredStocks, hasStock, inventory, showMark, showQtyChip, noteLine, step, toggle, menu, sheet
-} = useRecordRowModel(() => ({
-  rec: props.rec,
-  page: props.page,
-  view: props.view,
-  readonly: props.readonly,
-  selectable: props.selectable,
-  selecting: props.selecting,
-  day: props.day,
-  tint: props.tint,
-  treeActions: props.treeActions,
-  nestUnder: props.nestUnder,
-  purchase: props.purchase,
-  inStockSection: props.inStockSection,
-  showDuePicker: props.showDuePicker
-}), {
+} = useRecordRowModel({
+  get rec() { return props.rec },
+  get page() { return props.page },
+  get view() { return props.view },
+  get readonly() { return props.readonly },
+  get selectable() { return props.selectable },
+  get selecting() { return props.selecting },
+  get day() { return props.day },
+  get tint() { return props.tint },
+  get treeActions() { return props.treeActions },
+  get nestUnder() { return props.nestUnder },
+  get purchase() { return props.purchase },
+  get inStockSection() { return props.inStockSection },
+  get showDuePicker() { return props.showDuePicker }
+}, {
   isDesktop,
   onOpen: () => emit('open'),
   onSelect: () => emit('select'),

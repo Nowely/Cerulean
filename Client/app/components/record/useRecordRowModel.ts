@@ -19,19 +19,19 @@ export const Bare: FunctionalComponent = (_, { slots }) => slots.default?.()
 Bare.inheritAttrs = false
 
 export interface RecordRowModelInput {
-  rec: Rec
-  page: Page
-  view?: ViewDef
-  readonly?: boolean
-  selectable?: boolean
-  selecting?: boolean
-  day?: boolean
-  tint?: boolean
-  treeActions?: boolean
-  nestUnder?: Rec
-  purchase?: boolean
-  inStockSection?: boolean
-  showDuePicker?: boolean
+  readonly rec: Rec
+  readonly page: Page
+  readonly view?: ViewDef
+  readonly readonly?: boolean
+  readonly selectable?: boolean
+  readonly selecting?: boolean
+  readonly day?: boolean
+  readonly tint?: boolean
+  readonly treeActions?: boolean
+  readonly nestUnder?: Rec
+  readonly purchase?: boolean
+  readonly inStockSection?: boolean
+  readonly showDuePicker?: boolean
 }
 
 export interface RecordRowModelCallbacks {
@@ -45,58 +45,36 @@ export interface RecordRowModelCallbacks {
   onStockOpen: (id: Id, open: boolean) => void
 }
 
-export function useRecordRowModel(read: () => RecordRowModelInput, cb: RecordRowModelCallbacks) {
+export function useRecordRowModel(props: RecordRowModelInput, cb: RecordRowModelCallbacks) {
   const data = useDataStore()
   const now = useNow()
   const actions = useRecordActions()
   const templates = useTemplates()
   const toggleRec = useToggleDone()
 
-  const subs = computed(() => data.subitemsOf(read().rec.id))
+  const subs = computed(() => data.subitemsOf(props.rec.id))
   const subsDone = computed(() => subs.value.filter(s => s.done).length)
-  const subsFolded = computed(() => data.settings.folded.includes(`record:${read().rec.id}`))
+  const subsFolded = computed(() => data.settings.folded.includes(`record:${props.rec.id}`))
   // The rows of the latest send carry the fresh tint, which fades by itself (fresh-tint); nothing says «только что».
   // «Быстрый старт» was made by the first run, not written, so it never lights up
-  const fresh = computed(() => {
-    const p = read()
-    return (p.tint || (!p.rec.seed && Date.now() - p.rec.addedAt < 5000)) && !p.rec.done
-  })
-  const late = computed(() => {
-    const p = read()
-    return !p.rec.done && isOverdue(p.rec.due, now.value)
-  })
-  const inbox = computed(() => read().page.kind === 'inbox')
-  const moving = computed(() => {
-    const p = read()
-    return inbox.value && !p.rec.done && !p.readonly && !p.selecting
-  })
-  const inboxDue = computed(() => {
-    const p = read()
-    return moving.value && p.view?.layout === 'list' && p.view.shown.includes('due')
-  })
-  const addDue = computed(() => {
-    const p = read()
-    return inboxDue.value || (p.showDuePicker && !p.readonly && !p.selecting && (p.view?.shown ?? ['due']).includes('due'))
-  })
+  const fresh = computed(() => (props.tint || (!props.rec.seed && Date.now() - props.rec.addedAt < 5000)) && !props.rec.done)
+  const late = computed(() => !props.rec.done && isOverdue(props.rec.due, now.value))
+  const inbox = computed(() => props.page.kind === 'inbox')
+  const moving = computed(() => inbox.value && !props.rec.done && !props.readonly && !props.selecting)
+  const inboxDue = computed(() => moving.value && props.view?.layout === 'list' && props.view.shown.includes('due'))
+  const addDue = computed(() => inboxDue.value || (props.showDuePicker && !props.readonly && !props.selecting && (props.view?.shown ?? ['due']).includes('due')))
 
   const qtyProp = computed(() => {
-    const p = read()
-    const prop = quantityProp(p.page)
-    return prop && p.view?.shown.includes(prop.id) && isCounter(p.page, prop) ? prop : undefined
+    const prop = quantityProp(props.page)
+    return prop && props.view?.shown.includes(prop.id) && isCounter(props.page, prop) ? prop : undefined
   })
 
-  const canStart = computed(() => {
-    const p = read()
-    return !p.readonly && !p.selecting && !p.rec.done && !p.rec.parentId
-  })
+  const canStart = computed(() => !props.readonly && !props.selecting && !props.rec.done && !props.rec.parentId)
   const starting = ref<Id>()
   const startingKeyboard = ref(false)
-  const emptyFields = computed(() => {
-    const p = read()
-    return canStart.value && p.view?.emptyCounters?.length
-      ? emptyListCounters(p.page, p.view, p.rec)
-      : []
-  })
+  const emptyFields = computed(() => canStart.value && props.view?.emptyCounters?.length
+    ? emptyListCounters(props.page, props.view, props.rec)
+    : [])
 
   function startCounter(id: Id, keyboard = false) {
     // A menu choice may arrive after a sync changed the available fields.
@@ -117,15 +95,14 @@ export function useRecordRowModel(read: () => RecordRowModelInput, cb: RecordRow
     else cb.onStockOpen(id, open)
   }
 
-  watch([() => read().rec.id, () => read().view?.id, canStart], () => {
+  watch([() => props.rec.id, () => props.view?.id, canStart], () => {
     starting.value = undefined
     startingKeyboard.value = false
   })
-  watch([() => read().page.props, () => read().view?.shown, () => read().page.stocks], () => {
+  watch([() => props.page.props, () => props.view?.shown, () => props.page.stocks], () => {
     if (!starting.value) return
-    const p = read()
-    const prop = p.page.props.find(x => x.id === starting.value)
-    if (!prop || !p.view?.shown.includes(prop.id) || !isListCounter(p.page, prop)) {
+    const prop = props.page.props.find(x => x.id === starting.value)
+    if (!prop || !props.view?.shown.includes(prop.id) || !isListCounter(props.page, prop)) {
       starting.value = undefined
       startingKeyboard.value = false
     }
@@ -133,50 +110,36 @@ export function useRecordRowModel(read: () => RecordRowModelInput, cb: RecordRow
 
   const hasQtyValue = computed(() => {
     if (!qtyProp.value) return false
-    const value = read().rec.values[qtyProp.value.id]
+    const value = props.rec.values[qtyProp.value.id]
     return typeof value === 'string' ? value.trim().length > 0 : hasValue(value)
   })
   const showQuantity = computed(() => !!qtyProp.value && (hasQtyValue.value || showEmpty(qtyProp.value.id)))
-  const starters = computed(() => {
-    const p = read()
-    return canStart.value && p.view?.layout !== 'list' && (p.view?.layout !== 'calendar' || cb.isDesktop.value)
-  })
-  const primaryStock = computed(() => {
-    const p = read()
-    return p.page.stocks?.find(s => p.view?.shown.includes(s.amountProp)) ?? p.page.stocks?.[0]
-  })
-  const primaryStockShown = computed(() => primaryStock.value && (read().view?.shown ?? []).includes(primaryStock.value.amountProp))
+  const starters = computed(() => canStart.value && props.view?.layout !== 'list' && (props.view?.layout !== 'calendar' || cb.isDesktop.value))
+  const primaryStock = computed(() => props.page.stocks?.find(s => props.view?.shown.includes(s.amountProp)) ?? props.page.stocks?.[0])
+  const primaryStockShown = computed(() => primaryStock.value && (props.view?.shown ?? []).includes(primaryStock.value.amountProp))
 
   const stock = computed(() => {
-    const p = read()
-    const prop = p.page.props.find(x => x.type === 'number' && x.normProp && (p.view?.shown ?? []).includes(x.id)
-      && !p.page.stocks?.some(s => s.amountProp === x.id))
+    const prop = props.page.props.find(x => x.type === 'number' && x.normProp && (props.view?.shown ?? []).includes(x.id)
+      && !props.page.stocks?.some(s => s.amountProp === x.id))
     if (!prop) return null
-    const value = p.rec.values[prop.id]
+    const value = props.rec.values[prop.id]
     if (typeof value !== 'number') return null
-    const norm = p.rec.values[prop.normProp!]
+    const norm = props.rec.values[prop.normProp!]
     return { prop, value, norm: typeof norm === 'number' ? norm : null }
   })
-  const configuredStocks = computed(() => {
-    const p = read()
-    return (p.page.stocks ?? []).filter((s) => {
-      const prop = p.page.props.find(x => x.id === s.amountProp)
-      return (p.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
-        && ((typeof p.rec.values[s.amountProp] === 'number' && Number.isFinite(p.rec.values[s.amountProp]))
-          || showEmpty(s.amountProp))
-    })
-  })
+  const configuredStocks = computed(() => (props.page.stocks ?? []).filter((s) => {
+    const prop = props.page.props.find(x => x.id === s.amountProp)
+    return (props.view?.shown ?? []).includes(s.amountProp) && prop?.type === 'number' && prop.normProp === s.normProp
+      && ((typeof props.rec.values[s.amountProp] === 'number' && Number.isFinite(props.rec.values[s.amountProp]))
+        || showEmpty(s.amountProp))
+  }))
   const hasStock = computed(() => !!stock.value || configuredStocks.value.length > 0)
-  const inventory = computed(() => {
-    const p = read()
-    return isInventoryRecord(p.page, p.view, asListed(p.rec, data.leaving))
-  })
+  const inventory = computed(() => isInventoryRecord(props.page, props.view, asListed(props.rec, data.leaving)))
   const showMark = computed(() => {
     if (inventory.value) return false
-    const p = read()
     // A preview can tick ordinary rows, but without a purchase context it would not refill stock.
-    if (p.inStockSection && !p.rec.parentId) return p.purchase && !p.readonly
-    return !stock.value || (p.purchase && p.view?.stock?.mode === 'buy')
+    if (props.inStockSection && !props.rec.parentId) return props.purchase && !props.readonly
+    return !stock.value || (props.purchase && props.view?.stock?.mode === 'buy')
   })
   const showQtyChip = computed(() => !hasStock.value && (
     showQuantity.value
@@ -185,38 +148,37 @@ export function useRecordRowModel(read: () => RecordRowModelInput, cb: RecordRow
 
   /** Interactive properties shown on the right of the row */
   const right = computed(() => {
-    const p = read()
-    const shown = p.view?.shown ?? ['due']
+    const shown = props.view?.shown ?? ['due']
     const out: { key: string, due?: boolean, prop?: PropDef }[] = []
     for (const key of shown) {
       if (key === 'due') {
-        const due = p.rec.due
+        const due = props.rec.due
         if (!due || addDue.value) continue
-        if (late.value || !p.day || due.time || due.repeat) out.push({ key, due: true })
+        if (late.value || !props.day || due.time || due.repeat) out.push({ key, due: true })
         continue
       }
       if (key === 'note') continue
       // List quantities keep their own stepper even when an inventory field shares the row.
-      if (key === qtyProp.value?.id && (p.view?.layout === 'list' || !hasStock.value || !hasValue(p.rec.values[key]))) continue
-      const prop = p.page.props.find(x => x.id === key)
+      if (key === qtyProp.value?.id && (props.view?.layout === 'list' || !hasStock.value || !hasValue(props.rec.values[key]))) continue
+      const prop = props.page.props.find(x => x.id === key)
       if (!prop) continue
-      if (prop.type === 'number' && (prop.normProp || isNorm(p.page, prop))) continue // shown via StockStepper
+      if (prop.type === 'number' && (prop.normProp || isNorm(props.page, prop))) continue // shown via StockStepper
       if (isSystemPropType(prop.type)) {
         out.push({ key, prop })
         continue
       }
-      const value = p.rec.values[key]
+      const value = props.rec.values[key]
       if (prop.type === 'checkbox') {
-        if (!p.readonly || value === true) out.push({ key, prop })
+        if (!props.readonly || value === true) out.push({ key, prop })
         continue
       }
       if (!hasValue(value)) {
-        if (prop.type === 'number' && isCounter(p.page, prop)
+        if (prop.type === 'number' && isCounter(props.page, prop)
           && (starters.value || showEmpty(key))) out.push({ key, prop })
         continue
       }
       if (prop.type === 'select') {
-        if (key === p.view?.groupBy && !p.inStockSection) continue
+        if (key === props.view?.groupBy && !props.inStockSection) continue
         if (optionOf(prop, value)) out.push({ key, prop })
       } else {
         out.push({ key, prop })
@@ -230,38 +192,32 @@ export function useRecordRowModel(read: () => RecordRowModelInput, cb: RecordRow
    * Mail and Telegram), its lines joined by a space: it replaces the note glyph of «Справа в строке», and the view can
    * still switch it off (v24 fixes, 14)
    */
-  const noteLine = computed(() => {
-    const p = read()
-    return p.view?.noteOff ? '' : docText(bodyOf(p.rec), data.nameOf).split('\n').map(l => l.trim()).filter(Boolean).join(' ')
-  })
+  const noteLine = computed(() => props.view?.noteOff ? '' : docText(bodyOf(props.rec), data.nameOf).split('\n').map(l => l.trim()).filter(Boolean).join(' '))
 
   function step(by: number) {
     if (!stock.value) return
-    const p = read()
-    data.updateRecord(p.rec.id, { values: { ...p.rec.values, [stock.value.prop.id]: Math.max(0, stock.value.value + by) } })
+    data.updateRecord(props.rec.id, { values: { ...props.rec.values, [stock.value.prop.id]: Math.max(0, stock.value.value + by) } })
   }
 
   function toggle() {
     if (!showMark.value) return
-    const p = read()
-    toggleRec(p.rec, { page: p.page, view: p.view, readonly: p.readonly, purchase: p.purchase })
+    toggleRec(props.rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: props.purchase })
   }
 
   const menu = computed(() => {
-    const p = read()
     const tree = [
-      ...(p.treeActions && p.nestUnder && data.canPlaceSubtree(p.rec.id, p.nestUnder.id) ? [{ label: `Вложить в «${p.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => cb.onNest(p.nestUnder!) }] : []),
-      ...(p.treeActions && p.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: cb.onOutdent }] : [])
+      ...(props.treeActions && props.nestUnder && data.canPlaceSubtree(props.rec.id, props.nestUnder.id) ? [{ label: `Вложить в «${props.nestUnder.text}»`, icon: 'i-lucide-indent-increase', onSelect: () => cb.onNest(props.nestUnder!) }] : []),
+      ...(props.treeActions && props.rec.parentId ? [{ label: 'Вынести из подпунктов', icon: 'i-lucide-indent-decrease', onSelect: cb.onOutdent }] : [])
     ]
     const org = [
       { label: 'Открыть', icon: 'i-lucide-arrow-up-right', onSelect: cb.onOpen },
-      ...(p.selectable && !p.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: cb.onSelect }] : []),
-      actions.favoriteItem(() => read().rec),
-      ...(p.rec.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([read().rec.id]) }])
+      ...(props.selectable && !props.readonly ? [{ label: 'Выбрать', icon: 'i-lucide-check-square', onSelect: cb.onSelect }] : []),
+      actions.favoriteItem(() => props.rec),
+      ...(props.rec.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => actions.move([props.rec.id]) }])
     ]
     const tools = [
-      ...(p.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(read().rec) }]),
-      { label: 'Скопировать название', icon: 'i-lucide-copy', onSelect: () => actions.copy(read().rec) }
+      ...(props.rec.parentId ? [] : [{ label: 'Сделать шаблоном', icon: 'cer:stamp', onSelect: () => templates.make(props.rec) }]),
+      { label: 'Скопировать название', icon: 'i-lucide-copy', onSelect: () => actions.copy(props.rec) }
     ]
     return [
       ...(tree.length ? [tree] : []),
