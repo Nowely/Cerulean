@@ -13,7 +13,7 @@ export const PAGE_CHOICES: (PageColor | null)[] = [null, 'green', 'blue', 'brown
  * made by hand used to get reads as none, and so do Входящие and Сегодня, which have no colour to choose
  */
 export function pageColor(page: Pick<Page, 'kind' | 'color'> | null | undefined): PageColor | null {
-  if (!page || page.kind !== 'page' || !page.color || page.color === 'gray') return null
+  if (!page || (page.kind !== 'page' && page.kind !== 'template') || !page.color || page.color === 'gray') return null
   return page.color
 }
 

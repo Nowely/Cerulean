@@ -1,7 +1,7 @@
 // Everything the user has, in memory, written through to IndexedDB on every change
 import { defineStore } from 'pinia'
 import { computed, ref, shallowReactive, shallowRef, toRaw } from 'vue'
-import type { BodyDoc, Due, Entry, Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, Rec, RecTemplate, Section, Settings, StockConfig, ViewDef } from '~/domain/types'
+import { isSystemPageKind, type BodyDoc, type Due, type Entry, type Id, type Page, type PageColor, type PropDef, type PropDisplay, type PropOption, type PropType, type Rec, type RecTemplate, type Section, type Settings, type StockConfig, type ViewDef } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import type { Hit } from '~/domain/search'
 import { bodyOf, isEmptyDoc, mentionIds, mentionReason, remapMentions, unmention, type BodyOwner } from '~/domain/body'
@@ -20,6 +20,8 @@ import { undoProps, type PropertyState } from '~/domain/propUndo'
 import { addLeaving, doneIn, dropOrder, dropPlace, groupRecords, leavingWithStock, topOrder, withoutLeaving, type Group, type Leaving } from '~/domain/views'
 import { purchaseStock } from '~/domain/stock'
 import { buildQuickStart } from '~/domain/quickStart'
+import { applyTemplate } from '~/domain/templates'
+import { instantiatePageTemplate, snapshotPageAsTemplate, type BuiltinTemplateKey } from '~/domain/templateCatalog'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
 import { convertValues, hasValue, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList, quantityProp } from '~/domain/props'
 import { uid } from '~/domain/ids'
@@ -145,7 +147,8 @@ export const useDataStore = defineStore('data', () => {
 
   // ---------- reading ----------
 
-  const livePages = computed(() => Object.values(pages.value).filter(p => !p.deletedAt).sort((a, b) => a.order - b.order))
+  const livePages = computed(() => Object.values(pages.value).filter(p => !p.deletedAt && p.kind !== 'template').sort((a, b) => a.order - b.order))
+  const pageTemplates = computed(() => Object.values(pages.value).filter(p => !p.deletedAt && p.kind === 'template').sort((a, b) => b.createdAt - a.createdAt))
   const liveIds = computed(() => new Set(livePages.value.map(p => p.id)))
   /** Live records whose page is live too */
   const liveRecords = computed(() => Object.values(records.value).filter(r => !r.deletedAt && liveIds.value.has(r.pageId)))
@@ -206,7 +209,7 @@ export const useDataStore = defineStore('data', () => {
     const rec = records.value[id]
     const page = pages.value[id]
     if (rec && !rec.deletedAt && liveIds.value.has(rec.pageId)) return { kind: 'record', rec }
-    if (page && !page.deletedAt) return { kind: 'page', page }
+    if (page && !page.deletedAt && page.kind !== 'template') return { kind: 'page', page }
     return null
   }
 
@@ -279,7 +282,7 @@ export const useDataStore = defineStore('data', () => {
   ].sort((a, b) => a.at - b.at))
 
   const trash = computed(() => [
-    ...Object.values(pages.value).filter(p => p.deletedAt).map(page => ({ kind: 'page' as const, page, at: page.deletedAt! })),
+    ...Object.values(pages.value).filter(p => p.deletedAt && p.kind !== 'template').map(page => ({ kind: 'page' as const, page, at: page.deletedAt! })),
     ...Object.values(records.value).filter(r => r.deletedAt && (!r.parentId || records.value[r.parentId]?.deletedAt !== r.deletedAt) && liveIds.value.has(r.pageId)).map(rec => ({ kind: 'record' as const, rec, at: rec.deletedAt! }))
   ].sort((a, b) => b.at - a.at))
 
@@ -313,7 +316,7 @@ export const useDataStore = defineStore('data', () => {
   // A failed edit keeps its last committed stamp for a conditional retry. The actual text stays in the editor's
   // object, also used for JSON export. Subsequent failed edits keep the original base.
   // An inline addition has no committed stamp. Keep its original path in case another tab undoes an import.
-  type Edit = { kind: 'records' | 'pages', id: Id, conflict?: boolean }
+  type Edit = { kind: 'records' | 'pages', id: Id, conflict?: boolean, create?: boolean }
     & ({ base: number, path?: never } | { base?: never, path: RecordPath })
   const edits = shallowReactive(new Map<string, Edit>())
   const unsaved = computed(() => edits.size > 0)
@@ -324,8 +327,8 @@ export const useDataStore = defineStore('data', () => {
   function remember(key: string, edit: Edit) {
     edits.set(key, edit)
     const value = (edit.kind === 'pages' ? pages.value : records.value)[edit.id]
-    // Keep an inline row, never its in-memory path (which includes the whole host and its ancestors).
-    if (value && copies.save(key, { kind: edit.kind, base: edit.base ?? null, value, conflict: edit.conflict })) {
+    // Keep an inline or refused-create row with base: null, never its in-memory path.
+    if (value && copies.save(key, { kind: edit.kind, base: edit.create ? null : (edit.base ?? null), value, conflict: edit.conflict })) {
       unprotected.delete(key)
     } else unprotected.add(key)
   }
@@ -511,7 +514,7 @@ export const useDataStore = defineStore('data', () => {
     const system = new Map<Id, Page['kind']>()
     for (const id of [rec.pageId, ...(rec.links ?? []), ...(rec.mentions ?? []), ...(rec.guesses ?? [])]) {
       const page = routePage(id)
-      if (page && page.kind !== 'page') system.set(id, page.kind)
+      if (page && isSystemPageKind(page.kind)) system.set(id, page.kind)
     }
     return system
   }
@@ -551,7 +554,7 @@ export const useDataStore = defineStore('data', () => {
           if (edits.get(key) !== edit) continue
           let value = (kind === 'pages' ? pages.value : records.value)[id]
           if (!value) continue
-          if (!stored || stampOf(stored) !== edit.base) {
+          if (edit.create ? !!stored : (!stored || stampOf(stored) !== edit.base)) {
             take(kind, id, stored)
             continue
           }
@@ -797,13 +800,14 @@ export const useDataStore = defineStore('data', () => {
       return
     }
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
+    const trackable = editing || mode === 'create'
     const settled = (ok: boolean, conflict = false) => {
-      if (!editing || (kind !== 'pages' && kind !== 'records')) return
+      if (!trackable || (kind !== 'pages' && kind !== 'records')) return
       ids.forEach((id, i) => {
         const key = `${kind}:${id}`
         if (ok) forget(key)
         else if ((kind === 'pages' ? pages.value : records.value)[id] && !edits.has(key)) {
-          remember(key, { kind, id, base: bases[i]!, conflict })
+          remember(key, { kind, id, base: bases[i]!, conflict, ...(mode === 'create' ? { create: true } : {}) })
         }
       })
     }
@@ -995,7 +999,7 @@ export const useDataStore = defineStore('data', () => {
 
   function switchesPage(id: Id, value?: Page) {
     const current = pages.value[id]
-    return value ? value.kind !== 'page' && !current : current && current.kind !== 'page'
+    return value ? isSystemPageKind(value.kind) && !current : current && isSystemPageKind(current.kind)
   }
 
   // Older connections have no explicit ID pair. Only infer an unambiguous replacement.
@@ -1010,7 +1014,7 @@ export const useDataStore = defineStore('data', () => {
   function publishPages(next: Record<Id, Page>, system?: First['system']) {
     const replaced = new Map<Id, Id>()
     for (const before of livePages.value) {
-      if (before.kind === 'page' || next[before.id]) continue
+      if (!isSystemPageKind(before.kind) || next[before.id]) continue
       const after = replacement(before, Object.values(next), system?.[before.id])
       if (!after) continue
       switched[before.kind] = { from: before.id, to: after.id }
@@ -1052,7 +1056,7 @@ export const useDataStore = defineStore('data', () => {
       // An unfamiliar Inbox can be independent or one half of a switch. Check the
       // old ID in the same read, without applying changes outside the notification.
       const readIds = kind === 'pages' && (ids.some(id => !pages.value[id]) || change.meta?.includes('cloud'))
-        ? [...ids, ...livePages.value.filter(p => p.kind !== 'page' && !ids.includes(p.id)).map(p => p.id)]
+        ? [...ids, ...livePages.value.filter(p => isSystemPageKind(p.kind) && !ids.includes(p.id)).map(p => p.id)]
         : ids
       const values = await db.getMany(kind, readIds)
       const nextPages = kind === 'pages' && ids.some((id, i) => switchesPage(id, values[i] as Page | undefined))
@@ -1064,7 +1068,7 @@ export const useDataStore = defineStore('data', () => {
         // the old page: equal-order independent Inboxes would change places.
         const incoming = values as (Page | undefined)[]
         for (const before of livePages.value) {
-          if (before.kind === 'page') continue
+          if (!isSystemPageKind(before.kind)) continue
           const index = readIds.indexOf(before.id)
           if (index < 0 || incoming[index]) continue
           const after = replacement(before, incoming, change.system?.[before.id], !!change.meta?.includes('cloud'))
@@ -1290,7 +1294,7 @@ export const useDataStore = defineStore('data', () => {
   /** Populates a page with the interactive 3-view «Быстрый старт» showcase */
   function applyQuickStart(id: Id): Page | null {
     const page = pages.value[id]
-    if (!page || page.deletedAt) return null
+    if (!page || page.deletedAt || page.kind !== 'page') return null
     const was = page.title
     const shopPage = livePages.value.find(p => p.id !== id && (p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки'))
     const todoPage = livePages.value.find(p => p.id !== id && (p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи'))
@@ -1312,6 +1316,127 @@ export const useDataStore = defineStore('data', () => {
     setSettings({ folded: [...settings.value.folded, ...quickStartFolds(built.records)] })
     if (page.title !== was) follow(id, was, page.title)
     return page
+  }
+
+  /** Saves an existing user page as a reusable gallery template (`kind: 'template'`). */
+  function savePageAsTemplate(
+    pageId: Id,
+    opts: { title?: string, hint?: string, includeRecords?: boolean } = {}
+  ): Page | null {
+    const source = pages.value[pageId]
+    if (!source || source.deletedAt || source.kind !== 'page') return null
+    const tpl = snapshotPageAsTemplate(source, recordsOf(pageId), subitemsOf, {
+      title: opts.title ?? source.title,
+      hint: opts.hint,
+      includeRecords: opts.includeRecords
+    })
+    pages.value[tpl.id] = tpl
+    save('pages', tpl, 'create')
+    return pages.value[tpl.id]!
+  }
+
+  /** Renames or updates the gallery description of a user page template. */
+  function updatePageTemplate(id: Id, patch: { title?: string, templateHint?: string }): Page | null {
+    const tpl = pages.value[id]
+    if (!tpl || tpl.deletedAt || tpl.kind !== 'template') return null
+    const next: Partial<Page> = {}
+    if (patch.title !== undefined) {
+      const trimmed = patch.title.trim()
+      if (!trimmed) return null
+      next.title = trimmed
+    }
+    if (patch.templateHint !== undefined) {
+      const trimmed = patch.templateHint.trim()
+      next.templateHint = trimmed || undefined
+    }
+    Object.assign(tpl, next)
+    save('pages', tpl, 'edit')
+    return tpl
+  }
+
+  /** Soft-deletes a user page template (excluded from Trash UI; syncs tombstones via S3 and supports undo). */
+  function removePageTemplate(id: Id): { undo: () => void } | null {
+    const tpl = pages.value[id]
+    if (!tpl || tpl.deletedAt || tpl.kind !== 'template') return null
+    tpl.deletedAt = Date.now()
+    save('pages', tpl, 'edit')
+    return {
+      undo: () => {
+        const cur = pages.value[id]
+        if (!cur || !cur.deletedAt || cur.kind !== 'template') return
+        cur.deletedAt = null
+        save('pages', cur, 'edit')
+      }
+    }
+  }
+
+  /** Creates a new page or populates an existing blank page from any built-in or user template. */
+  function createFromPageTemplate(
+    source: { builtin: BuiltinTemplateKey } | { templateId: Id },
+    opts: { targetPageId?: Id, sectionId?: Id | null } = {}
+  ): Page | null {
+    const now = Date.now()
+    if ('builtin' in source) {
+      if (source.builtin === 'quick-start') {
+        if (opts.targetPageId) return applyQuickStart(opts.targetPageId)
+        const base = makePage({ sectionId: opts.sectionId ?? null }, livePages.value)
+        const shopPage = livePages.value.find(p => p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки')
+        const todoPage = livePages.value.find(p => p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи')
+        const built = buildQuickStart(base.id, {
+          now,
+          desk: madeOnDesk(),
+          seed: false,
+          title: 'Быстрый старт',
+          shopPage,
+          todoPage
+        })
+        for (const r of built.records) r.addedAt = Math.min(r.addedAt, now) - 10_000
+        const page: Page = { ...base, ...built.patch, autoGlyph: false, seenAt: now }
+        pages.value[page.id] = page
+        for (const r of built.records) records.value[r.id] = r
+        save('pages', page, 'create')
+        saveMany('records', built.records, 'create')
+        setSettings({ folded: [...settings.value.folded, ...quickStartFolds(built.records)] })
+        return pages.value[page.id]!
+      }
+      if (opts.targetPageId) {
+        const target = pages.value[opts.targetPageId]
+        if (!target || target.deletedAt || target.kind !== 'page') return null
+        const was = target.title
+        Object.assign(target, applyTemplate(target, source.builtin), { autoGlyph: false, seenAt: now })
+        save('pages', target, 'edit')
+        if (target.title !== was) follow(target.id, was, target.title)
+        return target
+      }
+      const base = makePage({ sectionId: opts.sectionId ?? null }, livePages.value)
+      const page: Page = { ...base, ...applyTemplate(base, source.builtin), autoGlyph: false, seenAt: now }
+      pages.value[page.id] = page
+      save('pages', page, 'create')
+      return pages.value[page.id]!
+    }
+
+    const tpl = pages.value[source.templateId]
+    if (!tpl || tpl.deletedAt || tpl.kind !== 'template') return null
+    if (opts.targetPageId) {
+      const target = pages.value[opts.targetPageId]
+      if (!target || target.deletedAt || target.kind !== 'page') return null
+      const was = target.title
+      const { patch, records: created } = instantiatePageTemplate(tpl, target.id, { title: target.title, now })
+      Object.assign(target, patch)
+      for (const r of created) records.value[r.id] = r
+      save('pages', target, 'edit')
+      if (created.length) saveMany('records', created, 'create')
+      if (target.title !== was) follow(target.id, was, target.title)
+      return target
+    }
+    const base = makePage({ sectionId: opts.sectionId ?? null }, livePages.value)
+    const { patch, records: created } = instantiatePageTemplate(tpl, base.id, { now })
+    const page: Page = { ...base, ...patch }
+    pages.value[page.id] = page
+    for (const r of created) records.value[r.id] = r
+    save('pages', page, 'create')
+    if (created.length) saveMany('records', created, 'create')
+    return pages.value[page.id]!
   }
 
   /** Opening a page is not a change to sync: it rides along with the page's next change */
@@ -3425,10 +3550,10 @@ export const useDataStore = defineStore('data', () => {
     pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
     unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, discardConflictedEdits, canReload,
     noBackup, recovery, restoreRecovery, discardRecovery,
-    livePages, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
+    livePages, pageTemplates, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
     recordsOf, subitemsOf, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
     init, setSettings, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
-    createPage, applyQuickStart, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
+    createPage, applyQuickStart, savePageAsTemplate, updatePageTemplate, removePageTemplate, createFromPageTemplate, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
     propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, removeOption, retypeProp, removeProp,
     addRecord, addGeneratedRows, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, preparePurge,
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,

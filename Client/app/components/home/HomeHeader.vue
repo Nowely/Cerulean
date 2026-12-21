@@ -17,6 +17,7 @@ import { useFind } from '~/composables/useFind'
 import { useNow } from '~/composables/useNow'
 import { useSide } from '~/composables/useSide'
 import { useCreatePage } from '~/composables/useCreatePage'
+import { useTemplateGallery } from '~/composables/useTemplateGallery'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { usePinHeader, useScreenHeader } from '~/composables/useScreenHeader'
 import { updateWaiting } from '~/composables/useAppUpdate'
@@ -32,6 +33,7 @@ const now = useNow()
 const side = useSide()
 const header = useScreenHeader()
 const { create } = useCreatePage()
+const gallery = useTemplateGallery()
 
 const onSettings = computed(() => side && route.path.startsWith('/settings'))
 const sign = computed(() => cloud.sign(now.value))
@@ -52,6 +54,7 @@ const setView = (v: 'summary' | 'compact') => data.setSettings({ homeRows: v })
 // Журнал (top shortcut) and Настройки (header button) are already 1-tap visible, so «⋯» stays calm and deduplicated
 const go = [
   { label: 'Новая страница', icon: 'i-lucide-file-plus-2', run: () => create() },
+  { label: 'Шаблоны', icon: 'i-lucide-layout-template', run: () => gallery.open() },
   { label: 'Новая секция', icon: 'i-lucide-list-plus', run: () => emit('newSection') },
   { label: 'Корзина', icon: 'i-lucide-trash-2', run: () => void router.push('/settings/trash') }
 ]

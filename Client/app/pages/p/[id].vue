@@ -41,7 +41,10 @@ const switching = computed(() => !!page.value && page.value.id !== route.params.
 watch(switching, (active) => {
   if (active) void router.replace({ path: `/p/${page.value!.id}`, query: route.query, hash: route.hash })
 }, { immediate: true, flush: 'post' })
-const live = computed(() => page.value && !page.value.deletedAt)
+watch(() => page.value?.kind === 'template', (isTpl) => {
+  if (isTpl) void router.replace('/')
+}, { immediate: true })
+const live = computed(() => page.value && !page.value.deletedAt && page.value.kind !== 'template')
 /** The «+ Новая запись» line has the caret: the field steps aside */
 const editing = ref(false)
 /** The page note has focus: the editing bar takes the composer's slot (v23) */

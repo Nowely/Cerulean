@@ -1,5 +1,5 @@
 // Export and import: the only way data moves between devices. The model key never goes into a file.
-import type { ConnectionField, Entry, Id, KeepingField, Page, PropDef, PropOption, Rec, Section, Settings } from './types'
+import { isSystemPageKind, type ConnectionField, type Entry, type Id, type KeepingField, type Page, type PropDef, type PropOption, type Rec, type Section, type Settings } from './types'
 import type { Learned } from './rules'
 import { departmentStem } from './departmentMemory'
 import { formatAdded, formatDue } from './dates'
@@ -35,11 +35,12 @@ export function toJSON(data: Omit<Snapshot, 'app' | 'version' | 'exportedAt'>, n
 /** Readable copy: one heading per page, records as a checklist with subitems and bodies (a mention as [[Name]]) */
 export function toMarkdown(pages: Page[], records: Rec[], sections: Section[], now = Date.now(), nameOf?: NameOf): string {
   const out: string[] = ['# Cerulean', '']
+  const visiblePages = pages.filter(p => p.kind !== 'template')
   const live = records.filter(r => !r.deletedAt)
-  const name: NameOf = nameOf ?? ((id, label) => live.find(r => r.id === id)?.text ?? pages.find(p => p.id === id)?.title ?? label ?? '')
+  const name: NameOf = nameOf ?? ((id, label) => live.find(r => r.id === id)?.text ?? visiblePages.find(p => p.id === id)?.title ?? label ?? '')
   const groups: { name: string, pages: Page[] }[] = [
-    { name: '', pages: pages.filter(p => !p.sectionId) },
-    ...sections.map(s => ({ name: s.name, pages: pages.filter(p => p.sectionId === s.id) }))
+    { name: '', pages: visiblePages.filter(p => !p.sectionId) },
+    ...sections.map(s => ({ name: s.name, pages: visiblePages.filter(p => p.sectionId === s.id) }))
   ]
   const line = (r: Rec, page: Page, depth: number) => {
     const mark = page.hasDone || depth > 0 ? (r.done ? '- [x] ' : '- [ ] ') : '- '
@@ -222,7 +223,7 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
   // Read the source exactly as Главная does: Page.order first, creation time for Мои страницы,
   // then the source's manual positions and import groups. Nothing here writes to either input.
   const sourceLists = new Map<Id | null, Page[]>()
-  for (const page of file.pages.filter(p => !p.deletedAt).sort((a, b) => a.order - b.order)) {
+  for (const page of file.pages.filter(p => !p.deletedAt && p.kind !== 'template').sort((a, b) => a.order - b.order)) {
     const section = page.sectionId ?? null
     if (section === null && page.kind !== 'page') continue
     const list = sourceLists.get(section) ?? []
@@ -255,12 +256,23 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
     return group
   }
   const nextPage = (sectionId: Id | null) => {
-    const at = pageAt.get(sectionId) ?? maxOf(livePages.filter(p => p.sectionId === sectionId).map(p => p.order)) + 1
+    const at = pageAt.get(sectionId) ?? maxOf(livePages.filter(p => p.sectionId === sectionId && p.kind !== 'template').map(p => p.order)) + 1
     pageAt.set(sectionId, at + 1)
     return at
   }
   for (const p of file.pages.filter(p => !p.deletedAt).sort((a, b) => a.order - b.order).map(clearMissingStockViews)) {
-    const names = p.kind !== 'page'
+    // Saved page templates deduplicate among themselves by id or title and never collapse into system singletons.
+    if (p.kind === 'template') {
+      const existing = [...livePages, ...pages].find(x =>
+        x.kind === 'template' && (x.id === p.id || (p.title.trim() && key(x.title) === key(p.title)))
+      )
+      if (existing) continue
+      const made: Page = { ...p, id: own(p.id, 'p'), sectionId: null, favorite: null, homeOrder: undefined }
+      pages.push(made)
+      continue
+    }
+    const system = isSystemPageKind(p.kind)
+    const names = system
       ? [...livePages, ...pages].filter(x => x.kind === p.kind)
       : p.title.trim() ? [...livePages, ...pages].filter(x => x.kind === 'page' && key(x.title) === key(p.title)) : []
     const sameId = here.pages.find(x => x.id === p.id)
@@ -271,7 +283,7 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
     if (stockPage && !sameId && names.length > 1) throw new StockImportConflict('page-name', p.id, p.title)
     const same = stockPage && sameId
       ? sameId
-      : p.kind !== 'page'
+      : system
         ? livePages.find(x => x.kind === p.kind)
         : p.title.trim() ? livePages.find(x => x.kind === 'page' && key(x.title) === key(p.title)) : undefined
     if (stockPage && !same && names.length) throw new StockImportConflict('page-name', p.id, p.title)

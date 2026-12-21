@@ -1090,5 +1090,74 @@ export default [
     expect((await reloaded.getAttribute('data-open')) === 'false', 'collapsed toggle state did not persist after reload')
     await reloaded.locator('.body-toggle-btn').click()
     expect(await reloaded.locator('.body-toggle-content').isVisible(), 're-expanded toggle content did not appear')
-  } }
+  } },
+
+  ...[MOBILE, DESKTOP].map(device => ({
+    id: `cbn-templates-gallery-${device === MOBILE ? 'phone' : 'desktop'}`,
+    device,
+    run: async (p) => {
+      const phone = device === MOBILE
+      const press = locator => phone ? locator.tap() : locator.click()
+      await open(p, '/', false)
+
+      // 1) Open gallery from Главная «⋯ → Шаблоны»
+      await press(p.getByRole('button', { name: 'Меню Главной' }))
+      await press(p.locator('[data-home-menu]').getByRole('menuitem', { name: 'Шаблоны' }))
+      const gallery = p.locator('[data-templates-gallery]')
+      await gallery.waitFor()
+
+      // 2) Inspect «Проекты» live preview & switch tabs inside preview
+      await press(gallery.locator('[data-template-item="builtin:projects"]'))
+      const preview = gallery.locator('[data-template-preview]')
+      await preview.waitFor()
+      const tableTab = preview.getByRole('tab', { name: 'Таблица' })
+      await press(tableTab)
+      expect((await tableTab.getAttribute('aria-selected')) === 'true', 'preview tab did not switch to Таблица')
+
+      // 3) Switch to «Быстрый старт» and create a new page -> verify zero fresh-tint / fresh-bar flash
+      if (phone) await press(gallery.locator('[data-template-back]'))
+      await press(gallery.locator('[data-template-item="builtin:quick-start"]'))
+      await press(gallery.locator('[data-template-apply]'))
+      await p.waitForURL(/\/p\//)
+      await p.locator('[data-rows]').waitFor()
+      expect((await p.locator('.fresh-tint, .fresh-bar').count()) === 0, 'Quick Start flashed fresh-tint/fresh-bar')
+
+      // 4) Save page as a personal template via PageMenu «Сохранить как шаблон» (with records)
+      await press(p.locator('main header').getByRole('button', { name: 'Действия со страницей' }))
+      await press(p.getByText('Сохранить как шаблон', { exact: true }))
+      const form = p.locator('[data-save-template-form]')
+      await form.waitFor()
+      await form.locator('[data-save-template-title] input, input[data-save-template-title]').first().fill('Мой старт')
+      await press(form.locator('[data-save-template-include-records]'))
+      await press(form.locator('[data-save-template-submit]'))
+      await form.waitFor({ state: 'hidden' })
+
+      // 5) Create a blank page with a custom title and apply the saved template from PageStarters «Шаблоны»
+      const blankId = await store(p, async (data) => {
+        const page = data.createPage({ title: 'Копия старта' })
+        await data.flush()
+        return page.id
+      })
+      await open(p, `/p/${blankId}`, false)
+      const starters = p.locator('[data-starters]')
+      await starters.waitFor()
+      await press(starters.getByRole('button', { name: 'Шаблоны' }))
+      await gallery.waitFor()
+      const userItem = gallery.locator('[data-user-templates] button', { hasText: 'Мой старт' }).first()
+      await userItem.waitFor()
+      await press(userItem)
+      await press(gallery.locator('[data-template-apply]'))
+      await gallery.waitFor({ state: 'hidden' })
+      await p.locator('[data-rows]').waitFor()
+      expect((await p.locator('.fresh-tint, .fresh-bar').count()) === 0, 'User template records flashed fresh-tint/fresh-bar')
+      const applied = await store(p, (data, id) => ({
+        title: data.pages[id]?.title,
+        rows: data.recordsOf(id).length,
+        inLive: data.livePages.some(x => x.kind === 'template')
+      }), blankId)
+      expect(applied.title === 'Копия старта', `custom blank title overwritten: ${applied.title}`)
+      expect(applied.rows === 7, `expected 7 starter rows from user template, got ${applied.rows}`)
+      expect(!applied.inLive, 'saved template leaked into livePages')
+    }
+  }))
 ]

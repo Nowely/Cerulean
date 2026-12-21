@@ -1134,7 +1134,7 @@ async function refusedBatch(p, source) {
   } else {
     await p.locator('main header').getByRole('button', { name: host ? 'Действия с записью' : 'Действия со страницей' }).click()
     if (source === 'template') {
-      await p.getByText('Шаблоны', { exact: true }).click()
+      await p.getByText('Шаблоны записей', { exact: true }).click()
       await p.getByRole('button', { name: 'Запись по шаблону «Поездка»' }).click()
       await p.waitForURL(/\/r\//)
     } else {
