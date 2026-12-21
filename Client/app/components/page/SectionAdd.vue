@@ -108,7 +108,7 @@ function save() {
       >
         <UIcon
           name="i-lucide-plus"
-          class="size-4.5"
+          :class="group ? 'size-4' : 'size-4.5'"
         />
         <span v-if="!group">{{ label }}</span>
       </button>

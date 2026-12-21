@@ -293,7 +293,8 @@ onMounted(() => {
       <button
         v-else-if="text"
         type="button"
-        class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item bg-card px-2 text-13 text-toned tabular-nums transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-2 text-13 text-toned tabular-nums transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+        :class="{ 'bg-pressed': editOpen }"
         :aria-label="`${prop.name}: ${text} — ${rec.text}`"
         data-inline-prop
         @click="counter ? startNumber() : openNumberEdit()"

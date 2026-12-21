@@ -56,7 +56,7 @@ useEventListener(document, 'keydown', (event) => {
     </button>
     <button
       type="button"
-      class="flex h-7 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item px-1.5 text-center text-13 leading-none font-medium tabular-nums transition-colors hover:bg-hover active:bg-pressed"
+      class="flex h-7 min-w-8 cursor-pointer flex-col items-center justify-center rounded-item bg-pressed px-1.5 text-center text-13 leading-none font-medium tabular-nums transition-colors hover:bg-chip-pressed active:bg-chip-pressed"
       :aria-label="edit"
       @click="emit('edit')"
     >

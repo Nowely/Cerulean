@@ -4,6 +4,13 @@ import { BASE, DESKTOP, MOBILE, expect, open, shows, store } from './lib.mjs'
 
 const rowOf = (p, name) => p.locator('main [data-row-text]').filter({ hasText: name }).first().locator('xpath=ancestor::div[contains(@class,"group/row")][1]')
 
+async function hasFill(control) {
+  return control.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map(animation => animation.finished))
+    return getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'
+  })
+}
+
 async function showEmptyCounter(p, name) {
   expect(!await p.getByRole('button', { name: 'Счётчики', exact: true }).count(), 'global counter mode still available')
   await p.locator('[data-page-customize]').click()
@@ -71,8 +78,10 @@ async function checkSectionAdd(add) {
   const toggle = add.locator('xpath=ancestor::h3[1]').locator('button[aria-expanded]').first()
   const label = await toggle.evaluate((el) => {
     const rect = el.lastElementChild.getBoundingClientRect()
-    return { right: rect.right, center: rect.top + rect.height / 2 }
+    return { right: rect.right, center: rect.top + rect.height / 2, size: getComputedStyle(el.children[1]).fontSize }
   })
+  const icon = await add.evaluate(el => el.firstElementChild.getBoundingClientRect().width)
+  expect(label.size === '13px' && icon === 16, `section label and plus sizes: ${label.size}, ${icon}px`)
   const gap = box.x + box.width / 2 - label.right
   expect(gap >= 16 && gap <= 28 && Math.abs(box.y + box.height / 2 - label.center) < 3,
     `section plus offset from caption: ${gap}px`)
@@ -927,10 +936,12 @@ export default [
       && !await section.getByText('Молоко', { exact: true }).count(), 'wrong section membership or missing legacy tab')
     const milkHeight = (await milkRow.boundingBox()).height
     expect(!(await milkRow.getByText('Количество', { exact: true }).count()), 'property name visible at rest')
+    expect(!await hasFill(milkRow.locator('[data-row-qty]')), 'quantity has a resting fill')
     // Tap existing «2 л» chip → inline stepper → tap + → «3 л»
     await milkRow.locator('[data-row-qty]').click()
     expect(await milkRow.getByText('Количество', { exact: true }).isVisible(), 'quantity property label missing')
     expect((await milkRow.boundingBox()).height === milkHeight, 'quantity stepper changed row height')
+    expect(await hasFill(milkRow.getByRole('button', { name: 'Изменить количество: Молоко' })), 'open quantity lost its fill')
     await milkRow.getByRole('button', { name: /Больше: Молоко/ }).click()
     await p.waitForTimeout(150)
     expect((await milkRow.locator('[data-row-qty]').innerText()).trim() === '3 л', `expected 3 л, got ${await milkRow.locator('[data-row-qty]').innerText()}`)
@@ -947,6 +958,7 @@ export default [
     await applesRow.scrollIntoViewIfNeeded()
     expect(await stock.isVisible() && !await section.locator('[data-row-count-start]').count(),
       'stock, including zero, must suppress the extra quantity starter')
+    expect(!await hasFill(stock), 'stock has a resting fill')
     // An explicitly filled second property stays visible and interactive.
     await store(p, (data) => {
       const rec = data.liveRecords.find(r => r.text === 'Яблоки')
@@ -995,6 +1007,7 @@ export default [
     expect(!await increase.count(), 'tapping stock left the quantity editor open')
     const center = applesRow.getByRole('button', { name: /Настроить остаток и норму: Яблоки/ })
     expect(await center.getByText('Осталось', { exact: true }).isVisible(), 'stock property label missing')
+    expect(await hasFill(center), 'open stock lost its fill')
     await applesRow.getByRole('button', { name: /Увеличить остаток: Яблоки/ }).click()
     expect((await center.innerText()).includes('1/3 шт'), 'stock step changed the norm or lost its unit')
     await center.click()
@@ -1119,6 +1132,20 @@ export default [
       await form.waitFor({ state: 'detached' })
       await p.locator(`section[aria-label="${group}"] [data-row-text]`, { hasText: text }).waitFor()
     }
+    const frames = button('Кадры: 4 — Мост')
+    const bounds = await frames.boundingBox()
+    expect(!await hasFill(frames), 'number has a resting fill')
+    await frames.hover()
+    expect(await hasFill(frames), 'number lost hover feedback')
+    await rowOf(p, 'Мост').locator('[data-row-text]').hover()
+    expect(!await hasFill(frames), 'hovering the row filled the number')
+    await p.keyboard.press('Tab')
+    await frames.focus()
+    expect(await hasFill(frames), 'number lost keyboard focus feedback')
+    await frames.blur()
+    expect(!await hasFill(frames), 'number kept its fill on blur')
+    const after = await frames.boundingBox()
+    expect(bounds.width === after.width && bounds.height === after.height, 'highlight resized the counter')
     await checkSectionAdd(button('Добавить в «День»'))
     await checkSectionAdd(button('Добавить запас'))
     await button('Добавить в «День»').click()

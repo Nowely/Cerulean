@@ -415,8 +415,8 @@ function clearDone(ids?: Id[]) {
       >
         <span
           v-if="matches"
-          class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
-          :class="g.tone === 'warn' ? 'text-warn' : 'text-toned'"
+          class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-13 leading-5 font-medium tracking-normal lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"
+          :class="g.tone === 'warn' ? 'text-warn' : g.stock ? 'text-highlighted' : 'text-toned'"
         >{{ g.label }}</span>
         <button
           v-else
@@ -431,7 +431,7 @@ function clearDone(ids?: Id[]) {
         >
           <UIcon
             name="i-lucide-chevron-down"
-            class="size-3 shrink-0 text-dimmed transition-transform duration-150"
+            class="size-3.5 shrink-0 text-dimmed transition-transform duration-150"
             :class="folded.has(g.key) ? '-rotate-90' : ''"
           />
           <!-- As a drop target the pill keeps its colours and takes the accent ring -->
@@ -444,7 +444,8 @@ function clearDone(ids?: Id[]) {
           />
           <span
             v-else
-            class="truncate"
+            class="truncate text-13 tracking-normal"
+            :class="{ 'text-highlighted': g.stock && drag.joining.value !== g.key }"
           >{{ g.label }}</span>
           <span class="shrink-0 font-normal text-dimmed tabular-nums">{{ groupSizes.get(g.key) }}</span>
         </button>

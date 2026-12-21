@@ -163,7 +163,7 @@ onMounted(() => {
     <template v-if="readonly">
       <span
         v-if="text"
-        class="inline-flex h-7 items-center rounded-item bg-card px-2 text-13 text-toned"
+        class="inline-flex h-7 items-center rounded-item px-2 text-13 text-toned"
         :class="{ 'line-through': rec.done }"
         data-row-qty
       >{{ text }}</span>
@@ -187,8 +187,8 @@ onMounted(() => {
     <button
       v-else-if="text"
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item bg-card px-2 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-      :class="{ 'line-through opacity-75': rec.done }"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 text-toned transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
+      :class="{ 'line-through opacity-75': rec.done, 'bg-pressed': editOpen || stockOpen }"
       :aria-label="`Количество ${text}: ${rec.text}`"
       :aria-expanded="false"
       data-row-qty

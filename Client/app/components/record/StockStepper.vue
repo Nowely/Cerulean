@@ -79,7 +79,7 @@ onMounted(() => {
   <span
     v-else-if="text && readonly"
     v-bind="$attrs"
-    class="inline-flex h-7 shrink-0 items-center rounded-item bg-card px-2 text-13 font-medium text-toned tabular-nums"
+    class="inline-flex h-7 shrink-0 items-center rounded-item px-2 text-13 font-medium text-toned tabular-nums"
   >{{ text }}</span>
   <span
     v-else-if="text"
@@ -105,7 +105,7 @@ onMounted(() => {
     <button
       v-else
       type="button"
-      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item bg-card px-2 text-13 font-medium transition-colors hover:bg-hover active:bg-pressed"
+      class="hit-44 relative inline-flex h-7 cursor-pointer items-center rounded-item px-2 text-13 font-medium transition-colors hover:bg-pressed hover:text-highlighted focus-visible:bg-pressed active:bg-chip-pressed"
       :aria-label="`${amountName} ${text}: ${rec.text}`"
       :aria-expanded="false"
       @click="show"
