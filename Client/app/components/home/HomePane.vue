@@ -41,7 +41,7 @@ onBeforeUnmount(() => {
 })
 
 const compact = computed(() => data.settings.homeRows === 'compact')
-const activeContextId = computed<Id | null>(() => field.value?.activePageId ?? ui.homePlace ?? data.inbox.id)
+const activeContextId = computed<Id | null>(() => field.value ? field.value.activePageId : (ui.homePlace ?? data.inbox.id))
 function targetPage(page: Page) {
   field.value?.target(page.id)
 }
@@ -91,8 +91,18 @@ function tickDragScroll() {
     if (step) {
       const before = scroller.scrollTop
       scroller.scrollTop += step
-      if (scroller.scrollTop !== before) {
-        measureDragBoxes()
+      const delta = scroller.scrollTop - before
+      if (delta) {
+        // Shift baseline boxes by scroll delta instead of re-reading CSS-transformed rects
+        for (const b of boxes) {
+          b.top -= delta
+          b.bottom -= delta
+          b.headerBottom -= delta
+          for (const row of b.rows) {
+            row.top -= delta
+            row.bottom -= delta
+          }
+        }
         updateDrag(dragPoint.x, dragPoint.y)
       }
     }
@@ -115,21 +125,15 @@ function moveDrag(x: number, y: number) {
 }
 function updateDrag(x: number, y: number) {
   const scroller = screen.value?.scroller?.getBoundingClientRect()
-  if (!dragging.value || !scroller || y < scroller.top || y > scroller.bottom) {
+  if (!dragging.value || !scroller || !boxes.length || x < scroller.left || x > scroller.right || y < scroller.top || y > scroller.bottom) {
     destination = null
     dropLine.value = null
     shifts.value = {}
     return
   }
-  const candidates = boxes.filter(b => x >= b.left && x <= b.right)
-  if (!candidates.length || y < candidates[0]!.top || y > candidates.at(-1)!.bottom) {
-    destination = null
-    dropLine.value = null
-    shifts.value = {}
-    return
-  }
-  const box = candidates.find(b => y >= b.top && y <= b.bottom)
-    ?? candidates.reduce<DragBox | undefined>((best, b) => !best || Math.abs(y - b.top) < Math.abs(y - best.top) ? b : best, undefined)
+  const clampedY = Math.max(boxes[0]!.top, Math.min(y, boxes.at(-1)!.bottom))
+  const box = boxes.find(b => clampedY >= b.top && clampedY <= b.bottom)
+    ?? boxes.reduce<DragBox | undefined>((best, b) => !best || Math.abs(clampedY - b.top) < Math.abs(clampedY - best.top) ? b : best, undefined)
   if (!box) {
     destination = null
     dropLine.value = null
@@ -137,9 +141,9 @@ function updateDrag(x: number, y: number) {
     return
   }
   const rows = box.rows.filter(r => r.id !== dragging.value)
-  const next = y <= box.headerBottom ? rows[0] : rows.find(r => y < (r.top + r.bottom) / 2)
+  const next = clampedY <= box.headerBottom ? rows[0] : rows.find(r => clampedY < (r.top + r.bottom) / 2)
   let before = next?.id ?? null
-  if (!rows.length && y <= box.headerBottom) before = data.homePages(box.id).find(p => p.id !== dragging.value)?.id ?? null
+  if (!rows.length && clampedY <= box.headerBottom) before = data.homePages(box.id).find(p => p.id !== dragging.value)?.id ?? null
   if (!next && box.id === null && rows.length) {
     const all = data.homePages(null).filter(p => p.id !== dragging.value)
     const last = all.findIndex(p => p.id === rows.at(-1)!.id)
@@ -154,7 +158,7 @@ function updateDrag(x: number, y: number) {
   for (const b of boxes) for (const [i, row] of b.rows.entries()) {
     if (row.id === dragging.value) continue
     let shift = b === source && i > from ? -height : 0
-    if (b === box && (!next || row.top >= next.top)) shift += height
+    if (b === box && next && row.top >= next.top) shift += height
     if (shift) nextShifts[row.id] = shift
   }
   shifts.value = nextShifts
@@ -334,7 +338,7 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
             <button
               v-if="recent.length > RECENT_SHOWN"
               type="button"
-              class="flex min-h-8 w-full cursor-pointer items-center gap-1 rounded-card pr-2 pl-10 text-left text-sm text-toned transition-colors hover:bg-hover active:bg-pressed"
+              class="flex min-h-11 w-full cursor-pointer items-center gap-1 rounded-card pr-2 pl-10 text-left text-sm text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-8"
               :aria-expanded="recentOpen"
               @click="data.toggleFolded('recent:expanded')"
             >
@@ -396,7 +400,7 @@ watch(dragging, active => screen.value?.freezeHeader('home-drag', Boolean(active
             >
               <button
                 type="button"
-                class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left text-row font-normal text-toned transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-card px-2.5 text-left text-row font-normal text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                 @click="create({ sectionId: s.id })"
               >
                 <span class="flex size-5 shrink-0 items-center justify-center text-dimmed">

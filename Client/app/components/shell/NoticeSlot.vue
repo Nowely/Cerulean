@@ -112,7 +112,7 @@ watch(over, (on, _prev, onCleanup) => {
 
 const pad = {
   dock: 'pb-2',
-  bare: 'pt-1.5 pb-[max(env(safe-area-inset-bottom),1.25rem)]',
+  bare: 'pt-1.5 pb-[max(env(safe-area-inset-bottom),1.25rem)] max-lg:[[data-keyboard]_&]:pb-2',
   // A sheet's notice sits on its 22pt bottom, never over a row (v24 fixes, 17)
   sheet: 'px-3 pt-2 pb-[max(env(safe-area-inset-bottom),1.375rem)]'
 }
@@ -165,8 +165,8 @@ defineExpose({ showing: computed(() => !!notice.value) })
             @pointercancel="swipe.cancel"
             @click.capture="swipe.click"
             @touchmove.passive="swipe.touchMove"
-            @mouseenter="slot.hold('hover', true)"
-            @mouseleave="slot.hold('hover', false)"
+            @pointerenter="e => e.pointerType === 'mouse' && slot.hold('hover', true)"
+            @pointerleave="e => e.pointerType === 'mouse' && slot.hold('hover', false)"
             @focusin="slot.hold('focus', true)"
             @focusout="slot.hold('focus', false)"
             @touchstart.passive="slot.hold('touch', true); swipe.touchStart($event)"

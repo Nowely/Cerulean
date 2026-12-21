@@ -6,23 +6,32 @@ import { computed, ref, useTemplateRef, watch } from 'vue'
 import type { Id, PropDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { usePropSheets } from '~/composables/usePropSheets'
+import { useScreen } from '~/composables/useScreen'
+import { useBackLayer } from '~/composables/useBackLayer'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import PropList from './PropList.vue'
 import PropEditor from './PropEditor.vue'
 
 const data = useDataStore()
+const { isDesktop } = useScreen()
 const { sheet } = usePropSheets()
 const page = computed(() => sheet.value ? data.pages[sheet.value.pageId] : undefined)
 const editing = computed(() => sheet.value?.screen === 'edit')
 const isNew = computed(() => editing.value && !sheet.value?.propId)
 const confirming = ref(false)
 const pickingType = ref(false)
+const typePickedOnce = ref(false)
 const editor = useTemplateRef<InstanceType<typeof PropEditor>>('editor')
+
+watch(pickingType, (picking) => {
+  if (isNew.value && !picking) typePickedOnce.value = true
+})
 
 const open = ref(false)
 watch(sheet, (s) => {
   if (s) open.value = true
   confirming.value = false
+  typePickedOnce.value = false
   pickingType.value = Boolean(s?.screen === 'edit' && !s.propId && !s.type)
 }, { immediate: true })
 // Gone with its page (deleted elsewhere): nothing left to show
@@ -44,8 +53,10 @@ function back(created: PropDef | null = null) {
   open.value = false
 }
 
+const canExitTypePicker = computed(() => editing.value && pickingType.value && (!isNew.value || typePickedOnce.value))
+
 const overlayBack = computed(() => {
-  if (editing.value && !isNew.value && pickingType.value) {
+  if (canExitTypePicker.value) {
     return () => {
       pickingType.value = false
     }
@@ -59,10 +70,17 @@ const overlayBack = computed(() => {
   return undefined
 })
 
+useBackLayer(() => !isDesktop.value && open.value && Boolean(overlayBack.value), () => overlayBack.value?.(), 2)
+useBackLayer(
+  () => !isDesktop.value && open.value && editing.value && sheet.value?.from === 'list' && (confirming.value || canExitTypePicker.value),
+  () => overlayBack.value?.(),
+  3
+)
+
 const overlayTitle = computed(() => {
   if (!editing.value) return 'Свойства'
   if (sheet.value?.propId === 'due') return 'Срок'
-  if (confirming.value) return ''
+  if (confirming.value) return 'Удалить свойство'
   if (pickingType.value) return 'Тип свойства'
   return isNew.value ? 'Новое свойство' : 'Свойство'
 })
@@ -88,6 +106,7 @@ function closed() {
   if (open.value) return
   const run = after
   after = null
+  typePickedOnce.value = false
   sheet.value = null
   run?.()
 }

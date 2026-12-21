@@ -84,16 +84,33 @@ const SUBITEMS_KEY = '__subitems__'
 
 // A just-created empty property stays visible until its editor closes.
 const added = ref<Id[]>([])
+const activePropKeys = ref<Id[]>([])
 const showHidden = ref(false)
 const labelMenuKey = ref<Id | null>(null)
+const labelMenuMountedKey = ref<Id | null>(null)
+const linkingOpen = ref(false)
+const linkingMounted = ref(false)
+watch(linkingOpen, (v) => {
+  if (v) linkingMounted.value = true
+})
 watch(() => props.rec.id, () => {
   added.value = []
+  activePropKeys.value = []
   showHidden.value = false
   labelMenuKey.value = null
+  labelMenuMountedKey.value = null
+  linkingOpen.value = false
+  linkingMounted.value = false
 })
 const cardProps = computed(() => page.value ? propList(page.value).filter(p => p.display) : [])
 function isRowVisible(p: ListedProp): boolean {
-  if (added.value.includes(p.key) || p.display === 'always') return true
+  if (
+    added.value.includes(p.key)
+    || activePropKeys.value.includes(p.key)
+    || labelMenuKey.value === p.key
+    || labelMenuMountedKey.value === p.key
+    || p.display === 'always'
+  ) return true
   if (p.display === 'never') return false
   return p.key === 'due' ? !!props.rec.due : hasValue(props.rec.values[p.key])
 }
@@ -113,7 +130,11 @@ const subitemsRowVisible = computed(() => {
 })
 const subitemsHidden = computed(() => hasSubitemsProp.value && !subitemsRowVisible.value)
 const hiddenCount = computed(() => hiddenRows.value.length + (subitemsHidden.value ? 1 : 0))
-const showSubitemsRow = computed(() => hasSubitemsProp.value && (subitemsRowVisible.value || (!glance.value && showHidden.value)))
+const showSubitemsRow = computed(() =>
+  (hasSubitemsProp.value && (subitemsRowVisible.value || (!glance.value && showHidden.value)))
+  || labelMenuKey.value === SUBITEMS_KEY
+  || labelMenuMountedKey.value === SUBITEMS_KEY
+)
 
 const values: Record<string, InstanceType<typeof PropValue> | null> = {}
 const keepValue = (key: string, el: unknown) => {
@@ -167,8 +188,26 @@ async function deleteProperty(prop: PropDef) {
   undoNotice(`Свойство «${prop.name}» удалено${what}`, done.undo)
 }
 
+function propOpenChange(key: Id, open: boolean) {
+  if (open && !activePropKeys.value.includes(key)) {
+    activePropKeys.value = [...activePropKeys.value, key]
+  }
+}
+
 function valueClosed(key: Id) {
   added.value = added.value.filter(id => id !== key)
+  activePropKeys.value = activePropKeys.value.filter(id => id !== key)
+}
+
+function onLabelMenuOpen(key: Id, open: boolean) {
+  if (open) labelMenuMountedKey.value = key
+  labelMenuKey.value = open ? key : null
+}
+
+function onLabelMenuClosed(key: Id) {
+  if (labelMenuKey.value !== key && labelMenuMountedKey.value === key) {
+    labelMenuMountedKey.value = null
+  }
 }
 
 async function startAddSub() {
@@ -314,7 +353,8 @@ function openPlace() {
             :title="p.name"
             width="w-60"
             align="start"
-            @update:open="v => labelMenuKey = v ? p.key : null"
+            @update:open="v => onLabelMenuOpen(p.key, v)"
+            @closed="onLabelMenuClosed(p.key)"
           >
             <template #trigger>
               <button
@@ -335,7 +375,7 @@ function openPlace() {
               <button
                 v-if="p.prop"
                 type="button"
-                class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                 @click="editProperty(p.prop)"
               >
                 <UIcon
@@ -355,7 +395,7 @@ function openPlace() {
                 v-for="opt in DISPLAY_MODES"
                 :key="opt.value"
                 type="button"
-                class="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9"
                 :aria-pressed="p.display === opt.value"
                 @click="setDisplay(p.key, opt.value)"
               >
@@ -370,7 +410,7 @@ function openPlace() {
                 <div class="mx-3 my-1 border-t border-line" />
                 <button
                   type="button"
-                  class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+                  class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                   @click="deleteProperty(p.prop)"
                 >
                   <UIcon
@@ -400,6 +440,7 @@ function openPlace() {
               :due="p.key === 'due'"
               :readonly="glance"
               table
+              @open-change="on => propOpenChange(p.key, on)"
               @closed="valueClosed(p.key)"
             />
           </div>
@@ -418,7 +459,8 @@ function openPlace() {
               title="Подпункты"
               width="w-60"
               align="start"
-              @update:open="v => labelMenuKey = v ? SUBITEMS_KEY : null"
+              @update:open="v => onLabelMenuOpen(SUBITEMS_KEY, v)"
+              @closed="onLabelMenuClosed(SUBITEMS_KEY)"
             >
               <template #trigger>
                 <button
@@ -443,7 +485,7 @@ function openPlace() {
                   v-for="opt in DISPLAY_MODES"
                   :key="opt.value"
                   type="button"
-                  class="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                  class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9"
                   :aria-pressed="subitemsDisplay === opt.value"
                   @click="setSubitemsDisplay(opt.value)"
                 >
@@ -458,7 +500,7 @@ function openPlace() {
                   <div class="mx-3 my-1 border-t border-line" />
                   <button
                     type="button"
-                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+                    class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                     @click="disableSubitems"
                   >
                     <UIcon
@@ -622,7 +664,7 @@ function openPlace() {
 
     <!-- Связано: bidirectional links with quiet inline + Связать right on full record header -->
     <section
-      v-if="links.length"
+      v-if="links.length || linkingOpen || linkingMounted"
       class="mt-2"
       :aria-labelledby="linksTitle"
     >
@@ -638,7 +680,9 @@ function openPlace() {
         </h2>
         <LinkPicker
           v-if="full"
+          v-model:open="linkingOpen"
           :rec="rec"
+          @closed="linkingMounted = false"
         >
           <button
             type="button"

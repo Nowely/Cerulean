@@ -39,7 +39,7 @@ declare module '@tiptap/core' {
 
 export const MENTION_KEY = new PluginKey('bodyMention')
 export const SLASH_KEY = new PluginKey('bodySlash')
-const COMPOSER_MENTION_KEY = new PluginKey('composerMention')
+export const COMPOSER_MENTION_KEY = new PluginKey('composerMention')
 const CODE_BLOCK_VIEW_KEY = new PluginKey('bodyCodeBlockView')
 const DETAILS_CARET_KEY = new PluginKey('bodyDetailsCaret')
 

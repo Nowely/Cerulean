@@ -38,7 +38,8 @@ describe('stock editor draft and patch', () => {
   })
 
   it('steps empty and valid stock inputs using the same syntax as save', () => {
-    expect(stepStockInput(' ', -1)).toBe(0)
+    expect(stepStockInput(' ', -1)).toBeNull()
+    expect(stepStockInput('', -1)).toBeNull()
     expect(stepStockInput('', 1)).toBe(1)
     expect(stepStockInput(' 2,3 ', -1)).toBe(1.3)
     expect(stepStockInput(' 0.5 ', 1)).toBe(1.5)

@@ -119,9 +119,10 @@ const presenceOptions = computed(() => {
 const textDraft = ref('')
 const numDraft = ref('')
 const numOp = ref<'gt' | 'lt'>('gt')
+const numError = ref(false)
 
-watch(activeProp, (p) => {
-  const r = activeRule.value
+watch([activeProp, activeRule], ([p, r]) => {
+  numError.value = false
   if (p && (p.type === 'text' || p.type === 'url')) {
     textDraft.value = r?.op === 'contains' && typeof r.value === 'string' ? r.value : ''
   } else if (p && p.type === 'number') {
@@ -136,10 +137,18 @@ function applyTextContains() {
   setPropRule(activeProp.value.id, t ? { field: activeProp.value.id, op: 'contains', value: t } : null)
 }
 
-function applyNumCompare() {
+function applyNumCompare(fromToggle = false) {
   if (!activeProp.value) return
+  if (fromToggle && !numDraft.value.trim()) {
+    numError.value = false
+    return
+  }
   const n = readNumberInput(numDraft.value)
-  if (n === undefined) return
+  if (n === undefined) {
+    numError.value = true
+    return
+  }
+  numError.value = false
   setPropRule(activeProp.value.id, n !== null ? { field: activeProp.value.id, op: numOp.value, value: n } : null)
 }
 
@@ -221,7 +230,7 @@ const choiceCounts = computed(() => {
           <button
             v-if="isSorted"
             type="button"
-            class="hit-44 relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+            class="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:size-8"
             :aria-label="sort.dir === 'asc' ? 'По возрастанию. Переключить на убывание' : 'По убыванию. Переключить на возрастание'"
             @click="toggleDir"
           >
@@ -247,7 +256,7 @@ const choiceCounts = computed(() => {
         data-vaul-no-drag
         class="px-1.5 pb-1.5"
       >
-        <div class="flex h-9 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent">
+        <div class="flex h-10 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent lg:h-9">
           <UIcon
             name="i-lucide-search"
             class="size-3.75 shrink-0 text-dimmed"
@@ -264,7 +273,7 @@ const choiceCounts = computed(() => {
           <button
             v-if="propQuery"
             type="button"
-            class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-dimmed hover:text-highlighted"
+            class="hit-44 relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-dimmed hover:text-highlighted"
             aria-label="Очистить поиск полей"
             @click="propQuery = ''"
           >
@@ -442,7 +451,7 @@ const choiceCounts = computed(() => {
     <template v-else-if="field.kind === 'select'">
       <div
         role="group"
-        :aria-label="property?.name ?? `Удалённое свойство: ${fieldId}`"
+        :aria-label="property?.name ?? 'Удалённое свойство'"
         class="flex flex-col"
       >
         <button
@@ -451,7 +460,7 @@ const choiceCounts = computed(() => {
           type="button"
           role="checkbox"
           :aria-checked="choices.includes(option.id)"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="toggleChoice(option.id)"
         >
           <OptionPill
@@ -476,7 +485,7 @@ const choiceCounts = computed(() => {
           type="button"
           role="checkbox"
           aria-checked="true"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-toned transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="toggleChoice(id)"
         >
           <span class="min-w-0 flex-1 truncate">Удалённый вариант</span>
@@ -492,7 +501,7 @@ const choiceCounts = computed(() => {
       >
         <button
           type="button"
-          class="flex min-h-10 w-full cursor-pointer items-center rounded-item px-2 text-left text-sm text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+          class="flex min-h-11 w-full cursor-pointer items-center rounded-item px-2 text-left text-sm text-accent-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-10"
           @click="setChoices(fieldId, [])"
         >
           Очистить выбор
@@ -514,7 +523,7 @@ const choiceCounts = computed(() => {
           type="button"
           role="radio"
           :aria-checked="opt.checked"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="setPropRule(activeProp.id, opt.rule)"
         >
           <span class="flex-1">{{ opt.label }}</span>
@@ -530,43 +539,57 @@ const choiceCounts = computed(() => {
         v-else
         class="flex flex-col gap-1"
       >
-        <button
-          v-for="opt in presenceOptions"
-          :key="opt.key"
-          type="button"
-          role="radio"
-          :aria-checked="opt.rule ? activeRule?.op === opt.rule.op : !activeRule"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
-          @click="setPropRule(activeProp.id, opt.rule)"
+        <div
+          role="radiogroup"
+          :aria-label="activeProp.name"
+          class="flex flex-col"
         >
-          <span class="flex-1">{{ opt.label }}</span>
-          <UIcon
-            v-if="opt.rule ? activeRule?.op === opt.rule.op : !activeRule"
-            name="i-lucide-check"
-            class="size-4 shrink-0 text-accent-ink"
-          />
-        </button>
+          <button
+            v-for="opt in presenceOptions"
+            :key="opt.key"
+            type="button"
+            role="radio"
+            :aria-checked="opt.rule ? activeRule?.op === opt.rule.op : !activeRule"
+            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+            @click="setPropRule(activeProp.id, opt.rule)"
+          >
+            <span class="flex-1">{{ opt.label }}</span>
+            <UIcon
+              v-if="opt.rule ? activeRule?.op === opt.rule.op : !activeRule"
+              name="i-lucide-check"
+              class="size-4 shrink-0 text-accent-ink"
+            />
+          </button>
+        </div>
 
         <!-- Number comparison (> / <) -->
         <form
           v-if="activeProp.type === 'number'"
           class="mt-1 flex flex-col gap-2 border-t border-line px-1.5 pt-2.5"
-          @submit.prevent="applyNumCompare"
+          @submit.prevent="applyNumCompare()"
         >
           <div class="flex items-center gap-1.5">
             <button
               type="button"
-              class="h-8 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors"
-              :class="numOp === 'gt' ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent' : 'bg-btn text-toned hover:bg-btn-pressed'"
-              @click="numOp = 'gt'; applyNumCompare()"
+              class="h-10 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors lg:h-8"
+              :class="activeRule?.op === 'gt'
+                ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent'
+                : numOp === 'gt'
+                  ? 'bg-card text-highlighted ring-1 ring-inset ring-line'
+                  : 'bg-btn text-toned hover:bg-btn-pressed'"
+              @click="numOp = 'gt'; applyNumCompare(true)"
             >
               Больше (&gt;)
             </button>
             <button
               type="button"
-              class="h-8 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors"
-              :class="numOp === 'lt' ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent' : 'bg-btn text-toned hover:bg-btn-pressed'"
-              @click="numOp = 'lt'; applyNumCompare()"
+              class="h-10 flex-1 cursor-pointer rounded-item px-2 text-xs font-medium transition-colors lg:h-8"
+              :class="activeRule?.op === 'lt'
+                ? 'bg-accent-soft text-accent-ink ring-1 ring-inset ring-accent'
+                : numOp === 'lt'
+                  ? 'bg-card text-highlighted ring-1 ring-inset ring-line'
+                  : 'bg-btn text-toned hover:bg-btn-pressed'"
+              @click="numOp = 'lt'; applyNumCompare(true)"
             >
               Меньше (&lt;)
             </button>
@@ -578,15 +601,26 @@ const choiceCounts = computed(() => {
               inputmode="decimal"
               :placeholder="activeProp.unit ? `Число (${activeProp.unit})` : 'Число'"
               :aria-label="`Значение для «${activeProp.name}»`"
-              class="h-9 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-input text-highlighted outline-none focus:border-accent"
+              :aria-invalid="numError || undefined"
+              class="h-10 min-w-0 flex-1 rounded-item border bg-default px-2.5 text-input text-highlighted outline-none lg:h-9"
+              :class="numError ? 'border-warn focus:border-warn' : 'border-line focus:border-accent'"
+              @input="numError = false"
             >
             <UButton
               type="submit"
-              size="sm"
+              size="md"
+              class="lg:h-9 lg:text-sm"
             >
               Ок
             </UButton>
           </div>
+          <p
+            v-if="numError"
+            class="text-xs text-warn-ink"
+            role="alert"
+          >
+            Введите число
+          </p>
         </form>
 
         <!-- Text / URL contains -->
@@ -600,11 +634,12 @@ const choiceCounts = computed(() => {
             type="text"
             placeholder="Содержит текст…"
             :aria-label="`Содержит в «${activeProp.name}»`"
-            class="h-9 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-input text-highlighted outline-none focus:border-accent"
+            class="h-10 min-w-0 flex-1 rounded-item border border-line bg-default px-2.5 text-input text-highlighted outline-none focus:border-accent lg:h-9"
           >
           <UButton
             type="submit"
-            size="sm"
+            size="md"
+            class="lg:h-9 lg:text-sm"
           >
             Ок
           </UButton>
@@ -624,7 +659,7 @@ const choiceCounts = computed(() => {
           type="button"
           role="checkbox"
           :aria-checked="dues.includes(c.key)"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="toggleDue(c.key)"
         >
           <span class="flex-1">{{ c.label }}</span>
@@ -647,7 +682,7 @@ const choiceCounts = computed(() => {
       >
         <button
           type="button"
-          class="flex min-h-10 w-full cursor-pointer items-center rounded-item px-2 text-left text-sm text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+          class="flex min-h-11 w-full cursor-pointer items-center rounded-item px-2 text-left text-sm text-accent-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-10"
           @click="patch({ dues: [] })"
         >
           Очистить выбор
@@ -655,7 +690,7 @@ const choiceCounts = computed(() => {
       </div>
     </template>
 
-    <template v-else>
+    <template v-else-if="field.kind === 'done'">
       <div
         role="radiogroup"
         :aria-label="shop ? 'Куплено' : 'Сделано'"
@@ -667,7 +702,7 @@ const choiceCounts = computed(() => {
           type="button"
           role="radio"
           :aria-checked="done === d.value"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="patch(doneFilter(view.filter, d.value))"
         >
           <span class="flex-1">{{ d.label }}</span>
@@ -676,6 +711,22 @@ const choiceCounts = computed(() => {
             name="i-lucide-check"
             class="size-4 shrink-0 text-accent-ink"
           />
+        </button>
+      </div>
+    </template>
+
+    <template v-else>
+      <div class="flex flex-col gap-2 px-2.5 py-2">
+        <p class="text-sm text-toned">
+          Свойство было удалено.
+        </p>
+        <button
+          v-if="fieldId"
+          type="button"
+          class="flex min-h-11 w-full cursor-pointer items-center rounded-item px-2 text-left text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          @click="setPropRule(fieldId, null)"
+        >
+          Снять фильтр
         </button>
       </div>
     </template>

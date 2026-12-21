@@ -66,6 +66,7 @@ export function useDragSort(opts: DragSortOptions) {
   let last = { x: 0, y: 0 }
   let travel = 0
   let frame = 0
+  let settleTimer: ReturnType<typeof setTimeout> | null = null
   let still = false
 
   const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -184,7 +185,8 @@ export function useDragSort(opts: DragSortOptions) {
     }
   }
 
-  function onCancel() {
+  function onCancel(e: PointerEvent) {
+    if (!press || e.pointerId !== press.pointerId) return
     if (lifted.value) settleBack()
     else end()
   }
@@ -202,6 +204,10 @@ export function useDragSort(opts: DragSortOptions) {
   function lift() {
     if (!press) return
     clearTimeout(press.timer)
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
     boxes = measure()
     const at = locate(press.id, boxes)
     if (!at) return end()
@@ -364,7 +370,8 @@ export function useDragSort(opts: DragSortOptions) {
   /** Back to where it was: Escape, a cancelled pointer, or a drop on its own place */
   function settleBack() {
     const el = press?.el
-    for (const b of boxes) {
+    const settledBoxes = boxes
+    for (const b of settledBoxes) {
       b.el.style.transform = ''
       for (const s of b.items) s.el.style.transform = ''
     }
@@ -372,12 +379,16 @@ export function useDragSort(opts: DragSortOptions) {
     if (!el) return
     el.style.transition = still ? 'none' : EASE
     el.style.transform = ''
-    setTimeout(() => clearShifts(), 160)
+    if (settleTimer !== null) clearTimeout(settleTimer)
+    settleTimer = setTimeout(() => {
+      settleTimer = null
+      clearShifts(settledBoxes)
+    }, 160)
   }
 
   /** Transforms off at once: the new order is already in the DOM, so a transition would make them jump */
-  function clearShifts() {
-    const els = boxes.flatMap(b => [b.el, ...b.items.filter(s => !(s.id === lifted.value && press)).map(s => s.el)])
+  function clearShifts(targetBoxes: Box[] = boxes) {
+    const els = targetBoxes.flatMap(b => [b.el, ...b.items.filter(s => !(s.id === lifted.value && press)).map(s => s.el)])
     for (const el of els) {
       el.style.transition = 'none'
       el.style.transform = ''
@@ -438,11 +449,21 @@ export function useDragSort(opts: DragSortOptions) {
   }
 
   function cancel() {
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
     if (lifted.value) settleBack()
     else end()
   }
 
-  onBeforeUnmount(cancel)
+  onBeforeUnmount(() => {
+    cancel()
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
+  })
 
   return { group, item, handle, move, cancel, lifted, joining }
 }

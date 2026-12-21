@@ -2,6 +2,7 @@
 // Tailwind v4 theme parity, horizontal scroll-through, safe-area ownership, Settings, and architecture invariants.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { compileTemplate, parse } from 'vue/compiler-sfc'
 import { describe, expect, it } from 'vitest'
 
 const CLIENT_ROOT = resolve(import.meta.dirname, '..')
@@ -172,10 +173,12 @@ describe('Layout, safe-area, and shell header invariants', () => {
     expect(violations).toEqual([])
   })
 
-  it('keeps env(safe-area-inset-top) strictly inside AppScreen, FindScreen, and spa-loading-template', () => {
+  it('keeps env(safe-area-inset-top) strictly inside AppScreen, teleported overlays, and spa-loading-template', () => {
     const allowed = new Set([
       'components/shell/AppScreen.vue',
       'components/overlay/FindScreen.vue',
+      'components/home/HomeHoldMenu.vue',
+      'components/record/RecordHoldMenu.vue',
       'spa-loading-template.html'
     ])
     const violations: string[] = []
@@ -324,5 +327,28 @@ describe('Architecture & data-safety invariants', () => {
       const body = extractFunctionBody(dataStore, fn)
       expect(body, `stores/data.ts:${fn} must migrate incoming datasets via migrateDataset()`).toContain('migrateDataset(')
     }
+  })
+
+  it('compiles every Vue SFC template cleanly with @vue/compiler-sfc (catches expression errors vue-tsc misses)', () => {
+    const vueFiles = CODE_FILES.filter(f => f.endsWith('.vue'))
+    expect(vueFiles.length).toBeGreaterThan(80)
+    const violations: string[] = []
+    for (const file of vueFiles) {
+      const path = rel(file)
+      const { descriptor, errors } = parse(readFileSync(file, 'utf8'), { filename: path })
+      for (const err of errors) violations.push(`${path}: ${err.message}`)
+      if (descriptor.template) {
+        const res = compileTemplate({
+          source: descriptor.template.content,
+          filename: path,
+          id: path,
+          compilerOptions: { expressionPlugins: ['typescript'] }
+        })
+        for (const err of res.errors) {
+          violations.push(`${path}: ${typeof err === 'string' ? err : err.message}`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
   })
 })

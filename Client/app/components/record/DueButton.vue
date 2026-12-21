@@ -11,8 +11,8 @@ import DatePicker from './DatePicker.vue'
 
 const props = withDefaults(defineProps<{
   rec: Rec
-  /** line: list row/card chip · card: bare record value · table: Notion property row */
-  variant?: 'line' | 'card' | 'table'
+  /** line: list row/card chip · card: bare record value · table: Notion property row · cell: spreadsheet table cell */
+  variant?: 'line' | 'card' | 'table' | 'cell'
   /** Under a calendar's selected day: show only time when not overdue */
   day?: boolean
   /** Read, not changed (the preview in Поиск): the date as plain words */
@@ -22,12 +22,12 @@ const emit = defineEmits<{ 'closed': [], 'open-change': [open: boolean] }>()
 
 const data = useDataStore()
 const now = useNow()
-// An undated Inbox can have hundreds of rows. Mount the overlay only on the first tap.
+// An undated Inbox or table can have hundreds of rows. Mount the overlay only on the first tap.
 const TriggerOnly: FunctionalComponent = (_, { slots }) => slots.trigger?.()
 TriggerOnly.inheritAttrs = false
 const open = ref<boolean>()
 const calendar = computed(() => props.variant === 'line' && !props.rec.due)
-const deferred = computed(() => calendar.value && open.value === undefined)
+const deferred = computed(() => (calendar.value || (props.variant === 'cell' && !props.rec.due)) && open.value === undefined)
 watch(open, on => emit('open-change', !!on))
 onBeforeUnmount(() => {
   if (open.value) emit('open-change', false)
@@ -38,7 +38,7 @@ const repeatText = computed(() => formatRepeat(props.rec.due?.repeat))
 const repeatOnly = computed(() => props.variant === 'line' && props.day && !late.value && !props.rec.due?.time && !!props.rec.due?.repeat)
 const text = computed(() => {
   const due = props.rec.due
-  if (!due) return props.variant === 'table' ? 'Выбрать дату' : 'Добавить срок'
+  if (!due) return props.variant === 'cell' ? '' : props.variant === 'table' ? 'Выбрать дату' : 'Добавить срок'
   if (props.variant === 'table') return late.value ? `было ${formatDue(due, now.value)}` : formatDueLong(due, now.value).split(' · ')[0]!
   if (props.day && !late.value) return due.time ?? (due.repeat ? '' : formatDue(due, now.value))
   return late.value ? `было ${formatDue(due, now.value)}` : formatDue(due, now.value)
@@ -66,13 +66,20 @@ defineExpose({ show: () => open.value = true })
 <template>
   <span
     v-if="readonly"
-    class="inline-flex items-center gap-1"
-    :class="[variant === 'card' ? 'gap-1.5' : 'truncate', late ? 'text-warn' : rec.due ? (variant === 'card' ? 'text-accent-ink' : 'text-highlighted') : 'text-toned']"
+    class="inline-flex min-w-0 items-center gap-1"
+    :class="[
+      variant === 'card' ? 'gap-1.5' : 'truncate',
+      variant === 'cell' ? 'w-full' : '',
+      late ? 'text-warn' : rec.due ? (variant === 'card' ? 'text-accent-ink' : 'text-highlighted') : 'text-toned'
+    ]"
   ><UIcon
     v-if="variant === 'card'"
     name="i-lucide-calendar"
     class="size-4 shrink-0"
-  /><span v-if="!rec.due || text">{{ rec.due ? text : 'Без срока' }}</span><UIcon
+  /><span
+    v-if="rec.due ? text : variant !== 'cell'"
+    class="truncate"
+  >{{ rec.due ? text : 'Без срока' }}</span><UIcon
     v-if="rec.due?.repeat"
     name="i-lucide-repeat"
     class="size-3 shrink-0 opacity-75"
@@ -93,19 +100,20 @@ defineExpose({ show: () => open.value = true })
         type="button"
         class="group/due inline-flex min-w-0 cursor-pointer items-center text-left"
         :class="[
-          late ? 'text-warn' : rec.due ? (variant === 'table' ? 'text-highlighted' : 'text-accent-ink') : 'text-toned',
-          variant === 'card' ? 'hit-y-44 relative -mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : 'gap-1',
+          late ? 'text-warn' : rec.due ? (variant === 'table' || variant === 'cell' ? 'text-highlighted' : 'text-accent-ink') : 'text-toned',
+          variant === 'cell' ? 'h-full w-full gap-1' : '',
+          variant === 'card' ? 'hit-y-44 relative -mx-1.5 min-h-7 gap-1.5 rounded-item px-1.5 transition-colors hover:bg-hover active:bg-pressed' : variant === 'cell' ? '' : 'gap-1',
           variant === 'table' ? 'hit-y-44 relative -ml-2 min-h-8 max-w-full rounded-item px-2 text-record transition-colors hover:bg-hover active:bg-pressed' : '',
           rec.due && variant === 'line' ? 'hit-44 relative -mx-1 h-5.5 shrink-0 rounded-badge px-1 text-meta font-medium hover:bg-hover active:bg-pressed' : '',
           calendar ? 'hit-44 h-6.5 w-11 justify-center rounded-chip active:bg-pressed lg:w-9 lg:hover:bg-hover' : '',
           calendar && !open ? 'lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:focus-visible:opacity-100' : ''
         ]"
-        :aria-label="rec.due ? `Срок: ${text || repeatText}${text && repeatText ? `, ${repeatText}` : ''}. Изменить` : calendar ? `Добавить срок: ${rec.text}` : text"
+        :aria-label="rec.due ? `Срок: ${text || repeatText}${text && repeatText ? `, ${repeatText}` : ''}. Изменить` : calendar ? `Добавить срок: ${rec.text}` : variant === 'cell' ? `Срок: Добавить — ${rec.text}` : text"
         :aria-expanded="!!open"
         @click="deferred && (open = true)"
       >
         <UIcon
-          v-if="variant !== 'table' && !repeatOnly"
+          v-if="variant !== 'table' && variant !== 'cell' && !repeatOnly"
           :name="calendar || variant === 'card' ? 'i-lucide-calendar' : 'i-lucide-clock-3'"
           class="shrink-0"
           :class="calendar || variant === 'card' ? 'size-4' : 'size-3'"

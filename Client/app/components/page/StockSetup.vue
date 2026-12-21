@@ -75,7 +75,8 @@ function confirm() {
     <div class="mt-1 flex justify-end gap-2">
       <UButton
         variant="ghost"
-        size="sm"
+        size="lg"
+        class="lg:h-9 lg:text-sm"
         @click="emit('close')"
       >
         Отмена
@@ -83,7 +84,8 @@ function confirm() {
       <UButton
         color="primary"
         variant="solid"
-        size="sm"
+        size="lg"
+        class="lg:h-9 lg:text-sm"
         @click="confirm"
       >
         Включить

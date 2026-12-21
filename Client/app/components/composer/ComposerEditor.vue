@@ -7,12 +7,12 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { EditorContent, Extension, useEditor } from '@tiptap/vue-3'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion'
+import { exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps } from '@tiptap/suggestion'
 import type { BodyDoc, Id } from '~/domain/types'
 import { mentionIds, mentionOptions, type MentionTarget } from '~/domain/body'
 import { fieldDoc, fieldText, type FieldMention } from '~/domain/mention'
 import { useDataStore } from '~/stores/data'
-import { composerExtensions } from '../body/extensions'
+import { COMPOSER_MENTION_KEY, composerExtensions } from '../body/extensions'
 
 const props = defineProps<{
   label: string
@@ -178,7 +178,9 @@ watch([text, links, editor], ([t, ids]) => {
   const ed = editor.value
   if (!ed || t === said) return
   said = t
+  const focused = ed.isFocused
   ed.commands.setContent(fieldDoc(t, named(ids)), { emitUpdate: false })
+  if (focused) ed.commands.focus('end')
 })
 // The runs change after the words do: redraw decorations only when the span tuples actually changed
 let lastMarksKey = ''
@@ -203,6 +205,10 @@ defineExpose({
   hasDateMark,
   mention,
   pick,
+  exitMention: () => {
+    const ed = editor.value
+    if (ed && mention.value) exitSuggestion(ed.view, COMPOSER_MENTION_KEY)
+  },
   // Tiptap focuses a frame later; the view takes the focus now, so no key falls between (and iOS keeps the keyboard)
   focus: () => {
     editor.value?.commands.focus('end')

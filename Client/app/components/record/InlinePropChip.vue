@@ -57,14 +57,27 @@ const text = computed(() => {
 })
 const counter = computed(() => props.prop?.type === 'number' && isCounter(props.page, props.prop))
 const canStartEmptyNumber = computed(() => !props.hideEmpty && counter.value && !props.readonly && !current.value.done && !current.value.parentId)
-const showChip = computed(() => !!text.value || canStartEmptyNumber.value || (isCheckbox.value && (!props.readonly || checked.value)))
-
 const choosing = ref(false)
+const choosingMounted = ref(false)
+const dueOpen = ref(false)
+const dueMounted = ref(false)
 const stepOpen = ref(false)
 const editOpen = ref(false)
 const editMounted = ref(false)
 const openedByKeyboard = ref(false)
 const draft = ref('')
+const showChip = computed(() =>
+  !!text.value
+  || canStartEmptyNumber.value
+  || (isCheckbox.value && (!props.readonly || checked.value))
+  || choosing.value
+  || choosingMounted.value
+  || dueOpen.value
+  || dueMounted.value
+)
+watch(choosing, (v) => {
+  if (v) choosingMounted.value = true
+})
 const draftInput = useTemplateRef<HTMLInputElement>('draftInput')
 const triggerBtn = useTemplateRef<HTMLButtonElement>('triggerBtn')
 
@@ -187,7 +200,9 @@ onBeforeUnmount(() => {
         :rec="current"
         variant="line"
         :day="day"
-        @open-change="open => emit('open-change', rec.id, open)"
+        :class="{ 'pointer-events-none opacity-0': !text && dueMounted }"
+        @open-change="open => { dueOpen = open; if (open) dueMounted = true; emit('open-change', rec.id, open) }"
+        @closed="dueMounted = false"
       />
     </template>
 
@@ -217,23 +232,25 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- Select option pill: 1-tap shared Notion OptionPicker -->
-    <template v-else-if="prop?.type === 'select' && pill">
+    <template v-else-if="prop?.type === 'select' && (pill || choosing || choosingMounted)">
       <OptionPill
-        v-if="readonly"
+        v-if="readonly && pill"
         :name="pill.name"
         :color="pill.color"
         class="max-w-36"
       />
       <AdaptiveOverlay
-        v-else
+        v-else-if="!readonly"
         v-model:open="choosing"
         :title="prop.name"
         :subtitle="rec.text"
         width="w-72"
         align="end"
+        @closed="choosingMounted = false"
       >
         <template #trigger>
           <button
+            v-if="pill"
             type="button"
             class="hit-44 relative inline-flex cursor-pointer items-center rounded-opt transition-opacity hover:opacity-85 active:opacity-75"
             :aria-label="`${prop.name}: ${pill.name} — ${rec.text}`"
@@ -246,6 +263,11 @@ onBeforeUnmount(() => {
               class="max-w-36"
             />
           </button>
+          <span
+            v-else
+            class="inline-block size-0"
+            aria-hidden="true"
+          />
         </template>
         <OptionPicker
           :page="page"
@@ -340,9 +362,11 @@ onBeforeUnmount(() => {
         :subtitle="rec.text"
         width="w-80"
         align="end"
+        @closed="choosingMounted = false"
       >
         <template #trigger>
           <button
+            v-if="text"
             type="button"
             class="hit-44 relative inline-flex h-6.5 cursor-pointer items-center rounded-item px-1.5 text-13 text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
             :aria-label="`${prop.name}: ${text} — ${rec.text}`"
@@ -350,6 +374,11 @@ onBeforeUnmount(() => {
           >
             {{ text }}
           </button>
+          <span
+            v-else
+            class="inline-block size-0"
+            aria-hidden="true"
+          />
         </template>
         <DatePicker
           :date="typeof value === 'string' ? value : null"

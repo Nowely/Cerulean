@@ -49,6 +49,7 @@ const colorMode = useColorMode()
 const { isDesktop } = useScreen()
 const keyEditor = useTemplateRef<InstanceType<typeof ConnectionEditor>>('keyEditor')
 const syncEditor = useTemplateRef<InstanceType<typeof SyncEditor>>('syncEditor')
+const importSheet = useTemplateRef<InstanceType<typeof ImportSheet>>('importSheet')
 
 // Авто
 
@@ -64,8 +65,25 @@ const keyStatus = computed(() => {
 
 async function check() {
   if (!key.value || data.settings.keyState !== 'unknown' || !navigator.onLine) return
+  const snap = {
+    provider: data.settings.provider,
+    apiKey: data.settings.apiKey,
+    baseUrl: data.settings.baseUrl,
+    modelId: data.settings.modelId,
+    model: data.settings.model
+  }
   try {
-    data.setSettings({ keyState: await checkConnection(data.settings) === 'ok' ? 'ok' : 'bad' })
+    const result = await checkConnection(snap)
+    const cur = data.settings
+    if (
+      cur.keyState !== 'unknown'
+      || cur.provider !== snap.provider
+      || cur.apiKey !== snap.apiKey
+      || cur.baseUrl !== snap.baseUrl
+      || cur.modelId !== snap.modelId
+      || cur.model !== snap.model
+    ) return
+    data.setSettings({ keyState: result === 'ok' ? 'ok' : 'bad' })
   } catch (e) {
     if (!(e instanceof ModelError && e.reason === 'offline')) throw e
   }
@@ -153,7 +171,7 @@ async function onFile(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!file || data.storageError || importSheet.value?.busy) return
   try {
     loaded.value = { name: file.name, snap: parseSnapshot(await file.text()) }
     importing.value = true
@@ -165,6 +183,7 @@ async function onFile(e: Event) {
 const trashCount = computed(() => data.trash.length)
 
 function wipe() {
+  if (data.storageError) return
   const size = sizeText(measure({ pages: Object.values(data.pages), records: Object.values(data.records) }))
   // While sync is on only this browser is cleared: sync turns off, its key goes, the bucket keeps its copy
   const bucket = cloud.meta?.bucket.replace(/-/g, '\u2011')
@@ -390,6 +409,7 @@ function runCacheReset() {
             </CopyMenu>
           </SettingRow>
           <SettingRow
+            v-if="!data.storageError"
             label="Загрузить копию"
             icon="i-lucide-upload"
             hint="Добавить к текущим или заменить всё"
@@ -419,6 +439,7 @@ function runCacheReset() {
             </div>
           </SettingRow>
           <SettingRow
+            v-if="!data.storageError"
             label="Удалить всё"
             icon="i-lucide-triangle-alert"
             hint="Попросит подтверждения"
@@ -674,6 +695,7 @@ function runCacheReset() {
       bare
     />
     <ImportSheet
+      ref="importSheet"
       v-model:open="importing"
       :file="loaded"
     />

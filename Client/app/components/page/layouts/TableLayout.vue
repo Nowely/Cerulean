@@ -8,7 +8,8 @@ import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { useNotify } from '~/composables/useNotify'
 import { useInlineCapture, type CapturePreview } from '~/composables/useInlineCapture'
-import { computeViewSummary, filterRecords, sortRecords } from '~/domain/views'
+import { useStockSessions } from '~/composables/useStockSessions'
+import { asListed, computeViewSummary, filterRecords, sortRecords } from '~/domain/views'
 import { isInventoryRecord } from '~/domain/stock'
 import { propList, quantityProp, TYPE_ICONS } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
@@ -43,15 +44,30 @@ const now = useNow()
 const propSheets = usePropSheets()
 const toggleRec = useToggleDone()
 const notify = useNotify()
+const { stockOpen, stockRecords, liveRecords } = useStockSessions(props)
 
 const colMenuKey = ref<string | null>(null)
+let pendingColAction: (() => void) | null = null
 const adding = ref(false)
+let wasAddingOnDown = false
+function onFootDown() {
+  wasAddingOnDown = adding.value
+}
+function onFootClick() {
+  if (!wasAddingOnDown && !adding.value) void startAdd()
+}
 const draft = ref('')
 const addInput = useTemplateRef<HTMLInputElement>('addInput')
 const { chips, skippedProps, drop, staysInside } = useInlineCapture(() => props.preview, draft, addInput)
 
+function rowPage(rec: Rec): Page {
+  return collecting.value ? (data.pages[rec.pageId] ?? props.page) : props.page
+}
+function isInv(rec: Rec): boolean {
+  return isInventoryRecord(rowPage(rec), props.view, asListed(rec, data.leaving))
+}
 function toggle(rec: Rec) {
-  toggleRec(rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: true })
+  toggleRec(rec, { page: rowPage(rec), view: props.view, readonly: props.readonly, purchase: true })
 }
 
 function patchView(patch: Partial<ViewDef>) {
@@ -59,6 +75,7 @@ function patchView(patch: Partial<ViewDef>) {
 }
 
 const collecting = computed(() => Boolean(props.view.from && props.view.from !== 'self'))
+const showAddProp = computed(() => !props.readonly && !collecting.value)
 
 function isColumnSorted(col: ListedProp): boolean {
   if (collecting.value) return false
@@ -96,41 +113,57 @@ function toggleNameSort() {
   }
 }
 
-function editColumn(col: ListedProp) {
+function queueColAction(run: () => void) {
+  pendingColAction = run
   colMenuKey.value = null
-  if (!col.prop) return
-  propSheets.edit(props.page.id, col.prop.id, { from: 'view' })
+}
+
+function runColAction() {
+  const run = pendingColAction
+  pendingColAction = null
+  run?.()
+}
+
+function editColumn(col: ListedProp) {
+  if (!col.prop) {
+    colMenuKey.value = null
+    return
+  }
+  const propId = col.prop.id
+  queueColAction(() => propSheets.edit(props.page.id, propId, { from: 'view' }))
 }
 
 function hideColumn(col: ListedProp) {
-  colMenuKey.value = null
   const pageId = props.page.id
   const viewId = props.view.id
-  if (col.key === 'due') {
-    const prevShown = [...props.view.shown]
-    patchView({ shown: prevShown.filter(k => k !== 'due') })
+  queueColAction(() => {
+    if (col.key === 'due') {
+      const prevShown = [...props.view.shown]
+      patchView({ shown: prevShown.filter(k => k !== 'due') })
+      notify(`Колонка «${col.name}» скрыта`, {
+        label: 'Отменить',
+        run: () => data.updateView(pageId, viewId, { shown: prevShown })
+      })
+      return
+    }
+    const prevHidden = [...(props.view.hiddenCols ?? [])]
+    if (!prevHidden.includes(col.key)) patchView({ hiddenCols: [...prevHidden, col.key] })
     notify(`Колонка «${col.name}» скрыта`, {
       label: 'Отменить',
-      run: () => data.updateView(pageId, viewId, { shown: prevShown })
+      run: () => data.updateView(pageId, viewId, { hiddenCols: prevHidden })
     })
-    return
-  }
-  const prevHidden = [...(props.view.hiddenCols ?? [])]
-  if (!prevHidden.includes(col.key)) patchView({ hiddenCols: [...prevHidden, col.key] })
-  notify(`Колонка «${col.name}» скрыта`, {
-    label: 'Отменить',
-    run: () => data.updateView(pageId, viewId, { hiddenCols: prevHidden })
   })
 }
 
 function hideNote() {
-  colMenuKey.value = null
   const pageId = props.page.id
   const viewId = props.view.id
-  patchView({ noteOff: true })
-  notify('Колонка «Заметка» скрыта', {
-    label: 'Отменить',
-    run: () => data.updateView(pageId, viewId, { noteOff: false })
+  queueColAction(() => {
+    patchView({ noteOff: true })
+    notify('Колонка «Заметка» скрыта', {
+      label: 'Отменить',
+      run: () => data.updateView(pageId, viewId, { noteOff: false })
+    })
   })
 }
 
@@ -155,22 +188,24 @@ function cancelAdd() {
 }
 
 const topRecords = computed(() => sortRecords(
-  filterRecords(props.records, props.view, data.leaving, now.value, props.page),
+  filterRecords(stockRecords(props.records), props.view, data.leaving, now.value, props.page),
   props.view.sort,
   { page: props.page, propId: props.view.sortProp, dir: props.view.sortDir }
 ))
+const liveTopRecords = computed(() => liveRecords(topRecords.value))
 const rows = computed(() => {
-  const records = topRecords.value
+  const records = liveTopRecords.value
   if (collecting.value) return records.map(rec => ({ rec, depth: 0 }))
   if (props.matches) return matchedRows(records, props.matches)
-  return listTree(records, id => data.subitemsOf(id).filter(r => r.pageId === props.page.id), new Set())
+  return listTree(records, id => liveRecords(data.subitemsOf(id).filter(r => r.pageId === props.page.id)), new Set())
 })
 const summary = computed(() => props.view.summary && computeViewSummary(
-  props.page, props.matches ? rows.value.map(row => row.rec) : topRecords.value, props.view.summary
+  props.page, props.matches ? rows.value.map(row => row.rec) : liveTopRecords.value, props.view.summary
 ))
 watch(() => rows.value.map(r => r.rec.id), ids => emit('visible-ids', ids), { immediate: true })
 watch(() => props.selecting, (on) => {
   if (on) {
+    pendingColAction = null
     colMenuKey.value = null
     cancelAdd()
   }
@@ -183,7 +218,7 @@ const cols = computed(() => propList(props.page).filter(p =>
 ))
 const showNote = computed(() => !props.view.noteOff)
 const quantityId = computed(() => quantityProp(props.page)?.id)
-const totalCols = computed(() => 1 + cols.value.length + (showNote.value ? 1 : 0) + (props.readonly ? 0 : 1))
+const totalCols = computed(() => 1 + cols.value.length + (showNote.value ? 1 : 0) + (showAddProp.value ? 1 : 0))
 
 function width(col: ListedProp): number {
   if (col.key === 'due' || col.type === 'date') return 160
@@ -204,7 +239,7 @@ function width(col: ListedProp): number {
   >
     <table
       class="w-full table-fixed border-separate border-spacing-0 text-record tabular-nums"
-      :style="{ minWidth: `${164 + cols.reduce((sum, col) => sum + width(col), 0) + (showNote ? 176 : 0) + (readonly ? 0 : 44)}px` }"
+      :style="{ minWidth: `${164 + cols.reduce((sum, col) => sum + width(col), 0) + (showNote ? 176 : 0) + (showAddProp ? 44 : 0)}px` }"
     >
       <colgroup>
         <col>
@@ -215,13 +250,13 @@ function width(col: ListedProp): number {
         >
         <col v-if="showNote">
         <col
-          v-if="!readonly"
+          v-if="showAddProp"
           style="width: 44px"
         >
       </colgroup>
       <thead>
         <tr class="bg-side text-left text-xs text-toned lg:text-13">
-          <th class="sticky left-0 z-10 h-8.5 min-w-38 border-r border-b border-line bg-side p-0 font-medium lg:h-9 lg:min-w-44">
+          <th class="sticky left-0 z-10 h-10 min-w-38 border-r border-b border-line bg-side p-0 font-medium lg:h-9 lg:min-w-44">
             <button
               v-if="selecting"
               type="button"
@@ -259,16 +294,17 @@ function width(col: ListedProp): number {
           <th
             v-for="c in cols"
             :key="c.key"
-            class="h-8.5 border-r border-b border-line bg-side p-0 font-medium lg:h-9"
+            class="h-10 border-r border-b border-line bg-side p-0 font-medium lg:h-9"
             :style="{ minWidth: `${width(c)}px` }"
           >
             <AdaptiveOverlay
-              v-if="!readonly"
+              v-if="!readonly && !selecting"
               :open="colMenuKey === c.key"
               :title="c.name"
               width="w-56"
               align="start"
               @update:open="v => colMenuKey = v ? c.key : null"
+              @closed="runColAction"
             >
               <template #trigger>
                 <button
@@ -293,7 +329,7 @@ function width(col: ListedProp): number {
                 <button
                   v-if="c.prop"
                   type="button"
-                  class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                  class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                   @click="editColumn(c)"
                 >
                   <UIcon
@@ -304,11 +340,11 @@ function width(col: ListedProp): number {
                 </button>
                 <div
                   v-if="!collecting"
-                  :class="c.prop ? 'mt-1 border-t border-default pt-1' : ''"
+                  :class="c.prop ? 'mt-1 border-t border-line pt-1' : ''"
                 >
                   <button
                     type="button"
-                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                    class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                     @click="sortColumn(c, 'asc')"
                   >
                     <UIcon
@@ -324,7 +360,7 @@ function width(col: ListedProp): number {
                   </button>
                   <button
                     type="button"
-                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed"
+                    class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-highlighted transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
                     @click="sortColumn(c, 'desc')"
                   >
                     <UIcon
@@ -341,7 +377,7 @@ function width(col: ListedProp): number {
                   <button
                     v-if="isColumnSorted(c)"
                     type="button"
-                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                    class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:min-h-9.5"
                     @click="clearSort"
                   >
                     <UIcon
@@ -351,10 +387,10 @@ function width(col: ListedProp): number {
                     <span>Сбросить сортировку</span>
                   </button>
                 </div>
-                <div :class="(c.prop || !collecting) ? 'mt-1 border-t border-default pt-1' : ''">
+                <div :class="(c.prop || !collecting) ? 'mt-1 border-t border-line pt-1' : ''">
                   <button
                     type="button"
-                    class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                    class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:min-h-9.5"
                     @click="hideColumn(c)"
                   >
                     <UIcon
@@ -379,15 +415,16 @@ function width(col: ListedProp): number {
           </th>
           <th
             v-if="showNote"
-            class="h-8.5 min-w-44 border-r border-b border-line bg-side p-0 font-medium lg:h-9"
+            class="h-10 min-w-44 border-r border-b border-line bg-side p-0 font-medium lg:h-9"
           >
             <AdaptiveOverlay
-              v-if="!readonly"
+              v-if="!readonly && !selecting"
               :open="colMenuKey === 'note'"
               title="Заметка"
               width="w-56"
               align="start"
               @update:open="v => colMenuKey = v ? 'note' : null"
+              @closed="runColAction"
             >
               <template #trigger>
                 <button
@@ -405,7 +442,7 @@ function width(col: ListedProp): number {
               <div class="flex flex-col pb-1">
                 <button
                   type="button"
-                  class="flex min-h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+                  class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:min-h-9.5"
                   @click="hideNote"
                 >
                   <UIcon
@@ -428,13 +465,14 @@ function width(col: ListedProp): number {
             </span>
           </th>
           <th
-            v-if="!readonly"
-            class="h-8.5 border-b border-line bg-side p-0 lg:h-9"
+            v-if="showAddProp"
+            class="h-10 border-b border-line bg-side p-0 lg:h-9"
           >
             <button
               type="button"
-              class="flex h-full w-full cursor-pointer items-center justify-center text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+              class="flex h-full w-full cursor-pointer items-center justify-center text-dimmed transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
               aria-label="Новое свойство"
+              :disabled="selecting"
               @click="propSheets.create(page.id, { from: 'view' })"
             >
               <UIcon
@@ -450,17 +488,17 @@ function width(col: ListedProp): number {
           v-for="{ rec: r, depth } in rows"
           :key="r.id"
           class="group/trow transition-colors"
-          :class="selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'hover:bg-card'"
+          :class="[selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'hover:bg-card', { 'animate-leave': r.id in data.leaving }]"
         >
           <td
-            class="sticky left-0 z-10 h-10 border-r border-b border-default p-0 transition-colors lg:h-11"
+            class="sticky left-0 z-10 h-11 border-r border-b border-line p-0 transition-colors lg:h-10"
             :class="[
               selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'bg-canvas group-hover/trow:bg-card',
               { 'group-last/trow:border-b-0': !canAdd || readonly || selecting }
             ]"
           >
             <div
-              class="flex h-[39px] w-full min-w-38 items-center overflow-hidden lg:h-[43px] lg:min-w-44"
+              class="flex h-[43px] w-full min-w-38 items-center overflow-hidden lg:h-[39px] lg:min-w-44"
               :style="{ paddingLeft: `${depth * 20}px` }"
             >
               <CheckBox
@@ -471,9 +509,9 @@ function width(col: ListedProp): number {
                 @toggle="e => emit('toggle-select', r.id, e.shiftKey)"
               />
               <RecordMark
-                v-else-if="!isInventoryRecord(page, view, r)"
+                v-else-if="!isInv(r)"
                 :rec="r"
-                :page="page"
+                :page="rowPage(r)"
                 area="tight"
                 @toggle="toggle(r)"
               />
@@ -483,8 +521,8 @@ function width(col: ListedProp): number {
               />
               <button
                 type="button"
-                class="h-[39px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted lg:h-[43px]"
-                :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done && !isInventoryRecord(page, view, r) }]"
+                class="h-[43px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted lg:h-[39px]"
+                :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done && !isInv(r) }]"
                 @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
               >
                 {{ r.text }}
@@ -494,40 +532,42 @@ function width(col: ListedProp): number {
           <td
             v-for="c in cols"
             :key="c.key"
-            class="h-10 border-r border-b border-default p-0 align-middle lg:h-11"
+            class="h-11 border-r border-b border-line p-0 align-middle lg:h-10"
             :class="{ 'group-last/trow:border-b-0': !canAdd || readonly || selecting }"
           >
             <TableCell
               :page="page"
               :rec="r"
               :column="c"
-              :readonly="readonly || selecting || (view.stock?.mode === 'buy' && c.key === view.stock.amountProp && r.id in data.leaving)"
+              :readonly="readonly || selecting || (collecting && c.key !== 'due' && r.pageId !== page.id) || (view.stock?.mode === 'buy' && c.key === view.stock.amountProp && r.id in data.leaving)"
+              @open-change="open => stockOpen(r.id, open)"
             />
           </td>
           <td
             v-if="showNote"
-            class="h-10 border-r border-b border-default px-3 text-toned lg:h-11"
+            class="h-11 border-r border-b border-line px-3 text-toned lg:h-10"
             :class="{ 'group-last/trow:border-b-0': !canAdd || readonly || selecting }"
           >
             <TableNoteCell
               :rec="r"
               :readonly="readonly || selecting"
               @open="selecting ? emit('toggle-select', r.id, false) : emit('open', r)"
+              @open-change="open => stockOpen(r.id, open)"
             />
           </td>
           <td
-            v-if="!readonly"
-            class="border-b border-default"
+            v-if="showAddProp"
+            class="border-b border-line"
             :class="{ 'group-last/trow:border-b-0': !canAdd || readonly || selecting }"
           />
         </tr>
       </tbody>
       <tfoot v-if="canAdd && !readonly && !selecting">
         <tr class="group/tfoot transition-colors hover:bg-hover">
-          <td class="sticky left-0 z-10 h-10 bg-canvas p-0 transition-colors group-hover/tfoot:bg-hover">
+          <td class="sticky left-0 z-10 h-11 bg-canvas p-0 transition-colors group-hover/tfoot:bg-hover lg:h-10">
             <div
               v-if="adding"
-              class="flex min-h-10 flex-col justify-center px-3"
+              class="flex min-h-11 flex-col justify-center px-3 lg:min-h-10"
               @focusout="!staysInside($event) && commitAdd(false)"
               @keydown.esc.stop="cancelAdd"
             >
@@ -564,8 +604,9 @@ function width(col: ListedProp): number {
           <td
             v-if="totalCols > 1"
             :colspan="totalCols - 1"
-            class="h-10 cursor-pointer"
-            @click="!adding && startAdd()"
+            class="h-11 cursor-pointer lg:h-10"
+            @pointerdown="onFootDown"
+            @click="onFootClick"
           />
         </tr>
       </tfoot>

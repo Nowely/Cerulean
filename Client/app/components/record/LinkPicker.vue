@@ -135,7 +135,7 @@ const groups = computed(() => {
         >
           <button
             type="button"
-            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left hover:bg-muted active:bg-pressed"
+            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-chip px-3 text-left hover:bg-hover active:bg-pressed"
             :aria-pressed="mention ? undefined : linked.has(idOf(h))"
             :aria-label="mention ? `Упомянуть «${h.kind === 'page' ? h.page.title || 'Без названия' : h.rec.text}»` : undefined"
             @click="choose(h)"

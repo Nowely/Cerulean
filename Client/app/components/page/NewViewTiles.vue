@@ -6,7 +6,7 @@ const emit = defineEmits<{ select: [layout: Layout] }>()
 </script>
 
 <template>
-  <div class="grid grid-cols-4 gap-2 px-2 pt-1 pb-3">
+  <div class="grid grid-cols-2 gap-2 px-2 pt-1 pb-3 min-[420px]:grid-cols-4">
     <button
       v-for="layout in LAYOUTS"
       :key="layout.value"

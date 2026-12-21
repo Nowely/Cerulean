@@ -55,7 +55,7 @@ const stepBtn = 'hit-y-44 relative flex shrink-0 cursor-pointer items-center jus
     <span class="flex shrink-0 items-center gap-1 transition-opacity lg:opacity-0 lg:group-hover/cell:opacity-100 lg:group-focus-within/cell:opacity-100">
       <button
         type="button"
-        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed disabled:cursor-default disabled:opacity-40 dark:border-line2"
+        class="hit-y-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed disabled:cursor-default disabled:opacity-40 dark:border-line2"
         :aria-label="props.minusLabel"
         :disabled="props.empty"
         @click.stop="emit('step', -1)"
@@ -65,7 +65,7 @@ const stepBtn = 'hit-y-44 relative flex shrink-0 cursor-pointer items-center jus
       <button
         ref="plusBtn"
         type="button"
-        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
+        class="hit-y-44 relative flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-item border border-line bg-chip text-xs text-highlighted transition-colors hover:bg-chip-pressed active:bg-pressed dark:border-line2"
         :aria-label="props.plusLabel"
         @click.stop="emit('step', 1)"
       >

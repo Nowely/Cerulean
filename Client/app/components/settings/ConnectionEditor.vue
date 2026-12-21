@@ -8,6 +8,7 @@ import { useRoute, useRouter } from '#imports'
 import type { Provider } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
+import { useScreen } from '~/composables/useScreen'
 import { checkConnection, modelOf, ModelError, PROVIDERS, type Connection } from '~/domain/model'
 import { startOpenRouter } from '~/domain/openrouter'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
@@ -15,8 +16,20 @@ import SegmentedControl from '../common/SegmentedControl.vue'
 
 const data = useDataStore()
 const notify = useNotify()
+const { isDesktop } = useScreen()
 const route = useRoute()
 const router = useRouter()
+
+function backMatchesWithout(param: string): boolean {
+  const back = window.history.state?.back
+  if (typeof back !== 'string') return false
+  try {
+    const prev = new URL(back, window.location.origin)
+    return prev.pathname === route.path && !prev.searchParams.has(param)
+  } catch {
+    return false
+  }
+}
 
 const open = computed({
   get: () => route.query.key !== undefined,
@@ -26,7 +39,7 @@ const open = computed({
       return
     }
     if (route.query.key === undefined) return
-    if (window.history.state?.back) router.back()
+    if (backMatchesWithout('key')) router.back()
     else {
       const { key: _, ...query } = route.query
       void router.replace({ query })
@@ -44,8 +57,10 @@ const shown = ref(false)
 const manual = ref(false)
 const checking = ref(false)
 const error = ref('')
+let checkSeq = 0
 
 watch(open, (v) => {
+  checkSeq++
   if (!v) return
   provider.value = data.settings.provider
   key.value = data.settings.apiKey
@@ -57,6 +72,7 @@ watch(open, (v) => {
 }, { immediate: true })
 // A key belongs to its service: another service starts empty, the saved one comes back with its own
 watch(provider, (p) => {
+  checkSeq++
   const saved = p === data.settings.provider
   key.value = saved ? data.settings.apiKey : ''
   modelId.value = saved ? data.settings.modelId : ''
@@ -82,33 +98,39 @@ const form = computed(() => provider.value !== 'openrouter' || manual.value)
 const saved = computed(() => !!data.settings.apiKey)
 
 async function save() {
-  if (!complete.value) return
+  if (!complete.value || checking.value) return
+  const snap: Connection = { ...conn.value }
+  const ticket = ++checkSeq
   checking.value = true
   try {
-    const result = await checkConnection(conn.value)
+    const result = await checkConnection(snap)
+    if (ticket !== checkSeq || !open.value) return
     if (result === 'ok') {
-      data.setSettings({ ...conn.value, keyState: 'ok' })
+      data.setSettings({ ...snap, keyState: 'ok' })
       open.value = false
-      notify(`Подключено: ${modelOf(conn.value)}`, undefined, 3000)
+      notify(`Подключено: ${modelOf(snap)}`, undefined, 3000)
     } else {
       error.value = result === 'key'
         ? 'Ключ не подошёл. Проверьте, что он скопирован целиком'
         : result === 'model'
-          ? `У ${info.value.name} нет модели «${modelOf(conn.value)}»`
-          : custom.value ? 'Не получилось: проверьте адрес, ключ и модель' : 'Сервис ответил ошибкой. Попробуйте ещё раз'
+          ? `У ${PROVIDERS[snap.provider].name} нет модели «${modelOf(snap)}»`
+          : snap.provider === 'custom' ? 'Не получилось: проверьте адрес, ключ и модель' : 'Сервис ответил ошибкой. Попробуйте ещё раз'
     }
   } catch (e) {
+    if (ticket !== checkSeq || !open.value) return
     if (!(e instanceof ModelError && e.reason === 'offline')) throw e
     // Offline: keep it, Авто checks it on the first real call
-    data.setSettings({ ...conn.value, keyState: 'unknown' })
+    data.setSettings({ ...snap, keyState: 'unknown' })
     open.value = false
     notify('Нет сети: подключение сохранено, проверится при первой записи', undefined, 4000)
   } finally {
-    checking.value = false
+    if (ticket === checkSeq) checking.value = false
   }
 }
 
 function remove() {
+  checkSeq++
+  checking.value = false
   data.setSettings({ apiKey: '', keyState: 'unknown' })
   open.value = false
   notify('Ключ удалён', undefined, 4000)
@@ -116,8 +138,14 @@ function remove() {
 
 const signingIn = ref(false)
 async function signIn() {
+  if (signingIn.value) return
   signingIn.value = true
-  await startOpenRouter(`${window.location.origin}/settings`)
+  try {
+    await startOpenRouter(`${window.location.origin}/settings`)
+  } catch {
+    signingIn.value = false
+    notify('Не удалось открыть вход через OpenRouter. Попробуйте ещё раз', undefined, 4000)
+  }
 }
 
 defineExpose({ open: () => open.value = true })
@@ -128,6 +156,7 @@ defineExpose({ open: () => open.value = true })
     v-model:open="open"
     title="Подключение"
     dialog
+    no-back-layer
   >
     <form
       class="flex flex-col gap-2.5 px-2 pt-1 pb-2"
@@ -164,7 +193,7 @@ defineExpose({ open: () => open.value = true })
         <button
           v-if="!manual"
           type="button"
-          class="-mx-1 flex h-10 cursor-pointer items-center gap-0.5 self-start rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-muted hover:text-highlighted active:bg-pressed lg:h-8"
+          class="-mx-1 flex h-11 cursor-pointer items-center gap-0.5 self-start rounded-item px-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed lg:h-8"
           :aria-expanded="manual"
           @click="manual = true"
         >
@@ -220,7 +249,9 @@ defineExpose({ open: () => open.value = true })
                 variant="ghost"
                 square
                 size="sm"
+                class="hit-44 relative"
                 :aria-label="shown ? 'Скрыть ключ' : 'Показать ключ'"
+                :title="isDesktop ? (shown ? 'Скрыть ключ' : 'Показать ключ') : undefined"
                 :aria-pressed="shown"
                 @click="shown = !shown"
               />
@@ -267,7 +298,7 @@ defineExpose({ open: () => open.value = true })
           class="text-accent-ink underline underline-offset-2"
         >Где взять ключ</a>
       </p>
-      <div class="flex items-center gap-2 pt-1">
+      <div class="flex flex-wrap items-center gap-2 pt-1">
         <UButton
           v-if="saved"
           color="error"

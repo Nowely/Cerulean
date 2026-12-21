@@ -721,4 +721,17 @@ describe('Data store inline option creation and page hasDone toggle', () => {
     expect(subitemsDisplayOf({ ...base, subitemsDisplay: 'always' })).toBe('always')
     expect(subitemsDisplayOf({ ...base, subitemsDisplay: 'never' })).toBe('never')
   })
+
+  it('deduplicates addPropOption across Cyrillic ё/е and exports orphaned-section pages in toMarkdown', async () => {
+    const data = useDataStore()
+    await data.init()
+    const page = data.createPage({ title: 'Фильмы', sectionId: 'deleted-section' })
+    const tag = data.addProp(page.id, { name: 'Жанр', type: 'select', options: [{ id: 'o1', name: 'Фэнтези', color: 'blue' }] })!
+    const first = data.addPropOption(page.id, tag.id, 'Сёнен')!
+    const folded = data.addPropOption(page.id, tag.id, 'сенен')!
+    expect(folded.id).toBe(first.id)
+    expect(data.pages[page.id]!.props.find(p => p.id === tag.id)!.options).toHaveLength(2)
+    const md = toMarkdown([data.pages[page.id]!], [], [], NOW)
+    expect(md).toContain('### Фильмы')
+  })
 })

@@ -28,6 +28,7 @@ const emit = defineEmits<{
 
 const { isDesktop } = useScreen()
 const dueOpen = ref(false)
+let pendingDue: Due | null | undefined
 
 const allPicked = computed(() => props.total > 0 && props.count >= props.total)
 const doneLabel = computed(() => props.allDone
@@ -35,8 +36,15 @@ const doneLabel = computed(() => props.allDone
   : (props.shop ? 'Куплено' : 'Сделано'))
 
 function onPickDue(due: Due | null) {
+  pendingDue = due
   dueOpen.value = false
-  emit('due', due)
+}
+
+function flushDue() {
+  if (pendingDue === undefined) return
+  const next = pendingDue
+  pendingDue = undefined
+  emit('due', next)
 }
 </script>
 
@@ -54,7 +62,7 @@ function onPickDue(due: Due | null) {
       <button
         v-if="total > 0"
         type="button"
-        class="hit-44 relative shrink-0 cursor-pointer rounded-item px-2 py-1 text-13 font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
+        class="hit-y-44 relative min-h-9 shrink-0 cursor-pointer rounded-item px-2 py-1 text-13 font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
         data-bulk-toggle-all
         @click="emit('toggleAll')"
       >
@@ -62,7 +70,7 @@ function onPickDue(due: Due | null) {
       </button>
       <button
         type="button"
-        class="hit-44 relative ml-auto inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-item px-2 text-13 font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+        class="hit-y-44 relative ml-auto inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-item px-2 text-13 font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
         data-bulk-cancel
         @click="emit('cancel')"
       >
@@ -98,6 +106,7 @@ function onPickDue(due: Due | null) {
         width="w-84"
         :side="isDesktop ? 'top' : 'bottom'"
         align="start"
+        @closed="flushDue"
       >
         <template #trigger>
           <button
@@ -127,7 +136,7 @@ function onPickDue(due: Due | null) {
 
       <button
         type="button"
-        class="flex min-h-11 min-w-max cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-11 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:min-h-9.5 lg:flex-row lg:gap-1.5 lg:rounded-chip lg:px-2.5 lg:text-13"
+        class="flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-11 font-medium text-highlighted transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-40 lg:min-h-9.5 lg:flex-row lg:gap-1.5 lg:rounded-chip lg:px-2.5 lg:text-13"
         :disabled="!count"
         data-bulk-move
         @click="emit('move')"
@@ -136,7 +145,7 @@ function onPickDue(due: Due | null) {
           name="i-lucide-folder-input"
           class="size-4 shrink-0 text-toned"
         />
-        <span>Переместить</span>
+        <span class="max-w-full truncate">Переместить</span>
       </button>
 
       <button

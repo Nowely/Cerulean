@@ -18,6 +18,8 @@ const AFTER_CHANGE_MS = 2000
 const EVERY_MS = 30_000
 /** The same failure this many times in a row stops sync and says so (item 12) */
 const STOP_AFTER = 3
+/** Cap consecutive 412 conflict retries inside a single roundTrip so a busy or buggy server cannot spin forever */
+const MAX_CONFLICT_RETRIES = 3
 
 /** What «Подключить» can answer besides success (item 7) */
 export type ConnectFail = 'key' | 'access' | 'reach' | 'offline' | 'storage'
@@ -53,6 +55,10 @@ export const useCloudStore = defineStore('cloud', () => {
   const data = useDataStore()
   const meta = computed(() => data.cloud)
   const on = computed(() => !!meta.value)
+  const connectionKey = computed(() => {
+    const m = meta.value
+    return m ? [m.endpoint, m.region, m.bucket, m.keyId, m.secret, m.device].join('\0') : null
+  })
   const online = ref(typeof navigator === 'undefined' || navigator.onLine !== false)
 
   // Refreshing the last check time alone must not rescan all rows in Settings.
@@ -119,6 +125,7 @@ export const useCloudStore = defineStore('cloud', () => {
 
   /** Bumped whenever the connection changes: what a round trip of an older one brings is left out */
   let session = 0
+  let knownConnection: string | null = connectionKey.value
   let fails: { reason: S3Fail | null, n: number } = { reason: null, n: 0 }
   let again = false
 
@@ -158,22 +165,23 @@ export const useCloudStore = defineStore('cloud', () => {
     await data.patchCloud(m, { etag, at: Date.now(), synced, error: null, newer })
   }
 
-  async function failed(e: unknown, m: CloudMeta) {
+  async function failed(e: unknown, m: CloudMeta, canRetryConflict = false): Promise<boolean> {
     const reason: S3Fail = e instanceof S3Error ? e.reason : 'reach'
     if (reason === 'offline') {
       online.value = false
-      return
+      return false
     }
-    // Someone wrote between the read and the write: read again at once
-    if (reason === 'conflict') {
+    // Someone wrote between the read and the write: read again immediately up to MAX_CONFLICT_RETRIES
+    if (reason === 'conflict' && canRetryConflict) {
       again = true
-      return
+      return true
     }
     fails = fails.reason === reason ? { reason, n: fails.n + 1 } : { reason, n: 1 }
     if (fails.n >= STOP_AFTER && m.error === null) {
       const error: SyncError = reason === 'key' || reason === 'access' ? reason : 'reach'
       await data.patchCloud(m, { error })
     }
+    return false
   }
 
   /** A key that stopped working or lost its rights waits for «Ввести ключ заново»; a bucket that does not answer is tried again */
@@ -188,6 +196,7 @@ export const useCloudStore = defineStore('cloud', () => {
       return current
     }
     const run = async () => {
+      let conflicts = 0
       do {
         again = false
         const m = data.cloud
@@ -195,9 +204,13 @@ export const useCloudStore = defineStore('cloud', () => {
         const mine = session
         try {
           await once(m, mine)
+          conflicts = 0
           fails = { reason: null, n: 0 }
         } catch (e) {
-          if (mine === session && data.cloud === m) await failed(e, m)
+          if (mine === session && data.cloud === m) {
+            if (await failed(e, m, conflicts < MAX_CONFLICT_RETRIES)) conflicts++
+            else conflicts = 0
+          }
         }
       } while (again)
     }
@@ -232,9 +245,16 @@ export const useCloudStore = defineStore('cloud', () => {
       watch(slot.get, v => themeChanged(v))
     }
     data.onChange(() => schedule())
-    // Connected in another tab: this one runs it from now on if it leads
-    watch(on, (v) => {
-      if (v && leader) schedule(0)
+    // Connected, rekeyed, switched bucket, or disconnected in another tab: reset state and wake leader cleanly
+    knownConnection = connectionKey.value
+    watch(connectionKey, (next) => {
+      if (next === knownConnection) return
+      knownConnection = next
+      session++
+      clearTimeout(soon)
+      fails = { reason: null, n: 0 }
+      plainWrites = false
+      if (next && leader) schedule(0)
     })
     if (typeof window === 'undefined') {
       leader = true
@@ -296,10 +316,12 @@ export const useCloudStore = defineStore('cloud', () => {
     if (startedIn !== session) return { ok: false, reason: 'storage' }
     const result = await commit({ ...cfg, device, etag: got.etag, at: Date.now(), error: null, newer: there.newer }, there.side).catch(() => null)
     if (!result) return { ok: false, reason: 'storage' }
+    knownConnection = connectionKey.value
     const mine = ++session
     clearTimeout(soon)
     applyTheme(result.theme)
     fails = { reason: null, n: 0 }
+    plainWrites = false
     const m = data.cloud!
     if (result.upload) {
       try {
@@ -330,11 +352,17 @@ export const useCloudStore = defineStore('cloud', () => {
     const was = data.cloud
     session++
     clearTimeout(soon)
+    fails = { reason: null, n: 0 }
+    plainWrites = false
     data.setCloud(null)
+    knownConnection = connectionKey.value
     return () => {
       if (data.cloud || !was) return
       session++
+      fails = { reason: null, n: 0 }
+      plainWrites = false
       data.setCloud(was)
+      knownConnection = connectionKey.value
       void roundTrip()
     }
   }

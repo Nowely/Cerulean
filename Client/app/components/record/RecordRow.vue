@@ -651,7 +651,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
         >
           <button
             type="button"
-            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-default bg-default text-highlighted active:bg-pressed"
+            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-line bg-default text-highlighted active:bg-pressed"
             :aria-label="`Меньше: ${rec.text}`"
             :disabled="selecting"
             @click="step(-1)"
@@ -667,7 +667,7 @@ const suggested = computed(() => movePop.value && journal.hasModel() ? journal.g
           >{{ stock.value }}</span>
           <button
             type="button"
-            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-default bg-default text-highlighted active:bg-pressed"
+            class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-line bg-default text-highlighted active:bg-pressed"
             :aria-label="`Больше: ${rec.text}`"
             :disabled="selecting"
             @click="step(1)"

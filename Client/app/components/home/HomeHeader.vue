@@ -122,7 +122,7 @@ onBeforeUnmount(() => {
     <h1 class="min-w-0 flex-1">
       <button
         type="button"
-        class="inline-flex max-w-full cursor-pointer items-center truncate rounded-item text-left text-title text-highlighted"
+        class="hit-y-44 relative inline-flex max-w-full cursor-pointer items-center truncate rounded-item text-left text-title text-highlighted"
         @click="emit('top')"
       >
         <span class="truncate">Главная</span>
@@ -135,7 +135,7 @@ onBeforeUnmount(() => {
     >
       <button
         type="button"
-        class="hit-44 relative flex size-8.5 cursor-pointer items-center justify-center rounded-item transition-colors active:bg-pressed"
+        class="hit-y-44 relative flex size-9.5 cursor-pointer items-center justify-center rounded-item transition-colors active:bg-pressed lg:size-8.5"
         :class="[sign === 'warn' ? 'text-warn-ink' : 'text-toned', side ? 'hover:bg-side-hover' : 'hover:bg-hover']"
         :aria-label="signLabel"
         data-sync-sign
@@ -154,7 +154,7 @@ onBeforeUnmount(() => {
     >
       <button
         type="button"
-        class="hit-44 relative flex size-8.5 cursor-pointer items-center justify-center rounded-item text-toned transition-colors active:bg-pressed"
+        class="hit-y-44 relative flex size-9.5 cursor-pointer items-center justify-center rounded-item text-toned transition-colors active:bg-pressed lg:size-8.5"
         :class="side ? 'hover:bg-side-hover hover:text-highlighted' : 'hover:bg-hover hover:text-highlighted'"
         aria-label="Найти"
         @click="find.open()"
@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
     >
       <NuxtLink
         to="/settings"
-        class="hit-44 relative flex size-8.5 cursor-pointer items-center justify-center rounded-item transition-colors active:bg-pressed"
+        class="hit-y-44 relative flex size-9.5 cursor-pointer items-center justify-center rounded-item transition-colors active:bg-pressed lg:size-8.5"
         :class="onSettings ? 'bg-side-sel text-highlighted' : side ? 'text-toned hover:bg-side-hover hover:text-highlighted' : 'text-toned hover:bg-hover hover:text-highlighted'"
         :aria-label="updateWaiting ? 'Настройки — есть обновление' : 'Настройки'"
         :aria-current="onSettings ? 'page' : undefined"
@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
       <button
         ref="button"
         type="button"
-        class="hit-44 relative flex size-8.5 cursor-pointer items-center justify-center rounded-item text-toned transition-colors active:bg-pressed"
+        class="hit-y-44 relative flex size-9.5 cursor-pointer items-center justify-center rounded-item text-toned transition-colors active:bg-pressed lg:size-8.5"
         :class="side ? 'hover:bg-side-hover hover:text-highlighted' : 'hover:bg-hover hover:text-highlighted'"
         aria-label="Меню Главной"
         aria-haspopup="menu"
@@ -237,7 +237,7 @@ onBeforeUnmount(() => {
             v-for="v in VIEWS"
             :key="v.value"
             type="button"
-            class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
+            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:min-h-9.5 lg:hover:bg-hover"
             role="menuitemradio"
             :aria-checked="view === v.value"
             @click="pick(() => setView(v.value))"
@@ -261,7 +261,7 @@ onBeforeUnmount(() => {
             v-for="g in go"
             :key="g.label"
             type="button"
-            class="flex h-9.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:hover:bg-hover"
+            class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left text-sm text-highlighted outline-none transition-colors focus-visible:bg-hover active:bg-pressed lg:min-h-9.5 lg:hover:bg-hover"
             role="menuitem"
             @click="pick(g.run)"
           >

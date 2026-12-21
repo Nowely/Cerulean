@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { PropDef, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNow } from '~/composables/useNow'
@@ -23,8 +23,10 @@ const props = withDefaults(defineProps<{
   readonly?: boolean
   /** Notion 2-column property row: left column already shows label & icon, and numbers show inline −/+ steppers */
   table?: boolean
-}>(), { due: false, readonly: false, table: false })
-const emit = defineEmits<{ closed: [] }>()
+  /** Quiet spreadsheet table cell: blank when empty, no per-cell icons, full-cell hit area */
+  cell?: boolean
+}>(), { due: false, readonly: false, table: false, cell: false })
+const emit = defineEmits<{ 'closed': [], 'open-change': [open: boolean] }>()
 const data = useDataStore()
 const now = useNow()
 const notify = useNotify()
@@ -34,6 +36,12 @@ const input = useTemplateRef<HTMLInputElement>('input')
 const dueButton = useTemplateRef<InstanceType<typeof DueButton>>('dueButton')
 const choosing = ref(false)
 const stockOpen = ref(false)
+const dueOpen = ref(false)
+const sessionOpen = computed(() => choosing.value || editing.value || stockOpen.value || dueOpen.value)
+watch(sessionOpen, on => emit('open-change', on))
+onBeforeUnmount(() => {
+  if (sessionOpen.value) emit('open-change', false)
+})
 const page = computed(() => data.pages[props.rec.pageId])
 const stock = computed(() => page.value?.stocks?.find(s => s.amountProp === props.prop?.id && s.normProp === props.prop?.normProp))
 
@@ -136,9 +144,10 @@ defineExpose({
     v-if="due"
     ref="dueButton"
     :rec="rec"
-    :variant="table ? 'table' : 'card'"
+    :variant="cell ? 'cell' : table ? 'table' : 'card'"
     :readonly="readonly"
     @closed="emit('closed')"
+    @open-change="v => dueOpen = v"
   />
 
   <!-- System timestamps («Время создания», «Время изменения»): always read-only -->
@@ -230,15 +239,23 @@ defineExpose({
     <template #trigger>
       <button
         type="button"
-        class="hit-y-44 relative flex min-w-0 cursor-pointer items-center gap-1.5 rounded-item text-left transition-colors hover:bg-hover active:bg-pressed"
-        :aria-label="`${prop.name}: ${text || 'Добавить'}`"
+        class="flex min-w-0 cursor-pointer items-center text-left transition-colors"
+        :aria-label="cell ? `${prop.name}: ${text || 'Добавить'} — ${rec.text}` : `${prop.name}: ${text || 'Добавить'}`"
         :class="[
           text ? 'text-highlighted' : 'text-toned',
-          table ? '-ml-2 min-h-8 px-2' : 'min-h-7'
+          cell ? 'h-full w-full' : 'hit-y-44 relative gap-1.5 rounded-item hover:bg-hover active:bg-pressed',
+          !cell && (table ? '-ml-2 min-h-8 px-2' : 'min-h-7')
         ]"
         :aria-expanded="choosing"
       >
-        <span class="flex items-center gap-1.5"><UIcon
+        <span
+          v-if="cell"
+          class="truncate"
+        >{{ text }}</span>
+        <span
+          v-else
+          class="flex items-center gap-1.5"
+        ><UIcon
           v-if="!table"
           :name="TYPE_ICONS[prop.type]"
           class="size-4 shrink-0"
@@ -258,12 +275,12 @@ defineExpose({
   />
   <span
     v-else-if="sheeted"
-    class="flex items-center gap-1.5 text-highlighted"
+    class="flex min-w-0 items-center gap-1.5 text-highlighted"
   ><UIcon
-    v-if="!table"
+    v-if="!table && !cell"
     :name="TYPE_ICONS[prop!.type]"
     class="size-4 shrink-0"
-  />{{ text }}</span>
+  /><span class="truncate">{{ text }}</span></span>
 
   <!-- Text, URL, and a number being edited: inline field -->
   <input

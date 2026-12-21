@@ -28,47 +28,87 @@ const open = computed({
 useBackLayer(() => !isDesktop.value && open.value, () => {
   open.value = false
 })
-watch(open, (v) => {
-  if (v) q.value = ''
-})
 
-/** Desktop: a popover at its button; the rest of the screen stays as it is (no scrim) */
-const anchor = computed(() => isDesktop.value && ui.picker?.anchor?.isConnected ? ui.picker.anchor : null)
-/** The button's box; when a re-render swaps the button (a row's lazy tooltips) the popover stays where it was */
-const reference = computed(() => {
-  const el = anchor.value
-  if (!el) return null
-  let last = el.getBoundingClientRect()
-  return { getBoundingClientRect: () => el.isConnected ? (last = el.getBoundingClientRect()) : last }
-})
+interface PickerSession {
+  title: string
+  subtitle?: string
+  current?: string
+  anchored: boolean
+  align: 'start' | 'end'
+  reference: { getBoundingClientRect: () => DOMRect } | null
+}
+const session = ref<PickerSession | null>(null)
 /** Under the button from its left edge when that fits in the column, else its right edge lines up with the button's */
 function alignAt(el: HTMLElement) {
   const box = (el.closest('main') ?? document.body).getBoundingClientRect()
   return el.getBoundingClientRect().left + 380 <= box.right - 16 ? 'start' as const : 'end' as const
 }
+watch(() => ui.picker, (next) => {
+  if (!next) return
+  q.value = ''
+  const el = isDesktop.value && next.anchor?.isConnected ? next.anchor : null
+  let last = el?.getBoundingClientRect()
+  session.value = {
+    title: next.title,
+    subtitle: next.subtitle,
+    current: next.current,
+    anchored: !!el,
+    align: el ? alignAt(el) : 'start',
+    reference: el ? { getBoundingClientRect: () => el.isConnected ? (last = el.getBoundingClientRect()) : last! } : null
+  }
+}, { immediate: true })
+
+const anchored = computed(() => isDesktop.value && !!session.value?.anchored && !!session.value.reference)
+function clearSession() {
+  if (!open.value) session.value = null
+}
+function onOpenAutoFocus(e: Event) {
+  e.preventDefault()
+  field.value?.inputRef?.focus()
+}
+function onEscapeKeyDown(e: KeyboardEvent) {
+  if (!q.value) return
+  e.preventDefault()
+  q.value = ''
+}
+
 const container = computed(() => {
-  if (anchor.value && reference.value) {
+  if (anchored.value && session.value?.reference) {
     return {
       is: UPopover,
       props: {
-        reference: reference.value,
+        reference: session.value.reference,
         content: {
           'side': 'bottom' as const,
-          'align': alignAt(anchor.value),
+          'align': session.value.align,
           'sideOffset': 6,
           'collisionPadding': 16,
-          'aria-label': [ui.picker?.title, ui.picker?.subtitle].filter(Boolean).join(': '),
-          'onOpenAutoFocus': (e: Event) => {
-            e.preventDefault()
-            field.value?.inputRef?.focus()
-          }
+          'aria-label': [session.value.title, session.value.subtitle].filter(Boolean).join(': '),
+          onOpenAutoFocus,
+          'onCloseAutoFocus': clearSession,
+          onEscapeKeyDown
         },
         ui: { content: 'w-95' }
       }
     }
   }
-  if (isDesktop.value) return { is: UModal, props: { title: ui.picker?.title ?? 'Выбрать страницу', ui: { content: 'max-w-95' } } }
-  return { is: UDrawer, props: { title: ui.picker?.title ?? 'Выбрать страницу' } }
+  if (isDesktop.value) {
+    return {
+      is: UModal,
+      props: {
+        title: session.value?.title ?? 'Выбрать страницу',
+        ui: { content: 'max-w-95' },
+        content: { onOpenAutoFocus, onCloseAutoFocus: clearSession, onEscapeKeyDown }
+      }
+    }
+  }
+  return {
+    is: UDrawer,
+    props: {
+      title: session.value?.title ?? 'Выбрать страницу',
+      content: { onCloseAutoFocus: clearSession, onEscapeKeyDown }
+    }
+  }
 })
 
 const choosable = computed(() => pickable(data.livePages))
@@ -78,7 +118,7 @@ const groups = computed<PickGroup[]>(() => pickerGroups({
   pages: data.livePages,
   sections: data.sectionList,
   query: q.value,
-  current: ui.picker?.current
+  current: session.value?.current
 }))
 
 const nothing = computed(() => !!q.value.trim() && !groups.value.length)
@@ -109,30 +149,30 @@ const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-ch
     <template #content>
       <div
         class="flex flex-col"
-        :class="anchor ? 'max-h-[min(30rem,var(--reka-popover-content-available-height))] px-2 pt-3 pb-2' : 'max-h-[85dvh] max-lg:h-[85dvh] lg:max-h-[70dvh]'"
+        :class="anchored ? 'max-h-[min(30rem,var(--reka-popover-content-available-height))] px-2 pt-3 pb-2' : 'max-h-[85dvh] max-lg:h-[85dvh] lg:max-h-[70dvh]'"
       >
         <div
           class="flex shrink-0 items-start gap-2"
-          :class="anchor ? 'pr-2 pb-2.5 pl-2' : 'min-h-11 pr-6 pl-6 lg:pt-3 lg:pr-5 lg:pl-5'"
+          :class="anchored ? 'pr-2 pb-2.5 pl-2' : 'min-h-11 pr-6 pl-6 lg:pt-3 lg:pr-5 lg:pl-5'"
         >
           <div
             class="min-w-0 flex-1"
-            :class="anchor ? '' : 'lg:py-1.5'"
+            :class="anchored ? '' : 'lg:py-1.5'"
           >
             <h2 class="text-sheet leading-snug text-highlighted">
-              {{ ui.picker?.title }}
+              {{ session?.title }}
             </h2>
             <p
-              v-if="ui.picker?.subtitle"
+              v-if="session?.subtitle"
               class="truncate text-sm text-toned"
             >
-              {{ ui.picker.subtitle }}
+              {{ session.subtitle }}
             </p>
           </div>
         </div>
         <div
           class="shrink-0"
-          :class="anchor ? 'px-1 pb-1' : 'px-3 pt-2 pb-1 lg:pt-1'"
+          :class="anchored ? 'px-1 pb-1' : 'px-3 pt-2 pb-1 lg:pt-1'"
         >
           <UInput
             ref="field"
@@ -147,7 +187,7 @@ const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-ch
         </div>
         <div
           class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-          :class="anchor ? 'pb-1' : 'px-1 pb-[max(env(safe-area-inset-bottom),0.75rem)] lg:px-2'"
+          :class="anchored ? 'pb-1' : 'px-1 pb-[max(env(safe-area-inset-bottom),0.75rem)] lg:px-2'"
           data-vaul-no-drag
         >
           <section
@@ -157,7 +197,7 @@ const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-ch
           >
             <h3
               class="pb-1 text-cap text-toned"
-              :class="anchor ? 'px-2 pt-2.5' : 'px-3 pt-4.5 lg:pt-3'"
+              :class="anchored ? 'px-2 pt-2.5' : 'px-3 pt-4.5 lg:pt-3'"
             >
               {{ g.label }}
             </h3>
@@ -170,7 +210,7 @@ const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-ch
                   type="button"
                   class="text-highlighted"
                   :class="row"
-                  :aria-current="p.id === ui.picker?.current || undefined"
+                  :aria-current="p.id === session?.current || undefined"
                   @click="pick(p.id)"
                 >
                   <PageTile
@@ -180,7 +220,7 @@ const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-ch
                   />
                   <span class="min-w-0 flex-1 truncate">{{ p.title || 'Без названия' }}</span>
                   <UIcon
-                    v-if="p.id === ui.picker?.current"
+                    v-if="p.id === session?.current"
                     name="i-lucide-check"
                     class="size-4.5 text-accent"
                   />
@@ -195,7 +235,7 @@ const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-ch
           <p
             v-if="nothing"
             class="pt-4 pb-2 text-meta text-toned"
-            :class="anchor ? 'px-2' : 'px-3'"
+            :class="anchored ? 'px-2' : 'px-3'"
           >
             Ничего не нашлось
           </p>

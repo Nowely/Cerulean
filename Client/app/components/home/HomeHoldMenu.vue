@@ -17,14 +17,16 @@ const router = useRouter()
 const data = useDataStore()
 const ui = useUiStore()
 const notify = useNotify()
-const itemClass = 'flex h-10.5 w-full items-center gap-3 rounded-item px-2.5 text-left text-sm outline-none focus-visible:bg-hover active:bg-pressed disabled:cursor-not-allowed'
+const itemClass = 'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 py-1.5 text-left text-sm outline-none hover:bg-hover focus-visible:bg-hover active:bg-pressed disabled:cursor-not-allowed'
 const own = computed(() => props.page.kind === 'page')
 const above = computed(() => props.rect.top + props.rect.height / 2 > window.innerHeight / 2)
 const cardStyle = computed(() => ({ left: `${props.rect.left}px`, top: `${props.rect.top}px`, width: `${props.rect.width}px`, transform: props.offset ? `translate(${props.offset.x}px, ${props.offset.y}px) scale(1.04)` : undefined }))
 const menuStyle = computed(() => ({
   left: `${Math.max(8, Math.min(props.rect.left, window.innerWidth - 264))}px`,
   top: `${above.value ? props.rect.top - 8 : props.rect.bottom + 8}px`,
-  maxHeight: `${Math.max(0, above.value ? props.rect.top - 16 : window.innerHeight - props.rect.bottom - 16)}px`,
+  maxHeight: above.value
+    ? `calc(${Math.max(0, props.rect.top - 16)}px - env(safe-area-inset-top, 0px))`
+    : `calc(${Math.max(0, window.innerHeight - props.rect.bottom - 16)}px - env(safe-area-inset-bottom, 0px))`,
   transform: above.value ? 'translateY(-100%)' : undefined
 }))
 
@@ -142,7 +144,7 @@ onBeforeUnmount(() => {
         >
           <UIcon
             name="i-lucide-pen-line"
-            class="size-4.5 shrink-0 text-dimmed"
+            class="size-4.5 shrink-0 text-toned"
           />Записать сюда
         </button>
         <button
@@ -155,7 +157,7 @@ onBeforeUnmount(() => {
         >
           <UIcon
             name="i-lucide-pencil"
-            class="size-4.5 shrink-0 text-dimmed"
+            class="size-4.5 shrink-0 text-toned"
           />Переименовать
         </button>
         <button
@@ -168,7 +170,7 @@ onBeforeUnmount(() => {
         >
           <UIcon
             name="i-lucide-palette"
-            class="size-4.5 shrink-0 text-dimmed"
+            class="size-4.5 shrink-0 text-toned"
           />Значок и цвет
         </button>
         <button
@@ -181,7 +183,7 @@ onBeforeUnmount(() => {
         >
           <UIcon
             name="i-lucide-star"
-            class="size-4.5 shrink-0 text-dimmed"
+            class="size-4.5 shrink-0 text-toned"
           />{{ page.favorite === null ? 'Добавить в избранное' : 'Убрать из избранного' }}
         </button>
         <div
@@ -199,7 +201,7 @@ onBeforeUnmount(() => {
         >
           <UIcon
             name="i-lucide-folder-input"
-            class="size-4.5 shrink-0 text-dimmed"
+            class="size-4.5 shrink-0 text-toned"
           />Переместить в секцию
         </button>
         <button
@@ -211,7 +213,7 @@ onBeforeUnmount(() => {
         >
           <UIcon
             name="i-lucide-copy"
-            class="size-4.5 shrink-0 text-dimmed"
+            class="size-4.5 shrink-0 text-toned"
           />Скопировать как текст
         </button>
         <template v-if="own">

@@ -1483,4 +1483,54 @@ describe('two devices on one bucket', () => {
     expect(a.data.cloud).toBe(null)
     expect(bucketFile().pages.length).toBeGreaterThan(0)
   })
+
+  it('caps consecutive 412 conflict retries in a single roundTrip instead of looping forever', async () => {
+    const a = await device({ manual: true })
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    const baseFetch = s3.fetch
+    let conflictPuts = 0
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'PUT' && String(input).endsWith(DATA_KEY)) {
+        conflictPuts++
+        return Promise.resolve(new Response('Precondition Failed', { status: 412 }))
+      }
+      return baseFetch(input, init)
+    })
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'Конфликт' })
+    await a.cloud.roundTrip()
+    // Initial attempt + 3 conflict retries = 4 PUTs, then yields instead of spinning indefinitely
+    expect(conflictPuts).toBe(4)
+  })
+
+  it('resets plainWrites fallback when connecting to a new bucket or reconnecting', async () => {
+    const a = await device({ manual: true })
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    const baseFetch = s3.fetch
+    let rejectConditional = true
+    const seenIfMatch: (string | null)[] = []
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const headers = new Headers(init?.headers)
+      if (method === 'PUT' && String(input).endsWith(DATA_KEY)) {
+        const cond = headers.get('if-match') ?? headers.get('if-none-match')
+        seenIfMatch.push(cond)
+        if (rejectConditional && cond) return Promise.resolve(new Response('Not Implemented', { status: 501 }))
+      }
+      return baseFetch(input, init)
+    })
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'На старом сервере' })
+    await a.cloud.roundTrip()
+    // 501 triggered fallback to unconditional PUT
+    expect(seenIfMatch).toEqual([expect.any(String), null])
+
+    // Reconnecting to a bucket that supports conditional writes must try conditional PUT again
+    rejectConditional = false
+    seenIfMatch.length = 0
+    a.cloud.disconnect()
+    expect((await a.cloud.connect(FORM)).ok).toBe(true)
+    a.data.addRecord({ pageId: a.data.inbox.id, text: 'На новом сервере' })
+    await a.cloud.roundTrip()
+    expect(seenIfMatch.at(-1)).toBeTruthy()
+  })
 })

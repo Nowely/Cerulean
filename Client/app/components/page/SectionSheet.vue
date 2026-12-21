@@ -52,9 +52,10 @@ function createAndMove(name: string) {
           class="size-4.5 text-accent"
         />
       </button>
-      <div class="mt-1 border-t border-default pt-1">
+      <div class="mt-1 border-t border-line pt-1">
         <AddRow
           label="Новая секция"
+          :submit-on-blur="false"
           @add="createAndMove"
         />
       </div>

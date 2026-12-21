@@ -76,6 +76,10 @@ async function add() {
 async function replace() {
   if (!props.file || busy.value) return
   const file = props.file
+  if (data.storageError) {
+    reportFailure(file, 'Хранилище недоступно — заменить данные сейчас нельзя')
+    return
+  }
   const size = there.value
   busy.value = true
   conflict.value = ''
@@ -94,12 +98,15 @@ async function replace() {
   }
   notify(`Загружено ${size}`, undefined, 4000)
 }
+
+defineExpose({ busy })
 </script>
 
 <template>
   <AdaptiveOverlay
     v-model:open="open"
     :title="step === 'confirm' ? 'Заменить всё?' : 'Загрузить копию'"
+    :keep-open="busy"
     dialog
     alert
   >

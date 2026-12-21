@@ -112,6 +112,23 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let pressed = false
 let start: { x: number, y: number, pointerId: number } | null = null
 const offset = ref<{ x: number, y: number } | null>(null)
+function unbindPointer() {
+  window.removeEventListener('pointermove', move)
+  window.removeEventListener('pointerup', up)
+  window.removeEventListener('pointercancel', cancel)
+}
+function closeHold() {
+  clearTimeout(timer)
+  timer = undefined
+  start = null
+  pressed = false
+  unbindPointer()
+  if (offset.value) {
+    emit('dragCancel')
+    offset.value = null
+  }
+  holdOpen.value = false
+}
 function down(e: PointerEvent) {
   clearTimeout(timer)
   timer = undefined
@@ -119,6 +136,9 @@ function down(e: PointerEvent) {
   if (isDesktop.value || !props.page || e.pointerType === 'mouse' || start) return
   start = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
   const row = (e.currentTarget as HTMLElement).parentElement
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', up)
+  window.addEventListener('pointercancel', cancel)
   timer = setTimeout(() => {
     timer = undefined
     if (!row || !start) return
@@ -137,6 +157,7 @@ function move(e: PointerEvent) {
     clearTimeout(timer)
     timer = undefined
     start = null
+    unbindPointer()
     return
   }
   if (!pressed || !props.draggable || props.page?.kind !== 'page' || (distance <= 6 && !offset.value)) return
@@ -149,10 +170,12 @@ function up(e: PointerEvent) {
   clearTimeout(timer)
   timer = undefined
   start = null
+  unbindPointer()
   if (offset.value) {
     emit('dragEnd')
     offset.value = null
     holdOpen.value = false
+    pressed = false
   }
 }
 function cancel(e: PointerEvent) {
@@ -160,10 +183,12 @@ function cancel(e: PointerEvent) {
   clearTimeout(timer)
   timer = undefined
   start = null
+  unbindPointer()
   if (offset.value) {
     emit('dragCancel')
     offset.value = null
     holdOpen.value = false
+    pressed = false
   }
 }
 function click(e: MouseEvent) {
@@ -178,6 +203,7 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
   timer = undefined
   start = null
+  unbindPointer()
   if (offset.value) {
     emit('dragCancel')
     offset.value = null
@@ -211,9 +237,6 @@ onBeforeUnmount(() => {
       :class="compact ? 'min-h-9 py-1' : twoLine ? 'min-h-12 py-1.5' : 'min-h-9.5 py-1.5'"
       @click="click"
       @pointerdown="down"
-      @pointermove="move"
-      @pointerup="up"
-      @pointercancel="cancel"
       @contextmenu="page && !isDesktop && $event.preventDefault()"
     >
       <HomeRowContent
@@ -282,7 +305,7 @@ onBeforeUnmount(() => {
       :two-line="twoLine"
       :can-target="canTarget"
       :offset="offset"
-      @close="holdOpen = false"
+      @close="closeHold"
       @move="moveSection"
       @target="targetFromHold"
     >

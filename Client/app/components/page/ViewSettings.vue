@@ -69,13 +69,26 @@ function onLayoutKey(e: KeyboardEvent, index: number) {
 // ---------- View name ----------
 
 const nameInput = useTemplateRef<HTMLInputElement>('nameInput')
-const name = computed({ get: () => props.view.name, set: (v: string) => patch({ name: v, named: true }) })
-watch(() => props.screen, async (s) => {
-  if (s !== 'rename-view') return
+const nameDraft = ref(props.view.name)
+watch([() => props.screen, () => props.view.name], async ([s, current], [prevS]) => {
+  if (s === 'rename-view' && (prevS !== 'rename-view' || document.activeElement !== nameInput.value)) {
+    nameDraft.value = current
+  }
+  if (s !== 'rename-view' || prevS === 'rename-view') return
   await nextTick()
   nameInput.value?.focus()
   nameInput.value?.select()
 })
+function commitViewName(close = false) {
+  const clean = nameDraft.value.trim()
+  if (clean) {
+    if (clean !== props.view.name || !props.view.named) patch({ name: clean, named: true })
+    nameDraft.value = clean
+  } else {
+    nameDraft.value = props.view.name
+  }
+  if (close) emit('back')
+}
 
 const collecting = computed(() => collects(props.view))
 
@@ -213,7 +226,11 @@ const filteredShownRows = computed(() => {
 const canReorder = computed(() => props.page.kind === 'page' && !isPropFiltered.value && shownRows.value.length > 1)
 const propDrag = useDragSort({
   // The board omits built-ins, but moveProp addresses the full property list.
-  onDrop: (id, _group, index) => data.moveProp(props.page.id, id, shownRows.value[index]!.index),
+  onDrop: (id, _group, index) => {
+    const target = shownRows.value[index]
+    if (!target) return
+    data.moveProp(props.page.id, id, target.index)
+  },
   disabled: () => !canReorder.value
 })
 watch(canReorder, (on) => {
@@ -675,20 +692,22 @@ function turnOffStocks() {
   >
     <input
       ref="nameInput"
-      v-model="name"
+      v-model="nameDraft"
       type="text"
       autocomplete="off"
       placeholder="Название вида"
       aria-label="Название вида"
-      class="h-10.5 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9.5 lg:text-sm"
-      @keydown.enter.prevent="emit('back')"
+      class="h-11 w-full rounded-item bg-default px-3 text-input text-highlighted ring-1 ring-inset ring-line outline-none placeholder:text-dimmed focus:ring-accent lg:h-9.5 lg:text-sm"
+      @blur="commitViewName(false)"
+      @keydown.enter.prevent="commitViewName(true)"
     >
     <div class="flex justify-end">
       <UButton
         color="primary"
         variant="solid"
-        size="sm"
-        @click="emit('back')"
+        size="lg"
+        class="lg:h-9 lg:text-sm"
+        @click="commitViewName(true)"
       >
         Готово
       </UButton>
@@ -712,7 +731,7 @@ function turnOffStocks() {
       data-vaul-no-drag
       class="pb-1.5"
     >
-      <div class="flex h-9 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent">
+      <div class="flex h-10 items-center gap-2 rounded-item bg-card px-2.5 ring-1 ring-inset ring-line focus-within:ring-accent lg:h-9">
         <UIcon
           name="i-lucide-search"
           class="size-3.75 shrink-0 text-dimmed"
@@ -729,7 +748,7 @@ function turnOffStocks() {
         <button
           v-if="propQuery"
           type="button"
-          class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-dimmed hover:text-highlighted"
+          class="hit-44 relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-dimmed hover:text-highlighted"
           aria-label="Очистить поиск свойств"
           @click="propQuery = ''"
         >
@@ -743,7 +762,7 @@ function turnOffStocks() {
     <ul
       v-if="filteredShownRows.length"
       v-bind="propDrag.group('view-props')"
-      class="divide-y divide-default"
+      class="divide-y divide-line"
       aria-label="Свойства страницы"
     >
       <li
@@ -984,7 +1003,7 @@ function turnOffStocks() {
         Выбранные страницы
       </div>
       <div
-        class="flex max-h-56 flex-col gap-0.5 overflow-y-auto"
+        class="flex max-h-56 flex-col gap-0.5 overflow-y-auto overscroll-contain"
         data-vaul-no-drag
       >
         <button
@@ -993,7 +1012,7 @@ function turnOffStocks() {
           type="button"
           role="checkbox"
           :aria-checked="pickedPageSet.has(p.id)"
-          class="flex min-h-10.5 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
+          class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-item px-2.5 text-left transition-colors hover:bg-hover active:bg-pressed lg:min-h-9.5"
           @click="toggleSourcePage(p.id)"
         >
           <CheckBox

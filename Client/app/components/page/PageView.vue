@@ -294,10 +294,16 @@ const settingsStack = ref<SettingsScreen[]>([{ kind: 'main' }])
 const currentSettings = computed<SettingsScreen>(() => settingsStack.value.at(-1) ?? { kind: 'main' })
 const propConfirming = ref(false)
 const propPickingType = ref(false)
+const propTypePickedOnce = ref(false)
+watch(propPickingType, (picking) => {
+  if (currentSettings.value.kind === 'prop-create' && !picking) propTypePickedOnce.value = true
+})
 
 function pushSettings(screen: SettingsScreen) {
   propConfirming.value = false
+  propTypePickedOnce.value = false
   propPickingType.value = screen.kind === 'prop-create'
+  if (screen.kind === 'prop-create' || screen.kind === 'prop-edit') void loadPropEditor()
   settingsStack.value = [...settingsStack.value, screen]
 }
 
@@ -307,9 +313,14 @@ function setFilterField(field: FilterField | null) {
   settingsStack.value = [...settingsStack.value.slice(0, -1), { kind: 'filter', field }]
 }
 
+const propRepickingCreate = computed(() =>
+  currentSettings.value.kind === 'prop-create' && propPickingType.value && propTypePickedOnce.value
+)
+
 const settingsBackAvailable = computed(() => {
   const cur = currentSettings.value
   if (cur.kind === 'filter' && cur.field) return true
+  if (propRepickingCreate.value) return true
   if (cur.kind === 'prop-edit' && (propConfirming.value || propPickingType.value)) return true
   return settingsStack.value.length > 1
 })
@@ -318,6 +329,10 @@ function settingsBack() {
   const cur = currentSettings.value
   if (cur.kind === 'filter' && cur.field) {
     setFilterField(null)
+    return
+  }
+  if (propRepickingCreate.value) {
+    propPickingType.value = false
     return
   }
   if (cur.kind === 'prop-edit' && propConfirming.value) {
@@ -330,15 +345,18 @@ function settingsBack() {
   }
   propConfirming.value = false
   propPickingType.value = false
+  propTypePickedOnce.value = false
   if (settingsStack.value.length > 1) settingsStack.value = settingsStack.value.slice(0, -1)
 }
 const settingsSubOpen = computed(() => {
   const cur = currentSettings.value
   return (cur.kind === 'filter' && !!cur.field)
+    || propRepickingCreate.value
     || (cur.kind === 'prop-edit' && (propConfirming.value || propPickingType.value))
 })
-useBackLayer(() => settingsOpen.value && settingsStack.value.length > 1, settingsBack, 2)
-useBackLayer(() => settingsOpen.value && settingsSubOpen.value, settingsBack, 3)
+useBackLayer(() => !isDesktop.value && settingsOpen.value && settingsStack.value.length >= 2, settingsBack, 2)
+useBackLayer(() => !isDesktop.value && settingsOpen.value && settingsStack.value.length >= 3, settingsBack, 3)
+useBackLayer(() => !isDesktop.value && settingsOpen.value && settingsSubOpen.value, settingsBack, 4)
 
 const filterLabel = computed(() => view.value.layout === 'calendar' ? 'Фильтр' : 'Фильтр и сортировка')
 const filterTitle = computed(() => {
@@ -348,7 +366,7 @@ const filterTitle = computed(() => {
   if (field.kind === 'sort') return 'Сортировка'
   if (field.kind === 'due') return 'Срок'
   if (field.kind === 'done') return props.page.template === 'shop' ? 'Куплено' : 'Сделано'
-  if (field.kind === 'select' || field.kind === 'prop') return props.page.props.find(p => p.id === field.id)?.name ?? `Удалённое свойство: ${field.id}`
+  if (field.kind === 'select' || field.kind === 'prop') return props.page.props.find(p => p.id === field.id)?.name ?? 'Удалённое свойство'
   return filterLabel.value
 })
 
@@ -371,7 +389,7 @@ const settingsTitle = computed(() => {
   if (cur.kind === 'prop-create') return propPickingType.value ? 'Тип свойства' : 'Новое свойство'
   if (cur.kind === 'prop-edit') {
     if (cur.id === 'due') return 'Срок'
-    if (propConfirming.value) return ''
+    if (propConfirming.value) return 'Удалить свойство'
     if (propPickingType.value) return 'Тип свойства'
     return props.page.props.find(p => p.id === cur.id)?.name || 'Свойство'
   }
@@ -409,7 +427,7 @@ watch(() => props.page.views.map(v => v.layout).join(','), () => {
 async function preloadSettingsChunks(screen: SettingsScreen['kind']) {
   const jobs: Promise<unknown>[] = [later.load()]
   if (screen === 'filter') jobs.push(loadViewFilter())
-  else if (screen === 'prop-edit') jobs.push(loadPropEditor())
+  else if (screen === 'prop-edit' || screen === 'prop-create') jobs.push(loadPropEditor())
   else if (screen === 'stock-setup') jobs.push(loadStockSetup())
   else jobs.push(loadViewSettings())
   await Promise.all(jobs)
@@ -464,9 +482,11 @@ async function openFilterDirect(event: Event, field: FilterField | null = null) 
 
 /** In-place drill-down inside the single ViewSettings overlay — zero close/reopen sheet flicker. */
 function newProp() {
+  void loadPropEditor()
   pushSettings({ kind: 'prop-create' })
 }
 function editProp(propId: Id) {
+  void loadPropEditor()
   pushSettings({ kind: 'prop-edit', id: propId })
 }
 function onInlinePropCreated(prop: PropDef) {
@@ -488,6 +508,7 @@ function onInlinePropCreated(prop: PropDef) {
 function settingsClosed() {
   propConfirming.value = false
   propPickingType.value = false
+  propTypePickedOnce.value = false
   settingsStack.value = [{ kind: 'main' }]
   settingsAnchor.value = null
 }

@@ -131,7 +131,7 @@ function save() {
         <button
           v-if="hasTracked"
           type="button"
-          class="-ml-2 cursor-pointer rounded-item px-2 py-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-warn-ink active:bg-pressed"
+          class="-ml-2 min-h-11 cursor-pointer rounded-item px-2 py-1.5 text-sm text-toned transition-colors hover:bg-hover hover:text-warn-ink active:bg-pressed lg:min-h-9"
           @click="clearStock"
         >
           Убрать запас
@@ -141,6 +141,8 @@ function save() {
           <UButton
             type="button"
             variant="ghost"
+            size="lg"
+            class="lg:h-9 lg:text-sm"
             @click="open = false"
           >
             Отмена
@@ -149,6 +151,8 @@ function save() {
             type="submit"
             color="primary"
             variant="solid"
+            size="lg"
+            class="lg:h-9 lg:text-sm"
           >
             Готово
           </UButton>
