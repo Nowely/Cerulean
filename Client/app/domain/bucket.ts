@@ -3,6 +3,7 @@
 // field merge; a thing deleted for good stays as a tombstone that beats every older version of it.
 import type { ConnectionField, Entry, Id, KeepingField, Page, Rec, Section, Settings } from './types'
 import type { Learned } from './rules'
+import type { ShareBindingEntry } from './sharedCrypto'
 import { readPage } from './templates'
 import { migratePage, migrateRecord } from './migrate'
 import { bodyOf, isEmptyDoc, remapMentions } from './body'
@@ -40,6 +41,8 @@ export interface Side {
   gone: Gone
   settings: Stamped<SyncedSettings> | null
   learned: Stamped<Learned> | null
+  /** Optional shared-page bindings synced across the person's own devices (FORMAT = 1 compatible; never in manual JSON exports) */
+  shares?: Record<Id, ShareBindingEntry>
 }
 
 export interface BucketFile extends Side {
@@ -56,6 +59,46 @@ export function fileOf(side: Side, now = Date.now()): BucketFile {
   return { app: 'cerulean', format: FORMAT, writtenAt: now, ...side }
 }
 
+function isValidShareBinding(raw: unknown): raw is NonNullable<ShareBindingEntry['binding']> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const b = raw as Record<string, unknown>
+  if (typeof b.roomId !== 'string' || !b.roomId || typeof b.encKey !== 'string' || !b.encKey) return false
+  if (b.role !== 'owner' && b.role !== 'editor' && b.role !== 'viewer') return false
+  if (b.kind === 'relay') {
+    if (b.writeToken !== undefined && typeof b.writeToken !== 'string') return false
+    if (b.ownerToken !== undefined && typeof b.ownerToken !== 'string') return false
+    if (b.origin !== undefined && typeof b.origin !== 'string') return false
+    return true
+  }
+  if (b.kind === 's3') {
+    const s3 = b.s3 as Record<string, unknown> | undefined
+    return Boolean(
+      s3 && typeof s3 === 'object'
+      && typeof s3.bucket === 'string' && s3.bucket
+      && typeof s3.keyId === 'string' && s3.keyId
+      && typeof s3.secret === 'string' && s3.secret
+      && typeof s3.endpoint === 'string' && s3.endpoint
+      && typeof s3.region === 'string' && s3.region
+    )
+  }
+  return false
+}
+
+function parseShares(raw: unknown): Record<Id, ShareBindingEntry> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<Id, ShareBindingEntry> = {}
+  let count = 0
+  for (const [pageId, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue
+    const e = entry as Partial<ShareBindingEntry>
+    if (typeof e.updatedAt !== 'number' || !Number.isFinite(e.updatedAt)) continue
+    if (e.binding !== null && !isValidShareBinding(e.binding)) continue
+    out[pageId] = { binding: e.binding, updatedAt: e.updatedAt }
+    count++
+  }
+  return count ? out : undefined
+}
+
 /** Reads the bucket's file; throws when it is not Cerulean's. A newer format is read as far as it goes */
 export function parseFile(text: string): { side: Side, newer: boolean } {
   const f = JSON.parse(text) as Partial<BucketFile> | null
@@ -63,6 +106,7 @@ export function parseFile(text: string): { side: Side, newer: boolean } {
   const list = <T>(x: unknown) => (Array.isArray(x) ? x : []) as T[]
   const gone = noneGone()
   for (const kind of SYNC_KINDS) Object.assign(gone[kind], (f.gone as Partial<Gone> | undefined)?.[kind] ?? {})
+  const shares = parseShares(f.shares)
   return {
     newer: f.format > FORMAT,
     side: {
@@ -72,7 +116,8 @@ export function parseFile(text: string): { side: Side, newer: boolean } {
       entries: list(f.entries),
       gone,
       settings: f.settings ?? null,
-      learned: f.learned ?? null
+      learned: f.learned ?? null,
+      ...(shares ? { shares } : {})
     }
   }
 }
@@ -91,6 +136,8 @@ export interface Merged {
   settings: Stamped<SyncedSettings> | null
   /** Learned words, when the bucket's add to these */
   learned: Stamped<Learned> | null
+  /** Merged shared-page bindings, when the bucket brings newer bindings or tombstones */
+  shares: Record<Id, ShareBindingEntry> | null
   /** This side has a later version, a thing or a tombstone the bucket lacks: the file is written */
   ahead: boolean
   /** The latest stamp in the bucket's file */
@@ -102,7 +149,7 @@ const sameWords = (a: Learned, b: Learned) => Object.keys(a).length === Object.k
 /**
  * Per object the later `updatedAt` wins whole (equal stamps are the same version); a tombstone at or after both
  * versions wins over them. Settings go whole by their stamp. Learned words only ever grow, so both sides' words are
- * kept, the later side's page winning for a word on both
+ * kept, the later side's page winning for a word on both. Shared-page bindings merge per pageId by updatedAt.
  */
 export function mergeSides(here: Side, there: Side): Merged {
   const take: Merged['take'] = { pages: [], records: [], sections: [], entries: [] }
@@ -151,7 +198,32 @@ export function mergeSides(here: Side, there: Side): Merged {
     if (!sameWords(value, lh?.value ?? {})) learned = { at, value }
     if (!sameWords(value, lt?.value ?? {})) ahead = true
   }
-  return { take, drop, gone, settings, learned, ahead, top }
+
+  let shares: Merged['shares'] = null
+  const bh = here.shares ?? {}
+  const bt = there.shares ?? {}
+  const shareIds = new Set([...Object.keys(bh), ...Object.keys(bt)])
+  if (shareIds.size) {
+    const mergedShares: Record<Id, ShareBindingEntry> = {}
+    let tookShare = false
+    for (const pageId of shareIds) {
+      const h = bh[pageId]
+      const t = bt[pageId]
+      const uh = h ? h.updatedAt : -1
+      const ut = t ? t.updatedAt : -1
+      if (ut > 0) top = Math.max(top, ut)
+      if (t && ut > uh) {
+        mergedShares[pageId] = t
+        tookShare = true
+      } else if (h) {
+        mergedShares[pageId] = h
+        if (uh > ut) ahead = true
+      }
+    }
+    if (tookShare) shares = mergedShares
+  }
+
+  return { take, drop, gone, settings, learned, shares, ahead, top }
 }
 
 // ---------- the first connect ----------
@@ -189,7 +261,7 @@ export function remapRecord(r: Rec, to: ReadonlyMap<Id, Id>): Rec {
 export function firstMerge(here: Side, there: Side): First {
   const live = <T extends { id: Id, deletedAt?: number | null }>(xs: T[], gone: Record<Id, number>) => xs.filter(x => !x.deletedAt && gone[x.id] === undefined)
   const ordered = (p: Page) => !!p.homeOrder && p.homeOrder.sectionId === p.sectionId && Number.isFinite(p.homeOrder.position)
-  const changedPage = (p: Page) => p.updatedAt !== undefined || p.departmentMemory !== undefined || p.favorite != null || ordered(p)
+  const changedPage = (p: Page, shares?: Side['shares']) => p.updatedAt !== undefined || p.departmentMemory !== undefined || p.favorite != null || ordered(p) || Boolean(shares?.[p.id]?.binding)
   const theirPages = live(there.pages, there.gone.pages)
   const theirIds = new Set<Id>([...there.pages, ...there.records].map(x => x.id))
   const to = new Map<Id, Id>()
@@ -208,7 +280,7 @@ export function firstMerge(here: Side, there: Side): First {
   const hasUserBody = (p: Page, seeded: Set<Id>) => !seeded.has(p.id) && !isEmptyDoc(bodyOf(p))
   const starters = new Set<Id>()
   for (const p of here.pages) {
-    if (p.kind !== 'page' || p.deletedAt || !p.title.trim() || theirIds.has(p.id) || owned.has(p.id) || changedPage(p) || hasUserBody(p, hasSeed)) continue
+    if (p.kind !== 'page' || p.deletedAt || !p.title.trim() || theirIds.has(p.id) || owned.has(p.id) || changedPage(p, here.shares) || hasUserBody(p, hasSeed)) continue
     const t = theirPages.find(x => x.kind === 'page' && !taken.has(x.id) && normalize(x.title) === normalize(p.title))
     if (!t) continue
     to.set(p.id, t.id)
@@ -221,7 +293,7 @@ export function firstMerge(here: Side, there: Side): First {
   const retired: First['retired'] = { pages: {}, records: {}, sections: {}, entries: {} }
   const kept = new Set<Id>()
   for (const t of theirPages) {
-    if (t.kind !== 'page' || !t.title.trim() || mineIds.has(t.id) || taken.has(t.id) || theirOwned.has(t.id) || changedPage(t) || hasUserBody(t, theirSeed)) continue
+    if (t.kind !== 'page' || !t.title.trim() || mineIds.has(t.id) || taken.has(t.id) || theirOwned.has(t.id) || changedPage(t, there.shares) || hasUserBody(t, theirSeed)) continue
     const h = here.pages.find(p => p.kind === 'page' && !p.deletedAt && !to.has(p.id) && !kept.has(p.id) && normalize(p.title) === normalize(t.title))
     if (!h) continue
     kept.add(h.id)

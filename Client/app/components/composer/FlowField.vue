@@ -13,6 +13,7 @@ import { useOnline } from '@vueuse/core'
 import type { Due, Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { applyUpdate, bannerHidden, updateStale } from '~/composables/useAppUpdate'
@@ -61,6 +62,7 @@ const props = withDefaults(defineProps<{
 const route = useRoute()
 const data = useDataStore()
 const journal = useJournalStore()
+const share = useShareStore()
 const ui = useUiStore()
 const notify = useNotify()
 const today = useToday()
@@ -96,7 +98,7 @@ watch(picked, (id) => {
   if (props.mode === 'home' && !desktopHome.value) ui.homePlace = id
 })
 
-const todo = computed(() => data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)))
+const todo = computed(() => data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p) && !share.isReadonly(p.id)))
 // The right pane only determines whether a send needs a notice.
 const rightPage = computed(() => {
   if (!desktopHome.value) return null
@@ -158,7 +160,7 @@ watch(title, (t) => {
 // ---------- where it goes ----------
 
 const page = computed(() => props.pageId ? data.pages[props.pageId] : undefined)
-const pickedLive = computed(() => picked.value && isChoosable(data.pages[picked.value]) ? picked.value : null)
+const pickedLive = computed(() => picked.value && isChoosable(data.pages[picked.value]) && !share.isReadonly(picked.value) ? picked.value : null)
 /** The view this page shows while it collects from other pages (v24): Авто chooses, unless it collects from one page */
 const collecting = useCollecting()
 const collectView = computed(() => {
@@ -188,9 +190,9 @@ const home = computed<{ pageId: Id, by: 'page' } | null>(() => {
   const v = collectView.value
   if (v) {
     const pageId = collectingDestination(v, data.pages)
-    return pageId ? { pageId, by: 'page' } : null
+    return pageId && !share.isReadonly(pageId) ? { pageId, by: 'page' } : null
   }
-  if (props.mode === 'page' && page.value && isChoosable(page.value)) return { pageId: page.value.id, by: 'page' }
+  if (props.mode === 'page' && page.value && isChoosable(page.value) && !share.isReadonly(page.value.id)) return { pageId: page.value.id, by: 'page' }
   if (props.mode === 'today' && todo.value) return { pageId: todo.value.id, by: 'page' }
   return null
 })

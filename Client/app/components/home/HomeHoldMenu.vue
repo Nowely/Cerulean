@@ -6,18 +6,22 @@ import type { Page } from '~/domain/types'
 import { collected, onlyCollects } from '~/domain/collect'
 import { dueToday } from '~/domain/summary'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 
 const props = defineProps<{ page: Page, rect: DOMRect, to: string, compact?: boolean, twoLine?: boolean, canTarget?: boolean, offset?: { x: number, y: number } | null }>()
-const emit = defineEmits<{ close: [], move: [], target: [] }>()
+const emit = defineEmits<{ close: [], move: [], target: [], share: [] }>()
 useBackLayer(() => true, () => emit('close'))
 const router = useRouter()
 const data = useDataStore()
+const share = useShareStore()
 const ui = useUiStore()
 const notify = useNotify()
 const itemClass = 'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-item px-2.5 py-1.5 text-left text-sm outline-none hover:bg-hover focus-visible:bg-hover active:bg-pressed disabled:cursor-not-allowed'
 const own = computed(() => props.page.kind === 'page')
+const shareReadonly = computed(() => share.isReadonly(props.page.id))
+const canShare = computed(() => own.value && !onlyCollects(props.page))
 const above = computed(() => props.rect.top + props.rect.height / 2 > window.innerHeight / 2)
 const cardStyle = computed(() => ({ left: `${props.rect.left}px`, top: `${props.rect.top}px`, width: `${props.rect.width}px`, transform: props.offset ? `translate(${props.offset.x}px, ${props.offset.y}px) scale(1.04)` : undefined }))
 const menuStyle = computed(() => ({
@@ -148,7 +152,7 @@ onBeforeUnmount(() => {
           />Записать сюда
         </button>
         <button
-          v-if="own"
+          v-if="own && !shareReadonly"
           type="button"
           role="menuitem"
           class="text-highlighted"
@@ -161,7 +165,7 @@ onBeforeUnmount(() => {
           />Переименовать
         </button>
         <button
-          v-if="own"
+          v-if="own && !shareReadonly"
           type="button"
           role="menuitem"
           class="text-highlighted"
@@ -203,6 +207,19 @@ onBeforeUnmount(() => {
             name="i-lucide-folder-input"
             class="size-4.5 shrink-0 text-toned"
           />Переместить в секцию
+        </button>
+        <button
+          v-if="canShare"
+          type="button"
+          role="menuitem"
+          class="text-highlighted"
+          :class="itemClass"
+          @click="emit('share')"
+        >
+          <UIcon
+            name="i-lucide-share-2"
+            class="size-4.5 shrink-0 text-toned"
+          />Поделиться
         </button>
         <button
           type="button"

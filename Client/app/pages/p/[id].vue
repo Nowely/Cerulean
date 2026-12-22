@@ -5,11 +5,12 @@
 // On a computer the page is on the right beside Главная (computer delta, items 4, 5, 17, 18): no way back, only «⋯» at
 // the window's top-right; no field of its own (Главная's is the one), the bar only for a selection, «@» or an address,
 // and «Начать с» sits under the title
-import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { definePageMeta, useHead, useRoute, useRouter } from '#imports'
 import type { Rec } from '~/domain/types'
 import { count, RECORD_FORMS } from '~/domain/text'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { useScreen } from '~/composables/useScreen'
 import { useTitleCollapse } from '~/composables/useTitleCollapse'
@@ -24,6 +25,8 @@ import BulkActionBar from '~/components/page/BulkActionBar.vue'
 import EditingBar from '~/components/body/EditingBar.vue'
 import { useBodyEditing } from '~/composables/useBodyEditing'
 
+const PageShareSheet = defineAsyncComponent(() => import('~/components/page/PageShareSheet.vue'))
+
 // A bucket can give an open system page a new ID. Keep its field mounted across the URL replacement.
 definePageMeta({
   key: (route) => {
@@ -35,6 +38,7 @@ definePageMeta({
 const route = useRoute()
 const router = useRouter()
 const data = useDataStore()
+const share = useShareStore()
 const { isDesktop } = useScreen()
 const page = computed(() => data.routePage(route.params.id as string))
 const switching = computed(() => !!page.value && page.value.id !== route.params.id)
@@ -45,6 +49,28 @@ watch(() => page.value?.kind === 'template', (isTpl) => {
   if (isTpl) void router.replace('/')
 }, { immediate: true })
 const live = computed(() => page.value && !page.value.deletedAt && page.value.kind !== 'template')
+
+// Shared-page live sync focus & state
+const pageShared = computed(() => Boolean(page.value && share.isShared(page.value.id)))
+const shareState = computed(() => page.value ? share.stateOf(page.value.id) : undefined)
+const shareReadonly = computed(() => Boolean(page.value && share.isReadonly(page.value.id)))
+const shareRevoked = computed(() => shareState.value?.error === 'revoked')
+const shareWarn = computed(() => Boolean(shareState.value?.error && shareState.value.error !== 'offline'))
+const shareSyncing = computed(() => Boolean(page.value && share.isSyncing(page.value.id)))
+const shareOpen = ref(false)
+const shareUsed = ref(false)
+const shareBtnRef = useTemplateRef<HTMLElement>('shareBtn')
+function openShareSheet() {
+  shareUsed.value = true
+  shareOpen.value = true
+}
+let activeSharedId: string | null = null
+watch(() => live.value ? page.value!.id : null, (id) => {
+  if (activeSharedId && activeSharedId !== id) share.releaseActivePage(activeSharedId)
+  activeSharedId = id
+  share.setActivePage(id)
+}, { immediate: true })
+
 /** The «+ Новая запись» line has the caret: the field steps aside */
 const editing = ref(false)
 /** The page note has focus: the editing bar takes the composer's slot (v23) */
@@ -86,6 +112,7 @@ watch(inbox, (active) => {
   })
 }, { flush: 'post' })
 onBeforeUnmount(() => {
+  if (activeSharedId) share.releaseActivePage(activeSharedId)
   cancelAnimationFrame(triageRestoreFrame)
   screen.value?.freezeHeader('inbox-triage-restore', false)
 })
@@ -143,6 +170,21 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
                 class="size-4.5"
               />
             </button>
+            <button
+              v-if="pageShared"
+              ref="shareBtn"
+              type="button"
+              class="hit-44 relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
+              :class="shareWarn ? 'text-warn hover:text-warn' : shareSyncing ? 'text-accent-ink' : 'text-toned hover:text-highlighted'"
+              aria-label="Общий доступ"
+              data-page-share-btn
+              @click="openShareSheet"
+            >
+              <UIcon
+                name="i-lucide-users"
+                class="size-4.5"
+              />
+            </button>
             <PageMenu
               :page="page"
               :can-select="view?.canSelect"
@@ -165,17 +207,40 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
         class="mx-auto w-full lg:px-8"
         :class="view?.wide ? 'lg:max-w-none' : 'lg:max-w-204'"
       >
+        <div
+          v-if="shareRevoked || shareReadonly"
+          class="mx-4 mt-1 mb-2 flex items-center justify-between gap-2 rounded-item px-3 py-1.5 text-xs lg:mx-0"
+          :class="shareRevoked ? 'bg-warn-soft text-warn-ink' : 'bg-card text-toned'"
+          data-page-share-banner
+        >
+          <span class="min-w-0 truncate">
+            {{ shareRevoked
+              ? 'Владелец закрыл доступ · локальная копия сохранена'
+              : shareState?.newer
+                ? 'Только чтение: нужна новая версия приложения'
+                : 'Только просмотр · обновляется автоматически' }}
+          </span>
+          <button
+            type="button"
+            class="hit-y-44 relative shrink-0 cursor-pointer font-medium hover:underline"
+            :class="shareRevoked ? 'text-warn-ink' : 'text-accent-ink'"
+            @click="shareRevoked ? share.detachShare(page.id) : openShareSheet()"
+          >
+            {{ shareRevoked ? 'Оставить себе' : 'Доступ' }}
+          </button>
+        </div>
         <PageView
           ref="view"
           :key="page.id"
           :page="page"
+          :readonly="shareReadonly"
           @editing="v => editing = v"
           @triage="startTriage"
         />
       </div>
 
       <template
-        v-if="!isDesktop || barUp || selecting || (inbox && !!triage?.hasTargets)"
+        v-if="(!isDesktop && !shareReadonly) || barUp || selecting || (inbox && !!triage?.hasTargets)"
         #dock
       >
         <div
@@ -234,7 +299,7 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
           @cancel="view.exitSelection()"
         />
         <FlowField
-          v-if="!isDesktop"
+          v-if="!isDesktop && !shareReadonly"
           v-show="!editing && !noting && !selecting && !inbox"
           ref="field"
           :switching-page="switching"
@@ -242,7 +307,7 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
           :mode="page.kind === 'today' ? 'today' : 'page'"
           :page-id="page.kind === 'today' ? undefined : page.id"
         />
-        <EditingBar v-if="barUp && !selecting && !inbox" />
+        <EditingBar v-if="barUp && !selecting && !inbox && !shareReadonly" />
       </template>
     </AppScreen>
     <div
@@ -260,5 +325,11 @@ useHead({ title: computed(() => `${page.value?.title || 'Без названия
         На главную
       </UButton>
     </div>
+    <PageShareSheet
+      v-if="live && page && shareUsed"
+      v-model:open="shareOpen"
+      :page="page"
+      :anchor="shareBtnRef"
+    />
   </div>
 </template>

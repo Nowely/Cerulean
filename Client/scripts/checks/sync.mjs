@@ -652,5 +652,146 @@ export default [
     const imported = await store(other, data => Object.values(data.records).some(r => r.text === 'Овсяное молоко' && !r.deletedAt))
     expect(imported, 'device B did not receive synced record from device A')
     await other.context().close()
+  } },
+
+  { id: 'share-1-relay-collab', device: MOBILE, run: async (p) => {
+    const b = fakeBucket()
+    await open(p, '/', true)
+    // Open «Покупки» page
+    await p.locator('[data-home-page]').filter({ hasText: 'Покупки' }).first().click()
+    await p.waitForURL(/\/p\//)
+    // Spy on clipboard to capture created share links cleanly
+    await p.evaluate(() => {
+      window.__copied = []
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async t => void window.__copied.push(t) }
+      })
+    })
+    // Open page menu -> «Поделиться» -> create E2E relay link
+    await p.getByRole('button', { name: 'Действия со страницей' }).click()
+    await p.getByRole('button', { name: /Поделиться/ }).click()
+    await p.locator('[data-share-create-relay]').waitFor({ timeout: 10000 })
+    await p.locator('[data-share-create-relay]').click()
+    await p.locator('[data-share-active]').waitFor({ timeout: 10000 })
+    await p.waitForFunction(() => !document.querySelector('[data-share-copy-link]')?.disabled, { timeout: 10000 })
+    await p.locator('[data-share-copy-link]').click()
+    const editLink = await p.evaluate(() => window.__copied.at(-1))
+    expect(editLink?.includes('/s/') && editLink.includes('#k=') && editLink.includes('&w='), `relay edit link: ${editLink}`)
+    const parsedUrl = new URL(editLink)
+
+    // Device B (partner) opens the relay link in a separate browser context, previews, and joins
+    const partner = await another(p, b, `${parsedUrl.pathname}${parsedUrl.hash}`, false)
+    await partner.locator('[data-shared-preview-title]').waitFor({ timeout: 10000 })
+    expect((await partner.locator('[data-shared-preview-title]').innerText()).trim() === 'Покупки', 'preview title mismatch')
+    await partner.locator('[data-share-join]').click()
+    await partner.waitForURL(/\/p\//)
+    await partner.locator('[data-page-share-btn]').waitFor({ timeout: 10000 })
+
+    // Partner adds «Авокадо» and syncs to relay; Owner pulls and sees «Авокадо»
+    await partner.evaluate(async () => {
+      const s = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s
+      const data = s.get('data')
+      const share = s.get('share')
+      const pageId = share.sharedPageIds[0]
+      data.addRecord({ pageId, text: 'Авокадо' })
+      await data.flush()
+      await share.syncPage(pageId, { manual: true })
+    })
+    await p.evaluate(async () => {
+      const s = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s
+      const share = s.get('share')
+      await share.syncPage(share.sharedPageIds[0], { manual: true })
+    })
+    const ownerHasAvocado = await store(p, data => Object.values(data.records).some(r => r.text === 'Авокадо' && !r.deletedAt))
+    expect(ownerHasAvocado, 'owner did not receive collaborator record via E2E relay')
+
+    // Owner revokes access -> room deleted -> Partner sees revoked banner while keeping local copy
+    await p.locator('[data-share-revoke]').click()
+    await p.getByRole('button', { name: 'Закрыть доступ' }).click()
+    await p.locator('[data-share-setup]').waitFor({ timeout: 10000 })
+
+    await partner.evaluate(async () => {
+      const s = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s
+      const share = s.get('share')
+      await share.syncPage(share.sharedPageIds[0], { manual: true })
+    })
+    await partner.locator('[data-page-share-banner]').waitFor({ timeout: 10000 })
+    const banner = await partner.locator('[data-page-share-banner]').innerText()
+    expect(banner.includes('Владелец закрыл доступ'), `revoked banner: ${banner}`)
+    await partner.context().close()
+  } },
+
+  { id: 'share-2-snapshot-and-s3', device: MOBILE, run: async (p) => {
+    const b = fakeBucket()
+    await device(p, b, '/', true)
+    await p.locator('[data-home-page]').filter({ hasText: 'Покупки' }).first().click()
+    await p.waitForURL(/\/p\//)
+    await p.evaluate(() => {
+      window.__copied = []
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async t => void window.__copied.push(t) }
+      })
+    })
+
+    // 1. Serverless #snapshot= link -> Device B previews and saves standalone copy
+    await p.getByRole('button', { name: 'Действия со страницей' }).click()
+    await p.getByRole('button', { name: /Поделиться/ }).click()
+    await p.locator('[data-share-snapshot-copy]').waitFor({ timeout: 10000 })
+    await p.locator('[data-share-snapshot-copy]').click()
+    await p.waitForFunction(() => (window.__copied?.length ?? 0) > 0, { timeout: 10000 })
+    const snapLink = await p.evaluate(() => window.__copied.at(-1))
+    expect(snapLink?.includes('/share#snapshot=s1'), `snapshot link: ${snapLink}`)
+
+    const snapUrl = new URL(snapLink)
+    const guest = await another(p, b, `${snapUrl.pathname}${snapUrl.hash}`, false)
+    await guest.locator('[data-shared-preview-title]').waitFor({ timeout: 10000 })
+    const scrubbedSnapHash = await guest.evaluate(() => window.location.hash)
+    expect(scrubbedSnapHash === '', `#snapshot= hash was not scrubbed: ${scrubbedSnapHash}`)
+    await guest.locator('[data-share-save-copy]').click()
+    await guest.waitForURL(/\/p\//)
+    const savedShop = await store(guest, data => data.livePages.some(pg => pg.title === 'Покупки'))
+    expect(savedShop, 'snapshot copy was not saved on guest device')
+    await guest.context().close()
+
+    // 2. Dedicated Shared S3 bucket -> connect, copy #s3= link, scrub hash on Device C, join & sync
+    await p.locator('[data-share-s3-open]').click()
+    await p.locator('[data-share-s3-bucket] input, input[data-share-s3-bucket]').first().fill(BUCKET)
+    await p.locator('[data-share-s3-key] input, input[data-share-s3-key]').first().fill(KEY_ID)
+    await p.locator('[data-share-s3-secret] input, input[data-share-s3-secret]').first().fill(SECRET)
+    await p.locator('[data-share-create-s3]').click()
+    await p.locator('[data-share-active]').waitFor({ timeout: 10000 })
+    await p.waitForFunction(() => !document.querySelector('[data-share-copy-link]')?.disabled, { timeout: 10000 })
+    await p.locator('[data-share-copy-link]').click()
+    const s3Link = await p.evaluate(() => window.__copied.at(-1))
+    expect(s3Link?.includes('/share#s3=p1.') && !s3Link.includes(SECRET), `s3 share link: ${s3Link}`)
+
+    const s3Url = new URL(s3Link)
+    const peer = await another(p, b, `${s3Url.pathname}${s3Url.hash}`, false)
+    await peer.locator('[data-shared-preview-title]').waitFor({ timeout: 10000 })
+    const scrubbedS3Hash = await peer.evaluate(() => window.location.hash)
+    expect(scrubbedS3Hash === '', `#s3= hash was not scrubbed: ${scrubbedS3Hash}`)
+    await peer.locator('[data-share-join]').click()
+    await peer.waitForURL(/\/p\//)
+
+    // Peer adds «Сыр бри» -> syncs to shared S3 -> Owner pulls it
+    await peer.evaluate(async () => {
+      const s = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s
+      const data = s.get('data')
+      const share = s.get('share')
+      const pageId = share.sharedPageIds[0]
+      data.addRecord({ pageId, text: 'Сыр бри' })
+      await data.flush()
+      await share.syncPage(pageId, { manual: true })
+    })
+    await p.evaluate(async () => {
+      const s = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$pinia._s
+      const share = s.get('share')
+      await share.syncPage(share.sharedPageIds[0], { manual: true })
+    })
+    const ownerHasBrie = await store(p, data => Object.values(data.records).some(r => r.text === 'Сыр бри' && !r.deletedAt))
+    expect(ownerHasBrie, 'owner did not receive collaborator record via Shared S3')
+    await peer.context().close()
   } }
 ]

@@ -1,0 +1,853 @@
+// Shared page domain model, sanitization, lossless deserialization, per-record LWW merge,
+// and serverless `#snapshot=` URL codec. Pure TypeScript, zero Vue/Nuxt/Pinia dependencies.
+import type { BodyDoc, BodyNode, BuiltinProp, Due, Glyph, Id, Page, PageColor, PropDef, PropDisplay, Rec, RecTemplate, StockConfig, TemplateKey, ViewDef } from './types'
+import { bodyOf, isEmptyDoc, mentionIds, plainName, remapMentions, type NameOf } from './body'
+import { uid } from './ids'
+import { migratePage, migrateRecord } from './migrate'
+import { readPage } from './templates'
+
+/** Shared page document format; clients reading a higher format operate read-only */
+export const SHARED_PAGE_FORMAT = 1
+
+/** Canonical placeholder inside shared bodies/mentions referring to the shared page itself */
+export const SHARED_SELF_ID = '__cerulean_shared_page__'
+
+/** Upper bound for decompressed snapshot payload (zip-bomb protection) */
+const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
+
+/** Shared content fields of a Page (excludes personal layout: sectionId, order, homeOrder, favorite, description, departmentMemory, openedAt, seenAt, deletedAt) */
+export interface SharedPageMeta {
+  title: string
+  glyph: Glyph | null
+  color: PageColor | null
+  hasDone: boolean
+  hasSubitems?: boolean
+  subitemsDisplay?: PropDisplay
+  dueDisplay?: PropDisplay
+  body?: BodyDoc | null
+  mentions?: Id[]
+  props: PropDef[]
+  quantityPropId?: Id
+  propOrder?: (Id | BuiltinProp)[]
+  views: ViewDef[]
+  stocks?: StockConfig[]
+  noun: [string, string, string]
+  titles?: boolean
+  template?: TemplateKey
+  templates?: RecTemplate[]
+}
+
+/** Shared content fields of a Rec (excludes personal fields: pageId, favorite, openedAt, guesses, via, seed) */
+export interface SharedRec {
+  id: Id
+  parentId: Id | null
+  text: string
+  done: boolean
+  doneAt?: number
+  tickedAt?: number
+  note: string
+  body?: BodyDoc | null
+  mentions?: Id[]
+  values: Rec['values']
+  stockUnits?: Record<Id, string>
+  stockBuy?: Record<Id, boolean>
+  due: Due | null
+  glyph?: Glyph | null
+  links?: Id[]
+  addedAt: number
+  order: number
+  deletedAt: number | null
+  updatedAt: number
+}
+
+export interface SharedPageDoc {
+  app: 'cerulean-page'
+  format: number
+  /** Timestamp of the latest change to `page` (SharedPageMeta), independent of personal layout changes */
+  metaAt: number
+  page: SharedPageMeta
+  records: SharedRec[]
+  /** Permanently purged or moved-out record IDs with their tombstone timestamps */
+  gone: Record<Id, number>
+}
+
+export class SharedPageError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SharedPageError'
+  }
+}
+
+// ---------- sanitization ----------
+
+function cloneJson<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T
+}
+
+function sanitizeNode(node: BodyNode, selfId: Id, allowed: ReadonlySet<Id>, nameOf: NameOf): BodyNode {
+  if (node.type === 'mention') {
+    const id = String(node.attrs?.id ?? '')
+    const rawLabel = typeof node.attrs?.label === 'string' ? node.attrs.label : undefined
+    const resolved = nameOf(id, rawLabel) || rawLabel || ''
+    if (id === selfId) {
+      return { type: 'mention', attrs: { id: SHARED_SELF_ID, label: resolved } }
+    }
+    if (allowed.has(id)) {
+      return { type: 'mention', attrs: { id, label: resolved } }
+    }
+    // External mention: flatten to plain text so no private page/record IDs ever leave the browser
+    return { type: 'text', text: resolved }
+  }
+  const copy: BodyNode = { type: node.type }
+  if (node.attrs) copy.attrs = cloneJson(node.attrs)
+  if (node.text !== undefined) copy.text = node.text
+  if (node.marks) copy.marks = cloneJson(node.marks)
+  if (node.content) {
+    const out: BodyNode[] = []
+    for (const child of node.content) {
+      const next = sanitizeNode(child, selfId, allowed, nameOf)
+      if (next.type === 'text' && !next.text) continue
+      out.push(next)
+    }
+    copy.content = out
+  }
+  return copy
+}
+
+/** Strips mentions pointing outside this shared page into plain text, and normalizes self-mentions */
+export function sanitizeBodyForShare(
+  doc: BodyDoc | null | undefined,
+  selfPageId: Id,
+  allowedRecIds: ReadonlySet<Id>,
+  nameOf: NameOf = plainName
+): BodyDoc | null {
+  if (!doc || isEmptyDoc(doc)) return null
+  return sanitizeNode(doc, selfPageId, allowedRecIds, nameOf) as BodyDoc
+}
+
+function sanitizeViewForShare(view: ViewDef): ViewDef {
+  const copy = cloneJson(view)
+  delete copy.from
+  delete copy.pages
+  delete copy.asking
+  return copy
+}
+
+function filterIds(ids: Id[] | undefined, selfPageId: Id, allowedRecIds: ReadonlySet<Id>): Id[] | undefined {
+  if (!ids?.length) return undefined
+  const out: Id[] = []
+  for (const id of ids) {
+    if (id === selfPageId) out.push(SHARED_SELF_ID)
+    else if (allowedRecIds.has(id)) out.push(id)
+  }
+  return out.length ? [...new Set(out)] : undefined
+}
+
+/** Extracts strictly shared metadata from a Page (no personal layout or AI memory) */
+export function extractSharedPageMeta(
+  page: Page,
+  allowedRecIds: ReadonlySet<Id>,
+  nameOf: NameOf = plainName
+): SharedPageMeta {
+  const rawBody = bodyOf(page)
+  const body = sanitizeBodyForShare(rawBody, page.id, allowedRecIds, nameOf)
+  const mentions = body ? mentionIds(body) : undefined
+  const templates = page.templates?.length
+    ? page.templates.map(t => ({
+        id: t.id,
+        name: t.name,
+        body: sanitizeBodyForShare(t.body, page.id, allowedRecIds, nameOf),
+        subs: [...t.subs],
+        ...(t.values ? { values: cloneJson(t.values) } : {})
+      }))
+    : undefined
+
+  const meta: SharedPageMeta = {
+    title: page.title,
+    glyph: page.glyph,
+    color: page.color,
+    hasDone: page.hasDone,
+    props: cloneJson(page.props),
+    views: page.views.map(sanitizeViewForShare),
+    noun: [page.noun[0], page.noun[1], page.noun[2]]
+  }
+  if (page.hasSubitems !== undefined) meta.hasSubitems = page.hasSubitems
+  if (page.subitemsDisplay !== undefined) meta.subitemsDisplay = page.subitemsDisplay
+  if (page.dueDisplay !== undefined) meta.dueDisplay = page.dueDisplay
+  if (body) meta.body = body
+  if (mentions?.length) meta.mentions = mentions
+  if (page.quantityPropId !== undefined) meta.quantityPropId = page.quantityPropId
+  if (page.propOrder?.length) meta.propOrder = [...page.propOrder]
+  if (page.stocks?.length) meta.stocks = cloneJson(page.stocks)
+  if (page.titles !== undefined) meta.titles = page.titles
+  if (page.template !== undefined) meta.template = page.template
+  if (templates) meta.templates = templates
+  return meta
+}
+
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(',')}}`
+}
+
+/** Deterministic fingerprint of SharedPageMeta to detect genuine content edits vs personal layout edits */
+export function metaFingerprint(meta: SharedPageMeta): string {
+  return stableJson(meta)
+}
+
+/** Canonical order-independent hash of a SharedPageDoc so IDB load ordering never causes spurious PUTs on 304 */
+export function canonicalDocHash(doc: SharedPageDoc): string {
+  const sortedRecords = [...doc.records].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  return stableJson({
+    app: doc.app,
+    format: doc.format,
+    metaAt: doc.metaAt,
+    page: doc.page,
+    records: sortedRecords,
+    gone: doc.gone
+  })
+}
+
+export function extractSharedRec(
+  rec: Rec,
+  selfPageId: Id,
+  allowedRecIds: ReadonlySet<Id>,
+  nameOf: NameOf = plainName
+): SharedRec {
+  const rawBody = bodyOf(rec)
+  const body = sanitizeBodyForShare(rawBody, selfPageId, allowedRecIds, nameOf)
+  const mentions = body ? mentionIds(body) : undefined
+  const links = filterIds(rec.links, selfPageId, allowedRecIds)
+  const parentId = rec.parentId && allowedRecIds.has(rec.parentId) ? rec.parentId : null
+
+  const out: SharedRec = {
+    id: rec.id,
+    parentId,
+    text: rec.text,
+    done: rec.done,
+    note: body ? '' : rec.note,
+    values: cloneJson(rec.values),
+    due: rec.due ? cloneJson(rec.due) : null,
+    addedAt: rec.addedAt,
+    order: rec.order,
+    deletedAt: rec.deletedAt,
+    updatedAt: rec.updatedAt ?? rec.addedAt ?? 0
+  }
+  if (rec.doneAt !== undefined) out.doneAt = rec.doneAt
+  if (rec.tickedAt !== undefined) out.tickedAt = rec.tickedAt
+  if (body) out.body = body
+  if (mentions?.length) out.mentions = mentions
+  if (rec.stockUnits && Object.keys(rec.stockUnits).length) out.stockUnits = cloneJson(rec.stockUnits)
+  if (rec.stockBuy && Object.keys(rec.stockBuy).length) out.stockBuy = cloneJson(rec.stockBuy)
+  if (rec.glyph !== undefined) out.glyph = rec.glyph
+  if (links) out.links = links
+  return out
+}
+
+/** Builds a self-contained SharedPageDoc from a local page and its records */
+export function packSharedPage(
+  page: Page,
+  pageRecords: Rec[],
+  opts: {
+    metaAt: number
+    gone?: Record<Id, number>
+    nameOf?: NameOf
+    includeDeleted?: boolean
+  }
+): SharedPageDoc {
+  const includeDeleted = opts.includeDeleted ?? true
+  const selected = includeDeleted ? pageRecords : pageRecords.filter(r => !r.deletedAt)
+  const allowedIds = new Set<Id>(selected.map(r => r.id))
+  const nameOf = opts.nameOf ?? plainName
+  const meta = extractSharedPageMeta(page, allowedIds, nameOf)
+  const records = selected.map(r => extractSharedRec(r, page.id, allowedIds, nameOf))
+  const gone: Record<Id, number> = {}
+  if (opts.gone) {
+    for (const [id, at] of Object.entries(opts.gone)) {
+      if (typeof at === 'number' && Number.isFinite(at)) gone[id] = at
+    }
+  }
+  return {
+    app: 'cerulean-page',
+    format: SHARED_PAGE_FORMAT,
+    metaAt: opts.metaAt,
+    page: meta,
+    records,
+    gone
+  }
+}
+
+// ---------- parsing & materialization ----------
+
+function normalizeSharedPageMeta(raw: unknown): SharedPageMeta {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<SharedPageMeta>
+  const now = Date.now()
+  const synthetic: Page = {
+    id: SHARED_SELF_ID,
+    kind: 'page',
+    title: typeof obj.title === 'string' ? obj.title : '',
+    glyph: obj.glyph ?? 'doc',
+    color: obj.color ?? null,
+    sectionId: null,
+    order: 0,
+    hasDone: typeof obj.hasDone === 'boolean' ? obj.hasDone : true,
+    hasSubitems: obj.hasSubitems,
+    subitemsDisplay: obj.subitemsDisplay,
+    dueDisplay: obj.dueDisplay,
+    description: '',
+    body: obj.body ?? null,
+    mentions: Array.isArray(obj.mentions) ? obj.mentions.filter((x): x is string => typeof x === 'string') : undefined,
+    props: Array.isArray(obj.props) ? obj.props : [],
+    quantityPropId: obj.quantityPropId,
+    propOrder: Array.isArray(obj.propOrder) ? obj.propOrder : undefined,
+    views: Array.isArray(obj.views) ? obj.views : [],
+    stocks: Array.isArray(obj.stocks) ? obj.stocks : undefined,
+    favorite: null,
+    noun: Array.isArray(obj.noun) && obj.noun.length === 3
+      ? [String(obj.noun[0]), String(obj.noun[1]), String(obj.noun[2])]
+      : ['запись', 'записи', 'записей'],
+    titles: obj.titles,
+    template: obj.template,
+    templates: Array.isArray(obj.templates) ? obj.templates : undefined,
+    createdAt: now,
+    openedAt: now,
+    seenAt: now,
+    deletedAt: null
+  }
+  const migrated = migratePage(readPage(synthetic)).page
+  const allowed = new Set<Id>()
+  const meta: SharedPageMeta = {
+    title: migrated.title,
+    glyph: migrated.glyph,
+    color: migrated.color,
+    hasDone: migrated.hasDone,
+    props: migrated.props,
+    views: migrated.views.map(sanitizeViewForShare),
+    noun: migrated.noun
+  }
+  if (migrated.hasSubitems !== undefined) meta.hasSubitems = migrated.hasSubitems
+  if (migrated.subitemsDisplay !== undefined) meta.subitemsDisplay = migrated.subitemsDisplay
+  if (migrated.dueDisplay !== undefined) meta.dueDisplay = migrated.dueDisplay
+  if (migrated.body) meta.body = migrated.body
+  if (migrated.mentions?.length) meta.mentions = migrated.mentions
+  if (migrated.quantityPropId !== undefined) meta.quantityPropId = migrated.quantityPropId
+  if (migrated.propOrder?.length) meta.propOrder = migrated.propOrder
+  if (migrated.stocks?.length) meta.stocks = migrated.stocks
+  if (migrated.titles !== undefined) meta.titles = migrated.titles
+  if (migrated.template !== undefined) meta.template = migrated.template
+  if (migrated.templates?.length) meta.templates = migrated.templates
+  void allowed
+  return meta
+}
+
+function normalizeSharedRec(raw: unknown): SharedRec | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Partial<SharedRec>
+  if (typeof r.id !== 'string' || !r.id) return null
+  const synthetic: Rec = {
+    id: r.id,
+    pageId: SHARED_SELF_ID,
+    parentId: typeof r.parentId === 'string' ? r.parentId : null,
+    text: typeof r.text === 'string' ? r.text : '',
+    done: Boolean(r.done),
+    doneAt: typeof r.doneAt === 'number' ? r.doneAt : undefined,
+    tickedAt: typeof r.tickedAt === 'number' ? r.tickedAt : undefined,
+    note: typeof r.note === 'string' ? r.note : '',
+    body: r.body ?? null,
+    mentions: Array.isArray(r.mentions) ? r.mentions.filter((x): x is string => typeof x === 'string') : undefined,
+    values: r.values && typeof r.values === 'object' ? r.values : {},
+    stockUnits: r.stockUnits && typeof r.stockUnits === 'object' ? r.stockUnits : undefined,
+    stockBuy: r.stockBuy && typeof r.stockBuy === 'object' ? r.stockBuy : undefined,
+    due: r.due && typeof r.due === 'object' && typeof r.due.date === 'string' ? r.due : null,
+    glyph: r.glyph,
+    tags: [],
+    links: Array.isArray(r.links) ? r.links.filter((x): x is string => typeof x === 'string') : undefined,
+    via: 'manual',
+    addedAt: typeof r.addedAt === 'number' ? r.addedAt : 0,
+    order: typeof r.order === 'number' ? r.order : 0,
+    favorite: null,
+    deletedAt: typeof r.deletedAt === 'number' ? r.deletedAt : null,
+    updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : (typeof r.addedAt === 'number' ? r.addedAt : 0)
+  }
+  const m = migrateRecord(synthetic).rec
+  const out: SharedRec = {
+    id: m.id,
+    parentId: m.parentId,
+    text: m.text,
+    done: m.done,
+    note: m.note,
+    values: m.values,
+    due: m.due,
+    addedAt: m.addedAt,
+    order: m.order,
+    deletedAt: m.deletedAt,
+    updatedAt: m.updatedAt ?? m.addedAt ?? 0
+  }
+  if (m.doneAt !== undefined) out.doneAt = m.doneAt
+  if (m.tickedAt !== undefined) out.tickedAt = m.tickedAt
+  if (m.body) out.body = m.body
+  if (m.mentions?.length) out.mentions = m.mentions
+  if (m.stockUnits) out.stockUnits = m.stockUnits
+  if (m.stockBuy) out.stockBuy = m.stockBuy
+  if (m.glyph !== undefined) out.glyph = m.glyph
+  if (m.links?.length) out.links = m.links
+  return out
+}
+
+/** Validates and migrates a parsed JSON payload into a SharedPageDoc */
+export function parseSharedPageDoc(raw: unknown): { doc: SharedPageDoc, newer: boolean } {
+  const f = raw as Partial<SharedPageDoc> | null
+  if (!f || typeof f !== 'object' || f.app !== 'cerulean-page' || typeof f.format !== 'number' || !f.page || typeof f.page !== 'object') {
+    throw new SharedPageError('Это не общая страница Cerulean')
+  }
+  const page = normalizeSharedPageMeta(f.page)
+  const records: SharedRec[] = []
+  if (Array.isArray(f.records)) {
+    for (const item of f.records) {
+      const rec = normalizeSharedRec(item)
+      if (rec) records.push(rec)
+    }
+  }
+  const gone: Record<Id, number> = {}
+  if (f.gone && typeof f.gone === 'object' && !Array.isArray(f.gone)) {
+    for (const [id, at] of Object.entries(f.gone as Record<string, unknown>)) {
+      if (typeof at === 'number' && Number.isFinite(at)) gone[id] = at
+    }
+  }
+  const metaAt = typeof f.metaAt === 'number' && Number.isFinite(f.metaAt) ? f.metaAt : 0
+  return {
+    newer: f.format > SHARED_PAGE_FORMAT,
+    doc: {
+      app: 'cerulean-page',
+      format: SHARED_PAGE_FORMAT,
+      metaAt,
+      page,
+      records,
+      gone
+    }
+  }
+}
+
+export function parseSharedPageText(text: string): { doc: SharedPageDoc, newer: boolean } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new SharedPageError('Не удалось прочитать данные страницы')
+  }
+  return parseSharedPageDoc(raw)
+}
+
+function remapId(id: Id, map: ReadonlyMap<Id, Id>): Id {
+  return map.get(id) ?? id
+}
+
+function applySharedMetaToPage(
+  meta: SharedPageMeta,
+  localPageId: Id,
+  idMap: ReadonlyMap<Id, Id>,
+  base: Page,
+  updatedAt?: number
+): Page {
+  const to = (id: Id) => remapId(id, idMap)
+  const body = meta.body ? remapMentions(cloneJson(meta.body), to) : null
+  const mentions = body ? mentionIds(body) : undefined
+  const templates = meta.templates?.map(t => ({
+    ...cloneJson(t),
+    body: t.body ? remapMentions(cloneJson(t.body), to) : null
+  }))
+  const next: Page = {
+    ...base,
+    id: localPageId,
+    kind: 'page',
+    title: meta.title,
+    glyph: meta.glyph,
+    color: meta.color,
+    hasDone: meta.hasDone,
+    hasSubitems: meta.hasSubitems,
+    subitemsDisplay: meta.subitemsDisplay,
+    dueDisplay: meta.dueDisplay,
+    body,
+    mentions,
+    props: cloneJson(meta.props),
+    quantityPropId: meta.quantityPropId,
+    propOrder: meta.propOrder ? [...meta.propOrder] : undefined,
+    views: meta.views.map(sanitizeViewForShare),
+    stocks: meta.stocks ? cloneJson(meta.stocks) : undefined,
+    noun: [meta.noun[0], meta.noun[1], meta.noun[2]],
+    titles: meta.titles,
+    template: meta.template,
+    templates
+  }
+  if (updatedAt !== undefined) next.updatedAt = updatedAt
+  return next
+}
+
+function materializeRec(
+  sr: SharedRec,
+  localPageId: Id,
+  idMap: ReadonlyMap<Id, Id>,
+  existing?: Rec,
+  overrideStamp?: number
+): Rec {
+  const to = (id: Id) => remapId(id, idMap)
+  const id = to(sr.id)
+  const parentId = sr.parentId ? to(sr.parentId) : null
+  const body = sr.body ? remapMentions(cloneJson(sr.body), to) : null
+  const mentions = body ? mentionIds(body) : undefined
+  const links = sr.links?.map(to)
+  const rec: Rec = {
+    id,
+    pageId: localPageId,
+    parentId,
+    text: sr.text,
+    done: sr.done,
+    ...(sr.doneAt !== undefined ? { doneAt: sr.doneAt } : {}),
+    ...(sr.tickedAt !== undefined ? { tickedAt: sr.tickedAt } : {}),
+    note: body ? '' : sr.note,
+    body,
+    ...(mentions?.length ? { mentions } : {}),
+    values: cloneJson(sr.values),
+    ...(sr.stockUnits ? { stockUnits: cloneJson(sr.stockUnits) } : {}),
+    ...(sr.stockBuy ? { stockBuy: cloneJson(sr.stockBuy) } : {}),
+    due: sr.due ? cloneJson(sr.due) : null,
+    ...(sr.glyph !== undefined ? { glyph: sr.glyph } : {}),
+    tags: [],
+    ...(links?.length ? { links } : {}),
+    via: existing?.via ?? 'manual',
+    addedAt: sr.addedAt,
+    order: sr.order,
+    favorite: existing?.favorite ?? null,
+    ...(existing?.openedAt !== undefined ? { openedAt: existing.openedAt } : {}),
+    deletedAt: sr.deletedAt,
+    updatedAt: overrideStamp ?? sr.updatedAt
+  }
+  return rec
+}
+
+/**
+ * Turns a SharedPageDoc into a local Page + Rec[] ready to save or preview.
+ * Pass `freshIds: true` when importing a standalone copy («Сохранить копию») so IDs never collide;
+ * keep `freshIds: false` (default) when joining a live shared page so record IDs stay aligned for LWW sync.
+ */
+export function materializeSharedPage(
+  doc: SharedPageDoc,
+  opts: {
+    localPageId?: Id
+    freshIds?: boolean
+    now?: number
+    order?: number
+    sectionId?: Id | null
+    stamp?: number
+  } = {}
+): { page: Page, records: Rec[] } {
+  const now = opts.now ?? Date.now()
+  const localPageId = opts.localPageId ?? uid('p')
+  const idMap = new Map<Id, Id>([[SHARED_SELF_ID, localPageId]])
+  const sourceRecords = opts.freshIds ? doc.records.filter(r => !r.deletedAt) : doc.records
+  for (const r of sourceRecords) {
+    idMap.set(r.id, opts.freshIds ? uid('r') : r.id)
+  }
+  const basePage: Page = {
+    id: localPageId,
+    kind: 'page',
+    title: doc.page.title,
+    glyph: doc.page.glyph,
+    color: doc.page.color,
+    sectionId: opts.sectionId ?? null,
+    order: opts.order ?? 0,
+    hasDone: doc.page.hasDone,
+    description: '',
+    props: [],
+    views: [],
+    favorite: null,
+    noun: ['запись', 'записи', 'записей'],
+    createdAt: now,
+    openedAt: now,
+    seenAt: now,
+    deletedAt: null
+  }
+  const pageStamp = opts.freshIds ? (opts.stamp ?? now) : doc.metaAt
+  const page = applySharedMetaToPage(doc.page, localPageId, idMap, basePage, pageStamp)
+  const records = sourceRecords.map(r => materializeRec(r, localPageId, idMap, undefined, opts.freshIds ? (opts.stamp ?? now) : r.updatedAt))
+  return { page, records }
+}
+
+// ---------- LWW merge ----------
+
+export interface SharedMergeResult {
+  /** Updated local Page when remote metaAt won (preserves all personal layout fields), else null */
+  pageUpdate: Page | null
+  /** Remote records that won locally (ready to apply with their remote updatedAt preserved) */
+  takeRecords: Rec[]
+  /** Local records on this page deleted by a remote tombstone */
+  dropRecords: Id[]
+  /** Remote record IDs skipped locally because a newer/conflicting foreign record owns that ID on another page */
+  ignoredForeignIds: Id[]
+  /** Combined room document reflecting both sides' latest state */
+  mergedDoc: SharedPageDoc
+  /** True when local state has anything newer than `there`, so the caller should push `mergedDoc` */
+  ahead: boolean
+  /** Highest timestamp observed in `there`, used to advance the local monotonic clock */
+  top: number
+}
+
+/**
+ * Pure per-object LWW merge between this device's packed shared page (`here`) and the remote room (`there`).
+ * Preserves personal page layout (`sectionId`, `order`, `homeOrder`, `favorite`, `description`, `departmentMemory`,
+ * `openedAt`, `seenAt`, `deletedAt`) and never clobbers records moved out to a different local page (`foreignRecords`).
+ */
+export function mergeSharedDocs(
+  here: SharedPageDoc,
+  there: SharedPageDoc,
+  localPage: Page,
+  localPageRecords: ReadonlyMap<Id, Rec>,
+  foreignRecords: ReadonlyMap<Id, Rec> = new Map()
+): SharedMergeResult {
+  const localPageId = localPage.id
+  const idMap = new Map<Id, Id>([[SHARED_SELF_ID, localPageId]])
+
+  let ahead = false
+  let top = there.metaAt
+
+  // 1. Page metadata LWW
+  let pageUpdate: Page | null = null
+  let mergedMeta = here.page
+  let mergedMetaAt = here.metaAt
+  if (there.metaAt > here.metaAt) {
+    mergedMeta = there.page
+    mergedMetaAt = there.metaAt
+    pageUpdate = applySharedMetaToPage(
+      there.page,
+      localPageId,
+      idMap,
+      localPage,
+      Math.max(localPage.updatedAt ?? 0, there.metaAt)
+    )
+  } else if (here.metaAt > there.metaAt) {
+    ahead = true
+  } else if (metaFingerprint(here.page) !== metaFingerprint(there.page)) {
+    // Equal timestamp tie-break: deterministic lexical comparison so both devices converge without looping
+    if (metaFingerprint(there.page) > metaFingerprint(here.page)) {
+      mergedMeta = there.page
+      pageUpdate = applySharedMetaToPage(there.page, localPageId, idMap, localPage, Math.max(localPage.updatedAt ?? 0, there.metaAt))
+    } else {
+      ahead = true
+    }
+  }
+
+  // 2. Records + tombstones LWW
+  const mine = new Map<Id, SharedRec>(here.records.map(r => [r.id, r]))
+  const theirs = new Map<Id, SharedRec>(there.records.map(r => [r.id, r]))
+  for (const r of there.records) top = Math.max(top, r.updatedAt)
+  for (const at of Object.values(there.gone)) top = Math.max(top, at)
+
+  const takeRecords: Rec[] = []
+  const dropRecords: Id[] = []
+  const ignoredForeignIds: Id[] = []
+  const mergedRecords: SharedRec[] = []
+  const mergedGone: Record<Id, number> = {}
+
+  const allIds = new Set<Id>([
+    ...mine.keys(),
+    ...theirs.keys(),
+    ...Object.keys(here.gone),
+    ...Object.keys(there.gone)
+  ])
+
+  for (const id of allIds) {
+    const h = mine.get(id)
+    const t = theirs.get(id)
+    const gh = here.gone[id] ?? -1
+    const gt = there.gone[id] ?? -1
+    let g = Math.max(gh, gt)
+
+    // Protect records that were moved out of this shared page to another local page
+    const foreign = !h ? foreignRecords.get(id) : undefined
+    if (foreign) {
+      const fStamp = foreign.updatedAt ?? foreign.addedAt ?? 0
+      const ut = t ? t.updatedAt : -1
+      if (fStamp > ut) {
+        // Stamp move-out tombstone strictly below fStamp so it beats all older versions in this room
+        // while losing to the moved record at fStamp in personal multi-device S3 sync.
+        const moveGone = Math.max(0, fStamp - 1)
+        g = Math.max(g, moveGone)
+        mergedGone[id] = g
+        if (t || gt < g) ahead = true
+        continue
+      }
+      // Remote record is >= local foreign record: leave foreign record untouched and exclude from knownRecordIds
+      ignoredForeignIds.push(id)
+      if (t) mergedRecords.push(t)
+      if (g >= 0) mergedGone[id] = g
+      continue
+    }
+
+    if (g >= 0) mergedGone[id] = g
+    const uh = h ? h.updatedAt : -1
+    const ut = t ? t.updatedAt : -1
+
+    if (g >= 0 && g >= uh && g >= ut) {
+      if (h) dropRecords.push(id)
+      if (t || gt < g) ahead = true
+    } else if (t && ut > uh) {
+      mergedRecords.push(t)
+      takeRecords.push(materializeRec(t, localPageId, idMap, localPageRecords.get(id)))
+    } else if (h && uh > ut) {
+      mergedRecords.push(h)
+      ahead = true
+    } else if (h && t) {
+      // Equal updatedAt: deterministic tie-break on canonical content
+      const sh = stableJson(h)
+      const st = stableJson(t)
+      if (st > sh) {
+        mergedRecords.push(t)
+        takeRecords.push(materializeRec(t, localPageId, idMap, localPageRecords.get(id)))
+      } else {
+        mergedRecords.push(h)
+        if (sh !== st) ahead = true
+      }
+    } else if (h) {
+      mergedRecords.push(h)
+      ahead = true
+    } else if (t) {
+      mergedRecords.push(t)
+      takeRecords.push(materializeRec(t, localPageId, idMap, localPageRecords.get(id)))
+    }
+  }
+
+  return {
+    pageUpdate,
+    takeRecords,
+    dropRecords,
+    ignoredForeignIds,
+    mergedDoc: {
+      app: 'cerulean-page',
+      format: SHARED_PAGE_FORMAT,
+      metaAt: mergedMetaAt,
+      page: mergedMeta,
+      records: mergedRecords,
+      gone: mergedGone
+    },
+    ahead,
+    top
+  }
+}
+
+// ---------- serverless #snapshot= URL codec ----------
+
+const enc = new TextEncoder()
+const dec = new TextDecoder()
+
+export function toBase64Url(bytes: Uint8Array): string {
+  let bin = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export function fromBase64Url(str: string): Uint8Array<ArrayBuffer> {
+  if (!str || !/^[A-Za-z0-9_-]+$/.test(str)) throw new SharedPageError('Неверный формат ссылки')
+  const pad = str.length % 4 === 0 ? '' : '='.repeat(4 - (str.length % 4))
+  const bin = atob(str.replace(/-/g, '+').replace(/_/g, '/') + pad)
+  const buf = new ArrayBuffer(bin.length)
+  const out = new Uint8Array(buf)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+async function streamTransform(
+  bytes: Uint8Array<ArrayBuffer>,
+  stream: { readable: ReadableStream<Uint8Array>, writable: WritableStream<BufferSource> },
+  maxBytes?: number
+): Promise<Uint8Array<ArrayBuffer>> {
+  const writer = stream.writable.getWriter()
+  const writeDone = writer.write(bytes).then(() => writer.close())
+  const reader = stream.readable.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (maxBytes && total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throw new SharedPageError('Снимок слишком большой')
+      }
+      chunks.push(value)
+    }
+    await writeDone
+  } catch (err) {
+    await writeDone.catch(() => {})
+    throw err
+  }
+  const out = new Uint8Array(new ArrayBuffer(total))
+  let offset = 0
+  for (const c of chunks) {
+    out.set(c, offset)
+    offset += c.byteLength
+  }
+  return out
+}
+
+/** Encodes a SharedPageDoc into a compact URL-safe snapshot token (`s1z.<deflate-raw>` or `s1.<raw>`) */
+export async function encodeSnapshotToken(doc: SharedPageDoc): Promise<string> {
+  const rawBytes = enc.encode(JSON.stringify(doc)) as Uint8Array<ArrayBuffer>
+  if (typeof CompressionStream !== 'undefined') {
+    try {
+      const compressed = await streamTransform(rawBytes, new CompressionStream('deflate-raw'))
+      if (compressed.byteLength < rawBytes.byteLength) {
+        return `s1z.${toBase64Url(compressed)}`
+      }
+    } catch {
+      // Fall back to plain base64url when deflate-raw is unsupported in the host runtime
+    }
+  }
+  return `s1.${toBase64Url(rawBytes)}`
+}
+
+export function extractSnapshotToken(input: string): string | null {
+  const s = input.trim()
+  if (!s) return null
+  const fromHash = /#snapshot=(s1z?\.[A-Za-z0-9_-]+)/.exec(s)
+  if (fromHash?.[1]) return fromHash[1]
+  if (/^s1z?\.[A-Za-z0-9_-]+$/.test(s)) return s
+  return null
+}
+
+/** Decodes a `#snapshot=` URL or raw token back into a migrated SharedPageDoc */
+export async function decodeSnapshotToken(input: string): Promise<{ doc: SharedPageDoc, newer: boolean }> {
+  const token = extractSnapshotToken(input)
+  if (!token) throw new SharedPageError('Неверная ссылка снимка страницы')
+  let jsonBytes: Uint8Array
+  if (token.startsWith('s1z.')) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new SharedPageError('Этот браузер не поддерживает распаковку сжатого снимка')
+    }
+    const compressed = fromBase64Url(token.slice(4))
+    try {
+      jsonBytes = await streamTransform(compressed, new DecompressionStream('deflate-raw'), MAX_SNAPSHOT_BYTES)
+    } catch (err) {
+      if (err instanceof SharedPageError) throw err
+      throw new SharedPageError('Снимок повреждён или обрезан')
+    }
+  } else if (token.startsWith('s1.')) {
+    jsonBytes = fromBase64Url(token.slice(3))
+    if (jsonBytes.byteLength > MAX_SNAPSHOT_BYTES) throw new SharedPageError('Снимок слишком большой')
+  } else {
+    throw new SharedPageError('Неподдерживаемый формат снимка')
+  }
+  return parseSharedPageText(dec.decode(jsonBytes))
+}
+
+export function formatSnapshotLink(token: string, origin: string): string {
+  const base = origin.replace(/\/+$/, '')
+  return `${base}/share#snapshot=${token}`
+}

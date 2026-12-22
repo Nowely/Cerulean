@@ -7,6 +7,7 @@
 import { computed, onUnmounted, useTemplateRef, watch } from 'vue'
 import { useHead, useRoute } from '#imports'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useScreen } from '~/composables/useScreen'
 import { useRecordFrom } from '~/composables/useRightPage'
@@ -21,11 +22,13 @@ import { useBodyEditing } from '~/composables/useBodyEditing'
 
 const route = useRoute()
 const data = useDataStore()
+const share = useShareStore()
 const ui = useUiStore()
 const { isDesktop } = useScreen()
 const recordFrom = useRecordFrom()
 const rec = computed(() => data.records[route.params.id as string])
 const page = computed(() => rec.value ? data.pages[rec.value.pageId] : undefined)
+const shareReadonly = computed(() => Boolean(rec.value && share.isReadonly(rec.value.pageId)))
 const parent = computed(() => rec.value?.parentId ? data.records[rec.value.parentId] : undefined)
 const live = computed(() => rec.value && !rec.value.deletedAt && page.value && !page.value.deletedAt)
 /** Goes back to the page the record was opened from (Сегодня, a page that collects), else to its own */
@@ -37,12 +40,20 @@ const editing = computed(() => body.active.value)
  * The editing bar: on a phone while the text has focus; on a computer only for what the keys alone cannot do, a selection
  * (the ring), «@» and a link's address, never the caret's tools or «Готово» (computer delta, item 17)
  */
-const barUp = computed(() => editing.value && (!isDesktop.value || body.face.value !== 'caret'))
+const barUp = computed(() => !shareReadonly.value && editing.value && (!isDesktop.value || body.face.value !== 'caret'))
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
 // Once the title is under the header the header names the record, as pages do (v23, B2, M6)
 const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-title-block]', 'bottom', () => route.params.id)
 
 useHead({ title: computed(() => `${rec.value?.text ?? 'Запись'} · Cerulean`) })
+
+// Keep shared-page fast polling alive while reading or editing a record on a shared page
+let activeSharedPageId: string | null = null
+watch(() => page.value?.id ?? null, (id) => {
+  if (activeSharedPageId && activeSharedPageId !== id) share.releaseActivePage(activeSharedPageId)
+  activeSharedPageId = id
+  share.setActivePage(id)
+}, { immediate: true })
 
 // Another tab changed this record: the page keeps what is on screen until «Обновить»
 let held: string | null = null
@@ -51,7 +62,10 @@ watch(() => rec.value?.id, (id) => {
   held = id ?? null
   if (held) data.hold(held)
 }, { immediate: true })
-onUnmounted(() => held && data.release(held))
+onUnmounted(() => {
+  if (held) data.release(held)
+  if (activeSharedPageId) share.releaseActivePage(activeSharedPageId)
+})
 const changedElsewhere = computed(() => !!rec.value && rec.value.id in data.waiting)
 
 function refreshRecord() {
@@ -89,7 +103,10 @@ function refreshRecord() {
           cap-back
         >
           <template #actions>
-            <RecordMenu :rec="rec" />
+            <RecordMenu
+              v-if="!shareReadonly"
+              :rec="rec"
+            />
           </template>
         </ScreenHeader>
       </template>
@@ -98,6 +115,7 @@ function refreshRecord() {
         <RecordView
           :key="rec.id"
           :rec="rec"
+          :container="shareReadonly ? 'glance' : 'full'"
         >
           <template #status>
             <div

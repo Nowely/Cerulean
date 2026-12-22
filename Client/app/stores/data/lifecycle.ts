@@ -38,6 +38,7 @@ export interface LifecycleActionsContext {
   undoFields: (changes: Map<Id, UndoField>) => () => Promise<boolean>
   prepareRecordChange: (ids: Id[], change: RecordChange, scope: 'fields' | 'delete' | 'move' | { pageId: Id, action: 'edit' | 'undo' }) => () => Promise<boolean>
   drop: (kind: SyncKind, ids: Id[], writer?: BatchWriter | null, batch?: Pick<Staged, 'gone' | 'meta' | 'publish'>) => void
+  onPurgePages: (ids: Id[], writer?: BatchWriter | null, batch?: Pick<Staged, 'meta' | 'shares' | 'shareState'>) => void
   take: (kind: SyncKind, id: Id, value: SyncEntity | undefined) => void
   datasetBatch: <T>(
     expected: string | undefined,
@@ -50,7 +51,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
   const {
     pages, records, storedRecords, waiting, inbox, recordsOf, descendants,
     hasStorage, getDatasetId, updateRecord, updateRecords, editable, undoFields,
-    prepareRecordChange, drop, take, datasetBatch
+    prepareRecordChange, drop, onPurgePages, take, datasetBatch
   } = ctx
 
   function changeDue(r: Rec, due: Due | null, tickPatch?: Tick): UndoField {
@@ -301,6 +302,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
     const recs = Object.values(storedRecords.value).filter(r => ids.includes(r.pageId)).map(r => r.id)
     for (const id of ids) delete pages.value[id]
     drop('pages', ids, writer)
+    onPurgePages(ids, writer)
     purgeRecords(recs, writer)
   }
 
@@ -347,6 +349,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
           return { result: false, learned: here.learned }
         }
         drop('pages', pageIds, batch.writer, batch)
+        if (pageIds.length) onPurgePages(pageIds, batch.writer, batch)
         drop('records', recordIds, batch.writer, batch)
         return { result: true, learned: here.learned }
       })

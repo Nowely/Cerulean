@@ -3,6 +3,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Id, Page, Rec, ViewDef } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useToday } from '~/composables/useNow'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { useToggleDone } from '~/composables/useToggleDone'
@@ -41,6 +42,7 @@ const emit = defineEmits<{
   'visible-ids': [ids: Id[]]
 }>()
 const data = useDataStore()
+const share = useShareStore()
 const today = useToday()
 const propSheets = usePropSheets()
 const toggleRec = useToggleDone()
@@ -528,6 +530,7 @@ function width(col: ListedProp): number {
                 v-else-if="!isInv(r)"
                 :rec="r"
                 :page="rowPage(r)"
+                :readonly="readonly || share.isReadonly(r.pageId)"
                 area="tight"
                 @toggle="toggle(r)"
               />
@@ -555,7 +558,7 @@ function width(col: ListedProp): number {
               :page="page"
               :rec="r"
               :column="c"
-              :readonly="readonly || selecting || (collecting && c.key !== 'due' && r.pageId !== page.id) || (view.stock?.mode === 'buy' && c.key === view.stock.amountProp && r.id in data.leaving)"
+              :readonly="readonly || share.isReadonly(r.pageId) || selecting || (collecting && c.key !== 'due' && r.pageId !== page.id) || (view.stock?.mode === 'buy' && c.key === view.stock.amountProp && r.id in data.leaving)"
               @open-change="open => stockOpen(r.id, open)"
             />
           </td>

@@ -3,6 +3,7 @@
 // pointerdown/keydown emits so parent drag/keyboard listeners fall through directly to <article>.
 import { computed, ref } from 'vue'
 import type { Id, Page, Rec, ViewDef } from '~/domain/types'
+import { useShareStore } from '~/stores/share'
 import { nb } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
 import CheckBox from '../../common/CheckBox.vue'
@@ -41,6 +42,8 @@ const emit = defineEmits<{
   'stock-open': [id: Id, open: boolean]
 }>()
 
+const share = useShareStore()
+const cardReadonly = computed(() => Boolean(props.readonly) || share.isReadonly(props.rec.pageId))
 const EMPTY_MENU: MenuItem[][] = []
 const menuOpen = ref(false)
 // Evaluate card menu lazily on open; keep last snapshot during close animation without staying subscribed while idle.
@@ -78,6 +81,7 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
       <RecordMark
         :rec="rec"
         :page="page"
+        :readonly="cardReadonly"
         area="tight"
         @toggle="emit('toggle')"
       />

@@ -11,6 +11,7 @@ import { RecoveryCopies, hasDestination, matchesBase } from '~/db/recovery'
 import type { Snapshot } from '~/domain/export'
 import { receipt, type Added, type ImportData } from '~/domain/importUndo'
 import { noneGone, stampOf, SYNC_KINDS, type CloudMeta, type Gone } from '~/domain/bucket'
+import type { ShareBindingEntry, ShareRuntimeState } from '~/domain/sharedCrypto'
 import { DEFAULT_SETTINGS } from '~/domain/factory'
 import { demo, firstRun, type Dataset } from '~/domain/seed'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
@@ -31,6 +32,7 @@ import { createSyncActions } from './data/sync'
 import { createPropertyActions } from './data/properties'
 import { createPlacementActions } from './data/placement'
 import { createTemplateActions } from './data/templates'
+import { createShareDataActions } from './data/shares'
 
 export type { MovePlan } from './data/move'
 export type { Related } from './data/views'
@@ -82,6 +84,10 @@ export const useDataStore = defineStore('data', () => {
   /** Things deleted for good, so that a purge reaches the bucket and never comes back from it */
   const gone = ref<Gone>(noneGone())
   const stamps = ref<Stamps>({ settings: 0, learned: 0 })
+  /** Shared-page room bindings synced across the person's own devices (never in manual JSON exports) */
+  const shares = ref<Record<Id, ShareBindingEntry>>({})
+  /** Local-only sync cursor & error state per shared page (never exported or synced) */
+  const shareState = ref<Record<Id, ShareRuntimeState>>({})
   let copies: RecoveryCopies
   let sync: TabSync | null = null
   let replacing = false
@@ -183,8 +189,13 @@ export const useDataStore = defineStore('data', () => {
     ready.value = true
   }
 
-  /** Everything is replaced; sync's own meta (its key, tombstones, stamps) only when `sync` hands it on */
-  async function replaceAll(data: Dataset, keep: Partial<Settings> = {}, words: Learned = {}, kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps } | null = null) {
+  /** Everything is replaced; sync's own meta (its key, tombstones, stamps, shares) only when `sync` hands it on */
+  async function replaceAll(
+    data: Dataset,
+    keep: Partial<Settings> = {},
+    words: Learned = {},
+    kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps, shares?: Record<Id, ShareBindingEntry> } | null = null
+  ) {
     if (!storage.value || storageError.value) throw new Error('Storage unavailable')
     const safePages = data.pages.map(p => (p.kind === 'inbox' || p.kind === 'today') && p.deletedAt
       ? { ...p, deletedAt: null, ...(kept ? { updatedAt: stamp() } : {}) }
@@ -205,7 +216,7 @@ export const useDataStore = defineStore('data', () => {
       ['learned', words],
       ['schemaVersion', MIGRATION_VERSION]
     ])
-    if (kept) for (const [k, v] of Object.entries(kept)) meta.set(k, v)
+    if (kept) for (const [k, v] of Object.entries(kept)) if (v !== undefined) meta.set(k, v)
     replicationMod.bumpReloadSeq()
     replacing = true
     try {
@@ -229,7 +240,7 @@ export const useDataStore = defineStore('data', () => {
   async function importSnapshot(s: Snapshot) {
     const { provider, apiKey, baseUrl, modelId, keyState } = settings.value
     const copy: Snapshot = plain(s)
-    let kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps } | null = null
+    let kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps, shares?: Record<Id, ShareBindingEntry> } | null = null
     if (cloud.value) {
       const g: Gone = plain(gone.value)
       for (const kind of SYNC_KINDS) {
@@ -240,7 +251,19 @@ export const useDataStore = defineStore('data', () => {
         }
         for (const x of copy[kind]) x.updatedAt = stamp()
       }
-      kept = { cloud: plain(cloud.value), gone: g, stamps: { settings: stamp(), learned: stamp() } }
+      const nextShares: Record<Id, ShareBindingEntry> = plain(shares.value)
+      const shareAt = stamp()
+      for (const [pageId, entry] of Object.entries(nextShares)) {
+        if (entry.binding) {
+          nextShares[pageId] = { binding: null, updatedAt: shareAt }
+        }
+      }
+      kept = {
+        cloud: plain(cloud.value),
+        gone: g,
+        stamps: { settings: stamp(), learned: stamp() },
+        ...(Object.keys(nextShares).length ? { shares: nextShares } : {})
+      }
     }
     const migrated = migrateDataset(copy, copy.schemaVersion ?? 0).data
     await replaceAll(migrated, { ...copy.settings, provider, apiKey, baseUrl, modelId, keyState, ...settingsMod.keeping() }, copy.learned, kept)
@@ -258,9 +281,9 @@ export const useDataStore = defineStore('data', () => {
     const current = () => !replacing && datasetId === expected && replicationMod.getSeq() === start
     const publish: (() => void)[] = []
     const result = await storage.value.batch(async (writer, getMeta, getAll) => {
-      const [id, allPages, allRecords, allSections, words, deleted, times, marks] = await Promise.all([
+      const [id, allPages, allRecords, allSections, words, deleted, times, savedShares, savedShareState, marks] = await Promise.all([
         getMeta('datasetId'), getAll('pages'), getAll('records'), getAll('sections'),
-        getMeta('learned'), getMeta('gone'), getMeta('stamps'),
+        getMeta('learned'), getMeta('gone'), getMeta('stamps'), getMeta('shares'), getMeta('shareState'),
         opts.readMarks ? getMeta('importUndo') : Promise.resolve(undefined)
       ])
       if (!current() || id !== expected || unsaved.value) throw new Error('Data changed during transaction')
@@ -272,7 +295,15 @@ export const useDataStore = defineStore('data', () => {
       see(savedStamps.learned)
 
       const meta = new Map<string, unknown>()
-      const changes = applyBatch(here, { writer, gone: saved, meta, publish, marks: (marks as UndoMarks | undefined) ?? {} })
+      const changes = applyBatch(here, {
+        writer,
+        gone: saved,
+        meta,
+        publish,
+        marks: (marks as UndoMarks | undefined) ?? {},
+        shares: (savedShares as Record<Id, ShareBindingEntry> | undefined) ?? {},
+        shareState: (savedShareState as Record<Id, ShareRuntimeState> | undefined) ?? {}
+      })
       if (!same(changes.learned, here.learned)) {
         meta.set('learned', changes.learned)
         meta.set('stamps', { ...savedStamps, learned: stamp() })
@@ -326,7 +357,7 @@ export const useDataStore = defineStore('data', () => {
       const [connection, id, version, allPages, allRecords, allSections, allEntries, meta] = await Promise.all([
         getMeta('cloud'), getMeta('datasetId'), getMeta('schemaVersion'),
         getAll('pages'), getAll('records'), getAll('sections'), getAll('entries'),
-        Promise.all(['settings', 'learned', 'gone', 'stamps'].map(async key => [key, await getMeta(key)] as const))
+        Promise.all(['settings', 'learned', 'gone', 'stamps', 'shares'].map(async key => [key, await getMeta(key)] as const))
       ])
       const saved = connection as CloudMeta | undefined
       if (!current() || id !== initial || !accept(saved)) return null
@@ -350,7 +381,7 @@ export const useDataStore = defineStore('data', () => {
   })
 
   const replicationMod = createReplication({
-    pages, records, sections, entries, settings, learned, cloud, gone, stamps,
+    pages, records, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState,
     holding, waiting, livePages,
     hasSync: () => !!sync,
     flushThenPost: (change) => {
@@ -413,6 +444,16 @@ export const useDataStore = defineStore('data', () => {
   })
   const { save, saveMany, savePageWithRecords, drop, saveMeta } = writeMod
 
+  const shareDataMod = createShareDataActions({
+    pages, records, livePages, gone, shares, shareState,
+    hasStorage, getDatasetId, isReplacing, getSeq, getTouched, beginTouchScope, runBatch,
+    savePageWithRecords, saveMeta, take, tell, stamp, see, changed
+  })
+  const {
+    shareOf, shareStateOf, pageByRoom, setPageShare, patchShareState, clearPurgedShares,
+    importSharedPage, applySharedMerge
+  } = shareDataMod
+
   const settingsMod = createSettingsActions({
     settings, learned, stamps, persisted, hasStorage,
     trySetMeta: (key, value) => storage.value!.trySetMeta(key, value),
@@ -450,7 +491,7 @@ export const useDataStore = defineStore('data', () => {
   const lifecycleMod = createLifecycleActions({
     pages, records, storedRecords, waiting, inbox, recordsOf, descendants,
     hasStorage, getDatasetId, updateRecord, updateRecords, editable, undoFields,
-    prepareRecordChange, drop, take, datasetBatch
+    prepareRecordChange, drop, onPurgePages: clearPurgedShares, take, datasetBatch
   })
   const {
     leaving, bulkSetDue, bulkToggleDone, toggleDone, removeRecords, restoreRecords,
@@ -458,7 +499,7 @@ export const useDataStore = defineStore('data', () => {
   } = lifecycleMod
 
   const syncMod = createSyncActions({
-    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, lastStamp, unsaved,
+    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState, lastStamp, unsaved,
     hasStorage, getDatasetId, isReplacing, getSeq, clockNow, getOutgoing, attachOutgoingSystem,
     beginTouchScope, runBatch, keeping, replaceAll, datasetBatch, mergeBatch,
     switchesPage, publishPages, saveMany, drop, saveMeta, take, readMeta, tell, see, stamp, receive
@@ -492,7 +533,7 @@ export const useDataStore = defineStore('data', () => {
   })
 
   return {
-    pages, records, sections, entries, settings, learned, ready, storageError, writeFailed, persisted, waiting,
+    pages, records, storedRecords, sections, entries, settings, learned, gone, shares, shareState, ready, storageError, writeFailed, persisted, waiting,
     unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, discardConflictedEdits, canReload,
     noBackup, recovery, restoreRecovery, discardRecovery,
     livePages, pageTemplates, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
@@ -506,6 +547,7 @@ export const useDataStore = defineStore('data', () => {
     addEntry, updateEntry,
     snapshot, importSnapshot, addSnapshot, takeBack, restoredImport, wipe,
     cloud, setCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, beginConnect, onChange, touchSettings, purgeOld,
+    shareOf, shareStateOf, pageByRoom, setPageShare, patchShareState, importSharedPage, applySharedMerge,
     flush
   }
 })

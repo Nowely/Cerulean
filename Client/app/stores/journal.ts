@@ -3,6 +3,7 @@
 import { defineStore } from 'pinia'
 import type { Id, Page, Rec, TemplateKey } from '~/domain/types'
 import { useDataStore } from './data'
+import { useShareStore } from './share'
 import { askModel, isConnected, ModelError } from '~/domain/model'
 import { rank } from '~/domain/rules'
 import { readModel, type LineContext, type LineDraft } from '~/domain/auto'
@@ -36,10 +37,11 @@ function isOnline() {
 
 export const useJournalStore = defineStore('journal', () => {
   const data = useDataStore()
+  const share = useShareStore()
 
   const hasModel = () => isConnected(data.settings) && data.settings.keyState !== 'bad'
-  /** Pages Авто files to: never one whose every view collects (v24), nothing is filed there by words */
-  const targets = () => data.livePages.filter(p => !onlyCollects(p))
+  /** Pages Авто files to: never collecting-only pages or readonly shared pages */
+  const targets = () => data.livePages.filter(p => !onlyCollects(p) && !share.isReadonly(p.id))
   const endOf = (pageId: Id) => data.recordsOf(pageId).reduce((last, r) => Math.max(last, r.order), -1) + 1
   const autoDepartment = () => hasModel() && isOnline() && data.settings.aiDepartment !== false
 
@@ -59,11 +61,12 @@ export const useJournalStore = defineStore('journal', () => {
 
   function validPage(id: string | null): Page | undefined {
     const p = id ? data.pages[id] : undefined
-    return p && !p.deletedAt && p.kind === 'page' && !onlyCollects(p) ? p : undefined
+    return p && !p.deletedAt && p.kind === 'page' && !onlyCollects(p) && !share.isReadonly(p.id) ? p : undefined
   }
 
   function planTarget(choice: Choice) {
     if ('pageId' in choice) {
+      if (share.isReadonly(choice.pageId)) return undefined
       const page = data.pages[choice.pageId]
       return page ? { page, create: false } : undefined
     }

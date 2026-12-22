@@ -10,6 +10,7 @@ import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { useRouter } from '#imports'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { usePeek } from '~/composables/usePeek'
 import { useScreen } from '~/composables/useScreen'
@@ -29,6 +30,7 @@ const props = withDefaults(defineProps<{
   container?: 'full' | 'glance'
 }>(), { container: 'full' })
 const data = useDataStore()
+const share = useShareStore()
 const ui = useUiStore()
 const router = useRouter()
 const peek = usePeek()
@@ -37,6 +39,7 @@ const { isDesktop } = useScreen()
 
 const full = computed(() => props.container === 'full')
 const glance = computed(() => props.container === 'glance')
+const markReadonly = computed(() => share.isReadonly(props.rec.pageId))
 const page = computed(() => data.pages[props.rec.pageId])
 const parent = computed(() => props.rec.parentId ? data.records[props.rec.parentId] : undefined)
 const links = computed(() => data.linksOf(props.rec.id))
@@ -101,6 +104,7 @@ function openPlace() {
         <RecordMark
           :rec="rec"
           :page="page"
+          :readonly="markReadonly"
           size="lg"
           area="tight"
           :class="rec.glyph ? (full ? '-mt-0.5 lg:mt-1' : '-mt-0.5 lg:mt-0') : (full ? '-mt-1.75 -ml-2 lg:mt-0 lg:-ml-1.5' : '-mt-1.75 -ml-2 lg:-mt-1.25 lg:-ml-1.5')"

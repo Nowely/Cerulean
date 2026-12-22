@@ -6,6 +6,7 @@ import { useRouter } from '#imports'
 import type { Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { usePropSheets } from '~/composables/usePropSheets'
@@ -24,6 +25,7 @@ const SectionSheet = defineAsyncComponent(() => import('./SectionSheet.vue'))
 const TemplatesSheet = defineAsyncComponent(() => import('./TemplatesSheet.vue'))
 const SaveTemplateSheet = defineAsyncComponent(() => import('./SaveTemplateSheet.vue'))
 const DistillSheet = defineAsyncComponent(() => import('../body/DistillSheet.vue'))
+const PageShareSheet = defineAsyncComponent(() => import('./PageShareSheet.vue'))
 
 const props = defineProps<{
   page: Page
@@ -36,6 +38,7 @@ const emit = defineEmits<{ settings: [], select: [] }>()
 const open = defineModel<boolean>('open', { default: false })
 const data = useDataStore()
 const journal = useJournalStore()
+const share = useShareStore()
 const ui = useUiStore()
 const router = useRouter()
 const notify = useNotify()
@@ -43,6 +46,7 @@ const propSheets = usePropSheets()
 
 const section = computed(() => props.page.sectionId ? data.sections[props.page.sectionId] : undefined)
 const system = computed(() => props.page.kind !== 'page')
+const shareReadonly = computed(() => share.isReadonly(props.page.id))
 const describing = ref(false)
 const descUsed = ref(false)
 const moving = ref(false)
@@ -51,6 +55,8 @@ const distilling = ref(false)
 const distillMounted = ref(false)
 const savingTemplate = ref(false)
 const saveTemplateUsed = ref(false)
+const sharing = ref(false)
+const shareUsed = ref(false)
 function openDescribe() {
   descUsed.value = true
   describing.value = true
@@ -66,6 +72,10 @@ function openSaveTemplate() {
 function openDistill() {
   distillMounted.value = true
   distilling.value = true
+}
+function openShare() {
+  shareUsed.value = true
+  sharing.value = true
 }
 
 async function copy() {
@@ -127,15 +137,16 @@ function edit(what: 'title' | 'glyph') {
 
 const items = computed<MenuItem[][]>(() => {
   const own = props.page.kind === 'page'
+  const ro = shareReadonly.value
   const groups: MenuItem[][] = []
 
   // 1. Daily actions & content
   const primary: MenuItem[] = []
-  if (own && props.home) {
+  if (own && props.home && !ro) {
     primary.push({ label: 'Переименовать', icon: 'i-lucide-pencil', onSelect: () => edit('title') })
     primary.push({ label: 'Значок и цвет', icon: 'i-lucide-palette', opens: true, onSelect: () => edit('glyph') })
   }
-  if (!props.home && props.canSelect) {
+  if (!props.home && props.canSelect && !ro) {
     primary.push({ label: 'Выбрать записи', icon: 'i-lucide-check-square', onSelect: () => emit('select') })
   }
   if (own) {
@@ -144,22 +155,24 @@ const items = computed<MenuItem[][]>(() => {
       icon: 'i-lucide-star',
       onSelect: () => data.toggleFavorite({ kind: 'page', id: props.page.id })
     })
-    primary.push({ label: 'Заметка к странице', icon: 'i-cer-note', value: noteWords.value || undefined, onSelect: note })
-    if (!props.home && !onlyCollects(props.page) && canDistill(bodyOf(props.page))) {
-      primary.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', opens: true, onSelect: openDistill })
-    }
-    if (!props.home && !onlyCollects(props.page)) {
-      primary.push({ label: 'Шаблоны записей', icon: 'cer:stamp', value: props.page.templates?.length ? String(props.page.templates.length) : undefined, opens: true, onSelect: openTemplates })
+    if (!ro) {
+      primary.push({ label: 'Заметка к странице', icon: 'i-cer-note', value: noteWords.value || undefined, onSelect: note })
+      if (!props.home && !onlyCollects(props.page) && canDistill(bodyOf(props.page))) {
+        primary.push({ label: 'Разложить заметку на записи', icon: 'i-lucide-list-checks', opens: true, onSelect: openDistill })
+      }
+      if (!props.home && !onlyCollects(props.page)) {
+        primary.push({ label: 'Шаблоны записей', icon: 'cer:stamp', value: props.page.templates?.length ? String(props.page.templates.length) : undefined, opens: true, onSelect: openTemplates })
+      }
     }
   }
   if (primary.length) groups.push(primary)
 
-  // 2. Page configuration, organization & export
+  // 2. Page configuration, organization, sharing & export
   const config: MenuItem[] = []
-  if (props.page.kind !== 'today' && !props.home) {
+  if (props.page.kind !== 'today' && !props.home && !ro) {
     config.push({ label: 'Настройки страницы', icon: 'i-lucide-sliders-horizontal', opens: true, onSelect: () => emit('settings') })
   }
-  if (own && props.home) {
+  if (own && props.home && !ro) {
     config.push({ label: 'Свойства', icon: 'i-lucide-list', value: String(propList(props.page).length), opens: true, onSelect: () => propSheets.list(props.page.id) })
   }
   if (own) {
@@ -168,6 +181,15 @@ const items = computed<MenuItem[][]>(() => {
     // AI routing hint: shown only when an AI model key is configured
     if (journal.hasModel() && !onlyCollects(props.page)) {
       config.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', opens: true, onSelect: openDescribe })
+    }
+    if (!onlyCollects(props.page)) {
+      config.push({
+        label: 'Поделиться',
+        icon: 'i-lucide-share-2',
+        value: share.isShared(props.page.id) ? 'общая' : undefined,
+        opens: true,
+        onSelect: openShare
+      })
     }
   }
   config.push({ label: 'Скопировать как текст', icon: 'i-lucide-copy', onSelect: copy })
@@ -234,5 +256,11 @@ const items = computed<MenuItem[][]>(() => {
     :target="{ kind: 'page', pageId: page.id }"
     :doc="bodyOf(page)"
     @closed="distillMounted = false"
+  />
+
+  <PageShareSheet
+    v-if="shareUsed"
+    v-model:open="sharing"
+    :page="page"
   />
 </template>

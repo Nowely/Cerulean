@@ -5,6 +5,7 @@ import { ref, type ComputedRef, type Ref } from 'vue'
 import { isSystemPageKind, type Entry, type Id, type Page, type Rec, type Section, type Settings } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import { noneGone, remapRecord, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type SyncKind } from '~/domain/bucket'
+import type { ShareBindingEntry, ShareRuntimeState } from '~/domain/sharedCrypto'
 import { DEFAULT_SETTINGS } from '~/domain/factory'
 import type { Dataset } from '~/domain/seed'
 import { migratePage, migrateRecord } from '~/domain/migrate'
@@ -22,6 +23,8 @@ export interface ReplicationContext {
   cloud: Ref<CloudMeta | null>
   gone: Ref<Gone>
   stamps: Ref<Stamps>
+  shares: Ref<Record<Id, ShareBindingEntry>>
+  shareState: Ref<Record<Id, ShareRuntimeState>>
   holding: Ref<Id | null>
   waiting: Ref<Record<Id, Rec | null>>
   livePages: ComputedRef<Page[]>
@@ -40,7 +43,7 @@ export interface ReplicationContext {
 
 export function createReplication(ctx: ReplicationContext) {
   const {
-    pages, records, sections, entries, settings, learned, cloud, gone, stamps,
+    pages, records, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState,
     holding, waiting, livePages, hasSync, flushThenPost, getReader, isReplacing,
     setDatasetId, apply, replaceCopies, reconcileIncoming, refreshRecovery, hasEdit, forget
   } = ctx
@@ -311,6 +314,13 @@ export function createReplication(ctx: ReplicationContext) {
       for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) see(at)
     }
     if (all || meta.has('stamps')) stamps.value = { settings: 0, learned: 0, ...(meta.get('stamps') as Stamps | undefined) }
+    if (all || meta.has('shares')) {
+      shares.value = (meta.get('shares') as Record<Id, ShareBindingEntry> | undefined) ?? {}
+      for (const entry of Object.values(shares.value)) see(entry.updatedAt)
+    }
+    if (all || meta.has('shareState')) {
+      shareState.value = (meta.get('shareState') as Record<Id, ShareRuntimeState> | undefined) ?? {}
+    }
     see(Math.max(stamps.value.settings, stamps.value.learned))
   }
 
