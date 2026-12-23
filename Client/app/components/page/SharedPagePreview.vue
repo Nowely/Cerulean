@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import type { Id, Rec } from '~/domain/types'
 import { materializeSharedPage, type SharedPageDoc } from '~/domain/sharedPage'
 import { visiblePageViews } from '~/domain/migrate'
-import { filterRecords } from '~/domain/views'
+import { filterRecords, sortRecords } from '~/domain/views'
 import { formatDue } from '~/domain/dates'
 import { formatRecordProp } from '~/domain/props'
 import { pageColor } from '~/domain/look'
@@ -47,8 +47,13 @@ const subitemsByParent = computed(() => {
 })
 
 const shownRecords = computed(() => {
-  if (!currentView.value) return topRecords.value
-  return filterRecords(topRecords.value, currentView.value, undefined, today.value, page.value)
+  if (!currentView.value) return [...topRecords.value].sort((a, b) => a.order - b.order)
+  const filtered = filterRecords(topRecords.value, currentView.value, undefined, today.value, page.value)
+  return sortRecords(filtered, currentView.value.sort, {
+    page: page.value,
+    propId: currentView.value.sortProp,
+    dir: currentView.value.sortDir
+  })
 })
 
 const openCount = computed(() => topRecords.value.filter(r => !r.done).length)
@@ -117,7 +122,7 @@ function propChips(rec: Rec): string[] {
         v-for="v in views"
         :key="v.id"
         type="button"
-        class="relative shrink-0 cursor-pointer px-2.5 py-2 text-13 font-medium transition-colors"
+        class="relative flex h-10.5 shrink-0 cursor-pointer items-center px-2.5 text-13 font-medium transition-colors"
         :class="currentView?.id === v.id ? 'text-highlighted' : 'text-toned hover:text-highlighted'"
         @click="viewId = v.id"
       >

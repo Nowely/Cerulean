@@ -53,8 +53,31 @@ async function loadS3Invite(invite: S3ShareInvite, seq = ++loadSeq) {
   if (existing) {
     const current = data.shareOf(existing.id)
     if (current?.kind === 's3' && current.role === 'viewer' && !invite.readonly) {
-      share.upgradeShare(existing.id, { ...current, s3: invite.s3, role: 'editor' })
-      notify('Доступ обновлён: теперь можно редактировать', undefined, 3000)
+      phase.value = 'loading'
+      errorText.value = ''
+      canRetry.value = false
+      try {
+        const upgraded = await share.upgradeShare(existing.id, { ...current, s3: invite.s3, role: 'editor' })
+        if (seq !== loadSeq || unmounted) return
+        if (upgraded) notify('Доступ обновлён: теперь можно редактировать', undefined, 3000)
+        await router.replace(`/p/${existing.id}`)
+        return
+      } catch (err) {
+        if (seq !== loadSeq || unmounted) return
+        phase.value = 'error'
+        if (err instanceof ShareTransportError) {
+          errorText.value = err.reason === 'revoked'
+            ? 'Страница недоступна: владелец закрыл доступ.'
+            : shareErrorText(err.reason as ShareErrorKind)
+          canRetry.value = err.reason === 'offline' || err.reason === 'reach'
+        } else if (err instanceof Error && err.message) {
+          errorText.value = err.message
+        } else {
+          errorText.value = 'Не удалось обновить доступ к странице'
+          canRetry.value = true
+        }
+        return
+      }
     }
     await router.replace(`/p/${existing.id}`)
     return

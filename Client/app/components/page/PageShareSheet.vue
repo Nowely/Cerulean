@@ -16,6 +16,7 @@ import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
+import { useBackLayer } from '~/composables/useBackLayer'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 
 const props = defineProps<{
@@ -60,8 +61,13 @@ const canWrite = computed(() => {
 
 // Sub-view navigation inside AdaptiveOverlay ('main' vs 's3-form')
 const subview = ref<'main' | 's3-form'>('main')
+useBackLayer(() => !isDesktop.value && open.value && subview.value === 's3-form', () => {
+  if (creatingS3.value) return
+  subview.value = 'main'
+  actionError.value = null
+}, 2)
 const title = computed(() => subview.value === 's3-form' ? 'Общий S3-бакет' : 'Поделиться')
-const subtitle = computed(() => subview.value === 's3-form' ? (props.page.title || 'Без названия') : (props.page.title || 'Без названия'))
+const subtitle = computed(() => props.page.title || 'Без названия')
 
 // Relay creation & active link mode ('edit' | 'view')
 const linkMode = ref<'edit' | 'view'>('edit')
@@ -377,7 +383,7 @@ onBeforeUnmount(() => {
     :title="title"
     :subtitle="subtitle"
     :anchor="anchor"
-    :back="subview === 's3-form' ? () => { subview = 'main'; actionError = null } : undefined"
+    :back="subview === 's3-form' && !creatingS3 ? () => { subview = 'main'; actionError = null } : undefined"
     :keep-open="creatingRelay || creatingS3 || revoking"
     nestable
     width="w-96"
@@ -440,7 +446,7 @@ onBeforeUnmount(() => {
       </div>
       <button
         type="button"
-        class="self-start text-xs text-toned transition-colors hover:text-highlighted"
+        class="hit-y-44 relative self-start py-1 text-xs text-toned transition-colors hover:text-highlighted"
         @click="s3Other = !s3Other"
       >
         {{ s3Other ? 'Скрыть адрес и регион' : 'Другой S3-адрес (по умолчанию Яндекс)' }}
@@ -502,7 +508,7 @@ onBeforeUnmount(() => {
               <span class="text-sm font-medium text-highlighted">Совместная страница</span>
             </div>
             <p class="mt-0.5 text-xs leading-snug text-toned">
-              Общая ссылка с шифрованием: изменения видны обоим, работает офлайн.
+              Общая ссылка с шифрованием: изменения видны всем участникам, работает офлайн.
             </p>
           </div>
           <span class="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-11 font-medium text-accent-ink">
@@ -519,8 +525,8 @@ onBeforeUnmount(() => {
             type="button"
             role="radio"
             :aria-checked="linkMode === 'edit'"
-            class="h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-            :class="linkMode === 'edit' ? 'bg-elev text-highlighted shadow-xs' : 'text-toned hover:text-highlighted'"
+            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
+            :class="linkMode === 'edit' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
             @click="linkMode = 'edit'"
           >
             Редактирование
@@ -529,8 +535,8 @@ onBeforeUnmount(() => {
             type="button"
             role="radio"
             :aria-checked="linkMode === 'view'"
-            class="h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-            :class="linkMode === 'view' ? 'bg-elev text-highlighted shadow-xs' : 'text-toned hover:text-highlighted'"
+            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
+            :class="linkMode === 'view' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
             @click="linkMode = 'view'"
           >
             Только просмотр
@@ -677,8 +683,8 @@ onBeforeUnmount(() => {
             type="button"
             role="radio"
             :aria-checked="linkMode === 'edit'"
-            class="h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-            :class="linkMode === 'edit' ? 'bg-elev text-highlighted shadow-xs' : 'text-toned hover:text-highlighted'"
+            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
+            :class="linkMode === 'edit' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
             data-share-mode-edit
             @click="linkMode = 'edit'"
           >
@@ -688,8 +694,8 @@ onBeforeUnmount(() => {
             type="button"
             role="radio"
             :aria-checked="linkMode === 'view'"
-            class="h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-            :class="linkMode === 'view' ? 'bg-elev text-highlighted shadow-xs' : 'text-toned hover:text-highlighted'"
+            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
+            :class="linkMode === 'view' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
             data-share-mode-view
             @click="linkMode = 'view'"
           >
@@ -768,9 +774,11 @@ onBeforeUnmount(() => {
               :type="s3PassShown ? 'text' : 'password'"
               placeholder="Пароль"
               autocomplete="off"
-              size="sm"
+              autocapitalize="off"
+              spellcheck="false"
+              size="md"
               class="min-w-0 flex-1"
-              :ui="{ base: 'font-mono' }"
+              :ui="{ base: 'font-mono md:text-input' }"
             >
               <template #trailing>
                 <UButton
@@ -778,6 +786,7 @@ onBeforeUnmount(() => {
                   variant="ghost"
                   square
                   size="xs"
+                  class="hit-y-44 relative"
                   :aria-label="s3PassShown ? 'Скрыть пароль' : 'Показать пароль'"
                   :title="isDesktop ? (s3PassShown ? 'Скрыть пароль' : 'Показать пароль') : undefined"
                   @click="s3PassShown = !s3PassShown"
@@ -788,7 +797,8 @@ onBeforeUnmount(() => {
               icon="i-lucide-dices"
               variant="outline"
               square
-              size="sm"
+              size="md"
+              class="hit-y-44 relative"
               aria-label="Сгенерировать пароль"
               @click="regeneratePass"
             />
@@ -796,7 +806,8 @@ onBeforeUnmount(() => {
               icon="i-lucide-copy"
               variant="outline"
               square
-              size="sm"
+              size="md"
+              class="hit-y-44 relative"
               :disabled="!s3Pass.trim()"
               aria-label="Скопировать пароль"
               @click="copyText(s3Pass.trim(), 'Пароль скопирован')"
@@ -811,7 +822,7 @@ onBeforeUnmount(() => {
         >
           <button
             type="button"
-            class="flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-accent px-3 text-sm font-medium text-on-accent transition-opacity hover:opacity-90 active:opacity-80 disabled:cursor-default disabled:opacity-45"
+            class="flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-accent px-3 text-sm font-medium text-on-accent transition-opacity hover:opacity-90 active:opacity-80 disabled:cursor-default disabled:opacity-45 lg:h-10"
             :disabled="!activeLink || qrBusy"
             data-share-copy-link
             @click="copyText(
@@ -832,7 +843,7 @@ onBeforeUnmount(() => {
           <button
             v-if="canNativeShare"
             type="button"
-            class="flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-3 text-sm font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:cursor-default disabled:opacity-45"
+            class="flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-btn px-3 text-sm font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:cursor-default disabled:opacity-45 lg:h-10"
             :disabled="!activeLink || qrBusy"
             @click="nativeShare"
           >
@@ -846,7 +857,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-card text-xs font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed disabled:opacity-45"
+          class="hit-y-44 relative flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-card text-xs font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed disabled:opacity-45"
           :disabled="snapshotBusy"
           data-share-snapshot-copy
           @click="copySnapshot"
@@ -873,7 +884,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-chip text-xs font-medium text-warn-ink transition-colors hover:bg-warn-soft active:bg-warn-soft disabled:opacity-45"
+          class="hit-y-44 relative flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-chip text-xs font-medium text-warn-ink transition-colors hover:bg-warn-soft active:bg-warn-soft disabled:opacity-45 lg:min-h-10"
           :disabled="revoking"
           data-share-revoke
           @click="revokeOrDetach"
@@ -888,7 +899,7 @@ onBeforeUnmount(() => {
         <button
           v-if="canDetachLocally"
           type="button"
-          class="flex min-h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-card text-xs font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
+          class="hit-y-44 relative flex min-h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-card text-xs font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
           data-share-detach-local
           @click="detachLocally"
         >

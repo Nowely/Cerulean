@@ -580,7 +580,7 @@ defineExpose({
         {{ emptyText }}
       </p>
       <button
-        v-if="full && hasUserFilters && !hasQuery"
+        v-if="editable && hasUserFilters && !hasQuery"
         type="button"
         class="hit-44 relative -mx-2 mt-1.5 inline-flex h-8 cursor-pointer items-center rounded-chip px-2 text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
         @click="clearFilters()"

@@ -220,7 +220,8 @@ const hidden = computed(() => rows.value.length - visibleRows.value.length)
 const summary = computed(() => props.view.summary && computeViewSummary(
   props.page, props.matches ? rows.value.map(row => row.rec) : liveTopRecords.value, props.view.summary
 ))
-watch(() => visibleRows.value.map(r => r.rec.id), ids => emit('visible-ids', ids), { immediate: true })
+const selectableRows = computed(() => visibleRows.value.filter(r => !share.isReadonly(r.rec.pageId)))
+watch(() => selectableRows.value.map(r => r.rec.id), ids => emit('visible-ids', ids), { immediate: true })
 watch(() => props.selecting, (on) => {
   if (on) {
     pendingColAction = null
@@ -228,7 +229,7 @@ watch(() => props.selecting, (on) => {
     cancelAdd()
   }
 })
-const allSelected = computed(() => visibleRows.value.length > 0 && visibleRows.value.every(r => props.selectedIds?.has(r.rec.id)))
+const allSelected = computed(() => selectableRows.value.length > 0 && selectableRows.value.every(r => props.selectedIds?.has(r.rec.id)))
 const cols = computed(() => propList(props.page).filter(p =>
   p.key !== 'note'
   && (p.key !== 'due' || props.view.shown.includes('due'))
@@ -506,12 +507,12 @@ function width(col: ListedProp): number {
           v-for="{ rec: r, depth } in visibleRows"
           :key="r.id"
           class="group/trow transition-colors"
-          :class="[selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'hover:bg-card', { 'animate-leave': r.id in data.leaving }]"
+          :class="[selecting && !share.isReadonly(r.pageId) && selectedIds?.has(r.id) ? 'bg-sel' : 'hover:bg-card', { 'animate-leave': r.id in data.leaving }]"
         >
           <td
             class="sticky left-0 z-10 h-11 border-r border-b border-line p-0 transition-colors lg:h-10"
             :class="[
-              selecting && selectedIds?.has(r.id) ? 'bg-sel' : 'bg-canvas group-hover/trow:bg-card',
+              selecting && !share.isReadonly(r.pageId) && selectedIds?.has(r.id) ? 'bg-sel' : 'bg-canvas group-hover/trow:bg-card',
               { 'group-last/trow:border-b-0': !canAdd || readonly || selecting }
             ]"
           >
@@ -520,7 +521,7 @@ function width(col: ListedProp): number {
               :style="{ paddingLeft: `${depth * 20}px` }"
             >
               <CheckBox
-                v-if="selecting"
+                v-if="selecting && !share.isReadonly(r.pageId)"
                 :checked="Boolean(selectedIds?.has(r.id))"
                 :label="`Выбрать «${r.text}»`"
                 hit="tight"
@@ -541,8 +542,8 @@ function width(col: ListedProp): number {
               <button
                 type="button"
                 class="h-[43px] min-w-0 flex-1 cursor-pointer truncate pr-2 text-left text-highlighted lg:h-[39px]"
-                :class="[selecting ? '' : 'hover:underline', { 'text-dimmed line-through': r.done && !isInv(r) }]"
-                @click="selecting ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
+                :class="[selecting && !share.isReadonly(r.pageId) ? '' : 'hover:underline', { 'text-dimmed line-through': r.done && !isInv(r) }]"
+                @click="selecting && !share.isReadonly(r.pageId) ? emit('toggle-select', r.id, $event.shiftKey) : emit('open', r)"
               >
                 {{ r.text }}
               </button>
@@ -569,8 +570,8 @@ function width(col: ListedProp): number {
           >
             <TableNoteCell
               :rec="r"
-              :readonly="readonly || selecting"
-              @open="selecting ? emit('toggle-select', r.id, false) : emit('open', r)"
+              :readonly="readonly || share.isReadonly(r.pageId) || selecting"
+              @open="selecting && !share.isReadonly(r.pageId) ? emit('toggle-select', r.id, false) : emit('open', r)"
               @open-change="open => stockOpen(r.id, open)"
             />
           </td>

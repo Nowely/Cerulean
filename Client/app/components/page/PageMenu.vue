@@ -178,8 +178,8 @@ const items = computed<MenuItem[][]>(() => {
   if (own) {
     config.push({ label: 'Переместить в секцию', icon: 'i-lucide-folder-input', value: section.value?.name ?? 'Мои страницы', opens: true, onSelect: openMove })
     config.push({ label: 'Сохранить как шаблон', icon: 'i-lucide-bookmark-plus', opens: true, onSelect: openSaveTemplate })
-    // AI routing hint: shown only when an AI model key is configured
-    if (journal.hasModel() && !onlyCollects(props.page)) {
+    // AI routing hint: shown only when an AI model key is configured and the page accepts writes
+    if (!ro && journal.hasModel() && !onlyCollects(props.page)) {
       config.push({ label: 'Что сюда класть', icon: 'i-lucide-lightbulb', value: props.page.description || 'не задано', opens: true, onSelect: openDescribe })
     }
     if (!onlyCollects(props.page)) {

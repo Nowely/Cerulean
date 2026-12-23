@@ -4,7 +4,7 @@
 // On a computer it opens on the right in place of the page it was opened from (computer delta, items 4, 16, 17):
 // «‹ <page>» at the column's top-left and «⋯» at the window's top-right; no third panel, and the bar only for a selection,
 // «@» or an address; Esc ends editing and the next Esc goes back
-import { computed, onUnmounted, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, useTemplateRef, watch } from 'vue'
 import { useHead, useRoute } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useShareStore } from '~/stores/share'
@@ -48,23 +48,25 @@ const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '
 useHead({ title: computed(() => `${rec.value?.text ?? 'Запись'} · Cerulean`) })
 
 // Keep shared-page fast polling alive while reading or editing a record on a shared page
+const activeOwner = Symbol('record-route')
 let activeSharedPageId: string | null = null
 watch(() => page.value?.id ?? null, (id) => {
-  if (activeSharedPageId && activeSharedPageId !== id) share.releaseActivePage(activeSharedPageId)
+  if (activeSharedPageId && activeSharedPageId !== id) share.releaseActivePage(activeSharedPageId, activeOwner)
   activeSharedPageId = id
-  share.setActivePage(id)
+  if (id) share.setActivePage(id, activeOwner)
 }, { immediate: true })
 
-// Another tab changed this record: the page keeps what is on screen until «Обновить»
+// Another tab changed this record: editable pages hold the on-screen version until «Обновить»,
+// while read-only shared records stay live so remote collaborator updates appear immediately.
 let held: string | null = null
-watch(() => rec.value?.id, (id) => {
+watch([() => rec.value?.id, shareReadonly], ([id, ro]) => {
   if (held) data.release(held)
-  held = id ?? null
+  held = id && !ro ? id : null
   if (held) data.hold(held)
 }, { immediate: true })
-onUnmounted(() => {
+onBeforeUnmount(() => {
   if (held) data.release(held)
-  if (activeSharedPageId) share.releaseActivePage(activeSharedPageId)
+  if (activeSharedPageId) share.releaseActivePage(activeSharedPageId, activeOwner)
 })
 const changedElsewhere = computed(() => !!rec.value && rec.value.id in data.waiting)
 
@@ -115,7 +117,7 @@ function refreshRecord() {
         <RecordView
           :key="rec.id"
           :rec="rec"
-          :container="shareReadonly ? 'glance' : 'full'"
+          :readonly="shareReadonly"
         >
           <template #status>
             <div

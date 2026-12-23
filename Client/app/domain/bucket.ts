@@ -64,6 +64,7 @@ function isValidShareBinding(raw: unknown): raw is NonNullable<ShareBindingEntry
   const b = raw as Record<string, unknown>
   if (typeof b.roomId !== 'string' || !b.roomId || typeof b.encKey !== 'string' || !b.encKey) return false
   if (b.role !== 'owner' && b.role !== 'editor' && b.role !== 'viewer') return false
+  if (b.idPrefix !== undefined && (typeof b.idPrefix !== 'string' || !/^[A-Za-z0-9_-]{2,24}:$/.test(b.idPrefix))) return false
   if (b.kind === 'relay') {
     if (b.writeToken !== undefined && typeof b.writeToken !== 'string') return false
     if (b.ownerToken !== undefined && typeof b.ownerToken !== 'string') return false

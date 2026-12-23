@@ -290,7 +290,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
       for (const [pageId, entry] of Object.entries(m.shares)) {
         const prev = shares.value[pageId]?.binding
         const nextBinding = entry.binding
-        if (!nextBinding || (prev && (prev.roomId !== nextBinding.roomId || prev.kind !== nextBinding.kind))) {
+        if (!nextBinding || (prev && !same(prev, nextBinding))) {
           if (pageId in nextShareState) {
             delete nextShareState[pageId]
             stateChanged = true
@@ -351,7 +351,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
       }
       if (nextPages) publishPages(nextPages, system)
     }
-    const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value, shares: shares.value }
+    const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value, shares: shares.value, shareState: shareState.value }
     for (const [key, value] of Object.entries(localMeta)) {
       if (meta.get(key) === undefined || same(meta.get(key), value)) meta.delete(key)
     }

@@ -81,13 +81,33 @@ async function loadRoom() {
     return
   }
 
-  // Already joined on this device -> open immediately (and upgrade viewer -> editor if link grants write access)
+  // Already joined on this device -> open immediately (or pull, read-only reconcile, and upgrade viewer -> editor first)
   const existing = data.pageByRoom(id)
   if (existing) {
     const current = data.shareOf(existing.id)
     if (current?.kind === 'relay' && current.role === 'viewer' && activeWrite) {
-      share.upgradeShare(existing.id, { ...current, writeToken: activeWrite, role: 'editor' })
-      notify('Доступ обновлён: теперь можно редактировать', undefined, 3000)
+      try {
+        const upgraded = await share.upgradeShare(existing.id, { ...current, writeToken: activeWrite, role: 'editor' })
+        if (seq !== loadSeq || unmounted) return
+        if (upgraded) notify('Доступ обновлён: теперь можно редактировать', undefined, 3000)
+        await router.replace(`/p/${existing.id}`)
+        return
+      } catch (err) {
+        if (seq !== loadSeq || unmounted) return
+        status.value = 'error'
+        if (err instanceof ShareTransportError) {
+          errorText.value = err.reason === 'revoked'
+            ? 'Страница недоступна: владелец закрыл доступ или ссылка устарела.'
+            : shareErrorText(err.reason as ShareErrorKind)
+          canRetry.value = err.reason === 'offline' || err.reason === 'reach'
+        } else if (err instanceof Error && err.message) {
+          errorText.value = err.message
+        } else {
+          errorText.value = 'Не удалось обновить доступ к странице'
+          canRetry.value = true
+        }
+        return
+      }
     }
     await router.replace(`/p/${existing.id}`)
     return

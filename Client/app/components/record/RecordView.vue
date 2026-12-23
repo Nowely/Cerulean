@@ -28,7 +28,8 @@ import BodyField from '../body/BodyField.vue'
 const props = withDefaults(defineProps<{
   rec: Rec
   container?: 'full' | 'glance'
-}>(), { container: 'full' })
+  readonly?: boolean
+}>(), { container: 'full', readonly: false })
 const data = useDataStore()
 const share = useShareStore()
 const ui = useUiStore()
@@ -39,7 +40,8 @@ const { isDesktop } = useScreen()
 
 const full = computed(() => props.container === 'full')
 const glance = computed(() => props.container === 'glance')
-const markReadonly = computed(() => share.isReadonly(props.rec.pageId))
+const isReadonly = computed(() => Boolean(props.readonly) || share.isReadonly(props.rec.pageId))
+const editable = computed(() => full.value && !isReadonly.value)
 const page = computed(() => data.pages[props.rec.pageId])
 const parent = computed(() => props.rec.parentId ? data.records[props.rec.parentId] : undefined)
 const links = computed(() => data.linksOf(props.rec.id))
@@ -48,7 +50,7 @@ const linksTitle = useId()
 const titleField = useTemplateRef<InstanceType<typeof TitleField>>('titleField')
 // «Переименовать» in «⋯»
 watch([() => ui.focusTitle, titleField], async ([id, field]) => {
-  if (!full.value || id !== props.rec.id || !field) return
+  if (!editable.value || id !== props.rec.id || !field) return
   ui.focusTitle = null
   await nextTick()
   field.focus()
@@ -66,7 +68,7 @@ watch(() => props.rec.id, () => {
 
 const bodyField = useTemplateRef<InstanceType<typeof BodyField>>('bodyField')
 function onCanvasClick(e: MouseEvent) {
-  if (!full.value) return
+  if (!editable.value) return
   if (window.getSelection()?.toString()) return
   if ((e.target as Element | null)?.closest('.ProseMirror, button, a, input, [contenteditable]')) return
   bodyField.value?.focus('end')
@@ -104,14 +106,14 @@ function openPlace() {
         <RecordMark
           :rec="rec"
           :page="page"
-          :readonly="markReadonly"
+          :readonly="isReadonly"
           size="lg"
           area="tight"
           :class="rec.glyph ? (full ? '-mt-0.5 lg:mt-1' : '-mt-0.5 lg:mt-0') : (full ? '-mt-1.75 -ml-2 lg:mt-0 lg:-ml-1.5' : '-mt-1.75 -ml-2 lg:-mt-1.25 lg:-ml-1.5')"
           @toggle="toggleRec(rec)"
         />
         <TitleField
-          v-if="full"
+          v-if="editable"
           ref="titleField"
           :value="rec.text"
           label="Текст записи"
@@ -121,7 +123,7 @@ function openPlace() {
         />
         <h1
           v-else
-          class="min-w-0 flex-1 text-title text-highlighted"
+          class="min-w-0 flex-1 break-words text-title text-highlighted"
           :class="[{ 'text-dimmed line-through': rec.done }, !full ? 'lg:text-xl' : '']"
         >
           {{ nb(rec.text) }}
@@ -153,6 +155,7 @@ function openPlace() {
       :parent="parent"
       :full="full"
       :glance="glance"
+      :readonly="isReadonly"
       @open-place="openPlace"
       @open-sub="openSub"
     />
@@ -160,8 +163,8 @@ function openPlace() {
     <!-- Document canvas: separated cleanly from properties by a subtle hairline -->
     <div
       class="relative isolate mt-2 border-t border-line pt-2.5 pb-1 lg:mt-3.5 lg:pt-3.5"
-      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-24 pb-8': full }]"
-      :data-body-keep="full ? '' : undefined"
+      :class="[!full ? 'px-4 lg:mx-4 lg:px-0' : 'mx-4 lg:mx-0', { 'body-target min-h-24 pb-8': editable }]"
+      :data-body-keep="editable ? '' : undefined"
       @click="onCanvasClick"
     >
       <BodyField
@@ -172,7 +175,7 @@ function openPlace() {
         placeholder="Нажмите, чтобы написать заметку…"
         label="Заметка"
         :context="rec.text"
-        :editable="full"
+        :editable="editable"
       />
     </div>
 
@@ -193,7 +196,7 @@ function openPlace() {
           Связано
         </h2>
         <LinkPicker
-          v-if="full"
+          v-if="editable"
           v-model:open="linkingOpen"
           :rec="rec"
           @closed="linkingMounted = false"

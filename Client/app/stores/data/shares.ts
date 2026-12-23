@@ -2,11 +2,11 @@
 // Zero db/* imports: all storage & broadcast coordination flows through callbacks supplied by stores/data.ts.
 import type { ComputedRef, Ref } from 'vue'
 import type { Id, Page, Rec } from '~/domain/types'
-import { noneGone, type Gone, type SyncKind } from '~/domain/bucket'
+import { noneGone, stampOf, type Gone, type SyncKind } from '~/domain/bucket'
 import { mentionIds, remapMentions } from '~/domain/body'
 import { uid } from '~/domain/ids'
 import { emptyShareRuntime, type ShareBinding, type ShareBindingEntry, type ShareRuntimeState } from '~/domain/sharedCrypto'
-import { materializeSharedPage, type SharedMergeResult, type SharedPageDoc } from '~/domain/sharedPage'
+import { materializeSharedPage, toRoomRecId, type SharedMergeResult, type SharedPageDoc } from '~/domain/sharedPage'
 import { clonePlain, type BatchWriter, type RunBatch, type Staged, type SyncEntity } from './helpers'
 
 export interface ShareDataActionsContext {
@@ -238,6 +238,7 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
     const now = Date.now()
     const { page, records: imported } = materializeSharedPage(doc, {
       freshIds,
+      idPrefix: freshIds ? undefined : opts.binding?.idPrefix,
       now,
       order,
       sectionId: null,
@@ -342,6 +343,8 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
       let actualPageUpdate: Page | null = result.pageUpdate ? clonePlain(result.pageUpdate) : null
       let actualTakes: Rec[] = result.takeRecords.map(clonePlain)
       let actualDrops: Id[] = [...result.dropRecords]
+      let droppedGone: [Id, number][] = []
+      let bumpedGone = false
       let committedEntry: ShareRuntimeState
 
       if (hasStorage()) {
@@ -366,13 +369,25 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
             return Boolean(cur && cur.pageId === pageId)
           })
 
+          const idPrefix = shareMap[pageId]?.binding?.idPrefix
+          const batchDroppedGone: [Id, number][] = []
+          let batchBumpedGone = false
           if (pageOut) writer.putMany('pages', [pageOut])
           if (takesOut.length) writer.putMany('records', takesOut)
           if (dropsOut.length) {
             writer.delete('records', dropsOut)
             const mergedGone: Gone = { ...noneGone(), ...(savedGone as Partial<Gone> | undefined) }
             for (const id of dropsOut) {
-              const at = result.mergedDoc.gone[id] ?? result.top
+              const roomAt = result.mergedDoc.gone[toRoomRecId(id, idPrefix)] ?? result.top
+              const cur = existingById?.get(id)
+              const localStamp = cur ? stampOf(cur) : 0
+              let at = roomAt
+              if (localStamp >= roomAt) {
+                see(localStamp)
+                at = stamp()
+                batchBumpedGone = true
+              }
+              batchDroppedGone.push([id, at])
               if ((mergedGone.records[id] ?? -1) < at) mergedGone.records[id] = at
             }
             writer.setMeta('gone', mergedGone)
@@ -384,7 +399,7 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
             ...runtimePatch
           }
           writer.setMeta('shareState', { ...stateMap, [pageId]: nextEntry })
-          return { pageOut, takesOut, dropsOut, nextEntry }
+          return { pageOut, takesOut, dropsOut, batchDroppedGone, batchBumpedGone, nextEntry }
         }, undefined, {
           kinds: hasEntityChanges ? ['pages', 'records', 'meta'] : ['meta'],
           ids: [pageId, ...result.takeRecords.map(r => r.id), ...result.dropRecords]
@@ -393,11 +408,26 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
         actualPageUpdate = committed.pageOut
         actualTakes = committed.takesOut
         actualDrops = committed.dropsOut
+        droppedGone = committed.batchDroppedGone
+        bumpedGone = committed.batchBumpedGone
         committedEntry = committed.nextEntry
       } else {
         if (actualPageUpdate && getTouched(`pages:${pageId}`) > start) actualPageUpdate = null
         actualTakes = actualTakes.filter(r => getTouched(`records:${r.id}`) <= start)
         actualDrops = actualDrops.filter(id => getTouched(`records:${id}`) <= start && records.value[id]?.pageId === pageId)
+        const idPrefix = shareOf(pageId)?.idPrefix
+        for (const id of actualDrops) {
+          const roomAt = result.mergedDoc.gone[toRoomRecId(id, idPrefix)] ?? result.top
+          const cur = records.value[id]
+          const localStamp = cur ? stampOf(cur) : 0
+          let at = roomAt
+          if (localStamp >= roomAt) {
+            see(localStamp)
+            at = stamp()
+            bumpedGone = true
+          }
+          droppedGone.push([id, at])
+        }
         committedEntry = {
           ...(shareState.value[pageId] ?? emptyShareRuntime()),
           ...runtimePatch
@@ -426,9 +456,10 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
       }
       if (appliedDropIds.length) {
         tell('records', appliedDropIds, true)
+        const appliedSet = new Set(appliedDropIds)
         const nextGone = clonePlain(gone.value)
-        for (const id of appliedDropIds) {
-          const at = result.mergedDoc.gone[id] ?? result.top
+        for (const [id, at] of droppedGone) {
+          if (!appliedSet.has(id)) continue
           if ((nextGone.records[id] ?? -1) < at) nextGone.records[id] = at
         }
         gone.value = nextGone
@@ -437,7 +468,13 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
       if (shares.value[pageId]?.binding) {
         shareState.value = { ...shareState.value, [pageId]: committedEntry }
       }
-      tell('meta', appliedDropIds.length ? ['gone', 'shareState'] : ['shareState'], true)
+      if (appliedDropIds.length && bumpedGone) {
+        tell('meta', ['gone'], false)
+        tell('meta', ['shareState'], true)
+        changed()
+      } else {
+        tell('meta', appliedDropIds.length ? ['gone', 'shareState'] : ['shareState'], true)
+      }
       return true
     } finally {
       endScope()

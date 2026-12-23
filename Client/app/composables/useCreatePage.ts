@@ -3,7 +3,9 @@
 import { useRouter } from '#imports'
 import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
+import { onlyCollects } from '~/domain/collect'
 import { capitalize } from '~/domain/text'
 import { isConnected } from '~/domain/model'
 import { askIcon } from '~/domain/iconModel'
@@ -17,6 +19,7 @@ export const takePlaceholder = (page: Page) => placeholders.delete(page)
 
 export function useCreatePage() {
   const data = useDataStore()
+  const share = useShareStore()
   const ui = useUiStore()
   const router = useRouter()
 
@@ -37,7 +40,12 @@ export function useCreatePage() {
   function list(name: string) {
     const title = capitalize(name)
     const low = title.toLowerCase()
-    const same = data.livePages.find(p => (p.kind === 'page' || p.kind === 'inbox') && p.title.trim().toLowerCase() === low)
+    const same = data.livePages.find(p =>
+      (p.kind === 'page' || p.kind === 'inbox')
+      && !onlyCollects(p)
+      && !share.isReadonly(p.id)
+      && p.title.trim().toLowerCase() === low
+    )
     if (same) return same
     const enabled = data.settings.aiIcon !== false
     const page = data.createPage({ title, glyph: 'list' })

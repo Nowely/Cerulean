@@ -357,7 +357,7 @@ export const useDataStore = defineStore('data', () => {
       const [connection, id, version, allPages, allRecords, allSections, allEntries, meta] = await Promise.all([
         getMeta('cloud'), getMeta('datasetId'), getMeta('schemaVersion'),
         getAll('pages'), getAll('records'), getAll('sections'), getAll('entries'),
-        Promise.all(['settings', 'learned', 'gone', 'stamps', 'shares'].map(async key => [key, await getMeta(key)] as const))
+        Promise.all(['settings', 'learned', 'gone', 'stamps', 'shares', 'shareState'].map(async key => [key, await getMeta(key)] as const))
       ])
       const saved = connection as CloudMeta | undefined
       if (!current() || id !== initial || !accept(saved)) return null
@@ -371,13 +371,22 @@ export const useDataStore = defineStore('data', () => {
 
   // ---------- submodules (acyclic DAG wiring) ----------
 
+  function isReadonlyPage(id: Id): boolean {
+    const b = shares.value[id]?.binding
+    if (!b) return false
+    if (b.role === 'viewer') return true
+    if (b.kind === 'relay' && !b.writeToken) return true
+    return Boolean(shareState.value[id]?.newer)
+  }
+
   const {
     livePages, pageTemplates, liveRecords, byParent, recordsOf, subitemsOf, hasSubitems, pageHasSubitems,
     descendants, recordScope, nameOf, relatedOf, linksOf, mentioned, inbox,
     sectionList, recentlyMade, homePages, favorites, trash, recent, placeOf
   } = createViewSelectors({
     pages, records, sections, entries,
-    getSwitchedInbox: () => replicationMod.getSwitchedInbox()
+    getSwitchedInbox: () => replicationMod.getSwitchedInbox(),
+    isReadonlyPage
   })
 
   const replicationMod = createReplication({
@@ -468,6 +477,8 @@ export const useDataStore = defineStore('data', () => {
   } = createEntityActions({
     pages, records, sections, entries, settings, livePages, sectionList, favorites,
     recordsOf, subitemsOf, descendants, mentioned, nameOf, routePage,
+    shareIdPrefix: id => shareOf(id)?.idPrefix,
+    isReadonlyPage,
     hasSwitched: replicationMod.hasSwitched,
     hasStorage,
     hasPageEdit: id => recoveryMod.hasEdit(`pages:${id}`),
@@ -485,13 +496,13 @@ export const useDataStore = defineStore('data', () => {
     hasStorage, getDatasetId, isReplacing, getSeq, getTouched, beginTouchScope, flush, runBatch,
     descendants, makePage, updatePage, updateRecord, updateEntry, save, saveMany, drop,
     purgePages: ids => lifecycleMod.purgePages(ids),
-    take, readMeta, tell, see, stamp, changed, saveLearned
+    take, readMeta, tell, see, stamp, changed, saveLearned, isReadonlyPage
   })
 
   const lifecycleMod = createLifecycleActions({
     pages, records, storedRecords, waiting, inbox, recordsOf, descendants,
     hasStorage, getDatasetId, updateRecord, updateRecords, editable, undoFields,
-    prepareRecordChange, drop, onPurgePages: clearPurgedShares, take, datasetBatch
+    prepareRecordChange, drop, onPurgePages: clearPurgedShares, take, datasetBatch, isReadonlyPage
   })
   const {
     leaving, bulkSetDue, bulkToggleDone, toggleDone, removeRecords, restoreRecords,
@@ -519,7 +530,7 @@ export const useDataStore = defineStore('data', () => {
     placeHomePage, canPlaceSubtree, placeSubtree, placeTreeRecord, placeRecord
   } = createPlacementActions({
     pages, records, sections, byParent, homePages, recordsOf, subitemsOf,
-    updateView, updateRecord, updateRecords, saveMany, teachDepartment
+    updateView, updateRecord, updateRecords, saveMany, teachDepartment, isReadonlyPage
   })
 
   const {
@@ -529,7 +540,8 @@ export const useDataStore = defineStore('data', () => {
     pages, records, settings, livePages, recordsOf, subitemsOf, makePage,
     savePage: (page, mode) => save('pages', page, mode),
     savePageWithRecords, updatePage, updateRecord, addRecord, addGeneratedRows, setSettings, follow,
-    setBody: (owner, doc) => setBody(owner, doc)
+    setBody: (owner, doc) => setBody(owner, doc),
+    isReadonlyPage
   })
 
   return {

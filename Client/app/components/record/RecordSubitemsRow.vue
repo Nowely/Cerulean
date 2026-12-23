@@ -16,6 +16,7 @@ const props = defineProps<{
   subitemsDisplay: PropDisplay
   full: boolean
   glance: boolean
+  readonly?: boolean
   canAddSub: boolean
   labelMenuOpen: boolean
 }>()
@@ -67,7 +68,7 @@ function onAdderOpen(open: boolean) {
   >
     <div class="flex min-h-11 items-center gap-2.5 lg:min-h-9 lg:gap-3">
       <AdaptiveOverlay
-        v-if="!glance && page"
+        v-if="!glance && !readonly && page"
         :open="labelMenuOpen"
         title="Подпункты"
         width="w-60"
@@ -199,7 +200,7 @@ function onAdderOpen(open: boolean) {
             :rec="s"
             :page="page"
             :view="undefined"
-            :readonly="!full"
+            :readonly="!full || readonly"
             reveal
             @open="emit('open-sub', s)"
           />

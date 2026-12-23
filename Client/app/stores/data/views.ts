@@ -22,6 +22,7 @@ export interface ViewSelectorsContext {
   sections: Ref<Record<Id, Section>>
   entries: Ref<Entry[]>
   getSwitchedInbox: () => Id | undefined
+  isReadonlyPage: (id: Id) => boolean
 }
 
 const EMPTY_RECS: Rec[] = []
@@ -39,7 +40,7 @@ function reuseBuckets<K, V>(prev: Map<K, V[]> | undefined, next: Map<K, V[]>): M
 }
 
 export function createViewSelectors(ctx: ViewSelectorsContext) {
-  const { pages, records, sections, entries, getSwitchedInbox } = ctx
+  const { pages, records, sections, entries, getSwitchedInbox, isReadonlyPage } = ctx
 
   const livePages = computed(() => Object.values(pages.value).filter(p => !p.deletedAt && p.kind !== 'template').sort((a, b) => a.order - b.order))
   const pageTemplates = computed(() => Object.values(pages.value).filter(p => !p.deletedAt && p.kind === 'template').sort((a, b) => b.createdAt - a.createdAt))
@@ -224,7 +225,7 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
 
   const trash = computed(() => [
     ...Object.values(pages.value).filter(p => p.deletedAt && p.kind !== 'template').map(page => ({ kind: 'page' as const, page, at: page.deletedAt! })),
-    ...Object.values(records.value).filter(r => r.deletedAt && (!r.parentId || records.value[r.parentId]?.deletedAt !== r.deletedAt) && liveIds.value.has(r.pageId)).map(rec => ({ kind: 'record' as const, rec, at: rec.deletedAt! }))
+    ...Object.values(records.value).filter(r => r.deletedAt && (!r.parentId || records.value[r.parentId]?.deletedAt !== r.deletedAt) && liveIds.value.has(r.pageId) && !isReadonlyPage(r.pageId)).map(rec => ({ kind: 'record' as const, rec, at: rec.deletedAt! }))
   ].sort((a, b) => b.at - a.at))
 
   const recent = computed(() => recentPages(entries.value))

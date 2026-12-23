@@ -6,6 +6,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
@@ -56,6 +57,7 @@ const emit = defineEmits<{
 }>()
 
 const data = useDataStore()
+const share = useShareStore()
 const today = useToday()
 const { isDesktop } = useScreen()
 const notify = useNotify()
@@ -69,8 +71,12 @@ const rootEl = useTemplateRef<HTMLElement>('rootEl')
 const scrollerEl = useTemplateRef<HTMLElement>('scrollerEl')
 const ghostEl = useTemplateRef<HTMLElement>('ghostEl')
 
+function isCardReadonly(rec: Rec): boolean {
+  return Boolean(props.readonly) || share.isReadonly(rec.pageId)
+}
+
 function toggle(rec: Rec) {
-  toggleRec(rec, { page: props.page, view: props.view, readonly: props.readonly, purchase: true })
+  toggleRec(rec, { page: props.page, view: props.view, readonly: isCardReadonly(rec), purchase: true })
 }
 
 const byDue = computed(() => props.view.groupBy === 'due')
@@ -133,7 +139,7 @@ const shown = computed(() => {
 const shownProps = computed(() => resolveBoardShownProps(props.page, props.view, prop.value?.id))
 const isInv = (r: Rec) => isInventoryRecord(props.page, props.view, asListed(r, data.leaving))
 const hasCardProps = (r: Rec) => hasBoardCardProps(props.page, r, shownProps.value, {
-  isDesktop: isDesktop.value, readonly: props.readonly, selecting: props.selecting
+  isDesktop: isDesktop.value, readonly: isCardReadonly(r), selecting: props.selecting && !isCardReadonly(r)
 })
 
 /** Subitems progress summary (independent of due date so subitems never hide the deadline) */
@@ -150,12 +156,14 @@ function undoPlacement(undo: () => 'restored' | 'partial' | 'conflict') {
   else if (result === 'partial') notify('Отменено частично: более поздние изменения сохранены.')
 }
 
-function canDropInColumn(_recId: Id, fromColId: string, toColId: string): boolean {
+function canDropInColumn(recId: Id, fromColId: string, toColId: string): boolean {
+  const rec = data.records[recId]
+  if (!rec || isCardReadonly(rec)) return false
   return canDropInBoardColumn(columns.value, byDue.value, fromColId, toColId)
 }
 
 function placeCard(rec: Rec, fromColId: string, toColId: string, index: number | null) {
-  if (!canDropInColumn(rec.id, fromColId, toColId)) return
+  if (isCardReadonly(rec) || !canDropInColumn(rec.id, fromColId, toColId)) return
   if (fromColId === toColId) {
     const col = columns.value.find(c => c.id === fromColId)
     const origIndex = col?.records.findIndex(r => r.id === rec.id) ?? -1
@@ -206,7 +214,8 @@ const drag = useBoardDrag({
   }
 })
 function onCardDown(e: PointerEvent, recId: Id, colId: string) {
-  if (recId in data.leaving) return
+  const rec = data.records[recId]
+  if (!rec || isCardReadonly(rec) || recId in data.leaving) return
   drag.onCardPointerDown(e, recId, colId)
 }
 watch(dragDisabled, (off) => {
@@ -241,7 +250,7 @@ watch([ghostEl, drag.ghostPos], ([el, pos]) => {
 // ---------- keyboard reordering (Alt + Arrow keys) ----------
 
 function onCardKeydown(e: KeyboardEvent, rec: Rec, col: BoardColumn, recIndex: number) {
-  if (dragDisabled.value || !e.altKey) return
+  if (dragDisabled.value || isCardReadonly(rec) || !e.altKey) return
   const targetEl = e.target as Element | null
   if (targetEl?.closest('input, textarea, select')) return
   const refocus = () => void nextTick(() => {
@@ -287,9 +296,10 @@ function addProp() {
 
 const nextOf = (colId: string) => nextBoardColumn(columns.value, byDue.value, colId)
 
-watch(() => shown.value.flatMap(c => c.records.map(r => r.id)), ids => emit('visible-ids', ids), { immediate: true })
+watch(() => shown.value.flatMap(c => c.records.filter(r => !isCardReadonly(r)).map(r => r.id)), ids => emit('visible-ids', ids), { immediate: true })
 
 const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
+  if (isCardReadonly(rec)) return []
   const moves = columns.value
     .filter(c => c.id !== colId && canDropInColumn(rec.id, colId, c.id))
     .map(c => ({ label: `В «${c.name}»`, icon: 'i-lucide-arrow-right', pill: c.color ? { name: c.name, color: c.color } : undefined, onSelect: () => moveTo(rec, c.id) }))
@@ -414,7 +424,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             :has-card-props="hasCardProps(r)"
             :leaving="r.id in data.leaving"
             :lifted="drag.active.value?.id === r.id"
-            :drag-disabled="dragDisabled"
+            :drag-disabled="dragDisabled || isCardReadonly(r)"
             :readonly="readonly"
             :selecting="selecting"
             :selected="Boolean(selecting && selectedIds?.has(r.id))"

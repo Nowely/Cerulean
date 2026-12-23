@@ -84,7 +84,26 @@ function cloneJson<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T
 }
 
-function sanitizeNode(node: BodyNode, selfId: Id, allowed: ReadonlySet<Id>, nameOf: NameOf): BodyNode {
+/**
+ * Converts a local record ID on a joined shared page to its canonical room record ID.
+ * Uses a `~${idPrefix}` escape for local IDs that did not originate with `idPrefix` (e.g. moved from Входящие)
+ * so `(toRoomRecId, toLocalRecId)` is an exact bijection across Personal S3 and Relay/Shared S3.
+ */
+export function toRoomRecId(localId: Id, idPrefix?: string): Id {
+  if (!idPrefix) return localId
+  if (localId.startsWith(idPrefix)) return localId.slice(idPrefix.length)
+  return `~${idPrefix}${localId}`
+}
+
+/** Converts a canonical room record ID to the local namespaced record ID for a joined shared page */
+export function toLocalRecId(roomId: Id, idPrefix?: string): Id {
+  if (!idPrefix) return roomId
+  const foreignTag = `~${idPrefix}`
+  if (roomId.startsWith(foreignTag)) return roomId.slice(foreignTag.length)
+  return `${idPrefix}${roomId}`
+}
+
+function sanitizeNode(node: BodyNode, selfId: Id, allowed: ReadonlySet<Id>, nameOf: NameOf, idPrefix?: string): BodyNode {
   if (node.type === 'mention') {
     const id = String(node.attrs?.id ?? '')
     const rawLabel = typeof node.attrs?.label === 'string' ? node.attrs.label : undefined
@@ -93,7 +112,7 @@ function sanitizeNode(node: BodyNode, selfId: Id, allowed: ReadonlySet<Id>, name
       return { type: 'mention', attrs: { id: SHARED_SELF_ID, label: resolved } }
     }
     if (allowed.has(id)) {
-      return { type: 'mention', attrs: { id, label: resolved } }
+      return { type: 'mention', attrs: { id: toRoomRecId(id, idPrefix), label: resolved } }
     }
     // External mention: flatten to plain text so no private page/record IDs ever leave the browser
     return { type: 'text', text: resolved }
@@ -105,7 +124,7 @@ function sanitizeNode(node: BodyNode, selfId: Id, allowed: ReadonlySet<Id>, name
   if (node.content) {
     const out: BodyNode[] = []
     for (const child of node.content) {
-      const next = sanitizeNode(child, selfId, allowed, nameOf)
+      const next = sanitizeNode(child, selfId, allowed, nameOf, idPrefix)
       if (next.type === 'text' && !next.text) continue
       out.push(next)
     }
@@ -119,10 +138,11 @@ export function sanitizeBodyForShare(
   doc: BodyDoc | null | undefined,
   selfPageId: Id,
   allowedRecIds: ReadonlySet<Id>,
-  nameOf: NameOf = plainName
+  nameOf: NameOf = plainName,
+  idPrefix?: string
 ): BodyDoc | null {
   if (!doc || isEmptyDoc(doc)) return null
-  return sanitizeNode(doc, selfPageId, allowedRecIds, nameOf) as BodyDoc
+  return sanitizeNode(doc, selfPageId, allowedRecIds, nameOf, idPrefix) as BodyDoc
 }
 
 function sanitizeViewForShare(view: ViewDef): ViewDef {
@@ -133,12 +153,12 @@ function sanitizeViewForShare(view: ViewDef): ViewDef {
   return copy
 }
 
-function filterIds(ids: Id[] | undefined, selfPageId: Id, allowedRecIds: ReadonlySet<Id>): Id[] | undefined {
+function filterIds(ids: Id[] | undefined, selfPageId: Id, allowedRecIds: ReadonlySet<Id>, idPrefix?: string): Id[] | undefined {
   if (!ids?.length) return undefined
   const out: Id[] = []
   for (const id of ids) {
     if (id === selfPageId) out.push(SHARED_SELF_ID)
-    else if (allowedRecIds.has(id)) out.push(id)
+    else if (allowedRecIds.has(id)) out.push(toRoomRecId(id, idPrefix))
   }
   return out.length ? [...new Set(out)] : undefined
 }
@@ -147,16 +167,17 @@ function filterIds(ids: Id[] | undefined, selfPageId: Id, allowedRecIds: Readonl
 export function extractSharedPageMeta(
   page: Page,
   allowedRecIds: ReadonlySet<Id>,
-  nameOf: NameOf = plainName
+  nameOf: NameOf = plainName,
+  idPrefix?: string
 ): SharedPageMeta {
   const rawBody = bodyOf(page)
-  const body = sanitizeBodyForShare(rawBody, page.id, allowedRecIds, nameOf)
+  const body = sanitizeBodyForShare(rawBody, page.id, allowedRecIds, nameOf, idPrefix)
   const mentions = body ? mentionIds(body) : undefined
   const templates = page.templates?.length
     ? page.templates.map(t => ({
         id: t.id,
         name: t.name,
-        body: sanitizeBodyForShare(t.body, page.id, allowedRecIds, nameOf),
+        body: sanitizeBodyForShare(t.body, page.id, allowedRecIds, nameOf, idPrefix),
         subs: [...t.subs],
         ...(t.values ? { values: cloneJson(t.values) } : {})
       }))
@@ -216,16 +237,17 @@ export function extractSharedRec(
   rec: Rec,
   selfPageId: Id,
   allowedRecIds: ReadonlySet<Id>,
-  nameOf: NameOf = plainName
+  nameOf: NameOf = plainName,
+  idPrefix?: string
 ): SharedRec {
   const rawBody = bodyOf(rec)
-  const body = sanitizeBodyForShare(rawBody, selfPageId, allowedRecIds, nameOf)
+  const body = sanitizeBodyForShare(rawBody, selfPageId, allowedRecIds, nameOf, idPrefix)
   const mentions = body ? mentionIds(body) : undefined
-  const links = filterIds(rec.links, selfPageId, allowedRecIds)
-  const parentId = rec.parentId && allowedRecIds.has(rec.parentId) ? rec.parentId : null
+  const links = filterIds(rec.links, selfPageId, allowedRecIds, idPrefix)
+  const parentId = rec.parentId && allowedRecIds.has(rec.parentId) ? toRoomRecId(rec.parentId, idPrefix) : null
 
   const out: SharedRec = {
-    id: rec.id,
+    id: toRoomRecId(rec.id, idPrefix),
     parentId,
     text: rec.text,
     done: rec.done,
@@ -257,14 +279,15 @@ export function packSharedPage(
     gone?: Record<Id, number>
     nameOf?: NameOf
     includeDeleted?: boolean
+    idPrefix?: string
   }
 ): SharedPageDoc {
   const includeDeleted = opts.includeDeleted ?? true
   const selected = includeDeleted ? pageRecords : pageRecords.filter(r => !r.deletedAt)
   const allowedIds = new Set<Id>(selected.map(r => r.id))
   const nameOf = opts.nameOf ?? plainName
-  const meta = extractSharedPageMeta(page, allowedIds, nameOf)
-  const records = selected.map(r => extractSharedRec(r, page.id, allowedIds, nameOf))
+  const meta = extractSharedPageMeta(page, allowedIds, nameOf, opts.idPrefix)
+  const records = selected.map(r => extractSharedRec(r, page.id, allowedIds, nameOf, opts.idPrefix))
   const gone: Record<Id, number> = {}
   if (opts.gone) {
     for (const [id, at] of Object.entries(opts.gone)) {
@@ -319,7 +342,6 @@ function normalizeSharedPageMeta(raw: unknown): SharedPageMeta {
     deletedAt: null
   }
   const migrated = migratePage(readPage(synthetic)).page
-  const allowed = new Set<Id>()
   const meta: SharedPageMeta = {
     title: migrated.title,
     glyph: migrated.glyph,
@@ -340,7 +362,6 @@ function normalizeSharedPageMeta(raw: unknown): SharedPageMeta {
   if (migrated.titles !== undefined) meta.titles = migrated.titles
   if (migrated.template !== undefined) meta.template = migrated.template
   if (migrated.templates?.length) meta.templates = migrated.templates
-  void allowed
   return meta
 }
 
@@ -539,6 +560,7 @@ export function materializeSharedPage(
   opts: {
     localPageId?: Id
     freshIds?: boolean
+    idPrefix?: string
     now?: number
     order?: number
     sectionId?: Id | null
@@ -550,7 +572,7 @@ export function materializeSharedPage(
   const idMap = new Map<Id, Id>([[SHARED_SELF_ID, localPageId]])
   const sourceRecords = opts.freshIds ? doc.records.filter(r => !r.deletedAt) : doc.records
   for (const r of sourceRecords) {
-    idMap.set(r.id, opts.freshIds ? uid('r') : r.id)
+    idMap.set(r.id, opts.freshIds ? uid('r') : toLocalRecId(r.id, opts.idPrefix))
   }
   const basePage: Page = {
     id: localPageId,
@@ -584,9 +606,9 @@ export interface SharedMergeResult {
   pageUpdate: Page | null
   /** Remote records that won locally (ready to apply with their remote updatedAt preserved) */
   takeRecords: Rec[]
-  /** Local records on this page deleted by a remote tombstone */
+  /** Local records on this page deleted by a remote tombstone (local IDs) */
   dropRecords: Id[]
-  /** Remote record IDs skipped locally because a newer/conflicting foreign record owns that ID on another page */
+  /** Remote room record IDs skipped locally because a newer/conflicting foreign record owns that local ID on another page */
   ignoredForeignIds: Id[]
   /** Combined room document reflecting both sides' latest state */
   mergedDoc: SharedPageDoc
@@ -596,29 +618,66 @@ export interface SharedMergeResult {
   top: number
 }
 
+function recContentFingerprint(rec: SharedRec): string {
+  const { updatedAt: _updatedAt, ...content } = rec
+  return stableJson(content)
+}
+
 /**
  * Pure per-object LWW merge between this device's packed shared page (`here`) and the remote room (`there`).
  * Preserves personal page layout (`sectionId`, `order`, `homeOrder`, `favorite`, `description`, `departmentMemory`,
  * `openedAt`, `seenAt`, `deletedAt`) and never clobbers records moved out to a different local page (`foreignRecords`).
+ * When `idPrefix` is set on the share binding, maps between canonical room record IDs and local namespaced IDs.
+ * When `readonly` is true (viewer role), `there` is always authoritative for shared content so local-only metadata
+ * touches (like personal favorites) never block incoming collaborator edits.
  */
 export function mergeSharedDocs(
   here: SharedPageDoc,
   there: SharedPageDoc,
   localPage: Page,
   localPageRecords: ReadonlyMap<Id, Rec>,
-  foreignRecords: ReadonlyMap<Id, Rec> = new Map()
+  foreignRecords: ReadonlyMap<Id, Rec> = new Map(),
+  idPrefix?: string,
+  readonly = false
 ): SharedMergeResult {
   const localPageId = localPage.id
+  const localByRoomId = new Map<Id, Rec>()
+  for (const r of localPageRecords.values()) {
+    localByRoomId.set(toRoomRecId(r.id, idPrefix), r)
+  }
+
+  const mine = new Map<Id, SharedRec>(here.records.map(r => [r.id, r]))
+  const theirs = new Map<Id, SharedRec>(there.records.map(r => [r.id, r]))
+  const allIds = new Set<Id>([
+    ...mine.keys(),
+    ...theirs.keys(),
+    ...Object.keys(here.gone),
+    ...Object.keys(there.gone)
+  ])
+  const resolveLocal = (roomId: Id): Id => localByRoomId.get(roomId)?.id ?? toLocalRecId(roomId, idPrefix)
   const idMap = new Map<Id, Id>([[SHARED_SELF_ID, localPageId]])
+  for (const roomId of allIds) idMap.set(roomId, resolveLocal(roomId))
 
   let ahead = false
   let top = there.metaAt
 
-  // 1. Page metadata LWW
+  // 1. Page metadata LWW (viewers always mirror `there` when shared page content differs)
   let pageUpdate: Page | null = null
   let mergedMeta = here.page
   let mergedMetaAt = here.metaAt
-  if (there.metaAt > here.metaAt) {
+  if (readonly) {
+    mergedMeta = there.page
+    mergedMetaAt = there.metaAt
+    if (metaFingerprint(here.page) !== metaFingerprint(there.page)) {
+      pageUpdate = applySharedMetaToPage(
+        there.page,
+        localPageId,
+        idMap,
+        localPage,
+        Math.max(localPage.updatedAt ?? 0, there.metaAt)
+      )
+    }
+  } else if (there.metaAt > here.metaAt) {
     mergedMeta = there.page
     mergedMetaAt = there.metaAt
     pageUpdate = applySharedMetaToPage(
@@ -641,8 +700,6 @@ export function mergeSharedDocs(
   }
 
   // 2. Records + tombstones LWW
-  const mine = new Map<Id, SharedRec>(here.records.map(r => [r.id, r]))
-  const theirs = new Map<Id, SharedRec>(there.records.map(r => [r.id, r]))
   for (const r of there.records) top = Math.max(top, r.updatedAt)
   for (const at of Object.values(there.gone)) top = Math.max(top, at)
 
@@ -652,23 +709,22 @@ export function mergeSharedDocs(
   const mergedRecords: SharedRec[] = []
   const mergedGone: Record<Id, number> = {}
 
-  const allIds = new Set<Id>([
-    ...mine.keys(),
-    ...theirs.keys(),
-    ...Object.keys(here.gone),
-    ...Object.keys(there.gone)
-  ])
-
   for (const id of allIds) {
     const h = mine.get(id)
     const t = theirs.get(id)
     const gh = here.gone[id] ?? -1
     const gt = there.gone[id] ?? -1
-    let g = Math.max(gh, gt)
+    let g = readonly ? gt : Math.max(gh, gt)
 
     // Protect records that were moved out of this shared page to another local page
     const foreign = !h ? foreignRecords.get(id) : undefined
     if (foreign) {
+      if (readonly) {
+        ignoredForeignIds.push(id)
+        if (t) mergedRecords.push(t)
+        if (gt >= 0) mergedGone[id] = gt
+        continue
+      }
       const fStamp = foreign.updatedAt ?? foreign.addedAt ?? 0
       const ut = t ? t.updatedAt : -1
       if (fStamp > ut) {
@@ -688,15 +744,30 @@ export function mergeSharedDocs(
     }
 
     if (g >= 0) mergedGone[id] = g
+
+    if (readonly) {
+      if (t && gt < t.updatedAt) {
+        mergedRecords.push(t)
+        if (!h || recContentFingerprint(h) !== recContentFingerprint(t)) {
+          const existing = localByRoomId.get(id)
+          const stamp = existing && (existing.updatedAt ?? 0) > t.updatedAt ? existing.updatedAt : t.updatedAt
+          takeRecords.push(materializeRec(t, localPageId, idMap, existing, stamp))
+        }
+      } else if (h) {
+        dropRecords.push(resolveLocal(id))
+      }
+      continue
+    }
+
     const uh = h ? h.updatedAt : -1
     const ut = t ? t.updatedAt : -1
 
     if (g >= 0 && g >= uh && g >= ut) {
-      if (h) dropRecords.push(id)
+      if (h) dropRecords.push(resolveLocal(id))
       if (t || gt < g) ahead = true
     } else if (t && ut > uh) {
       mergedRecords.push(t)
-      takeRecords.push(materializeRec(t, localPageId, idMap, localPageRecords.get(id)))
+      takeRecords.push(materializeRec(t, localPageId, idMap, localByRoomId.get(id)))
     } else if (h && uh > ut) {
       mergedRecords.push(h)
       ahead = true
@@ -706,7 +777,7 @@ export function mergeSharedDocs(
       const st = stableJson(t)
       if (st > sh) {
         mergedRecords.push(t)
-        takeRecords.push(materializeRec(t, localPageId, idMap, localPageRecords.get(id)))
+        takeRecords.push(materializeRec(t, localPageId, idMap, localByRoomId.get(id)))
       } else {
         mergedRecords.push(h)
         if (sh !== st) ahead = true
@@ -716,7 +787,7 @@ export function mergeSharedDocs(
       ahead = true
     } else if (t) {
       mergedRecords.push(t)
-      takeRecords.push(materializeRec(t, localPageId, idMap, localPageRecords.get(id)))
+      takeRecords.push(materializeRec(t, localPageId, idMap, localByRoomId.get(id)))
     }
   }
 

@@ -64,11 +64,12 @@ function openShareSheet() {
   shareUsed.value = true
   shareOpen.value = true
 }
+const activeOwner = Symbol('page-route')
 let activeSharedId: string | null = null
 watch(() => live.value ? page.value!.id : null, (id) => {
-  if (activeSharedId && activeSharedId !== id) share.releaseActivePage(activeSharedId)
+  if (activeSharedId && activeSharedId !== id) share.releaseActivePage(activeSharedId, activeOwner)
   activeSharedId = id
-  share.setActivePage(id)
+  if (id) share.setActivePage(id, activeOwner)
 }, { immediate: true })
 
 /** The «+ Новая запись» line has the caret: the field steps aside */
@@ -112,7 +113,7 @@ watch(inbox, (active) => {
   })
 }, { flush: 'post' })
 onBeforeUnmount(() => {
-  if (activeSharedId) share.releaseActivePage(activeSharedId)
+  if (activeSharedId) share.releaseActivePage(activeSharedId, activeOwner)
   cancelAnimationFrame(triageRestoreFrame)
   screen.value?.freezeHeader('inbox-triage-restore', false)
 })

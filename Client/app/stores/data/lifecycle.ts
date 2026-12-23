@@ -45,13 +45,14 @@ export interface LifecycleActionsContext {
     apply: (here: ImportData, batch: Staged) => { result: T, learned: Learned },
     opts?: { readMarks?: boolean }
   ) => Promise<T>
+  isReadonlyPage: (id: Id) => boolean
 }
 
 export function createLifecycleActions(ctx: LifecycleActionsContext) {
   const {
     pages, records, storedRecords, waiting, inbox, recordsOf, descendants,
     hasStorage, getDatasetId, updateRecord, updateRecords, editable, undoFields,
-    prepareRecordChange, drop, onPurgePages, take, datasetBatch
+    prepareRecordChange, drop, onPurgePages, take, datasetBatch, isReadonlyPage
   } = ctx
 
   function changeDue(r: Rec, due: Due | null, tickPatch?: Tick): UndoField {
@@ -243,6 +244,8 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
     const roots = [...picked].filter((id) => {
       const rec = records.value[id]
       if (!rec?.deletedAt) return false
+      const host = pages.value[rec.pageId]
+      if (host && !host.deletedAt && isReadonlyPage(rec.pageId)) return false
       const seen = new Set<Id>([id])
       let p = rec.parentId
       while (p && !seen.has(p)) {
@@ -315,7 +318,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
         || (item !== 'all' && item.kind === 'page' && p.id === item.page.id && p.deletedAt === item.at)
       ))
       const pageIds = new Set(removed.map(p => p.id))
-      const roots = Object.values(rows).filter(r => pageIds.has(r.pageId) || (r.deletedAt && (item === 'all'
+      const roots = Object.values(rows).filter(r => pageIds.has(r.pageId) || (r.deletedAt && !isReadonlyPage(r.pageId) && (item === 'all'
         || (item.kind === 'record' && r.id === item.rec.id && r.deletedAt === item.at
           && hosts[r.pageId] && !hosts[r.pageId]?.deletedAt))))
       return {
@@ -363,7 +366,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
     const limit = Date.now() - TRASH_DAYS * 86400000
     const pagesDue = Object.values(pages.value).filter(p => p.deletedAt && p.deletedAt < limit)
     purgePages(pagesDue.map(p => p.id), writer)
-    const recordsDue = Object.values(storedRecords.value).filter(r => r.deletedAt && r.deletedAt < limit)
+    const recordsDue = Object.values(storedRecords.value).filter(r => r.deletedAt && r.deletedAt < limit && !isReadonlyPage(r.pageId))
     purgeRecords(recordsDue.map(r => r.id), writer)
     return pagesDue.length > 0 || recordsDue.length > 0
   }

@@ -18,6 +18,8 @@ export interface RelayShareBinding {
   writeToken?: string
   /** 192-bit owner capability token (owner only — never embedded in any share link) */
   ownerToken?: string
+  /** Optional local record ID namespace prefix (assigned on join) to isolate joined records from detached copies and personal tombstones */
+  idPrefix?: string
   role: ShareRole
   createdAt: number
 }
@@ -29,6 +31,8 @@ export interface S3ShareBinding {
   encKey: string
   /** Dedicated shared S3 bucket config (never the user's personal sync bucket unless explicitly entered) */
   s3: S3Config
+  /** Optional local record ID namespace prefix (assigned on join) to isolate joined records from detached copies and personal tombstones */
+  idPrefix?: string
   role: ShareRole
   createdAt: number
 }
@@ -100,6 +104,11 @@ function randomB64(byteLength: number): string {
 
 export function isValidRoomId(id: string): boolean {
   return ROOM_ID_RE.test(id)
+}
+
+/** Generates a compact unique local record ID namespace prefix (e.g. `sAb3x9Q:`) for a joined shared page */
+export function generateShareIdPrefix(): string {
+  return `s${randomB64(5)}:`
 }
 
 export function generateRoomSecrets(): { roomId: string, encKey: string, writeToken: string, ownerToken: string } {

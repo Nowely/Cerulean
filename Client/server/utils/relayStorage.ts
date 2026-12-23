@@ -149,6 +149,17 @@ export function createS3RelayStore(cfg: RelayS3Config, fetcher: typeof fetch = f
   let ifMatchUnsupported = false
   let ifNoneMatchUnsupported = false
 
+  async function assertRoomAbsent(id: string): Promise<void> {
+    const exists = await request('GET', id)
+    if (exists.status === 404) {
+      if (/<Code>NoSuchBucket<\/Code>/i.test(exists.text)) throw new RelayStoreError('reach', 502)
+      return
+    }
+    if (exists.status === 200) throw new RelayStoreError('conflict', 412)
+    if (exists.status === 401 || exists.status === 403) throw new RelayStoreError('auth', 502)
+    throw new RelayStoreError('reach', 502)
+  }
+
   async function putBody(id: string, body: string, cond: { ifMatch?: string | null, ifNoneMatch?: boolean }): Promise<{ etag: string }> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (cond.ifNoneMatch) {
@@ -161,8 +172,7 @@ export function createS3RelayStore(cfg: RelayS3Config, fetcher: typeof fetch = f
       if (cond.ifNoneMatch && !ifNoneMatchUnsupported) {
         ifNoneMatchUnsupported = true
         // Never blindly overwrite an existing room when If-None-Match: * is unsupported
-        const exists = await request('GET', id)
-        if (exists.status !== 404) throw new RelayStoreError('conflict', 412)
+        await assertRoomAbsent(id)
         res = await request('PUT', id, { body, headers: { 'Content-Type': 'application/json' } })
       } else if (cond.ifMatch && !ifMatchUnsupported) {
         ifMatchUnsupported = true
@@ -180,7 +190,10 @@ export function createS3RelayStore(cfg: RelayS3Config, fetcher: typeof fetch = f
     async get(id, ifNoneMatch) {
       const res = await request('GET', id, { headers: ifNoneMatch ? { 'If-None-Match': ifNoneMatch } : {} })
       if (res.status === 304) return { status: 304, etag: res.etag || ifNoneMatch || '' }
-      if (res.status === 404) return { status: 404 }
+      if (res.status === 404) {
+        if (/<Code>NoSuchBucket<\/Code>/i.test(res.text)) throw new RelayStoreError('reach', 502)
+        return { status: 404 }
+      }
       if (res.status === 401 || res.status === 403) throw new RelayStoreError('auth', 502)
       if (res.status !== 200) throw new RelayStoreError('reach', 502)
       let room: StoredRoom
@@ -195,10 +208,7 @@ export function createS3RelayStore(cfg: RelayS3Config, fetcher: typeof fetch = f
       return { status: 200, room, etag: res.etag || `"${sha256Hex(res.text).slice(0, 16)}"` }
     },
     async create(id, room) {
-      if (ifNoneMatchUnsupported) {
-        const existing = await request('GET', id)
-        if (existing.status !== 404) throw new RelayStoreError('conflict', 412)
-      }
+      if (ifNoneMatchUnsupported) await assertRoomAbsent(id)
       return putBody(id, JSON.stringify(room), { ifNoneMatch: true })
     },
     put(id, room, ifMatch) {
@@ -206,7 +216,11 @@ export function createS3RelayStore(cfg: RelayS3Config, fetcher: typeof fetch = f
     },
     async delete(id) {
       const res = await request('DELETE', id)
-      if (res.status === 204 || res.status === 200 || res.status === 404) return
+      if (res.status === 204 || res.status === 200) return
+      if (res.status === 404) {
+        if (/<Code>NoSuchBucket<\/Code>/i.test(res.text)) throw new RelayStoreError('reach', 502)
+        return
+      }
       if (res.status === 401 || res.status === 403) throw new RelayStoreError('auth', 502)
       throw new RelayStoreError('reach', 502)
     }
