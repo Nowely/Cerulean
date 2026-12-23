@@ -793,5 +793,32 @@ export default [
     const ownerHasBrie = await store(p, data => Object.values(data.records).some(r => r.text === 'Сыр бри' && !r.deletedAt))
     expect(ownerHasBrie, 'owner did not receive collaborator record via Shared S3')
     await peer.context().close()
+
+    // 3. Remembered default Shared S3 shows masked in Settings and auto-promotes to 1-tap primary when relay is unconfigured
+    await p.goto(`${new URL(p.url()).origin}/settings`)
+    const shareRow = p.getByRole('button', { name: /^Общий S3-бакет/ })
+    await shareRow.waitFor({ timeout: 10000 })
+    const rowText = await shareRow.innerText()
+    expect(rowText.replace(/\u2011/g, '-').includes(BUCKET) && !rowText.includes(SECRET), `settings share S3 row: ${rowText}`)
+    await shareRow.click()
+    await p.locator('[data-share-bucket-status]').waitFor({ timeout: 10000 })
+    const maskedText = (await p.locator('[data-share-bucket-masked]').innerText()).trim()
+    expect(maskedText.startsWith('••••••••') && !maskedText.includes(SECRET), `masked secret: ${maskedText}`)
+
+    // Simulate unconfigured relay (/api/share/status -> { configured: false }) and open another unshared page
+    await p.route('**/api/share/status', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ configured: false })
+    }))
+    await p.goto(`${new URL(p.url()).origin}/`)
+    await p.locator('[data-home-page]').filter({ hasText: 'Задачи' }).first().click()
+    await p.waitForURL(/\/p\//)
+    await p.getByRole('button', { name: 'Действия со страницей' }).click()
+    await p.getByRole('button', { name: /Поделиться/ }).click()
+    await p.locator('[data-share-s3-primary]').waitFor({ timeout: 10000 })
+    expect(await p.locator('[data-share-create-relay]').count() === 0, 'relay button should stay hidden when relay is unconfigured')
+    await p.locator('[data-share-create-s3-default]').click()
+    await p.locator('[data-share-active]').waitFor({ timeout: 10000 })
   } }
 ]

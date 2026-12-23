@@ -5,6 +5,7 @@ import { computed, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useScreen } from '~/composables/useScreen'
 import { useNotify } from '~/composables/useNotify'
@@ -14,12 +15,14 @@ import { formatDate } from '~/domain/dates'
 import CopyMenu from './CopyMenu.vue'
 import SettingRow from './SettingRow.vue'
 import SyncEditor from './SyncEditor.vue'
+import ShareBucketEditor from './ShareBucketEditor.vue'
 import ImportSheet from './ImportSheet.vue'
 
 defineOptions({ inheritAttrs: false })
 
 const data = useDataStore()
 const cloud = useCloudStore()
+const share = useShareStore()
 const ui = useUiStore()
 const router = useRouter()
 const route = useRoute()
@@ -28,6 +31,7 @@ const now = useNow()
 const { isDesktop } = useScreen()
 
 const syncEditor = useTemplateRef<InstanceType<typeof SyncEditor>>('syncEditor')
+const shareBucketEditor = useTemplateRef<InstanceType<typeof ShareBucketEditor>>('shareBucketEditor')
 const importSheet = useTemplateRef<InstanceType<typeof ImportSheet>>('importSheet')
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 const dataSection = useTemplateRef<HTMLElement>('dataSection')
@@ -37,6 +41,9 @@ const copiedAt = computed(() => data.settings.copiedAt)
 const copyHint = computed(() => `JSON или Markdown${copiedAt.value ? ` · последняя ${formatDate(copiedAt.value, now.value)}` : ''}`)
 const copying = ref(false)
 const syncState = computed(() => cloud.state(now.value))
+const shareS3Hint = computed(() => share.defaultS3
+  ? `«${share.defaultS3.bucket.replace(/-/g, '\u2011')}» · для совместных страниц`
+  : 'Свой бакет для совместных страниц')
 const trashCount = computed(() => data.trash.length)
 
 // The browser may clear site data when the disk runs short, unless asked to keep it (null: it cannot say)
@@ -65,11 +72,12 @@ function wipe() {
   const size = sizeText(measure({ pages: Object.values(data.pages), records: Object.values(data.records) }))
   // While sync is on only this browser is cleared: sync turns off, its key goes, the bucket keeps its copy
   const bucket = cloud.meta?.bucket.replace(/-/g, '\u2011')
+  const keyCount = (key.value ? 1 : 0) + (share.defaultS3 ? 1 : 0)
   ui.confirm({
     title: 'Удалить всё?',
     text: bucket
       ? `Удалятся ${size} и ключи этого браузера, синхронизация выключится. Копия в бакете «${bucket}» останется.`
-      : `Удалятся ${size}${key.value ? ' и ключ' : ''}, вернуть их будет нельзя. Сначала можно сохранить копию.`,
+      : `Удалятся ${size}${keyCount > 1 ? ' и ключи' : keyCount === 1 ? ' и ключ' : ''}, вернуть их будет нельзя. Сначала можно сохранить копию.`,
     action: 'Удалить всё',
     run: async () => {
       try {
@@ -122,6 +130,19 @@ onMounted(() => {
           @click="syncEditor?.open()"
         >
           {{ !cloud.on ? 'Подключить' : cloud.meta?.error ? 'Исправить' : 'Открыть' }}
+        </UButton>
+      </SettingRow>
+      <SettingRow
+        v-if="!data.storageError"
+        label="Общий S3-бакет"
+        icon="i-lucide-users"
+        :hint="shareS3Hint"
+        :value="!share.defaultS3 ? 'Настроить' : undefined"
+        opens
+        @open="shareBucketEditor?.open()"
+      >
+        <UButton @click="shareBucketEditor?.open()">
+          {{ share.defaultS3 ? 'Открыть' : 'Настроить' }}
         </UButton>
       </SettingRow>
       <SettingRow
@@ -212,7 +233,7 @@ onMounted(() => {
       </SettingRow>
     </div>
     <p class="px-4 pt-2 text-xs leading-normal text-toned lg:px-0 lg:pt-2.5 lg:text-13">
-      Ключи хранятся только в этом браузере: в копию и в бакет они не попадают.
+      Личные ключи синхронизации и ИИ хранятся только в этом браузере: в копию и в бакет они не попадают.
     </p>
   </section>
 
@@ -224,6 +245,7 @@ onMounted(() => {
     @change="onFile"
   >
   <SyncEditor ref="syncEditor" />
+  <ShareBucketEditor ref="shareBucketEditor" />
   <CopyMenu
     v-if="!isDesktop"
     v-model:open="copying"

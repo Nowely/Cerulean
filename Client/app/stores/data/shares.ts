@@ -5,7 +5,8 @@ import type { Id, Page, Rec } from '~/domain/types'
 import { noneGone, stampOf, type Gone, type SyncKind } from '~/domain/bucket'
 import { mentionIds, remapMentions } from '~/domain/body'
 import { uid } from '~/domain/ids'
-import { emptyShareRuntime, type ShareBinding, type ShareBindingEntry, type ShareRuntimeState } from '~/domain/sharedCrypto'
+import { YANDEX, type S3Config } from '~/domain/s3'
+import { emptyShareRuntime, type ShareBinding, type ShareBindingEntry, type ShareRuntimeState, type ShareS3DefaultEntry } from '~/domain/sharedCrypto'
 import { materializeSharedPage, toRoomRecId, type SharedMergeResult, type SharedPageDoc } from '~/domain/sharedPage'
 import { clonePlain, type BatchWriter, type RunBatch, type Staged, type SyncEntity } from './helpers'
 
@@ -16,6 +17,7 @@ export interface ShareDataActionsContext {
   gone: Ref<Gone>
   shares: Ref<Record<Id, ShareBindingEntry>>
   shareState: Ref<Record<Id, ShareRuntimeState>>
+  shareS3: Ref<ShareS3DefaultEntry | null>
   hasStorage: () => boolean
   getDatasetId: () => string | undefined
   isReplacing: () => boolean
@@ -106,7 +108,7 @@ function rehomeCollidingForeignRecords(
 
 export function createShareDataActions(ctx: ShareDataActionsContext) {
   const {
-    pages, records, livePages, gone, shares, shareState,
+    pages, records, livePages, gone, shares, shareState, shareS3,
     hasStorage, getDatasetId, isReplacing, getSeq, getTouched, beginTouchScope, runBatch,
     savePageWithRecords, saveMeta, take, tell, stamp, see, changed
   } = ctx
@@ -117,6 +119,33 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
 
   function shareStateOf(pageId: Id): ShareRuntimeState | undefined {
     return shareState.value[pageId]
+  }
+
+  /** Sets or removes (`null` tombstone) the default dedicated shared S3 bucket; syncs across devices via personal S3 */
+  function setShareS3Default(config: S3Config | null) {
+    const normalized: S3Config | null = config
+      ? {
+          bucket: config.bucket.trim(),
+          keyId: config.keyId.trim(),
+          secret: config.secret.trim(),
+          endpoint: config.endpoint.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '') || YANDEX.endpoint,
+          region: config.region.trim() || YANDEX.region
+        }
+      : null
+    const at = stamp()
+    const entry: ShareS3DefaultEntry = { config: normalized ? clonePlain(normalized) : null, updatedAt: at }
+    shareS3.value = entry
+
+    if (hasStorage()) {
+      const dataset = getDatasetId()
+      const copy = clonePlain(entry)
+      void runBatch(async (writer, getMeta) => {
+        if (isReplacing() || await getMeta('datasetId') !== dataset) return
+        writer.setMeta('shareS3', copy)
+      }, undefined, { kinds: ['meta'], ids: ['shareS3'] }).catch(() => {})
+    }
+    tell('meta', ['shareS3'], false)
+    changed()
   }
 
   /** Finds a live local page already bound to the given roomId (prevents duplicates on repeat link opens) */
@@ -484,6 +513,7 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
   return {
     shareOf,
     shareStateOf,
+    setShareS3Default,
     pageByRoom,
     setPageShare,
     patchShareState,

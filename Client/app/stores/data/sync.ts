@@ -9,7 +9,7 @@ import {
   firstMerge, mergeSides, stampOf, SYNC_KINDS,
   type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings, type SyncKind
 } from '~/domain/bucket'
-import type { ShareBindingEntry, ShareRuntimeState } from '~/domain/sharedCrypto'
+import type { ShareBindingEntry, ShareRuntimeState, ShareS3DefaultEntry } from '~/domain/sharedCrypto'
 import { firstRun, type Dataset } from '~/domain/seed'
 import {
   clonePlain, LOCAL_SETTINGS, madeOnDesk, quickStartFolds, same,
@@ -32,6 +32,7 @@ export interface SyncActionsContext {
   stamps: Ref<Stamps>
   shares: Ref<Record<Id, ShareBindingEntry>>
   shareState: Ref<Record<Id, ShareRuntimeState>>
+  shareS3: Ref<ShareS3DefaultEntry | null>
   lastStamp: Ref<number>
   unsaved: ComputedRef<boolean>
   hasStorage: () => boolean
@@ -44,7 +45,7 @@ export interface SyncActionsContext {
   beginTouchScope: (start?: number) => () => void
   runBatch: RunBatch
   keeping: () => Partial<Settings>
-  replaceAll: (data: Dataset, keep?: Partial<Settings>, words?: Learned, kept?: { cloud: CloudMeta, gone: Gone, stamps: Stamps, shares?: Record<Id, ShareBindingEntry> } | null) => Promise<void>
+  replaceAll: (data: Dataset, keep?: Partial<Settings>, words?: Learned, kept?: Partial<{ cloud: CloudMeta, gone: Gone, stamps: Stamps, shares: Record<Id, ShareBindingEntry>, shareS3: ShareS3DefaultEntry }> | null) => Promise<void>
   datasetBatch: <T>(
     expected: string | undefined,
     apply: (here: ImportData, batch: Staged) => { result: T, learned: Learned },
@@ -72,7 +73,7 @@ const NO_PENDING: { count: number, first: number | null } = Object.freeze({ coun
 
 export function createSyncActions(ctx: SyncActionsContext) {
   const {
-    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState, lastStamp, unsaved,
+    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState, shareS3, lastStamp, unsaved,
     hasStorage, getDatasetId, isReplacing, getSeq, clockNow, getOutgoing, attachOutgoingSystem,
     beginTouchScope, runBatch, keeping, replaceAll, datasetBatch, mergeBatch, switchesPage,
     publishPages, saveMany, drop, saveMeta, take, readMeta, tell, see, stamp, receive
@@ -213,7 +214,8 @@ export function createSyncActions(ctx: SyncActionsContext) {
       gone: gone.value,
       settings: { at: stamps.value.settings, value: syncedSettings() },
       learned: { at: stamps.value.learned, value: learned.value },
-      ...(Object.keys(shares.value).length ? { shares: shares.value } : {})
+      ...(Object.keys(shares.value).length ? { shares: shares.value } : {}),
+      ...(shareS3.value ? { shareS3: shareS3.value } : {})
     }
   }
 
@@ -234,6 +236,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
     for (const x of Object.values(sections.value)) add(stampOf(x))
     for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) add(at)
     for (const entry of Object.values(shares.value)) add(entry.updatedAt)
+    if (shareS3.value) add(shareS3.value.updatedAt)
     add(stamps.value.settings)
     add(stamps.value.learned)
     return count === 0 ? NO_PENDING : { count, first }
@@ -299,6 +302,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
       }
       if (stateChanged) meta.set('shareState', nextShareState)
     }
+    if (m.shareS3 && !same(shareS3.value, m.shareS3)) meta.set('shareS3', m.shareS3)
     for (const [key, value] of meta) writer.setMeta(key, value)
     return () => {
       see(m.top)
@@ -351,7 +355,15 @@ export function createSyncActions(ctx: SyncActionsContext) {
       }
       if (nextPages) publishPages(nextPages, system)
     }
-    const localMeta = { settings: settings.value, stamps: stamps.value, learned: learned.value, gone: gone.value, shares: shares.value, shareState: shareState.value }
+    const localMeta = {
+      settings: settings.value,
+      stamps: stamps.value,
+      learned: learned.value,
+      gone: gone.value,
+      shares: shares.value,
+      shareState: shareState.value,
+      shareS3: shareS3.value
+    }
     for (const [key, value] of Object.entries(localMeta)) {
       if (meta.get(key) === undefined || same(meta.get(key), value)) meta.delete(key)
     }
@@ -365,6 +377,10 @@ export function createSyncActions(ctx: SyncActionsContext) {
     for (const entry of Object.values(shares.value)) {
       see(entry.updatedAt)
       latest = Math.max(latest, entry.updatedAt)
+    }
+    if (shareS3.value) {
+      see(shareS3.value.updatedAt)
+      latest = Math.max(latest, shareS3.value.updatedAt)
     }
     return Math.max(latest, stamps.value.settings, stamps.value.learned)
   }

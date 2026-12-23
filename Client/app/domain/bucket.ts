@@ -3,7 +3,8 @@
 // field merge; a thing deleted for good stays as a tombstone that beats every older version of it.
 import type { ConnectionField, Entry, Id, KeepingField, Page, Rec, Section, Settings } from './types'
 import type { Learned } from './rules'
-import type { ShareBindingEntry } from './sharedCrypto'
+import type { S3Config } from './s3'
+import type { ShareBindingEntry, ShareS3DefaultEntry } from './sharedCrypto'
 import { readPage } from './templates'
 import { migratePage, migrateRecord } from './migrate'
 import { bodyOf, isEmptyDoc, remapMentions } from './body'
@@ -43,6 +44,8 @@ export interface Side {
   learned: Stamped<Learned> | null
   /** Optional shared-page bindings synced across the person's own devices (FORMAT = 1 compatible; never in manual JSON exports) */
   shares?: Record<Id, ShareBindingEntry>
+  /** Optional default shared S3 bucket config synced across the person's own devices (FORMAT = 1 compatible; never in manual JSON exports) */
+  shareS3?: ShareS3DefaultEntry
 }
 
 export interface BucketFile extends Side {
@@ -59,6 +62,18 @@ export function fileOf(side: Side, now = Date.now()): BucketFile {
   return { app: 'cerulean', format: FORMAT, writtenAt: now, ...side }
 }
 
+function isValidS3Config(raw: unknown): raw is S3Config {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const s3 = raw as Record<string, unknown>
+  return Boolean(
+    typeof s3.bucket === 'string' && s3.bucket.trim()
+    && typeof s3.keyId === 'string' && s3.keyId.trim()
+    && typeof s3.secret === 'string' && s3.secret.trim()
+    && typeof s3.endpoint === 'string' && s3.endpoint.trim()
+    && typeof s3.region === 'string' && s3.region.trim()
+  )
+}
+
 function isValidShareBinding(raw: unknown): raw is NonNullable<ShareBindingEntry['binding']> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
   const b = raw as Record<string, unknown>
@@ -71,17 +86,7 @@ function isValidShareBinding(raw: unknown): raw is NonNullable<ShareBindingEntry
     if (b.origin !== undefined && typeof b.origin !== 'string') return false
     return true
   }
-  if (b.kind === 's3') {
-    const s3 = b.s3 as Record<string, unknown> | undefined
-    return Boolean(
-      s3 && typeof s3 === 'object'
-      && typeof s3.bucket === 'string' && s3.bucket
-      && typeof s3.keyId === 'string' && s3.keyId
-      && typeof s3.secret === 'string' && s3.secret
-      && typeof s3.endpoint === 'string' && s3.endpoint
-      && typeof s3.region === 'string' && s3.region
-    )
-  }
+  if (b.kind === 's3') return isValidS3Config(b.s3)
   return false
 }
 
@@ -100,6 +105,24 @@ function parseShares(raw: unknown): Record<Id, ShareBindingEntry> | undefined {
   return count ? out : undefined
 }
 
+function parseShareS3(raw: unknown): ShareS3DefaultEntry | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const e = raw as Partial<ShareS3DefaultEntry>
+  if (typeof e.updatedAt !== 'number' || !Number.isFinite(e.updatedAt) || e.updatedAt < 0) return undefined
+  if (e.config === null) return { config: null, updatedAt: e.updatedAt }
+  if (!isValidS3Config(e.config)) return undefined
+  return {
+    config: {
+      bucket: e.config.bucket,
+      keyId: e.config.keyId,
+      secret: e.config.secret,
+      endpoint: e.config.endpoint,
+      region: e.config.region
+    },
+    updatedAt: e.updatedAt
+  }
+}
+
 /** Reads the bucket's file; throws when it is not Cerulean's. A newer format is read as far as it goes */
 export function parseFile(text: string): { side: Side, newer: boolean } {
   const f = JSON.parse(text) as Partial<BucketFile> | null
@@ -108,6 +131,7 @@ export function parseFile(text: string): { side: Side, newer: boolean } {
   const gone = noneGone()
   for (const kind of SYNC_KINDS) Object.assign(gone[kind], (f.gone as Partial<Gone> | undefined)?.[kind] ?? {})
   const shares = parseShares(f.shares)
+  const shareS3 = parseShareS3(f.shareS3)
   return {
     newer: f.format > FORMAT,
     side: {
@@ -118,7 +142,8 @@ export function parseFile(text: string): { side: Side, newer: boolean } {
       gone,
       settings: f.settings ?? null,
       learned: f.learned ?? null,
-      ...(shares ? { shares } : {})
+      ...(shares ? { shares } : {}),
+      ...(shareS3 ? { shareS3 } : {})
     }
   }
 }
@@ -139,6 +164,8 @@ export interface Merged {
   learned: Stamped<Learned> | null
   /** Merged shared-page bindings, when the bucket brings newer bindings or tombstones */
   shares: Record<Id, ShareBindingEntry> | null
+  /** Default shared S3 bucket config, when the bucket brings a newer value or tombstone */
+  shareS3: ShareS3DefaultEntry | null
   /** This side has a later version, a thing or a tombstone the bucket lacks: the file is written */
   ahead: boolean
   /** The latest stamp in the bucket's file */
@@ -224,7 +251,19 @@ export function mergeSides(here: Side, there: Side): Merged {
     if (tookShare) shares = mergedShares
   }
 
-  return { take, drop, gone, settings, learned, shares, ahead, top }
+  let shareS3: Merged['shareS3'] = null
+  const s3h = here.shareS3
+  const s3t = there.shareS3
+  const s3uh = s3h ? s3h.updatedAt : -1
+  const s3ut = s3t ? s3t.updatedAt : -1
+  if (s3ut > 0) top = Math.max(top, s3ut)
+  if (s3t && s3ut > s3uh) {
+    shareS3 = s3t
+  } else if (s3h && s3uh > s3ut) {
+    ahead = true
+  }
+
+  return { take, drop, gone, settings, learned, shares, shareS3, ahead, top }
 }
 
 // ---------- the first connect ----------

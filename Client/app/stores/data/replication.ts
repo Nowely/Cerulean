@@ -5,7 +5,7 @@ import { ref, type ComputedRef, type Ref } from 'vue'
 import { isSystemPageKind, type Entry, type Id, type Page, type Rec, type Section, type Settings } from '~/domain/types'
 import type { Learned } from '~/domain/rules'
 import { noneGone, remapRecord, stampOf, SYNC_KINDS, type CloudMeta, type First, type Gone, type SyncKind } from '~/domain/bucket'
-import type { ShareBindingEntry, ShareRuntimeState } from '~/domain/sharedCrypto'
+import type { ShareBindingEntry, ShareRuntimeState, ShareS3DefaultEntry } from '~/domain/sharedCrypto'
 import { DEFAULT_SETTINGS } from '~/domain/factory'
 import type { Dataset } from '~/domain/seed'
 import { migratePage, migrateRecord } from '~/domain/migrate'
@@ -25,6 +25,7 @@ export interface ReplicationContext {
   stamps: Ref<Stamps>
   shares: Ref<Record<Id, ShareBindingEntry>>
   shareState: Ref<Record<Id, ShareRuntimeState>>
+  shareS3: Ref<ShareS3DefaultEntry | null>
   holding: Ref<Id | null>
   waiting: Ref<Record<Id, Rec | null>>
   livePages: ComputedRef<Page[]>
@@ -43,7 +44,7 @@ export interface ReplicationContext {
 
 export function createReplication(ctx: ReplicationContext) {
   const {
-    pages, records, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState,
+    pages, records, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState, shareS3,
     holding, waiting, livePages, hasSync, flushThenPost, getReader, isReplacing,
     setDatasetId, apply, replaceCopies, reconcileIncoming, refreshRecovery, hasEdit, forget
   } = ctx
@@ -320,6 +321,10 @@ export function createReplication(ctx: ReplicationContext) {
     }
     if (all || meta.has('shareState')) {
       shareState.value = (meta.get('shareState') as Record<Id, ShareRuntimeState> | undefined) ?? {}
+    }
+    if (all || meta.has('shareS3')) {
+      shareS3.value = (meta.get('shareS3') as ShareS3DefaultEntry | undefined) ?? null
+      see(shareS3.value?.updatedAt)
     }
     see(Math.max(stamps.value.settings, stamps.value.learned))
   }

@@ -1244,3 +1244,139 @@ describe('Round 2 regression invariants (bijective idPrefix, viewer tombstone fl
     expect(userPhone.share.stateOf(joined.pageId)?.error).toBeNull()
   })
 })
+
+describe('UI-configurable default Shared S3 bucket & /api/share/status detection', () => {
+  it('saves default Shared S3 after probing, syncs Phone <-> Laptop via Personal S3, excludes from manual JSON export, survives importSnapshot, clears on wipe, and propagates removal tombstones', async () => {
+    const phone = await makeDevice()
+    const laptop = await makeDevice()
+
+    const personalForm = { bucket: 'josh-personal-default-s3', ...PERSONAL_KEY }
+    expect((await phone.on(() => phone.cloud.connect(personalForm))).ok).toBe(true)
+    expect((await laptop.on(() => laptop.cloud.connect(personalForm))).ok).toBe(true)
+
+    // 1. Phone saves a dedicated default Shared S3 bucket (with whitespace & https:// endpoint normalization)
+    const saved = await phone.on(() => phone.share.saveDefaultS3({
+      bucket: '  shared-family-bucket  ',
+      keyId: ` ${SHARED_KEY.keyId} `,
+      secret: ` ${SHARED_KEY.secret} `,
+      endpoint: `https://${YANDEX.endpoint}/`,
+      region: YANDEX.region
+    }))
+    expect(saved.bucket).toBe('shared-family-bucket')
+    expect(saved.endpoint).toBe(YANDEX.endpoint)
+    expect(phone.share.defaultS3?.bucket).toBe('shared-family-bucket')
+
+    // 2. Manual JSON backup MUST NOT leak default Shared S3 credentials
+    const manualJson = toJSON(phone.data.snapshot())
+    expect(manualJson).not.toContain('shared-family-bucket')
+    expect(manualJson).not.toContain(SHARED_KEY.keyId)
+    expect(manualJson).not.toContain(SHARED_KEY.secret)
+
+    // 3. Personal S3 sync delivers default Shared S3 automatically to Laptop!
+    await phone.on(() => phone.cloud.roundTrip())
+    await laptop.on(() => laptop.cloud.roundTrip())
+    expect(laptop.share.defaultS3).toEqual(saved)
+
+    // 4. Laptop can create a shared page in 1 tap from defaultS3, and Phone's remember=false leaves default unchanged
+    const pageId = laptop.on(() => {
+      const p = laptop.data.createPage({ title: 'Дача' })
+      laptop.data.addRecord({ pageId: p.id, text: 'Уголь' })
+      return p.id
+    })
+    const created = await laptop.on(() => laptop.share.createS3Share(pageId, laptop.share.defaultS3!, { remember: false }))
+    expect(created.binding.kind).toBe('s3')
+    expect(created.binding.s3.bucket).toBe('shared-family-bucket')
+
+    // 5. Restoring a manual snapshot preserves default Shared S3
+    const snap = JSON.parse(manualJson)
+    await phone.on(() => phone.data.importSnapshot(snap))
+    expect(phone.share.defaultS3?.bucket).toBe('shared-family-bucket')
+
+    // 6. Removing default Shared S3 propagates null tombstone to Laptop, and undo restores it cleanly
+    const undo = phone.on(() => phone.share.clearDefaultS3())
+    expect(phone.share.defaultS3).toBeNull()
+    await phone.on(() => phone.cloud.roundTrip())
+    await laptop.on(() => laptop.cloud.roundTrip())
+    expect(laptop.share.defaultS3).toBeNull()
+
+    phone.on(() => undo())
+    expect(phone.share.defaultS3?.bucket).toBe('shared-family-bucket')
+    await phone.on(() => phone.cloud.roundTrip())
+    await laptop.on(() => laptop.cloud.roundTrip())
+    expect(laptop.share.defaultS3?.bucket).toBe('shared-family-bucket')
+
+    // 6b. Scheme-only endpoint falls back to YANDEX.endpoint, and stale undo does NOT overwrite a newer bucket
+    const staleUndo = phone.on(() => phone.share.clearDefaultS3())
+    const newer = await phone.on(() => phone.share.saveDefaultS3({
+      bucket: 'second-shared-bucket',
+      keyId: SHARED_KEY.keyId,
+      secret: SHARED_KEY.secret,
+      endpoint: 'https://',
+      region: YANDEX.region
+    }))
+    expect(newer.endpoint).toBe(YANDEX.endpoint)
+    phone.on(() => staleUndo())
+    expect(phone.share.defaultS3?.bucket).toBe('second-shared-bucket')
+
+    // 7. Full wipe clears default Shared S3 locally
+    await phone.on(() => phone.data.wipe())
+    expect(phone.share.defaultS3).toBeNull()
+  })
+
+  it('remembers Shared S3 bucket when createS3Share is called with remember: true and tracks relayStatus via probeRelayStatus and 503 fallback', async () => {
+    const device = await makeDevice()
+    const shopId = device.on(() => {
+      const p = device.data.createPage({ title: 'Событие' })
+      device.data.addRecord({ pageId: p.id, text: 'Торт' })
+      return p.id
+    })
+
+    // Probe /api/share/status -> unconfigured vs ready vs transient-503 vs offline
+    const baseFetch = globalThis.fetch
+    let statusMode: 'unconfigured' | 'ready' | 'transient-503' | 'offline' = 'unconfigured'
+    vi.stubGlobal('fetch', (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/api/share/status')) {
+        if (statusMode === 'offline') throw new TypeError('Failed to fetch')
+        if (statusMode === 'transient-503') return new Response('Service Unavailable', { status: 503 })
+        return Response.json({ configured: statusMode === 'ready' }, { status: 200 })
+      }
+      if (url.endsWith('/api/share') && (init?.method ?? 'GET').toUpperCase() === 'POST' && statusMode === 'unconfigured') {
+        return Response.json({ code: 'relay_unconfigured' }, { status: 503 })
+      }
+      return baseFetch(input, init)
+    }) as typeof fetch)
+
+    expect(await device.on(() => device.share.probeRelayStatus(true, RELAY_ORIGIN))).toBe('unconfigured')
+    expect(device.share.relayStatus).toBe('unconfigured')
+
+    statusMode = 'ready'
+    expect(await device.on(() => device.share.probeRelayStatus(true, RELAY_ORIGIN))).toBe('ready')
+    expect(device.share.relayStatus).toBe('ready')
+
+    // Transient proxy/CDN 503 without code:'relay_unconfigured' MUST NOT stick as 'unconfigured'
+    statusMode = 'transient-503'
+    expect(await device.on(() => device.share.probeRelayStatus(true, RELAY_ORIGIN))).toBe('unknown')
+    expect(device.share.relayStatus).toBe('unknown')
+
+    // Dynamic 503 from createRelayShare flips relayStatus to 'unconfigured'
+    statusMode = 'unconfigured'
+    await expect(device.on(() => device.share.createRelayShare(shopId, { origin: RELAY_ORIGIN }))).rejects.toMatchObject({ reason: 'unconfigured' })
+    expect(device.share.relayStatus).toBe('unconfigured')
+
+    // Offline probe preserves 'unknown' when forced, without throwing
+    statusMode = 'offline'
+    expect(await device.on(() => device.share.probeRelayStatus(true, RELAY_ORIGIN))).toBe('unknown')
+
+    // createS3Share with remember: true saves defaultS3 immediately after creating the room
+    expect(device.share.defaultS3).toBeNull()
+    await device.on(() => device.share.createS3Share(shopId, {
+      bucket: 'remembered-shared',
+      keyId: SHARED_KEY.keyId,
+      secret: SHARED_KEY.secret,
+      endpoint: YANDEX.endpoint,
+      region: YANDEX.region
+    }, { remember: true }))
+    expect(device.share.defaultS3?.bucket).toBe('remembered-shared')
+  })
+})

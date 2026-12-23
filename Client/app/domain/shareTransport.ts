@@ -117,6 +117,27 @@ export async function fetchRelayRoom(roomId: string, origin?: string, etag?: str
   }
 }
 
+export type RelayStatus = 'unknown' | 'ready' | 'unconfigured'
+
+/** Probes GET /api/share/status to detect whether server-side relay storage is configured (returns 'unknown' when offline/unreachable) */
+export async function checkRelayStatus(origin?: string): Promise<RelayStatus> {
+  const url = `${relayBase(origin)}/api/share/status`
+  let res: Response
+  try {
+    res = await fetch(url, { method: 'GET', cache: 'no-store' })
+  } catch {
+    return 'unknown'
+  }
+  if (res.status === 503) {
+    const body = await readJsonSafe(res)
+    return body?.code === 'relay_unconfigured' ? 'unconfigured' : 'unknown'
+  }
+  if (!res.ok) return 'unknown'
+  const body = await readJsonSafe(res)
+  if (typeof body?.configured === 'boolean') return body.configured ? 'ready' : 'unconfigured'
+  return 'unknown'
+}
+
 /** E2E Relay transport bound to a single room */
 export function createRelayTransport(binding: RelayShareBinding, fallbackOrigin?: string): ShareTransport {
   const base = relayBase(binding.origin ?? fallbackOrigin)

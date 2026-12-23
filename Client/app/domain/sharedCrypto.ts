@@ -48,6 +48,16 @@ export interface ShareBindingEntry {
   updatedAt: number
 }
 
+/**
+ * Default dedicated shared S3 bucket config configured via Settings or PageShareSheet.
+ * Synced across the user's own devices in private `cerulean/data.json` (never in manual JSON exports).
+ * `config: null` acts as a LWW tombstone when removed.
+ */
+export interface ShareS3DefaultEntry {
+  config: S3Config | null
+  updatedAt: number
+}
+
 /** Strictly local-only sync cursor and error state per shared page (never exported or synced to S3) */
 export type ShareErrorKind = 'offline' | 'reach' | 'auth' | 'revoked' | 'decrypt' | 'tooLarge' | 'unconfigured' | 'newer'
 

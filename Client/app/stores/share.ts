@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { useDataStore } from './data'
 import type { Id, Page, Rec } from '~/domain/types'
 import { stampOf } from '~/domain/bucket'
-import type { S3Config } from '~/domain/s3'
+import { YANDEX, type S3Config } from '~/domain/s3'
 import {
   decryptRoomPayload, emptyShareRuntime, encryptRoomPayload, formatRelayShareLink, generateRoomSecrets,
   generateShareIdPrefix, sha256Hex, type RelayShareBinding, type S3ShareBinding, type S3ShareInvite,
@@ -17,8 +17,8 @@ import {
   packSharedPage, parseSharedPageText, toLocalRecId, toRoomRecId, type SharedPageDoc
 } from '~/domain/sharedPage'
 import {
-  createRelayRoom, createS3ShareRoom, createShareTransport, probeSharedS3, ShareTransportError,
-  shareStateText, type ShareTransport
+  checkRelayStatus, createRelayRoom, createS3ShareRoom, createShareTransport, probeSharedS3, ShareTransportError,
+  shareStateText, type RelayStatus, type ShareTransport
 } from '~/domain/shareTransport'
 
 /** Debounce after a local change so rapid edits batch into one encrypted PUT */
@@ -43,6 +43,55 @@ export const useShareStore = defineStore('share', () => {
   const online = ref(typeof navigator === 'undefined' || navigator.onLine !== false)
   const activePageId = ref<Id | null>(null)
   const syncingIds = ref<Record<Id, boolean>>({})
+  const relayStatus = ref<RelayStatus>('unknown')
+  let relayStatusProbe: Promise<RelayStatus> | null = null
+  let relayStatusSeq = 0
+
+  const defaultS3 = computed(() => data.defaultShareS3)
+
+  function normalizeS3(s3: S3Config): S3Config {
+    return {
+      endpoint: s3.endpoint.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '') || YANDEX.endpoint,
+      region: s3.region.trim() || YANDEX.region,
+      bucket: s3.bucket.trim(),
+      keyId: s3.keyId.trim(),
+      secret: s3.secret.trim()
+    }
+  }
+
+  async function probeRelayStatus(force = false, origin?: string): Promise<RelayStatus> {
+    if (!force && relayStatus.value !== 'unknown') return relayStatus.value
+    if (relayStatusProbe && !force) return relayStatusProbe
+    const seq = ++relayStatusSeq
+    const job = checkRelayStatus(origin).then((status) => {
+      if (seq !== relayStatusSeq) return relayStatus.value
+      if (status !== 'unknown' || force) relayStatus.value = status
+      return relayStatus.value
+    }).finally(() => {
+      if (relayStatusProbe === job) relayStatusProbe = null
+    })
+    relayStatusProbe = job
+    return job
+  }
+
+  /** Probes a dedicated shared S3 bucket and saves it as the user's default (synced via personal S3) */
+  async function saveDefaultS3(s3: S3Config): Promise<S3Config> {
+    const clean = normalizeS3(s3)
+    await probeSharedS3(clean)
+    data.setShareS3Default(clean)
+    return clean
+  }
+
+  /** Removes the saved default shared S3 bucket and returns a safe undo callback */
+  function clearDefaultS3(): () => void {
+    const prev = data.defaultShareS3 ? { ...data.defaultShareS3 } : null
+    if (!prev) return () => {}
+    data.setShareS3Default(null)
+    return () => {
+      if (data.defaultShareS3) return
+      data.setShareS3Default(prev)
+    }
+  }
 
   /** Live non-deleted user page IDs that currently have an active share binding */
   const sharedPageIds = computed<Id[]>(() => {
@@ -479,13 +528,24 @@ export const useShareStore = defineStore('share', () => {
       sha256Hex(secrets.ownerToken)
     ])
     const origin = originNow(opts.origin)
-    const created = await createRelayRoom({
-      origin: opts.origin,
-      roomId: secrets.roomId,
-      ct,
-      writeHash,
-      ownerHash
-    })
+    let created: { roomId: string, etag: string | null }
+    try {
+      created = await createRelayRoom({
+        origin: opts.origin,
+        roomId: secrets.roomId,
+        ct,
+        writeHash,
+        ownerHash
+      })
+      relayStatusSeq++
+      relayStatus.value = 'ready'
+    } catch (err) {
+      if (err instanceof ShareTransportError && err.reason === 'unconfigured') {
+        relayStatusSeq++
+        relayStatus.value = 'unconfigured'
+      }
+      throw err
+    }
     const binding: RelayShareBinding = {
       kind: 'relay',
       roomId: created.roomId,
@@ -518,17 +578,11 @@ export const useShareStore = defineStore('share', () => {
     }
   }
 
-  /** Probes a shared S3 bucket, uploads the encrypted page object, and attaches the S3 binding */
-  async function createS3Share(pageId: Id, s3: S3Config): Promise<{ binding: S3ShareBinding }> {
+  /** Probes a shared S3 bucket, uploads the encrypted page object, attaches the S3 binding, and optionally saves the bucket as default */
+  async function createS3Share(pageId: Id, s3: S3Config, opts: { remember?: boolean } = {}): Promise<{ binding: S3ShareBinding }> {
     const page = data.pages[pageId]
     if (!page || page.kind !== 'page' || page.deletedAt) throw new Error('Страница недоступна')
-    const cleanS3: S3Config = {
-      endpoint: s3.endpoint.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''),
-      region: s3.region.trim(),
-      bucket: s3.bucket.trim(),
-      keyId: s3.keyId.trim(),
-      secret: s3.secret.trim()
-    }
+    const cleanS3 = normalizeS3(s3)
     await probeSharedS3(cleanS3)
 
     const baseState = emptyShareRuntime()
@@ -562,6 +616,7 @@ export const useShareStore = defineStore('share', () => {
       error: null,
       newer: false
     })
+    if (opts.remember) data.setShareS3Default(cleanS3)
     return { binding }
   }
 
@@ -895,6 +950,11 @@ export const useShareStore = defineStore('share', () => {
     online,
     activePageId,
     sharedPageIds,
+    relayStatus,
+    defaultS3,
+    probeRelayStatus,
+    saveDefaultS3,
+    clearDefaultS3,
     bindingOf,
     stateOf,
     isShared,

@@ -11,7 +11,7 @@ import { RecoveryCopies, hasDestination, matchesBase } from '~/db/recovery'
 import type { Snapshot } from '~/domain/export'
 import { receipt, type Added, type ImportData } from '~/domain/importUndo'
 import { noneGone, stampOf, SYNC_KINDS, type CloudMeta, type Gone } from '~/domain/bucket'
-import type { ShareBindingEntry, ShareRuntimeState } from '~/domain/sharedCrypto'
+import type { ShareBindingEntry, ShareRuntimeState, ShareS3DefaultEntry } from '~/domain/sharedCrypto'
 import { DEFAULT_SETTINGS } from '~/domain/factory'
 import { demo, firstRun, type Dataset } from '~/domain/seed'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
@@ -88,6 +88,9 @@ export const useDataStore = defineStore('data', () => {
   const shares = ref<Record<Id, ShareBindingEntry>>({})
   /** Local-only sync cursor & error state per shared page (never exported or synced) */
   const shareState = ref<Record<Id, ShareRuntimeState>>({})
+  /** Default dedicated shared S3 bucket config synced across the person's own devices (never in manual JSON exports) */
+  const shareS3 = ref<ShareS3DefaultEntry | null>(null)
+  const defaultShareS3 = computed(() => shareS3.value?.config ?? null)
   let copies: RecoveryCopies
   let sync: TabSync | null = null
   let replacing = false
@@ -189,23 +192,23 @@ export const useDataStore = defineStore('data', () => {
     ready.value = true
   }
 
-  /** Everything is replaced; sync's own meta (its key, tombstones, stamps, shares) only when `sync` hands it on */
+  /** Everything is replaced; sync's own meta (its key, tombstones, stamps, shares, shareS3) only when `kept` hands it on */
   async function replaceAll(
     data: Dataset,
     keep: Partial<Settings> = {},
     words: Learned = {},
-    kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps, shares?: Record<Id, ShareBindingEntry> } | null = null
+    kept: Partial<{ cloud: CloudMeta, gone: Gone, stamps: Stamps, shares: Record<Id, ShareBindingEntry>, shareS3: ShareS3DefaultEntry }> | null = null
   ) {
     if (!storage.value || storageError.value) throw new Error('Storage unavailable')
     const safePages = data.pages.map(p => (p.kind === 'inbox' || p.kind === 'today') && p.deletedAt
-      ? { ...p, deletedAt: null, ...(kept ? { updatedAt: stamp() } : {}) }
+      ? { ...p, deletedAt: null, ...(kept?.cloud ? { updatedAt: stamp() } : {}) }
       : p)
     if (!safePages.some(p => p.kind === 'inbox') || !safePages.some(p => p.kind === 'today')) {
       const fallback = firstRun(Date.now(), madeOnDesk()).pages
       for (const kind of ['inbox', 'today'] as const) {
         if (!safePages.some(p => p.kind === kind)) {
           const base = fallback.find(p => p.kind === kind)
-          if (base) safePages.push(kept ? { ...base, updatedAt: stamp() } : base)
+          if (base) safePages.push(kept?.cloud ? { ...base, updatedAt: stamp() } : base)
         }
       }
     }
@@ -240,7 +243,7 @@ export const useDataStore = defineStore('data', () => {
   async function importSnapshot(s: Snapshot) {
     const { provider, apiKey, baseUrl, modelId, keyState } = settings.value
     const copy: Snapshot = plain(s)
-    let kept: { cloud: CloudMeta, gone: Gone, stamps: Stamps, shares?: Record<Id, ShareBindingEntry> } | null = null
+    let kept: Partial<{ cloud: CloudMeta, gone: Gone, stamps: Stamps, shares: Record<Id, ShareBindingEntry>, shareS3: ShareS3DefaultEntry }> | null = null
     if (cloud.value) {
       const g: Gone = plain(gone.value)
       for (const kind of SYNC_KINDS) {
@@ -262,12 +265,15 @@ export const useDataStore = defineStore('data', () => {
         cloud: plain(cloud.value),
         gone: g,
         stamps: { settings: stamp(), learned: stamp() },
-        ...(Object.keys(nextShares).length ? { shares: nextShares } : {})
+        ...(Object.keys(nextShares).length ? { shares: nextShares } : {}),
+        ...(shareS3.value ? { shareS3: plain(shareS3.value) } : {})
       }
+    } else if (shareS3.value) {
+      kept = { shareS3: plain(shareS3.value) }
     }
     const migrated = migrateDataset(copy, copy.schemaVersion ?? 0).data
     await replaceAll(migrated, { ...copy.settings, provider, apiKey, baseUrl, modelId, keyState, ...settingsMod.keeping() }, copy.learned, kept)
-    if (kept) changed()
+    if (kept?.cloud) changed()
   }
 
   /** Read the merge base under the write lock: a peer may have committed before its notification arrives. */
@@ -357,7 +363,7 @@ export const useDataStore = defineStore('data', () => {
       const [connection, id, version, allPages, allRecords, allSections, allEntries, meta] = await Promise.all([
         getMeta('cloud'), getMeta('datasetId'), getMeta('schemaVersion'),
         getAll('pages'), getAll('records'), getAll('sections'), getAll('entries'),
-        Promise.all(['settings', 'learned', 'gone', 'stamps', 'shares', 'shareState'].map(async key => [key, await getMeta(key)] as const))
+        Promise.all(['settings', 'learned', 'gone', 'stamps', 'shares', 'shareState', 'shareS3'].map(async key => [key, await getMeta(key)] as const))
       ])
       const saved = connection as CloudMeta | undefined
       if (!current() || id !== initial || !accept(saved)) return null
@@ -390,7 +396,7 @@ export const useDataStore = defineStore('data', () => {
   })
 
   const replicationMod = createReplication({
-    pages, records, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState,
+    pages, records, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState, shareS3,
     holding, waiting, livePages,
     hasSync: () => !!sync,
     flushThenPost: (change) => {
@@ -454,12 +460,12 @@ export const useDataStore = defineStore('data', () => {
   const { save, saveMany, savePageWithRecords, drop, saveMeta } = writeMod
 
   const shareDataMod = createShareDataActions({
-    pages, records, livePages, gone, shares, shareState,
+    pages, records, livePages, gone, shares, shareState, shareS3,
     hasStorage, getDatasetId, isReplacing, getSeq, getTouched, beginTouchScope, runBatch,
     savePageWithRecords, saveMeta, take, tell, stamp, see, changed
   })
   const {
-    shareOf, shareStateOf, pageByRoom, setPageShare, patchShareState, clearPurgedShares,
+    shareOf, shareStateOf, setShareS3Default, pageByRoom, setPageShare, patchShareState, clearPurgedShares,
     importSharedPage, applySharedMerge
   } = shareDataMod
 
@@ -510,7 +516,7 @@ export const useDataStore = defineStore('data', () => {
   } = lifecycleMod
 
   const syncMod = createSyncActions({
-    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState, lastStamp, unsaved,
+    pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState, shareS3, lastStamp, unsaved,
     hasStorage, getDatasetId, isReplacing, getSeq, clockNow, getOutgoing, attachOutgoingSystem,
     beginTouchScope, runBatch, keeping, replaceAll, datasetBatch, mergeBatch,
     switchesPage, publishPages, saveMany, drop, saveMeta, take, readMeta, tell, see, stamp, receive
@@ -545,7 +551,7 @@ export const useDataStore = defineStore('data', () => {
   })
 
   return {
-    pages, records, storedRecords, sections, entries, settings, learned, gone, shares, shareState, ready, storageError, writeFailed, persisted, waiting,
+    pages, records, storedRecords, sections, entries, settings, learned, gone, shares, shareState, shareS3, defaultShareS3, ready, storageError, writeFailed, persisted, waiting,
     unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, discardConflictedEdits, canReload,
     noBackup, recovery, restoreRecovery, discardRecovery,
     livePages, pageTemplates, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
@@ -559,7 +565,7 @@ export const useDataStore = defineStore('data', () => {
     addEntry, updateEntry,
     snapshot, importSnapshot, addSnapshot, takeBack, restoredImport, wipe,
     cloud, setCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, beginConnect, onChange, touchSettings, purgeOld,
-    shareOf, shareStateOf, pageByRoom, setPageShare, patchShareState, importSharedPage, applySharedMerge,
+    shareOf, shareStateOf, setShareS3Default, pageByRoom, setPageShare, patchShareState, importSharedPage, applySharedMerge,
     flush
   }
 })
