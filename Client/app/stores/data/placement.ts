@@ -25,10 +25,11 @@ export interface PlacementActionsContext {
     before: Rec['values'][string] | undefined,
     after: Rec['values'][string] | undefined
   ) => (() => void) | undefined
+  isReadonlyPage: (id: Id) => boolean
 }
 
 export function createPlacementActions(ctx: PlacementActionsContext) {
-  const { pages, records, sections, byParent, homePages, recordsOf, subitemsOf, updateView, updateRecord, updateRecords, saveMany, teachDepartment } = ctx
+  const { pages, records, sections, byParent, homePages, recordsOf, subitemsOf, updateView, updateRecord, updateRecords, saveMany, teachDepartment, isReadonlyPage } = ctx
 
   /** Move relative to a page in the destination; only the two affected lists get positions. */
   function placeHomePage(id: Id, sectionId: Id | null, before: Id | null) {
@@ -79,7 +80,7 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
   function canPlaceSubtree(id: Id, parentId: Id | null) {
     const rec = records.value[id]
     const parent = parentId ? records.value[parentId] : null
-    if (!rec || rec.deletedAt || (parentId && (!parent || parent.deletedAt || parent.pageId !== rec.pageId))) return false
+    if (!rec || rec.deletedAt || isReadonlyPage(rec.pageId) || (parentId && (!parent || parent.deletedAt || parent.pageId !== rec.pageId))) return false
     let depth = 0
     const ancestors = new Set<Id>()
     for (let at = parent; at; at = at.parentId ? records.value[at.parentId] : undefined) {
@@ -108,7 +109,7 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
   /** Change a subtree's parent and position without creating cycles or a fourth list level. */
   function placeSubtree(id: Id, parentId: Id | null, index: number) {
     const rec = records.value[id]
-    if (!rec || !canPlaceSubtree(id, parentId)) return null
+    if (!rec || isReadonlyPage(rec.pageId) || !canPlaceSubtree(id, parentId)) return null
     const siblings = (parentId ? subitemsOf(parentId) : recordsOf(rec.pageId))
       .filter(r => r.id !== id).sort((a, b) => a.order - b.order)
     const at = Math.max(0, Math.min(index, siblings.length))
@@ -126,11 +127,12 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
 
   /** Apply the other visible rows' positions only after validating the drop. Check all of them before undo. */
   function applyDropOrder(pageId: Id, viewId: Id, moved: Id, { positions, previousSort }: ReturnType<typeof dropOrder>) {
+    if (isReadonlyPage(pageId)) return { conflict: () => false, restore: () => true }
     const changes: { id: Id, parentId: Id | null, before: number, after: number }[] = []
     const patches = new Map<Id, Partial<Rec>>()
     for (const [id, after] of positions) {
       const other = records.value[id]
-      if (!other || id === moved || other.order === after) continue
+      if (!other || id === moved || other.order === after || isReadonlyPage(other.pageId)) continue
       changes.push({ id, parentId: other.parentId, before: other.order, after })
       patches.set(id, { order: after })
     }
@@ -251,7 +253,7 @@ export function createPlacementActions(ctx: PlacementActionsContext) {
     const page = pages.value[pageId]
     const view = page?.views.find(v => v.id === viewId)
     const rec = records.value[recId]
-    if (!page || !view || !rec) return null
+    if (!page || !view || !rec || isReadonlyPage(pageId) || isReadonlyPage(rec.pageId)) return null
     const propId = opts?.propId ?? (view.groupBy && view.groupBy !== 'due' ? view.groupBy : undefined)
     const prop = propId ? page.props.find(p => p.id === propId && p.type === 'select') : undefined
     const allowDueMove = Boolean(opts?.allowDueMove && opts.due !== undefined)

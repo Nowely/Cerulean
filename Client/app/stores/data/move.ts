@@ -63,6 +63,7 @@ export interface MoveActionsContext {
   stamp: () => number
   changed: () => void
   saveLearned: () => void
+  isReadonlyPage: (id: Id) => boolean
 }
 
 export function createMoveActions(ctx: MoveActionsContext) {
@@ -71,7 +72,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
     hasEdit, hasCreating, hasStorage, getDatasetId, isReplacing, getSeq, getTouched,
     beginTouchScope, flush, runBatch, descendants, makePage, updatePage, updateRecord,
     updateEntry, save, saveMany, drop, purgePages, take, readMeta, tell, see, stamp,
-    changed, saveLearned
+    changed, saveLearned, isReadonlyPage
   } = ctx
 
   function dropMovePage(id: Id, batch: Publication, deleted?: Gone) {
@@ -262,7 +263,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
       const expected = new Map(selected.flat().map(r => [r.id, r]))
       const from = new Set([...expected.values()].map(r => r.pageId))
       const byTitle = (allPages: Page[]) => single?.byTitle
-        ? allPages.find(p => (p.kind === 'page' || p.kind === 'inbox') && p.title.trim().toLowerCase() === single.page.title.toLowerCase())
+        ? allPages.find(p => (p.kind === 'page' || p.kind === 'inbox') && choosable([p]).length > 0 && !isReadonlyPage(p.id) && p.title.trim().toLowerCase() === single.page.title.toLowerCase())
         : undefined
       const existing = byTitle(livePages.value)
       const draft = single?.create && !existing ? single.page : undefined
@@ -272,7 +273,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
       if (choices) {
         for (const id of new Set(choices.values())) {
           const page = pages.value[id]
-          if (!page || page.kind !== 'page') return 'missing' as const
+          if (!page || page.kind !== 'page' || isReadonlyPage(page.id)) return 'missing' as const
           targets.set(id, clonePlain(page))
         }
       }
@@ -280,6 +281,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
       function matches(rows: Record<Id, Rec>, hosts: Record<Id, Page>, lines: Entry[]) {
         const tree = descendants(roots, rows)
         return tree.length === expected.size && tree.every(r => editable(r) && same(r, expected.get(r.id)))
+          && ![...from].some(isReadonlyPage)
           && [...from].every(id => hosts[id] && !hosts[id].deletedAt && same(moveSchema(hosts[id]), sources.get(id)))
           && (!quick || (expected.has(quick) && same(clarification(lines, quick) ?? null, entry)
             && !entry?.recordIds?.some(id => !!rows[id] !== expected.has(id))))
@@ -288,7 +290,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
       function checkTargets(hosts: Record<Id, Page>) {
         for (const [id, before] of targets) {
           const p = hosts[id]
-          if (!p || !choosable([p]).length) return 'missing' as const
+          if (!p || !choosable([p]).length || isReadonlyPage(p.id)) return 'missing' as const
           if (p.kind !== before.kind || p.title !== before.title || !same(moveSchema(p), moveSchema(before))) return 'schema' as const
         }
       }
@@ -299,7 +301,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
         if (draft) {
           const live = Object.values(hosts).filter(p => !p.deletedAt)
           target = byTitle(live)
-          if (target && !choosable([target]).length) return 'missing' as const
+          if (target && (!choosable([target]).length || isReadonlyPage(target.id))) return 'missing' as const
           if (!target) {
             const { order: _order, ...init } = draft
             target = makePage(init, live)

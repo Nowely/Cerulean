@@ -10,6 +10,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, wa
 import { LazyUContextMenu, LazyUTooltip } from '#components'
 import type { Id, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useScreen } from '~/composables/useScreen'
 import { useSwipe } from '~/composables/useSwipe'
 import { useRecordActions } from '~/composables/useRecordActions'
@@ -75,9 +76,11 @@ const emit = defineEmits<{
 }>()
 
 const data = useDataStore()
+const share = useShareStore()
 const { isDesktop } = useScreen()
 const actions = useRecordActions()
 const later = useLater()
+const rowReadonly = computed(() => props.readonly || share.isReadonly(props.rec.pageId))
 
 const box = useTemplateRef<HTMLElement>('box')
 const el = useTemplateRef<HTMLElement>('el')
@@ -120,7 +123,7 @@ function openMenu() {
 }
 function onRowPointerDown(e: PointerEvent) {
   if (isDesktop.value && e.button === 2) hovering.value = true
-  if (!props.readonly && !props.selecting) swipe.onStart(e)
+  if (!rowReadonly.value && !props.selecting) swipe.onStart(e)
 }
 
 /** A delete from the keyboard or the menu: the focus goes on to the next row (the one above after the last), not to the page */
@@ -149,7 +152,7 @@ const {
   get rec() { return props.rec },
   get page() { return props.page },
   get view() { return props.view },
-  get readonly() { return props.readonly },
+  get readonly() { return rowReadonly.value },
   get selectable() { return props.selectable },
   get selecting() { return props.selecting },
   get day() { return props.day },
@@ -204,7 +207,7 @@ const GRIP = [[9, 6], [15, 6], [9, 12], [15, 12], [9, 18], [15, 18]] as const
 
 // Keys on the row's text, its one Tab stop
 function onKey(e: KeyboardEvent) {
-  if (props.readonly) return
+  if (rowReadonly.value) return
   if (props.selecting) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
@@ -245,7 +248,7 @@ function onKey(e: KeyboardEvent) {
   >
     <!-- Swipe actions slide over the right edge of the row without reflowing text or changing row height -->
     <RecordRowSwipeTray
-      v-if="!readonly && !isDesktop && !selecting && (swipe.offset.value !== 0 || swipeClosing)"
+      v-if="!rowReadonly && !isDesktop && !selecting && (swipe.offset.value !== 0 || swipeClosing)"
       :rec="rec"
       :actions-width="actionsWidth"
       :offset="swipe.offset.value"
@@ -258,7 +261,7 @@ function onKey(e: KeyboardEvent) {
     <component
       :is="isDesktop && later.ready.value ? LazyUContextMenu : Bare"
       :items="isDesktop && later.ready.value ? activeMenu : EMPTY_MENU"
-      :disabled="readonly || selecting"
+      :disabled="rowReadonly || selecting"
       @update:open="(v: boolean) => { contextOpen = v }"
     >
       <div
@@ -269,14 +272,14 @@ function onKey(e: KeyboardEvent) {
           // A computer marks «new» with a bar at the left edge, as a filled row means «open» there (computer delta, item 13)
           { 'fresh-tint': fresh && !isDesktop, 'fresh-bar': fresh && isDesktop, 'animate-leave': leaving, 'swipe-fade': swipe.offset.value !== 0 || swipeClosing },
           // The browser keeps vertical scroll and leaves the sideways drag to the swipe (no pointercancel)
-          readonly || selecting ? '' : 'touch-pan-y'
+          rowReadonly || selecting ? '' : 'touch-pan-y'
         ]"
         :style="swipe.offset.value ? { '--swipe-cut': `${Math.min(actionsWidth, -swipe.offset.value)}px` } : undefined"
         @pointerenter="isDesktop && (hovering = true)"
         @pointerleave="hovering = false"
         @contextmenu.capture="isDesktop && (hovering = true)"
         @pointerdown.capture="onRowPointerDown"
-        @pointermove="!readonly && !selecting && !lifted && swipe.onMove($event)"
+        @pointermove="!rowReadonly && !selecting && !lifted && swipe.onMove($event)"
         @pointerup="swipe.onEnd($event)"
         @pointercancel="swipe.onEnd($event)"
         @click.capture="swipe.swallowClick"
@@ -284,7 +287,7 @@ function onKey(e: KeyboardEvent) {
         <!-- Desktop: the ⋮⋮ handle in the gutter left of the row, on hover and keyboard focus, so the text never moves -->
         <component
           :is="toolsReady ? LazyUTooltip : Bare"
-          v-if="grip && isDesktop && !readonly && !selecting"
+          v-if="grip && isDesktop && !rowReadonly && !selecting"
           text="Перетащить"
         >
           <span
@@ -322,7 +325,8 @@ function onKey(e: KeyboardEvent) {
           v-else-if="showMark"
           :rec="rec"
           :page="page"
-          :tabbable="readonly"
+          :readonly="rowReadonly"
+          :tabbable="false"
           class="mt-0.25 lg:mt-0.5 lg:size-9"
           @toggle="toggle"
         />
@@ -368,7 +372,7 @@ function onKey(e: KeyboardEvent) {
             :page="page"
             :rec="rec"
             :prop="qtyProp"
-            :readonly="readonly || selecting"
+            :readonly="rowReadonly || selecting"
             @open-change="(id, open) => counterOpen(qtyProp?.id ?? starting, id, open, 'stock')"
           />
 
@@ -407,7 +411,7 @@ function onKey(e: KeyboardEvent) {
               :prop="r.prop"
               :due="r.due"
               :day="day"
-              :readonly="readonly || selecting"
+              :readonly="rowReadonly || selecting"
               :start-empty="starting === r.key"
               :auto-focus="starting === r.key && startingKeyboard"
               @open-change="(id, open) => counterOpen(r.key, id, open, 'inline')"
@@ -440,7 +444,7 @@ function onKey(e: KeyboardEvent) {
           :stock="primaryStock"
           :start-empty="!!qtyProp && starting === qtyProp.id"
           :auto-focus="!!qtyProp && starting === qtyProp.id && startingKeyboard"
-          :readonly="readonly || selecting"
+          :readonly="rowReadonly || selecting"
           @open-change="(id, open) => counterOpen(qtyProp?.id ?? starting, id, open, 'stock')"
           @escape-close="restoreStarterFocus"
         />
@@ -454,7 +458,7 @@ function onKey(e: KeyboardEvent) {
           :stock="config"
           :start-empty="starting === config.amountProp"
           :auto-focus="starting === config.amountProp && startingKeyboard"
-          :readonly="readonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
+          :readonly="rowReadonly || selecting || (leaving && purchase && view?.stock?.mode === 'buy')"
           @open-change="(id, open) => counterOpen(config.amountProp, id, open, 'stock')"
           @escape-close="restoreStarterFocus"
         />
@@ -463,13 +467,13 @@ function onKey(e: KeyboardEvent) {
         <span
           v-if="stock"
           class="mt-1.25 ml-1 flex shrink-0 items-center gap-1.5 lg:mt-1"
-          :class="{ 'pointer-events-none opacity-65': selecting }"
+          :class="{ 'pointer-events-none opacity-65': selecting || rowReadonly }"
         >
           <button
             type="button"
             class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-line bg-default text-highlighted active:bg-pressed"
             :aria-label="`Меньше: ${rec.text}`"
-            :disabled="selecting"
+            :disabled="selecting || rowReadonly"
             @click="step(-1)"
           >
             <UIcon
@@ -485,7 +489,7 @@ function onKey(e: KeyboardEvent) {
             type="button"
             class="hit-44 relative flex size-8 cursor-pointer items-center justify-center rounded-tile-md border border-line bg-default text-highlighted active:bg-pressed"
             :aria-label="`Больше: ${rec.text}`"
-            :disabled="selecting"
+            :disabled="selecting || rowReadonly"
             @click="step(1)"
           >
             <UIcon
@@ -500,7 +504,7 @@ function onKey(e: KeyboardEvent) {
           v-model:move-open="moveOpen"
           :rec="rec"
           :moving="moving"
-          :readonly="readonly"
+          :readonly="rowReadonly"
           :selecting="selecting"
           :lifted="lifted"
           :is-desktop="isDesktop"

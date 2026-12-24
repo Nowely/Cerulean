@@ -6,6 +6,7 @@ import type { SyncKind } from '~/domain/bucket'
 import { bodyOf, isEmptyDoc, mentionIds, remapMentions, unmention, type BodyOwner } from '~/domain/body'
 import { departmentProp, departmentStem } from '~/domain/departmentMemory'
 import { newPage, newRecord, newSection } from '~/domain/factory'
+import { uid } from '~/domain/ids'
 import { retitle } from '~/domain/mention'
 import { topOrder } from '~/domain/views'
 import type { Creation, Publication, Save, SyncEntity, SystemEditEntry } from './helpers'
@@ -28,6 +29,8 @@ export interface EntityActionsContext {
   mentioned: (a: Id, b: Id) => boolean
   nameOf: (id: Id, label?: string) => string
   routePage: (id: Id) => Page | undefined
+  shareIdPrefix: (pageId: Id) => string | undefined
+  isReadonlyPage: (pageId: Id) => boolean
   hasSwitched: () => boolean
   hasStorage: () => boolean
   hasPageEdit: (id: Id) => boolean
@@ -43,7 +46,7 @@ export interface EntityActionsContext {
 export function createEntityActions(ctx: EntityActionsContext) {
   const {
     pages, records, sections, entries, settings, livePages, sectionList, favorites,
-    recordsOf, subitemsOf, descendants, mentioned, nameOf, routePage,
+    recordsOf, subitemsOf, descendants, mentioned, nameOf, routePage, shareIdPrefix, isReadonlyPage,
     hasSwitched, hasStorage, hasPageEdit, systemPagesOf,
     save, saveMany, drop, setSettings, persist, updateTemplate
   } = ctx
@@ -118,7 +121,8 @@ export function createEntityActions(ctx: EntityActionsContext) {
     const siblings = init.parentId ? subitemsOf(init.parentId) : recordsOf(init.pageId)
     // Subitems go to the end, records of a page on top
     const order = init.parentId ? siblings.reduce((m, r) => Math.max(m, r.order), -1) + 1 : topOrder(siblings)
-    const rec = newRecord({ order, ...init })
+    const prefix = !init.id ? shareIdPrefix(init.pageId) : undefined
+    const rec = newRecord({ order, ...(prefix ? { id: `${prefix}${uid('r')}` } : {}), ...init })
     records.value[rec.id] = rec
     save('records', rec, mode)
     // The first record is worth keeping: the browser is asked once, with no screen of ours around it
@@ -238,7 +242,7 @@ export function createEntityActions(ctx: EntityActionsContext) {
     if (!was.trim() || !now.trim()) return
     const recPatches = new Map<Id, Partial<Rec>>()
     for (const r of Object.values(records.value)) {
-      if (!r.links?.includes(id)) continue
+      if (!r.links?.includes(id) || isReadonlyPage(r.pageId)) continue
       const text = retitle(r.text, was, now)
       if (text !== r.text) recPatches.set(r.id, { text })
     }
@@ -263,6 +267,12 @@ export function createEntityActions(ctx: EntityActionsContext) {
     let body = isEmptyDoc(doc) ? null : doc
     // A template's mentions link nothing until a record is made by it
     if (owner.kind === 'template') return updateTemplate(owner.id, { body })
+    if (owner.kind === 'record') {
+      const rec = records.value[owner.id]
+      if (!rec || isReadonlyPage(rec.pageId)) return
+    } else if (isReadonlyPage(owner.id)) {
+      return
+    }
     // A buffered editor change or undo may still name the previous Inbox or Today.
     let ids = mentionIds(body)
     const target = (id: Id) => routePage(id)?.id ?? id
@@ -278,6 +288,7 @@ export function createEntityActions(ctx: EntityActionsContext) {
   /** The mentions of `targetId` in the body of `holderId` become plain words */
   function unmentionIn(holderId: Id, targetId: Id) {
     const rec = records.value[holderId]
+    if (rec ? isReadonlyPage(rec.pageId) : isReadonlyPage(holderId)) return
     const holder = rec ?? pages.value[holderId]
     const body = bodyOf(holder)
     if (!holder?.mentions?.includes(targetId) || !body) return
@@ -292,16 +303,18 @@ export function createEntityActions(ctx: EntityActionsContext) {
     const rec = records.value[recId]
     if (!rec || recId === targetId) return
     const other = records.value[targetId]
+    const canEditRec = !isReadonlyPage(rec.pageId)
+    const canEditOther = !other || !isReadonlyPage(other.pageId)
     if (mentioned(recId, targetId)) {
       unmentionIn(recId, targetId)
       unmentionIn(targetId, recId)
-      if (rec.links?.includes(targetId)) updateRecord(recId, { links: rec.links.filter(id => id !== targetId) })
-      if (other?.links?.includes(recId)) updateRecord(targetId, { links: other.links.filter(id => id !== recId) })
+      if (canEditRec && rec.links?.includes(targetId)) updateRecord(recId, { links: rec.links.filter(id => id !== targetId) })
+      if (other && canEditOther && other.links?.includes(recId)) updateRecord(targetId, { links: other.links.filter(id => id !== recId) })
       return
     }
-    if (rec.links?.includes(targetId)) updateRecord(recId, { links: rec.links.filter(id => id !== targetId) })
-    else if (other?.links?.includes(recId)) updateRecord(targetId, { links: other.links.filter(id => id !== recId) })
-    else updateRecord(recId, { links: [...(rec.links ?? []), targetId] })
+    if (canEditRec && rec.links?.includes(targetId)) updateRecord(recId, { links: rec.links.filter(id => id !== targetId) })
+    else if (other && canEditOther && other.links?.includes(recId)) updateRecord(targetId, { links: other.links.filter(id => id !== recId) })
+    else if (canEditRec) updateRecord(recId, { links: [...(rec.links ?? []), targetId] })
   }
 
   // ---------- sections ----------

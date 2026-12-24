@@ -10,6 +10,7 @@ import { useRouter } from '#imports'
 import { LazyUTooltip } from '#components'
 import type { Page, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
@@ -24,6 +25,7 @@ import PageMenu from '../page/PageMenu.vue'
 import HomeRowContent from './HomeRowContent.vue'
 
 const SectionSheet = defineAsyncComponent(() => import('../page/SectionSheet.vue'))
+const PageShareSheet = defineAsyncComponent(() => import('../page/PageShareSheet.vue'))
 const HomeHoldMenu = defineAsyncComponent(() => import('./HomeHoldMenu.vue'))
 
 const props = defineProps<{
@@ -44,6 +46,7 @@ const emit = defineEmits<{
   target: [page: Page]
 }>()
 const data = useDataStore()
+const share = useShareStore()
 const ui = useUiStore()
 const today = useToday()
 const router = useRouter()
@@ -53,7 +56,8 @@ const later = useLater()
 const openCard = useOpenCard()
 /** The page or favourite record open on the right is marked, and stays so under the pointer */
 const selected = computed(() => side && openCard.value === (props.page?.id ?? props.rec?.id))
-const canTarget = computed(() => !!props.page && props.page.kind !== 'today' && !onlyCollects(props.page))
+const isSharedPage = computed(() => Boolean(props.page && share.isShared(props.page.id)))
+const canTarget = computed(() => !!props.page && props.page.kind !== 'today' && !onlyCollects(props.page) && !share.isReadonly(props.page.id))
 
 const to = computed(() => props.page ? `/p/${props.page.id}` : `/r/${props.rec!.id}`)
 const name = computed(() => props.page ? props.page.title || 'Без названия' : props.rec!.text)
@@ -103,11 +107,18 @@ const menuOpen = ref(false)
 const holdOpen = ref(false)
 const moving = ref(false)
 const sectionSheetUsed = ref(false)
+const sharing = ref(false)
+const shareSheetUsed = ref(false)
 const holdRect = ref<DOMRect | null>(null)
 function moveSection() {
   holdOpen.value = false
   sectionSheetUsed.value = true
   moving.value = true
+}
+function shareFromHold() {
+  holdOpen.value = false
+  shareSheetUsed.value = true
+  sharing.value = true
 }
 function targetFromHold() {
   holdOpen.value = false
@@ -251,6 +262,7 @@ onBeforeUnmount(() => {
         :card="card"
         :compact="compact"
         :system="system"
+        :shared="isSharedPage"
         :late="late"
         :side="side"
         :fresh-glyph="freshGlyph"
@@ -313,6 +325,7 @@ onBeforeUnmount(() => {
       :offset="offset"
       @close="closeHold"
       @move="moveSection"
+      @share="shareFromHold"
       @target="targetFromHold"
     >
       <HomeRowContent
@@ -322,6 +335,7 @@ onBeforeUnmount(() => {
         :card="card"
         :compact="compact"
         :system="system"
+        :shared="isSharedPage"
         :late="late"
         :side="side"
         :fresh-glyph="freshGlyph"
@@ -331,6 +345,11 @@ onBeforeUnmount(() => {
     <SectionSheet
       v-if="page && sectionSheetUsed"
       v-model:open="moving"
+      :page="page"
+    />
+    <PageShareSheet
+      v-if="page && shareSheetUsed"
+      v-model:open="sharing"
       :page="page"
     />
   </div>

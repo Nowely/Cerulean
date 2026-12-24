@@ -1,6 +1,7 @@
 // Pure state, comparison, tree-walk, and purchase-undo helpers shared across stores/data.ts and its submodules.
 // Zero db/* imports so the single persistence boundary in stores/data.ts remains intact.
 import type { Gone, SyncKind } from '~/domain/bucket'
+import type { ShareBindingEntry, ShareRuntimeState } from '~/domain/sharedCrypto'
 import type { Dataset } from '~/domain/seed'
 import type { Entry, Id, Page, Rec, Section } from '~/domain/types'
 
@@ -58,6 +59,8 @@ export interface Staged extends Publication {
   gone: Gone
   meta: Map<string, unknown>
   marks: UndoMarks
+  shares?: Record<Id, ShareBindingEntry>
+  shareState?: Record<Id, ShareRuntimeState>
 }
 
 /** When settings and learned words last changed here (sync compares them as one thing each) */

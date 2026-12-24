@@ -149,7 +149,7 @@ export default defineNuxtConfig({
     workbox: {
       cleanupOutdatedCaches: true,
       navigateFallback: '/',
-      navigateFallbackDenylist: [/^\/sw\.js(?:\?|$)/],
+      navigateFallbackDenylist: [/^\/sw\.js(?:\?|$)/, /^\/api\//],
       globPatterns: ['**/*.{js,css,html,svg,png,woff2}']
     },
     client: {

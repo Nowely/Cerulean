@@ -3,6 +3,7 @@
 // pointerdown/keydown emits so parent drag/keyboard listeners fall through directly to <article>.
 import { computed, ref } from 'vue'
 import type { Id, Page, Rec, ViewDef } from '~/domain/types'
+import { useShareStore } from '~/stores/share'
 import { nb } from '~/domain/text'
 import RecordMark from '../../common/RecordMark.vue'
 import CheckBox from '../../common/CheckBox.vue'
@@ -41,6 +42,10 @@ const emit = defineEmits<{
   'stock-open': [id: Id, open: boolean]
 }>()
 
+const share = useShareStore()
+const cardReadonly = computed(() => Boolean(props.readonly) || share.isReadonly(props.rec.pageId))
+const cardSelecting = computed(() => Boolean(props.selecting) && !cardReadonly.value)
+const cardDragDisabled = computed(() => props.dragDisabled || cardReadonly.value)
 const EMPTY_MENU: MenuItem[][] = []
 const menuOpen = ref(false)
 // Evaluate card menu lazily on open; keep last snapshot during close animation without staying subscribed while idle.
@@ -52,14 +57,14 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
     :data-board-card="rec.id"
     class="raised group/row flex min-h-13.5 flex-wrap items-start rounded-card border py-0.5 pr-1 shadow-card transition-[opacity,border-color,background-color] lg:min-h-0 lg:p-0"
     :class="[
-      selecting && selected ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev dark:border-line2',
+      cardSelecting && selected ? 'border-accent bg-sel ring-1 ring-inset ring-accent' : 'border-line bg-elev dark:border-line2',
       lifted ? 'opacity-35' : '',
       leaving ? 'animate-leave' : '',
-      !dragDisabled ? 'select-none [-webkit-touch-callout:none] max-lg:touch-pan-y lg:cursor-grab lg:active:cursor-grabbing' : ''
+      !cardDragDisabled ? 'select-none [-webkit-touch-callout:none] max-lg:touch-pan-y lg:cursor-grab lg:active:cursor-grabbing' : ''
     ]"
   >
     <span
-      v-if="selecting"
+      v-if="cardSelecting"
       data-board-no-drag
       class="mt-0.5 shrink-0"
     >
@@ -78,6 +83,7 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
       <RecordMark
         :rec="rec"
         :page="page"
+        :readonly="cardReadonly"
         area="tight"
         @toggle="emit('toggle')"
       />
@@ -91,8 +97,8 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
         type="button"
         data-board-open
         class="flex min-h-7.5 w-full min-w-0 cursor-pointer flex-col justify-center gap-0.5 py-0.5 text-left wrap-anywhere lg:min-h-8"
-        :aria-label="selecting ? `Выбрать «${rec.text}»` : `Открыть «${rec.text}»`"
-        @click="selecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
+        :aria-label="cardSelecting ? `Выбрать «${rec.text}»` : `Открыть «${rec.text}»`"
+        @click="cardSelecting ? emit('toggle-select', $event.shiftKey) : emit('open')"
       >
         <span
           class="text-record"
@@ -107,13 +113,13 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
         v-if="rec.due || hasCardProps"
         data-board-no-drag
         class="flex min-h-7.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-4.5 pt-1 pb-0.5 text-meta text-toned lg:gap-y-1 lg:pt-1 lg:pb-0"
-        :class="{ 'pointer-events-none': selecting }"
+        :class="{ 'pointer-events-none': cardSelecting }"
       >
         <DueButton
           v-if="rec.due"
           :rec="rec"
           variant="line"
-          :readonly="readonly || selecting"
+          :readonly="cardReadonly || cardSelecting"
           @open-change="open => emit('stock-open', rec.id, open)"
         />
         <template
@@ -125,7 +131,7 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
             :page="page"
             :rec="rec"
             :stock="stock"
-            :readonly="readonly || selecting || (view.stock?.mode === 'buy' && leaving)"
+            :readonly="cardReadonly || cardSelecting || (view.stock?.mode === 'buy' && leaving)"
             :hide-empty="!isDesktop"
             flush
             @open-change="(id, open) => emit('stock-open', id, open)"
@@ -135,7 +141,7 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
             :page="page"
             :rec="rec"
             :prop="field"
-            :readonly="readonly || selecting"
+            :readonly="cardReadonly || cardSelecting"
             :hide-empty="!isDesktop"
             flush
             @open-change="(id, open) => emit('stock-open', id, open)"
@@ -145,7 +151,7 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
             :page="page"
             :rec="rec"
             :prop="field"
-            :readonly="readonly || selecting"
+            :readonly="cardReadonly || cardSelecting"
             :hide-empty="!isDesktop"
             @open-change="(id, open) => emit('stock-open', id, open)"
           />
@@ -153,7 +159,7 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
       </div>
     </div>
     <span
-      v-if="!readonly && !selecting"
+      v-if="!cardReadonly && !cardSelecting"
       data-board-no-drag
       class="order-1 pt-0.5 lg:pt-1 lg:pr-1 lg:opacity-0 lg:transition-opacity lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:has-[[aria-expanded=true]]:opacity-100"
     >
@@ -166,7 +172,7 @@ const menuItems = computed<MenuItem[][]>(prev => menuOpen.value ? props.menuFor(
     </span>
     <!-- Quick 1-tap next-column action on phone (where only one column is visible); desktop uses direct drag-and-drop & «⋯» -->
     <div
-      v-if="!readonly && !selecting && nextCol"
+      v-if="!cardReadonly && !cardSelecting && nextCol"
       class="order-2 basis-full pb-1 lg:hidden"
       :class="inventory ? 'pl-2.5' : 'pl-9.5'"
     >
