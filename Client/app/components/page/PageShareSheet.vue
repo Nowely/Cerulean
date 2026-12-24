@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // «Поделиться» sheet/dialog for a user page:
-// 1. Live E2E-encrypted collaborative/view-only link (Nitro relay backed by Yandex S3)
-// 2. Instant serverless `#snapshot=` copy link
-// 3. Dedicated shared S3 bucket (progressive disclosure sub-view)
+// 1. Dedicated shared S3 bucket (primary whenever configured by the user, or when server relay is unconfigured)
+// 2. Built-in E2E-encrypted Nitro relay (zero-config primary when no shared S3 is set; auxiliary option when shared S3 is configured)
+// 3. Instant serverless `#snapshot=` copy link
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Page } from '~/domain/types'
 import { YANDEX, type S3Config } from '~/domain/s3'
@@ -38,27 +38,11 @@ const binding = computed(() => share.bindingOf(props.page.id))
 const state = computed(() => share.stateOf(props.page.id))
 const syncing = computed(() => share.isSyncing(props.page.id))
 const defaultS3 = computed(() => share.defaultS3)
+const relayReady = computed(() => share.relayStatus === 'ready')
 const relayUnavailable = computed(() => share.relayStatus === 'unconfigured')
 const bucketShown = (name: string) => name.trim().replace(/-/g, '\u2011')
 const now = ref(Date.now())
 let clockTimer: ReturnType<typeof setInterval> | undefined
-
-watch(open, (on) => {
-  clearInterval(clockTimer)
-  if (on) {
-    now.value = Date.now()
-    if (!binding.value) void share.probeRelayStatus()
-    clockTimer = setInterval(() => {
-      now.value = Date.now()
-    }, 15_000)
-  } else {
-    subview.value = 'main'
-    actionError.value = null
-    actionErrorKind.value = null
-    actionErrorSource.value = null
-    revokeFailed.value = false
-  }
-}, { immediate: true })
 
 const statusLine = computed(() => share.statusOf(props.page.id, now.value))
 const isRevoked = computed(() => state.value?.error === 'revoked')
@@ -99,6 +83,26 @@ const canDetachLocally = computed(() => {
   const err = state.value?.error
   return err === 'auth' || err === 'unconfigured' || err === 'reach' || err === 'offline'
 })
+
+watch(open, (on) => {
+  clearInterval(clockTimer)
+  if (on) {
+    now.value = Date.now()
+    if (!binding.value) {
+      linkMode.value = 'edit'
+      void share.probeRelayStatus()
+    }
+    clockTimer = setInterval(() => {
+      now.value = Date.now()
+    }, 15_000)
+  } else {
+    subview.value = 'main'
+    actionError.value = null
+    actionErrorKind.value = null
+    actionErrorSource.value = null
+    revokeFailed.value = false
+  }
+}, { immediate: true })
 
 // Shared S3 creation form
 const s3Bucket = ref('')
@@ -284,7 +288,10 @@ async function createRelay() {
     }
     notify(copied ? 'Общая ссылка создана и скопирована' : 'Общая ссылка создана', undefined, 3000)
   } catch (err) {
-    if (err instanceof ShareTransportError && err.reason === 'unconfigured') return
+    if (err instanceof ShareTransportError && err.reason === 'unconfigured') {
+      if (defaultS3.value) notify('Серверное реле не настроено — используйте ваш S3-бакет', undefined, 3500)
+      return
+    }
     actionErrorSource.value = 'relay'
     actionError.value = mapCreateError(err)
   } finally {
@@ -616,9 +623,9 @@ onBeforeUnmount(() => {
       class="flex flex-col gap-2.5 px-1 pt-1 pb-2"
       data-share-setup
     >
-      <!-- Case A: Server relay is unconfigured -> Saved Shared S3 becomes the 1-tap primary action -->
+      <!-- Case A: User configured a default Shared S3 bucket -> always primary (1-tap) -->
       <div
-        v-if="relayUnavailable && defaultS3"
+        v-if="defaultS3"
         class="flex flex-col gap-2.5 rounded-card bg-card p-3"
         data-share-s3-primary
       >
@@ -641,7 +648,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div
-          v-if="actionError && actionErrorSource !== 'snapshot'"
+          v-if="actionError && actionErrorSource === 's3'"
           class="text-xs leading-snug text-warn-ink"
           role="alert"
         >
@@ -661,7 +668,7 @@ onBeforeUnmount(() => {
           block
           icon="i-lucide-link"
           :loading="creatingS3"
-          :disabled="creatingS3"
+          :disabled="creatingS3 || creatingRelay"
           data-share-create-s3-default
           @click="createS3WithDefault"
         >
@@ -679,7 +686,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <!-- Case B: Server relay is unconfigured and no Shared S3 saved yet -> prompt 1-time S3 setup -->
+      <!-- Case B: No Shared S3 saved yet and server relay is unconfigured -> prompt 1-time S3 setup -->
       <div
         v-else-if="relayUnavailable"
         class="flex flex-col gap-2.5 rounded-card bg-card p-3"
@@ -716,136 +723,78 @@ onBeforeUnmount(() => {
         </UButton>
       </div>
 
-      <!-- Case C: Server relay is ready (or unknown) -> Relay primary, plus 1-tap saved Shared S3 below when configured -->
-      <template v-else>
-        <div class="flex flex-col gap-2.5 rounded-card bg-card p-3">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5">
-                <UIcon
-                  name="i-lucide-users"
-                  class="size-4 shrink-0 text-accent-ink"
-                />
-                <span class="text-sm font-medium text-highlighted">Совместная страница</span>
-              </div>
-              <p class="mt-0.5 text-xs leading-snug text-toned">
-                Общая ссылка с шифрованием: изменения видны всем участникам, работает офлайн.
-              </p>
+      <!-- Case C: No Shared S3 saved yet and server relay is available -> built-in Relay zero-config primary -->
+      <div
+        v-else
+        class="flex flex-col gap-2.5 rounded-card bg-card p-3"
+        data-share-relay-primary
+      >
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <UIcon
+                name="i-lucide-users"
+                class="size-4 shrink-0 text-accent-ink"
+              />
+              <span class="text-sm font-medium text-highlighted">Совместная страница</span>
             </div>
-            <span class="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-11 font-medium text-accent-ink">
-              E2E
-            </span>
+            <p class="mt-0.5 text-xs leading-snug text-toned">
+              Общая ссылка через реле с шифрованием: изменения видны всем участникам, работает офлайн.
+            </p>
           </div>
-
-          <div
-            class="grid grid-cols-2 gap-1 rounded-item bg-canvas p-0.5"
-            role="radiogroup"
-            aria-label="Доступ по ссылке"
-          >
-            <button
-              type="button"
-              role="radio"
-              :aria-checked="linkMode === 'edit'"
-              class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-              :class="linkMode === 'edit' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
-              @click="linkMode = 'edit'"
-            >
-              Редактирование
-            </button>
-            <button
-              type="button"
-              role="radio"
-              :aria-checked="linkMode === 'view'"
-              class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-              :class="linkMode === 'view' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
-              @click="linkMode = 'view'"
-            >
-              Только просмотр
-            </button>
-          </div>
-
-          <p
-            v-if="actionError && actionErrorSource === 'relay'"
-            class="text-xs leading-snug text-warn-ink"
-            role="alert"
-          >
-            {{ actionError }}
-          </p>
-
-          <UButton
-            color="primary"
-            size="lg"
-            block
-            icon="i-lucide-link"
-            :loading="creatingRelay"
-            :disabled="creatingRelay || creatingS3"
-            data-share-create-relay
-            @click="createRelay"
-          >
-            Создать общую ссылку
-          </UButton>
+          <span class="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-11 font-medium text-accent-ink">
+            E2E
+          </span>
         </div>
 
-        <!-- 1-tap Saved Shared S3 card right beside Relay when default S3 is configured -->
         <div
-          v-if="defaultS3"
-          class="flex flex-col gap-2 rounded-card bg-card px-3 py-2.5"
-          data-share-s3-quick
+          class="grid grid-cols-2 gap-1 rounded-item bg-canvas p-0.5"
+          role="radiogroup"
+          aria-label="Доступ по ссылке"
         >
-          <div class="flex items-center justify-between gap-2">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5">
-                <UIcon
-                  name="i-lucide-hard-drive"
-                  class="size-4 shrink-0 text-toned"
-                />
-                <span class="truncate text-sm font-medium text-highlighted">Свой S3 · {{ bucketShown(defaultS3.bucket) }}</span>
-              </div>
-              <p class="mt-0.5 text-xs leading-snug text-toned">
-                В одно нажатие, редактирование для всех со ссылкой.
-              </p>
-            </div>
-            <div class="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                class="hit-y-44 relative cursor-pointer rounded-chip bg-btn px-3 py-1.5 text-xs font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:opacity-45"
-                :disabled="creatingS3 || creatingRelay"
-                data-share-create-s3-default
-                @click="createS3WithDefault"
-              >
-                {{ creatingS3 ? 'Создаём…' : 'Создать' }}
-              </button>
-              <button
-                type="button"
-                class="flex size-11 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed disabled:cursor-default disabled:opacity-45 lg:size-8.5"
-                :disabled="creatingS3 || creatingRelay"
-                aria-label="Изменить общий S3-бакет"
-                data-share-s3-open
-                @click="openS3Form(defaultS3)"
-              >
-                <UIcon
-                  name="i-lucide-settings-2"
-                  class="size-4 lg:size-3.5"
-                />
-              </button>
-            </div>
-          </div>
-          <div
-            v-if="actionError && actionErrorSource === 's3'"
-            class="text-xs leading-snug text-warn-ink"
-            role="alert"
+          <button
+            type="button"
+            role="radio"
+            :aria-checked="linkMode === 'edit'"
+            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
+            :class="linkMode === 'edit' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
+            @click="linkMode = 'edit'"
           >
-            {{ actionError }}
-            <a
-              v-if="actionErrorKind === 'reach'"
-              :href="CORS_HELP"
-              target="_blank"
-              rel="noopener"
-              class="ml-1 text-accent-ink underline underline-offset-2"
-            >Как настроить CORS</a>
-          </div>
+            Редактирование
+          </button>
+          <button
+            type="button"
+            role="radio"
+            :aria-checked="linkMode === 'view'"
+            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
+            :class="linkMode === 'view' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
+            @click="linkMode = 'view'"
+          >
+            Только просмотр
+          </button>
         </div>
-      </template>
+
+        <p
+          v-if="actionError && actionErrorSource === 'relay'"
+          class="text-xs leading-snug text-warn-ink"
+          role="alert"
+        >
+          {{ actionError }}
+        </p>
+
+        <UButton
+          color="primary"
+          size="lg"
+          block
+          icon="i-lucide-link"
+          :loading="creatingRelay"
+          :disabled="creatingRelay || creatingS3"
+          data-share-create-relay
+          @click="createRelay"
+        >
+          Создать общую ссылку
+        </UButton>
+      </div>
 
       <!-- Instant Serverless Snapshot -->
       <div class="flex flex-col gap-1.5 rounded-card bg-card px-3 py-2.5">
@@ -881,9 +830,47 @@ onBeforeUnmount(() => {
         </p>
       </div>
 
-      <!-- Progressive disclosure: Shared S3 Bucket setup (when relay is ready and no default S3 saved yet) -->
+      <!-- Auxiliary Relay option when user already configured Shared S3 and server relay is active -->
+      <div
+        v-if="defaultS3 && relayReady"
+        class="flex flex-col gap-1.5 rounded-card bg-card px-3 py-2.5"
+        data-share-relay-fallback
+      >
+        <div class="flex items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <UIcon
+                name="i-lucide-cloud"
+                class="size-4 shrink-0 text-toned"
+              />
+              <span class="text-sm font-medium text-highlighted">Через реле</span>
+            </div>
+            <p class="mt-0.5 text-xs leading-snug text-toned">
+              Вспомогательный вариант · есть «только просмотр».
+            </p>
+          </div>
+          <button
+            type="button"
+            class="hit-y-44 relative shrink-0 cursor-pointer rounded-chip bg-btn px-3 py-1.5 text-xs font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:opacity-45"
+            :disabled="creatingRelay || creatingS3"
+            data-share-create-relay
+            @click="createRelay"
+          >
+            {{ creatingRelay ? 'Создаём…' : 'Создать' }}
+          </button>
+        </div>
+        <p
+          v-if="actionError && actionErrorSource === 'relay'"
+          class="text-xs leading-snug text-warn-ink"
+          role="alert"
+        >
+          {{ actionError }}
+        </p>
+      </div>
+
+      <!-- Progressive disclosure: Shared S3 Bucket setup (when no default S3 saved yet and relay is available) -->
       <button
-        v-if="!relayUnavailable && !defaultS3"
+        v-else-if="!defaultS3 && !relayUnavailable"
         type="button"
         class="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-card bg-card px-3 py-2 text-left transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-45"
         :disabled="creatingRelay || creatingS3"
@@ -896,7 +883,7 @@ onBeforeUnmount(() => {
         />
         <span class="min-w-0 flex-1">
           <span class="block text-sm font-medium text-highlighted">Через свой S3-бакет</span>
-          <span class="block text-xs text-toned">Хранить общую страницу в своём бакете</span>
+          <span class="block text-xs text-toned">Использовать свой бакет по умолчанию для общих страниц</span>
         </span>
         <UIcon
           name="i-lucide-chevron-right"
