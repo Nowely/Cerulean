@@ -125,6 +125,8 @@ export function useComposerSend(opts: ComposerSendContext) {
 
   /** A reload reopens the first visible view. The snapshot only carries explicit choices. */
   function canRestoreContext() {
+    // A fresh model response after reload cannot identify the exact shared row again.
+    if (opts.modelDrafts.value.length > 1 && opts.modelDrafts.value.some(d => d.by === 'user' && data.shareOf(d.pageId))) return false
     const p = opts.page.value
     if (opts.mode() !== 'page' || !p) return true
     const first = visiblePageViews(p, p.views)[0]
@@ -182,6 +184,10 @@ export function useComposerSend(opts: ComposerSendContext) {
     if (t.trim() && sendNotice && ui.notice?.id === sendNotice.id) ui.notice = null
   })
 
+  function afterSend(picked: Id | null) {
+    return opts.mode() === 'home' && !opts.desktopHome.value ? journal.rememberedPlace(picked) : null
+  }
+
   function reset() {
     opts.title.value = ''
     opts.links.value = []
@@ -191,7 +197,7 @@ export function useComposerSend(opts: ComposerSendContext) {
     opts.manualDue.value = null
     opts.noModelDue.value = null
     opts.rows.value = {}
-    if (opts.mode() !== 'home' || opts.desktopHome.value) opts.picked.value = null
+    opts.picked.value = afterSend(opts.picked.value)
     opts.auto.value = false
     opts.byTemplate.value = null
     opts.skippedProps.value = new Set()
@@ -199,7 +205,11 @@ export function useComposerSend(opts: ComposerSendContext) {
   }
 
   // Each send owns just the writes queued now. An edit made after this flush belongs to its editor.
-  function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, templateId?: Id, column?: BoardOption): Filed {
+  function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, templateId?: Id, column?: BoardOption): Filed | null {
+    if (!drafts.every(journal.canFile) || drafts.some(d => d.by === 'page' && d.pageId !== opts.pageId() && data.shareOf(d.pageId))) {
+      notify('Доступ изменился. Выберите страницу ещё раз.')
+      return null
+    }
     data.clearWriteFailed()
     const filed = journal.write(text, drafts, { here, links: typed?.links, column })
     const children = templateId ? filed.ids.flatMap(id => data.fillFromTemplate(id, templateId)) : []
@@ -214,7 +224,7 @@ export function useComposerSend(opts: ComposerSendContext) {
       cleanup()
       if (!filed.ids.some(id => data.records[id])) return // Already undone.
       const empty = !opts.title.value && !opts.note.value && !opts.manualDue.value && !opts.byTemplate.value && !opts.auto.value
-        && opts.picked.value === (opts.mode() === 'home' && !opts.desktopHome.value ? typed?.picked : null)
+        && opts.picked.value === afterSend(typed?.picked ?? null)
       const back = empty ? typed : null
       undoSend(filed, back)
       const retry = () => {
@@ -269,6 +279,7 @@ export function useComposerSend(opts: ComposerSendContext) {
     const lineCtx = { ...opts.ctx.value, now: Date.now() }
     const typed = snapshot()
     const filed = file(t, drafts, typed, tpl?.id, column)
+    if (!filed) return
     const hasBoardStage = (column || boardStage?.dueDate) && drafts.some(d => d.pageId === boardStage?.pageId)
     if (opts.modelOn.value && !ready && !tpl && !opts.manualDue.value && !hasBoardStage && opts.noModelDue.value !== opts.title.value) {
       const keepTitle = (d: LineDraft): LineDraft => typedNote ? { ...d, text: drafts[0]!.text, note: typedNote } : d
@@ -301,6 +312,7 @@ export function useComposerSend(opts: ComposerSendContext) {
     const drafts = readLine(t, '', outboxCtx).drafts
     if (!drafts.length) return
     const filed = file(t, drafts, null)
+    if (!filed) return
     if (opts.modelOn.value) {
       void journal.lateRead(filed, t, '', outboxCtx, { here, keepTitle: d => d }, (again) => {
         const read = again.ids.map(id => data.records[id]).filter(r => !!r).map(r => ({ pageId: r!.pageId, due: r!.due } as LineDraft))

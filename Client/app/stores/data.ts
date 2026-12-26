@@ -382,7 +382,8 @@ export const useDataStore = defineStore('data', () => {
     if (!b) return false
     if (b.role === 'viewer') return true
     if (b.kind === 'relay' && !b.writeToken) return true
-    return Boolean(shareState.value[id]?.newer)
+    const state = shareState.value[id]
+    return Boolean(state?.newer || state?.paused)
   }
 
   const {
@@ -469,6 +470,11 @@ export const useDataStore = defineStore('data', () => {
     importSharedPage, applySharedMerge
   } = shareDataMod
 
+  function destinationName(page: Page | undefined) {
+    const title = page?.title || 'Без названия'
+    return page && shareOf(page.id) ? `Общая · ${title}` : title
+  }
+
   const settingsMod = createSettingsActions({
     settings, learned, stamps, persisted, hasStorage,
     trySetMeta: (key, value) => storage.value!.trySetMeta(key, value),
@@ -502,7 +508,7 @@ export const useDataStore = defineStore('data', () => {
     hasStorage, getDatasetId, isReplacing, getSeq, getTouched, beginTouchScope, flush, runBatch,
     descendants, makePage, updatePage, updateRecord, updateEntry, save, saveMany, drop,
     purgePages: ids => lifecycleMod.purgePages(ids),
-    take, readMeta, tell, see, stamp, changed, saveLearned, isReadonlyPage
+    take, readMeta, tell, see, stamp, changed, saveLearned, isReadonlyPage, isShared: id => Boolean(shareOf(id))
   })
 
   const lifecycleMod = createLifecycleActions({
@@ -528,7 +534,7 @@ export const useDataStore = defineStore('data', () => {
   const {
     propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, setPageHasDone, updateView, removeOption, retypeProp, removeProp
   } = createPropertyActions({
-    pages, records, liveRecords, updatePage, editable, refreshSelection,
+    pages, records, liveRecords, updatePage, editable, refreshSelection, isReadonlyPage,
     prepareRecordChange: (ids, change, scope) => prepareRecordChange(ids, change, scope)
   })
 
@@ -565,7 +571,7 @@ export const useDataStore = defineStore('data', () => {
     addEntry, updateEntry,
     snapshot, importSnapshot, addSnapshot, takeBack, restoredImport, wipe,
     cloud, setCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, beginConnect, onChange, touchSettings, purgeOld,
-    shareOf, shareStateOf, setShareS3Default, pageByRoom, setPageShare, patchShareState, importSharedPage, applySharedMerge,
+    isReadonlyPage, destinationName, shareOf, shareStateOf, setShareS3Default, pageByRoom, setPageShare, patchShareState, importSharedPage, applySharedMerge,
     flush
   }
 })

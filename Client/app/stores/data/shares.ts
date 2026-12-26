@@ -158,62 +158,70 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
     return undefined
   }
 
-  /** Sets or detaches (`null` tombstone) a shared-page binding; syncs across the owner's devices via personal S3 */
-  function setPageShare(pageId: Id, binding: ShareBinding | null, runtime?: Partial<ShareRuntimeState>) {
-    const at = stamp()
-    const entry: ShareBindingEntry = { binding: binding ? clonePlain(binding) : null, updatedAt: at }
-    shares.value = { ...shares.value, [pageId]: entry }
-
-    const nextState: Record<Id, ShareRuntimeState> = { ...shareState.value }
-    const nextRuntime: ShareRuntimeState | null = binding
-      ? { ...(nextState[pageId] ?? emptyShareRuntime()), ...runtime }
-      : null
-    if (nextRuntime) nextState[pageId] = nextRuntime
-    else delete nextState[pageId]
-    shareState.value = nextState
+  /** Publish new owner access only after the room and page have been paired durably. */
+  async function setPageShare(pageId: Id, binding: ShareBinding | null, runtime?: Partial<ShareRuntimeState>) {
+    const creating = binding?.role === 'owner'
+    const entry: ShareBindingEntry = { binding: binding ? clonePlain(binding) : null, updatedAt: stamp() }
+    const nextRuntime = binding ? { ...(shareState.value[pageId] ?? emptyShareRuntime()), ...runtime } : null
 
     if (hasStorage()) {
       const dataset = getDatasetId()
-      const entryCopy = clonePlain(entry)
-      const runtimeCopy = nextRuntime ? clonePlain(nextRuntime) : null
-      void runBatch(async (writer, getMeta) => {
-        if (isReplacing() || await getMeta('datasetId') !== dataset) return
+      const runtimeCopy = clonePlain(nextRuntime)
+      const commit = runBatch(async (writer, getMeta, getAll) => {
+        if (isReplacing() || await getMeta('datasetId') !== dataset) return false
         const savedShares = (await getMeta('shares') as Record<Id, ShareBindingEntry> | undefined) ?? {}
-        writer.setMeta('shares', { ...savedShares, [pageId]: entryCopy })
+        if (creating) {
+          const [page] = await getAll('pages', pageId)
+          if (savedShares[pageId]?.binding || !page || page.deletedAt) return false
+        }
         const savedState = (await getMeta('shareState') as Record<Id, ShareRuntimeState> | undefined) ?? {}
-        const mergedState = { ...savedState }
-        if (runtimeCopy) mergedState[pageId] = runtimeCopy
-        else delete mergedState[pageId]
-        writer.setMeta('shareState', mergedState)
-      }, undefined, { kinds: ['meta'], ids: ['shares', 'shareState'] }).catch(() => {})
+        if (runtimeCopy) savedState[pageId] = runtimeCopy
+        else delete savedState[pageId]
+        writer.setMeta('shares', { ...savedShares, [pageId]: entry })
+        writer.setMeta('shareState', savedState)
+        return true
+      }, undefined, { kinds: ['meta'], ids: ['shares', 'shareState'] })
+      if (creating) {
+        if (!await commit) throw new Error('Страница или общий доступ изменились')
+      } else void commit.catch(() => {})
+    } else if (creating) {
+      throw new Error('Не удалось сохранить доступ на этом устройстве')
     }
+
+    shares.value = { ...shares.value, [pageId]: entry }
+    const nextState = { ...shareState.value }
+    if (nextRuntime) nextState[pageId] = nextRuntime
+    else delete nextState[pageId]
+    shareState.value = nextState
     tell('meta', ['shares', 'shareState'], false)
     changed()
   }
 
   /** Updates strictly local runtime sync state (etag, lastSyncedAt, error) without waking personal cloud sync */
   function patchShareState(pageId: Id, patch: Partial<ShareRuntimeState>) {
-    if (!shares.value[pageId]?.binding) return
+    const binding = shares.value[pageId]?.binding
+    if (!binding) return
     const prev = shareState.value[pageId] ?? emptyShareRuntime()
     const next: ShareRuntimeState = { ...prev, ...patch }
     shareState.value = { ...shareState.value, [pageId]: next }
 
     if (hasStorage()) {
       const dataset = getDatasetId()
-      const entryCopy = clonePlain(next)
+      const changes = clonePlain(patch)
       void runBatch(async (writer, getMeta) => {
         if (isReplacing() || await getMeta('datasetId') !== dataset) return
         const savedShares = (await getMeta('shares') as Record<Id, ShareBindingEntry> | undefined) ?? {}
-        if (!savedShares[pageId]?.binding) return
+        if (savedShares[pageId]?.binding?.roomId !== binding.roomId || savedShares[pageId]?.removedTitle !== undefined) return
         const savedState = (await getMeta('shareState') as Record<Id, ShareRuntimeState> | undefined) ?? {}
-        writer.setMeta('shareState', { ...savedState, [pageId]: entryCopy })
+        const entry = { ...(savedState[pageId] ?? emptyShareRuntime()), ...changes }
+        writer.setMeta('shareState', { ...savedState, [pageId]: entry })
       }, undefined, { kinds: ['meta'], ids: ['shareState'] }).catch(() => {})
     }
     tell('meta', ['shareState'], true)
   }
 
   /**
-   * Detaches local share bindings for permanently purged pages.
+   * A participant leaves on purge. Owners keep the ability to revoke live links from Settings.
    * When `batch` is provided (from `datasetBatch`), stages meta updates inside the same IDB transaction.
    */
   function clearPurgedShares(
@@ -228,7 +236,10 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
     const nextShares: Record<Id, ShareBindingEntry> = { ...baseShares }
     const nextState: Record<Id, ShareRuntimeState> = { ...(batch?.shareState ?? shareState.value) }
     for (const id of active) {
-      nextShares[id] = { binding: null, updatedAt: at }
+      const binding = baseShares[id]?.binding
+      nextShares[id] = binding?.role === 'owner'
+        ? { binding, removedTitle: pages.value[id]?.title ?? '', updatedAt: at }
+        : { binding: null, updatedAt: at }
       delete nextState[id]
     }
     if (batch) {
@@ -352,16 +363,18 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
   }
 
   /**
-   * Atomically applies a remote shared-page merge locally, preserving remote `updatedAt` timestamps verbatim
+   * Atomically applies a remote shared-page merge locally, preserving the room's content timestamps
    * (preventing sync ping-pong), guarding against concurrent local edits via touch scopes, and merging only
    * `[pageId]` into `shareState` so sibling shared pages never clobber one another.
    */
   async function applySharedMerge(
     pageId: Id,
     result: SharedMergeResult,
+    expectedEtag: string | null,
     runtimePatch: Partial<ShareRuntimeState>
   ): Promise<boolean> {
-    if (isReplacing() || !pages.value[pageId] || !shares.value[pageId]?.binding) return false
+    const binding = shares.value[pageId]?.binding
+    if (isReplacing() || !pages.value[pageId] || !binding || shareState.value[pageId]?.paused) return false
     see(result.top)
 
     const start = getSeq()
@@ -370,7 +383,17 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
       const hasEntityChanges = Boolean(result.pageUpdate || result.takeRecords.length || result.dropRecords.length)
 
       let actualPageUpdate: Page | null = result.pageUpdate ? clonePlain(result.pageUpdate) : null
-      let actualTakes: Rec[] = result.takeRecords.map(clonePlain)
+      let actualTakes = result.takeRecords.map((record) => {
+        const next = clonePlain(record)
+        const current = records.value[record.id]
+        // Keep personal S3 newer than the local favorite while mirroring the room's exact content clock.
+        if (current && stampOf(current) >= stampOf(next)) {
+          see(current.updatedAt)
+          next.contentUpdatedAt = stampOf(next)
+          next.updatedAt = stamp()
+        }
+        return next
+      })
       let actualDrops: Id[] = [...result.dropRecords]
       let droppedGone: [Id, number][] = []
       let bumpedGone = false
@@ -387,7 +410,11 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
             actualDrops.length ? getAll('records') : Promise.resolve(undefined)
           ])
           const shareMap = (savedShares as Record<Id, ShareBindingEntry> | undefined) ?? {}
-          if (!shareMap[pageId]?.binding) return null
+          const stateMap = (savedState as Record<Id, ShareRuntimeState> | undefined) ?? {}
+          const saved = shareMap[pageId]
+          const cursor = stateMap[pageId]
+          if (saved?.binding?.roomId !== binding.roomId || saved.removedTitle !== undefined) return null
+          if (cursor?.paused || (cursor?.etag ?? null) !== expectedEtag) return null
 
           const pageOut = actualPageUpdate && getTouched(`pages:${pageId}`) <= start ? actualPageUpdate : null
           const takesOut = actualTakes.filter(r => getTouched(`records:${r.id}`) <= start)
@@ -422,7 +449,6 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
             writer.setMeta('gone', mergedGone)
           }
 
-          const stateMap = (savedState as Record<Id, ShareRuntimeState> | undefined) ?? {}
           const nextEntry: ShareRuntimeState = {
             ...(stateMap[pageId] ?? shareState.value[pageId] ?? emptyShareRuntime()),
             ...runtimePatch
@@ -474,7 +500,11 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
           appliedTakeIds.push(rec.id)
         }
       }
-      if (appliedTakeIds.length) tell('records', appliedTakeIds, true)
+      if (appliedTakeIds.length) {
+        const personalChange = actualTakes.some(r => r.contentUpdatedAt !== undefined)
+        tell('records', appliedTakeIds, !personalChange)
+        if (personalChange) changed()
+      }
 
       const appliedDropIds: Id[] = []
       for (const id of actualDrops) {
@@ -494,7 +524,7 @@ export function createShareDataActions(ctx: ShareDataActionsContext) {
         gone.value = nextGone
       }
 
-      if (shares.value[pageId]?.binding) {
+      if (shares.value[pageId]?.binding?.roomId === binding.roomId && !shareState.value[pageId]?.paused) {
         shareState.value = { ...shareState.value, [pageId]: committedEntry }
       }
       if (appliedDropIds.length && bumpedGone) {

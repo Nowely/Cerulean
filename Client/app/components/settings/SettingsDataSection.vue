@@ -45,6 +45,28 @@ const shareS3Hint = computed(() => share.defaultS3
   ? `«${share.defaultS3.bucket.replace(/-/g, '\u2011')}» · для совместных страниц`
   : 'Свой бакет для совместных страниц')
 const trashCount = computed(() => data.trash.length)
+const removedLinks = computed(() => Object.entries(data.shares).flatMap(([pageId, entry]) =>
+  entry.binding?.role === 'owner' && !data.pages[pageId]
+    ? [{ pageId, title: entry.removedTitle || 'Без названия', roomId: entry.binding.roomId }]
+    : []
+))
+
+function revokeRemoved(pageId: string, title: string, roomId: string) {
+  ui.confirm({
+    title: 'Закрыть общий доступ?',
+    text: `Ссылка на удалённую страницу «${title}» перестанет работать. У участников останутся их копии.`,
+    action: 'Закрыть доступ',
+    run: async () => {
+      if (share.bindingOf(pageId)?.roomId !== roomId) return
+      try {
+        await share.revokeShare(pageId)
+        notify('Общий доступ закрыт', undefined, 2500)
+      } catch {
+        notify('Не удалось закрыть доступ. Проверьте подключение и попробуйте ещё раз', undefined, 5000)
+      }
+    }
+  })
+}
 
 // The browser may clear site data when the disk runs short, unless asked to keep it (null: it cannot say)
 async function persist() {
@@ -143,6 +165,22 @@ onMounted(() => {
       >
         <UButton @click="shareBucketEditor?.open()">
           {{ share.defaultS3 ? 'Открыть' : 'Настроить' }}
+        </UButton>
+      </SettingRow>
+      <SettingRow
+        v-for="link in removedLinks"
+        :key="link.pageId"
+        :label="link.title"
+        icon="i-lucide-link"
+        hint="Страница удалена, ссылка может работать"
+        hint-tone="warn"
+        value="Закрыть доступ"
+        opens
+        acts
+        @open="revokeRemoved(link.pageId, link.title, link.roomId)"
+      >
+        <UButton @click="revokeRemoved(link.pageId, link.title, link.roomId)">
+          Закрыть доступ
         </UButton>
       </SettingRow>
       <SettingRow

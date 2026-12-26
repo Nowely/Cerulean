@@ -1,6 +1,7 @@
 // Shared page domain model, sanitization, lossless deserialization, per-record LWW merge,
 // and serverless `#snapshot=` URL codec. Pure TypeScript, zero Vue/Nuxt/Pinia dependencies.
 import type { BodyDoc, BodyNode, BuiltinProp, Due, Glyph, Id, Page, PageColor, PropDef, PropDisplay, Rec, RecTemplate, StockConfig, TemplateKey, ViewDef } from './types'
+import { recordContentAt } from './types'
 import { bodyOf, isEmptyDoc, mentionIds, plainName, remapMentions, type NameOf } from './body'
 import { uid } from './ids'
 import { migratePage, migrateRecord } from './migrate'
@@ -257,7 +258,7 @@ export function extractSharedRec(
     addedAt: rec.addedAt,
     order: rec.order,
     deletedAt: rec.deletedAt,
-    updatedAt: rec.updatedAt ?? rec.addedAt ?? 0
+    updatedAt: recordContentAt(rec)
   }
   if (rec.doneAt !== undefined) out.doneAt = rec.doneAt
   if (rec.tickedAt !== undefined) out.tickedAt = rec.tickedAt
@@ -497,7 +498,14 @@ function applySharedMetaToPage(
     props: cloneJson(meta.props),
     quantityPropId: meta.quantityPropId,
     propOrder: meta.propOrder ? [...meta.propOrder] : undefined,
-    views: meta.views.map(sanitizeViewForShare),
+    views: meta.views.map((view) => {
+      const nextView = sanitizeViewForShare(view)
+      const local = base.views.find(v => v.id === view.id)
+      if (local?.from !== undefined) nextView.from = local.from
+      if (local?.pages) nextView.pages = [...local.pages]
+      if (local?.asking !== undefined) nextView.asking = local.asking
+      return nextView
+    }),
     stocks: meta.stocks ? cloneJson(meta.stocks) : undefined,
     noun: [meta.noun[0], meta.noun[1], meta.noun[2]],
     titles: meta.titles,
@@ -543,6 +551,7 @@ function materializeRec(
     addedAt: sr.addedAt,
     order: sr.order,
     favorite: existing?.favorite ?? null,
+    ...(existing?.personalUpdatedAt !== undefined ? { personalUpdatedAt: existing.personalUpdatedAt } : {}),
     ...(existing?.openedAt !== undefined ? { openedAt: existing.openedAt } : {}),
     deletedAt: sr.deletedAt,
     updatedAt: overrideStamp ?? sr.updatedAt
@@ -750,8 +759,7 @@ export function mergeSharedDocs(
         mergedRecords.push(t)
         if (!h || recContentFingerprint(h) !== recContentFingerprint(t)) {
           const existing = localByRoomId.get(id)
-          const stamp = existing && (existing.updatedAt ?? 0) > t.updatedAt ? existing.updatedAt : t.updatedAt
-          takeRecords.push(materializeRec(t, localPageId, idMap, existing, stamp))
+          takeRecords.push(materializeRec(t, localPageId, idMap, existing))
         }
       } else if (h) {
         dropRecords.push(resolveLocal(id))

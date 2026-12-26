@@ -61,6 +61,10 @@ export default defineEventHandler(async (event) => {
     setResponseStatus(event, 201)
     return { id, etag, updatedAt: now }
   } catch (err) {
+    if (err instanceof RelayStoreError && err.reason === 'unsupported') {
+      setResponseStatus(event, 501)
+      return { code: 'conditional_writes_required', message: 'Relay storage requires conditional writes' }
+    }
     if (err instanceof RelayStoreError && err.reason === 'conflict') {
       setResponseStatus(event, 409)
       return { code: 'room_exists', message: 'Room already exists' }

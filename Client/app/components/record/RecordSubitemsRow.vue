@@ -51,7 +51,7 @@ async function startAddSub() {
 
 /** «+ Подпункт»: the subitem goes to the end of the list and expands the group if it was folded */
 function addSub(text: string) {
-  if (!props.canAddSub) return
+  if (!props.canAddSub || data.isReadonlyPage(props.rec.pageId)) return
   subsOpen.value = true
   data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text }, 'inline')
 }

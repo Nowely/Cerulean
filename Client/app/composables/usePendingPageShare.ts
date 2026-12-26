@@ -1,7 +1,5 @@
-// Captures and scrubs incoming `#s3=` and `#snapshot=` hashes from the URL bar immediately
-// so S3 shared-bucket credentials never linger in browser history or screenshots.
 import { ref } from 'vue'
-import { extractS3ShareToken } from '~/domain/sharedCrypto'
+import { extractS3ShareToken, parseRelayHash } from '~/domain/sharedCrypto'
 import { extractSnapshotToken } from '~/domain/sharedPage'
 
 export type PendingPageShare
@@ -10,24 +8,31 @@ export type PendingPageShare
 
 const pending = ref<PendingPageShare | null>(null)
 
-export function capturePageShareHash(): PendingPageShare | null {
-  if (typeof window === 'undefined') return null
-  const hash = window.location.hash
+const relay = ref<{ roomId: string, encKey: string, writeToken?: string } | null>(null)
+
+export function capturePageShareHash(hash: string, pathname: string) {
   if (hash.startsWith('#s3=')) {
     const token = extractS3ShareToken(hash)
-    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
-    if (!token) return null
-    pending.value = { kind: 's3', token }
-    return pending.value
-  }
-  if (hash.startsWith('#snapshot=')) {
+    pending.value = token ? { kind: 's3', token } : null
+  } else if (hash.startsWith('#snapshot=')) {
     const token = extractSnapshotToken(hash)
-    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
-    if (!token) return null
-    pending.value = { kind: 'snapshot', token }
-    return pending.value
+    pending.value = token ? { kind: 'snapshot', token } : null
+  } else {
+    const roomId = /\/s\/([^/]+)\/?$/.exec(pathname)?.[1]
+    const parsed = roomId && parseRelayHash(hash)
+    relay.value = roomId && parsed ? { roomId, ...parsed } : null
+    return null
   }
-  return null
+  return pending.value
+}
+
+export function usePendingRelay() {
+  function consume(roomId: string) {
+    const item = relay.value
+    relay.value = null
+    return item?.roomId === roomId ? item : null
+  }
+  return { relay, consume }
 }
 
 export function usePendingPageShare() {

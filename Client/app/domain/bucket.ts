@@ -1,7 +1,7 @@
 // Sync through a bucket: the one file `cerulean/data.json` holds everything that syncs, and two sides (this browser
-// and the file) merge into one. Every object carries `updatedAt`; per object the later version wins whole, with no
-// field merge; a thing deleted for good stays as a tombstone that beats every older version of it.
-import type { ConnectionField, Entry, Id, KeepingField, Page, Rec, Section, Settings } from './types'
+// and the file) merge into one. The later object wins, except that a shared record's personal fields have
+// their own clock. A thing deleted for good stays as a tombstone that beats every older version of it.
+import { recordContentAt, type ConnectionField, type Entry, type Id, type KeepingField, type Page, type Rec, type Section, type Settings } from './types'
 import type { Learned } from './rules'
 import type { S3Config } from './s3'
 import type { ShareBindingEntry, ShareS3DefaultEntry } from './sharedCrypto'
@@ -99,7 +99,11 @@ function parseShares(raw: unknown): Record<Id, ShareBindingEntry> | undefined {
     const e = entry as Partial<ShareBindingEntry>
     if (typeof e.updatedAt !== 'number' || !Number.isFinite(e.updatedAt)) continue
     if (e.binding !== null && !isValidShareBinding(e.binding)) continue
-    out[pageId] = { binding: e.binding, updatedAt: e.updatedAt }
+    out[pageId] = {
+      binding: e.binding,
+      updatedAt: e.updatedAt,
+      ...(typeof e.removedTitle === 'string' ? { removedTitle: e.removedTitle } : {})
+    }
     count++
   }
   return count ? out : undefined
@@ -174,8 +178,29 @@ export interface Merged {
 
 const sameWords = (a: Learned, b: Learned) => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, v]) => b[k] === v)
 
+/** A phone can star the old version while the laptop already has new text from a collaborator. */
+function mergeSharedRecord(a: Rec, b: Rec): Rec | undefined {
+  const personalA = a.personalUpdatedAt ?? 0
+  const personalB = b.personalUpdatedAt ?? 0
+  if (!personalA && !personalB && a.contentUpdatedAt === undefined && b.contentUpdatedAt === undefined) return
+  const latest = stampOf(a) > stampOf(b) ? a : b
+  const personal = personalA === personalB ? latest : personalA > personalB ? a : b
+  const contentA = recordContentAt(a)
+  const contentB = recordContentAt(b)
+  const content = contentA === contentB ? latest : contentA > contentB ? a : b
+  if (content === latest && personal === latest) return
+  return {
+    ...content,
+    favorite: personal.favorite,
+    openedAt: personal.openedAt,
+    personalUpdatedAt: personal.personalUpdatedAt,
+    contentUpdatedAt: recordContentAt(content),
+    updatedAt: Math.max(stampOf(a), stampOf(b)) + 1
+  }
+}
+
 /**
- * Per object the later `updatedAt` wins whole (equal stamps are the same version); a tombstone at or after both
+ * Except for independent personal fields on shared records, the later object wins. A tombstone at or after both
  * versions wins over them. Settings go whole by their stamp. Learned words only ever grow, so both sides' words are
  * kept, the later side's page winning for a word on both. Shared-page bindings merge per pageId by updatedAt.
  */
@@ -202,7 +227,21 @@ export function mergeSides(here: Side, there: Side): Merged {
       if (g >= 0 && g >= uh && g >= ut) {
         if (h) drop[kind].push(id)
         if (t || (gt[id] ?? -1) < g) ahead = true
-      } else if (t && ut > uh) {
+        continue
+      }
+      if (h && t && 'parentId' in h && 'parentId' in t && h.pageId === t.pageId) {
+        const room = here.shares?.[h.pageId]?.binding?.roomId
+        if (room && room === there.shares?.[t.pageId]?.binding?.roomId) {
+          const merged = mergeSharedRecord(h, t)
+          if (merged) {
+            take.records.push(merged)
+            top = Math.max(top, stampOf(merged))
+            ahead = true
+            continue
+          }
+        }
+      }
+      if (t && ut > uh) {
         ;(take[kind] as Obj[]).push(t)
       } else if (h && uh > ut) {
         ahead = true

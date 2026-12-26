@@ -26,6 +26,7 @@ export interface PropertyActionsContext {
   pages: Ref<Record<Id, Page>>
   records: Ref<Record<Id, Rec>>
   liveRecords: ComputedRef<Rec[]>
+  isReadonlyPage: (id: Id) => boolean
   updatePage: (id: Id, patch: Partial<Page>) => void
   editable: (r: Rec | undefined) => r is Rec
   refreshSelection: (affected: Set<Id>, hostIds: Set<Id>, rows: Record<Id, Rec>, hosts: Record<Id, Page>) => void
@@ -99,7 +100,7 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
   /** A new property goes after the page's own ones, before Срок and Заметка */
   function addProp(pageId: Id, init: Omit<PropDef, 'id'>): PropDef | null {
     const page = pages.value[pageId]
-    if (!page) return null
+    if (!page || ctx.isReadonlyPage(pageId)) return null
     if (isSystemPropType(init.type) && page.props.some(p => p.type === init.type)) return null
     const prop: PropDef = { ...init, id: uid('f') }
     const next = { ...page, props: [...page.props, prop] }
@@ -153,7 +154,7 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
     const page = pages.value[pageId]
     const prop = page?.props.find(p => p.id === propId && p.type === 'select')
     const clean = rawName.trim()
-    if (!page || !prop || !clean) return null
+    if (!page || !prop || !clean || ctx.isReadonlyPage(pageId)) return null
     const existing = (prop.options ?? []).find(o => fold(o.name.trim()) === fold(clean))
     if (existing) return existing
     const list = prop.options ?? []

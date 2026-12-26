@@ -9,7 +9,6 @@ import type { Due, Id, Page, Rec, ViewDef } from '~/domain/types'
 import type { RepeatSource } from '~/domain/repeat'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
-import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useToday } from '~/composables/useNow'
 import { useScreen } from '~/composables/useScreen'
@@ -20,7 +19,7 @@ import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { usePageSelection } from '~/composables/usePageSelection'
 import { dueToday, overdue } from '~/domain/summary'
-import { collected, collects, onlyCollects } from '~/domain/collect'
+import { collected, collects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
 import { bodyOf, docText } from '~/domain/body'
 import { filterRecords, listGroups, matchesQuery } from '~/domain/views'
@@ -68,7 +67,6 @@ const emit = defineEmits<{ editing: [boolean], triage: [Rec[]] }>()
 
 const data = useDataStore()
 const journal = useJournalStore()
-const share = useShareStore()
 const notify = useNotify()
 const recordActions = useRecordActions()
 const ui = useUiStore()
@@ -487,9 +485,7 @@ const openView = computed(() => !view.value.filter.some(r => r.field === 'done' 
 const canAdd = computed(() => isDesktop.value && editable.value && !glance.value && !selecting.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value)))
 
 /** The page fixes the destination of «Новая запись». «Сегодня» also supplies the day explicitly. */
-const addTarget = computed(() => today.value
-  ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p) && !share.isReadonly(p.id)) ?? data.inbox
-  : props.page)
+const addTarget = computed(() => today.value ? journal.todayTarget : props.page)
 
 type AddSeed = { values?: Rec['values'], due?: Due, stockUnits?: Rec['stockUnits'] }
 
@@ -514,6 +510,7 @@ const preview = computed<CapturePreview>(() => {
 
 function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed) {
   const to = addTarget.value
+  if (data.isReadonlyPage(to.id)) return
   const at = Date.now()
   const { drafts } = readHere(to, text, skippedProps, seed, at)
   let order = data.recordsOf(to.id).reduce((m, r) => Math.max(m, r.order), -1) + 1
@@ -1002,7 +999,7 @@ defineExpose({
       <AddRow
         v-if="canAdd && (today || collecting || layout !== 'list')"
         ref="adder"
-        label="Новая запись"
+        :label="today ? `Новая запись · ${data.destinationName(addTarget)}` : 'Новая запись'"
         :preview="preview"
         :class="today ? 'pt-1' : hasOwn ? '' : 'pt-1.5'"
         @add="addHere"

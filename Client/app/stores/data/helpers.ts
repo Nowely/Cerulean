@@ -42,7 +42,7 @@ export type RunBatch = <T>(
 ) => Promise<T>
 
 export type Creation = 'create' | 'inline'
-export type Save = 'edit' | Creation | 'visit' | 'enableSubitems'
+export type Save = 'edit' | 'personal' | Creation | 'visit' | 'enableSubitems'
 
 /** Publish changes together, only after the transaction succeeds. */
 export interface Publication {

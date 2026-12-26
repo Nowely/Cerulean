@@ -4,6 +4,7 @@
 // 2. Built-in E2E-encrypted Nitro relay (zero-config primary when no shared S3 is set; auxiliary option when shared S3 is configured)
 // 3. Instant serverless `#snapshot=` copy link
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from '#imports'
 import type { Page } from '~/domain/types'
 import { YANDEX, type S3Config } from '~/domain/s3'
 import {
@@ -18,6 +19,7 @@ import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
 import { useBackLayer } from '~/composables/useBackLayer'
+import RelayLinkMode from './RelayLinkMode.vue'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 
 const CORS_HELP = 'https://yandex.cloud/ru/docs/storage/operations/buckets/cors'
@@ -29,6 +31,7 @@ const props = defineProps<{
 const open = defineModel<boolean>('open', { default: false })
 
 const share = useShareStore()
+const router = useRouter()
 const cloud = useCloudStore()
 const ui = useUiStore()
 const notify = useNotify()
@@ -46,12 +49,8 @@ let clockTimer: ReturnType<typeof setInterval> | undefined
 
 const statusLine = computed(() => share.statusOf(props.page.id, now.value))
 const isRevoked = computed(() => state.value?.error === 'revoked')
-const canWrite = computed(() => {
-  const b = binding.value
-  if (!b) return false
-  if (b.role === 'viewer') return false
-  return b.kind === 'relay' ? Boolean(b.writeToken) : true
-})
+const paused = computed(() => Boolean(state.value?.paused))
+const canWrite = computed(() => Boolean(binding.value && !share.isReadonly(props.page.id)))
 
 // Sub-view navigation inside AdaptiveOverlay ('main' vs 's3-form')
 const subview = ref<'main' | 's3-form'>('main')
@@ -68,17 +67,18 @@ const title = computed(() => subview.value === 's3-form' ? 'Общий S3-бак
 const subtitle = computed(() => props.page.title || 'Без названия')
 
 // Relay creation & active link mode ('edit' | 'view')
-const linkMode = ref<'edit' | 'view'>('edit')
+const linkMode = ref<'edit' | 'view'>('view')
 const creatingRelay = ref(false)
 const creatingS3 = ref(false)
 const revoking = ref(false)
+const copying = ref(false)
 const revokeFailed = ref(false)
 const snapshotBusy = ref(false)
 const actionError = ref<string | null>(null)
 const actionErrorKind = ref<ShareTransportErrorReason | null>(null)
 const actionErrorSource = ref<'relay' | 's3' | 'snapshot' | null>(null)
-const canDetachLocally = computed(() => {
-  if (binding.value?.role !== 'owner') return false
+const canPause = computed(() => {
+  if (paused.value || binding.value?.role !== 'owner') return false
   if (revokeFailed.value) return true
   const err = state.value?.error
   return err === 'auth' || err === 'unconfigured' || err === 'reach' || err === 'offline'
@@ -88,10 +88,8 @@ watch(open, (on) => {
   clearInterval(clockTimer)
   if (on) {
     now.value = Date.now()
-    if (!binding.value) {
-      linkMode.value = 'edit'
-      void share.probeRelayStatus()
-    }
+    linkMode.value = 'view'
+    if (!binding.value) void share.probeRelayStatus()
     clockTimer = setInterval(() => {
       now.value = Date.now()
     }, 15_000)
@@ -145,7 +143,7 @@ const canNativeShare = computed(() => typeof navigator !== 'undefined' && typeof
 
 watch([binding, canWrite], ([b, w]) => {
   revokeFailed.value = false
-  if (b && !w) linkMode.value = 'view'
+  if (!b || !w) linkMode.value = 'view'
 }, { immediate: true })
 
 function mapCreateError(err: unknown): string {
@@ -159,7 +157,7 @@ function mapCreateError(err: unknown): string {
 
 async function buildActiveLinkAndQr() {
   const b = binding.value
-  if (!open.value || !b || isRevoked.value) {
+  if (!open.value || !b || isRevoked.value || paused.value) {
     qrJob++
     activeLink.value = ''
     activeQr.value = null
@@ -174,7 +172,7 @@ async function buildActiveLinkAndQr() {
     let link = ''
     const base = b.kind === 'relay' ? (b.origin || origin.value || 'https://cerulean.local') : (origin.value || 'https://cerulean.local')
     if (b.kind === 'relay') {
-      const write = linkMode.value === 'edit' && b.writeToken ? b.writeToken : undefined
+      const write = canWrite.value && linkMode.value === 'edit' && b.writeToken ? b.writeToken : undefined
       link = formatRelayShareLink(b.roomId, b.encKey, base, write)
     } else {
       const pass = s3Protected.value ? s3Pass.value.trim() : ''
@@ -216,7 +214,7 @@ async function buildActiveLinkAndQr() {
   }
 }
 
-watch([open, binding, linkMode, isRevoked], () => {
+watch([open, binding, linkMode, isRevoked, paused, canWrite], () => {
   void buildActiveLinkAndQr()
 }, { immediate: true })
 
@@ -269,6 +267,7 @@ async function nativeShare() {
 
 async function createRelay() {
   if (creatingRelay.value || creatingS3.value) return
+  const mode = linkMode.value
   creatingRelay.value = true
   actionError.value = null
   actionErrorKind.value = null
@@ -276,7 +275,7 @@ async function createRelay() {
   try {
     const res = await share.createRelayShare(props.page.id)
     subview.value = 'main'
-    const link = linkMode.value === 'edit' ? res.editLink : res.viewLink
+    const link = mode === 'edit' ? res.editLink : res.viewLink
     let copied = false
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       try {
@@ -286,7 +285,8 @@ async function createRelay() {
         copied = false
       }
     }
-    notify(copied ? 'Общая ссылка создана и скопирована' : 'Общая ссылка создана', undefined, 3000)
+    const access = mode === 'edit' ? 'для редактирования' : 'для просмотра'
+    notify(copied ? `Ссылка ${access} скопирована` : `Ссылка ${access} создана. Скопируйте её вручную.`, undefined, 3000)
   } catch (err) {
     if (err instanceof ShareTransportError && err.reason === 'unconfigured') {
       if (defaultS3.value) notify('Серверное реле не настроено — используйте ваш S3-бакет', undefined, 3500)
@@ -433,7 +433,7 @@ function revokeOrDetach() {
           notify('Общий доступ закрыт', undefined, 2500)
         })
         .catch((err) => {
-          const msg = mapCreateError(err)
+          const msg = err instanceof ShareTransportError ? mapCreateError(err) : 'Не удалось закрыть доступ. Повторите попытку.'
           revokeFailed.value = true
           actionError.value = msg
           notify(msg, undefined, 3500)
@@ -445,20 +445,33 @@ function revokeOrDetach() {
   })
 }
 
-function detachLocally() {
-  const pageId = props.page.id
-  ui.confirm({
-    title: 'Отключить только на этом устройстве?',
-    text: 'Удалить комнату на сервере не удалось, поэтому существующие ссылки могут ещё работать. Локальная копия останется у вас как обычная страница.',
-    action: 'Отключить здесь',
-    run: () => {
-      revokeFailed.value = false
-      actionError.value = null
-      actionErrorKind.value = null
-      share.detachShare(pageId)
-      notify('Синхронизация на этом устройстве отключена', undefined, 2500)
-    }
-  })
+function pauseShare() {
+  revokeFailed.value = false
+  actionError.value = null
+  actionErrorKind.value = null
+  share.pauseShare(props.page.id)
+}
+
+function resumeShare() {
+  actionError.value = null
+  share.resumeShare(props.page.id)
+}
+
+async function saveCopy() {
+  if (copying.value) return
+  copying.value = true
+  actionError.value = null
+  let pageId: string
+  try {
+    pageId = (await share.savePersonalCopy(props.page.id)).pageId
+  } catch {
+    actionError.value = 'Не удалось сохранить отдельную копию. Попробуйте ещё раз.'
+    return
+  } finally {
+    copying.value = false
+  }
+  open.value = false
+  await router.push(`/p/${pageId}`)
 }
 
 onBeforeUnmount(() => {
@@ -475,7 +488,7 @@ onBeforeUnmount(() => {
     :subtitle="subtitle"
     :anchor="anchor"
     :back="overlayBack"
-    :keep-open="creatingRelay || creatingS3 || revoking"
+    :keep-open="creatingRelay || creatingS3 || revoking || copying"
     nestable
     width="w-96"
     stacked
@@ -639,7 +652,7 @@ onBeforeUnmount(() => {
               <span class="text-sm font-medium text-highlighted">Совместная страница</span>
             </div>
             <p class="mt-0.5 text-xs leading-snug text-toned">
-              Бакет «{{ bucketShown(defaultS3.bucket) }}»: изменения видны всем участникам, работает офлайн.
+              Бакет «{{ bucketShown(defaultS3.bucket) }}». Все, у кого есть ссылка, могут редактировать страницу.
             </p>
           </div>
           <span class="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-11 font-medium text-accent-ink">
@@ -747,32 +760,10 @@ onBeforeUnmount(() => {
           </span>
         </div>
 
-        <div
-          class="grid grid-cols-2 gap-1 rounded-item bg-canvas p-0.5"
-          role="radiogroup"
-          aria-label="Доступ по ссылке"
-        >
-          <button
-            type="button"
-            role="radio"
-            :aria-checked="linkMode === 'edit'"
-            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-            :class="linkMode === 'edit' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
-            @click="linkMode = 'edit'"
-          >
-            Редактирование
-          </button>
-          <button
-            type="button"
-            role="radio"
-            :aria-checked="linkMode === 'view'"
-            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-            :class="linkMode === 'view' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
-            @click="linkMode = 'view'"
-          >
-            Только просмотр
-          </button>
-        </div>
+        <RelayLinkMode
+          v-model="linkMode"
+          :disabled="creatingRelay || creatingS3"
+        />
 
         <p
           v-if="actionError && actionErrorSource === 'relay'"
@@ -792,7 +783,7 @@ onBeforeUnmount(() => {
           data-share-create-relay
           @click="createRelay"
         >
-          Создать общую ссылку
+          Создать и скопировать ссылку
         </UButton>
       </div>
 
@@ -836,29 +827,29 @@ onBeforeUnmount(() => {
         class="flex flex-col gap-1.5 rounded-card bg-card px-3 py-2.5"
         data-share-relay-fallback
       >
-        <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
-              <UIcon
-                name="i-lucide-cloud"
-                class="size-4 shrink-0 text-toned"
-              />
-              <span class="text-sm font-medium text-highlighted">Через реле</span>
-            </div>
-            <p class="mt-0.5 text-xs leading-snug text-toned">
-              Вспомогательный вариант · есть «только просмотр».
-            </p>
-          </div>
-          <button
-            type="button"
-            class="hit-y-44 relative shrink-0 cursor-pointer rounded-chip bg-btn px-3 py-1.5 text-xs font-medium text-highlighted transition-colors hover:bg-btn-pressed active:bg-pressed disabled:opacity-45"
-            :disabled="creatingRelay || creatingS3"
-            data-share-create-relay
-            @click="createRelay"
-          >
-            {{ creatingRelay ? 'Создаём…' : 'Создать' }}
-          </button>
+        <div class="flex items-center gap-1.5">
+          <UIcon
+            name="i-lucide-cloud"
+            class="size-4 shrink-0 text-toned"
+          />
+          <span class="text-sm font-medium text-highlighted">Через реле</span>
         </div>
+        <RelayLinkMode
+          v-model="linkMode"
+          :disabled="creatingRelay || creatingS3"
+        />
+        <UButton
+          color="neutral"
+          variant="soft"
+          size="lg"
+          block
+          :loading="creatingRelay"
+          :disabled="creatingRelay || creatingS3"
+          data-share-create-relay
+          @click="createRelay"
+        >
+          Создать и скопировать ссылку
+        </UButton>
         <p
           v-if="actionError && actionErrorSource === 'relay'"
           class="text-xs leading-snug text-warn-ink"
@@ -911,11 +902,11 @@ onBeforeUnmount(() => {
             :class="statusLine?.warn ? 'text-warn-ink' : 'text-highlighted'"
             data-share-status
           >
-            {{ statusLine?.text || 'Общая страница' }}
+            {{ paused ? 'Обмен приостановлен' : statusLine?.text || 'Общая страница' }}
           </span>
         </div>
         <button
-          v-if="!isRevoked"
+          v-if="!isRevoked && !paused"
           type="button"
           class="hit-44 relative flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed disabled:opacity-45"
           :disabled="syncing"
@@ -951,37 +942,41 @@ onBeforeUnmount(() => {
         </UButton>
       </div>
 
+      <div
+        v-else-if="paused"
+        class="flex flex-col gap-2"
+      >
+        <p class="text-xs leading-snug text-toned">
+          Ссылки по-прежнему действуют. Другие устройства могут продолжать обмен. Пауза не отключает личную синхронизацию.
+        </p>
+        <UButton
+          color="neutral"
+          variant="soft"
+          block
+          :disabled="revoking || copying"
+          @click="resumeShare"
+        >
+          Возобновить
+        </UButton>
+        <UButton
+          color="neutral"
+          variant="soft"
+          block
+          :disabled="revoking || copying"
+          :loading="copying"
+          @click="saveCopy"
+        >
+          Сохранить отдельную копию
+        </UButton>
+      </div>
+
       <!-- Active invite links + QR -->
       <template v-else>
-        <div
+        <RelayLinkMode
           v-if="canWrite && binding.kind === 'relay'"
-          class="grid grid-cols-2 gap-1 rounded-item bg-card p-0.5"
-          role="radiogroup"
-          aria-label="Тип ссылки"
-        >
-          <button
-            type="button"
-            role="radio"
-            :aria-checked="linkMode === 'edit'"
-            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-            :class="linkMode === 'edit' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
-            data-share-mode-edit
-            @click="linkMode = 'edit'"
-          >
-            Редактирование
-          </button>
-          <button
-            type="button"
-            role="radio"
-            :aria-checked="linkMode === 'view'"
-            class="hit-y-44 relative h-8 cursor-pointer rounded-opt text-xs font-medium transition-colors"
-            :class="linkMode === 'view' ? 'bg-seg-on text-highlighted shadow-seg' : 'text-toned hover:text-highlighted'"
-            data-share-mode-view
-            @click="linkMode = 'view'"
-          >
-            Только просмотр
-          </button>
-        </div>
+          v-model="linkMode"
+          :disabled="creatingRelay"
+        />
 
         <p
           v-else-if="binding.kind === 's3' && canWrite"
@@ -1149,6 +1144,12 @@ onBeforeUnmount(() => {
           <span>{{ snapshotBusy ? 'Готовим снимок…' : 'Скопировать разовый снимок ссылкой' }}</span>
         </button>
 
+        <p class="text-11 leading-snug text-toned">
+          Ключ шифрования хранится только в ссылке и не отправляется на сервер.
+          {{ binding.role === 'owner' ? 'При включённой личной синхронизации эта страница автоматически подхватится и на других ваших устройствах.' : '' }}
+        </p>
+      </template>
+      <template v-if="!isRevoked">
         <p
           v-if="actionError"
           class="text-xs leading-snug text-warn-ink"
@@ -1157,15 +1158,10 @@ onBeforeUnmount(() => {
           {{ actionError }}
         </p>
 
-        <p class="text-11 leading-snug text-toned">
-          Ключ шифрования хранится только в ссылке и не отправляется на сервер.
-          {{ binding.role === 'owner' ? 'При включённой личной синхронизации эта страница автоматически подхватится и на других ваших устройствах.' : '' }}
-        </p>
-
         <button
           type="button"
           class="hit-y-44 relative flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-chip text-xs font-medium text-warn-ink transition-colors hover:bg-warn-soft active:bg-warn-soft disabled:opacity-45 lg:min-h-10"
-          :disabled="revoking"
+          :disabled="revoking || copying"
           data-share-revoke
           @click="revokeOrDetach"
         >
@@ -1177,17 +1173,18 @@ onBeforeUnmount(() => {
         </button>
 
         <button
-          v-if="canDetachLocally"
+          v-if="canPause"
           type="button"
           class="hit-y-44 relative flex min-h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-chip bg-card text-xs font-medium text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
-          data-share-detach-local
-          @click="detachLocally"
+          :disabled="revoking"
+          data-share-pause
+          @click="pauseShare"
         >
           <UIcon
             name="i-lucide-unlink"
             class="size-3.5 shrink-0"
           />
-          <span>Отключить только на этом устройстве</span>
+          <span>Приостановить на этом устройстве</span>
         </button>
       </template>
     </div>

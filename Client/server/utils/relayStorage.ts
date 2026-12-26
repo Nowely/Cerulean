@@ -17,7 +17,7 @@ export type RelayGetResult
     | { status: 200, room: StoredRoom, etag: string }
 
 export class RelayStoreError extends Error {
-  constructor(public reason: 'conflict' | 'reach' | 'auth', public status = 502) {
+  constructor(public reason: 'conflict' | 'reach' | 'auth' | 'unsupported', public status = 502) {
     super(reason)
     this.name = 'RelayStoreError'
   }
@@ -27,7 +27,7 @@ export interface RelayStore {
   readonly mode: 's3' | 'memory'
   get(id: string, ifNoneMatch?: string | null): Promise<RelayGetResult>
   create(id: string, room: StoredRoom): Promise<{ etag: string }>
-  put(id: string, room: StoredRoom, ifMatch?: string | null): Promise<{ etag: string }>
+  put(id: string, room: StoredRoom, ifMatch: string): Promise<{ etag: string }>
   delete(id: string): Promise<void>
 }
 
@@ -146,43 +146,30 @@ export function createS3RelayStore(cfg: RelayS3Config, fetcher: typeof fetch = f
     return { status: res.status, text, etag: res.headers.get('ETag') }
   }
 
-  let ifMatchUnsupported = false
-  let ifNoneMatchUnsupported = false
-
-  async function assertRoomAbsent(id: string): Promise<void> {
-    const exists = await request('GET', id)
-    if (exists.status === 404) {
-      if (/<Code>NoSuchBucket<\/Code>/i.test(exists.text)) throw new RelayStoreError('reach', 502)
-      return
-    }
-    if (exists.status === 200) throw new RelayStoreError('conflict', 412)
-    if (exists.status === 401 || exists.status === 403) throw new RelayStoreError('auth', 502)
-    throw new RelayStoreError('reach', 502)
+  async function putBody(id: string, body: string, condition: { 'If-Match': string } | { 'If-None-Match': '*' }): Promise<{ etag: string }> {
+    const headers = { 'Content-Type': 'application/json', ...condition }
+    const res = await request('PUT', id, { body, headers })
+    if (res.status === 412) throw new RelayStoreError('conflict', 412)
+    if (res.status === 501) throw new RelayStoreError('unsupported', 501)
+    if (res.status === 401 || res.status === 403) throw new RelayStoreError('auth', 502)
+    if (res.status < 200 || res.status >= 300 || !res.etag) throw new RelayStoreError('reach', 502)
+    return { etag: res.etag }
   }
 
-  async function putBody(id: string, body: string, cond: { ifMatch?: string | null, ifNoneMatch?: boolean }): Promise<{ etag: string }> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (cond.ifNoneMatch) {
-      if (!ifNoneMatchUnsupported) headers['If-None-Match'] = '*'
-    } else if (cond.ifMatch && !ifMatchUnsupported) {
-      headers['If-Match'] = cond.ifMatch
+  // This key is outside ROOM_ID_RE. Prove a stale conditional write fails before publishing any room.
+  async function checkConditionalWrites() {
+    try {
+      await putBody('check', '{}', { 'If-None-Match': '*' })
+    } catch (err) {
+      if (!(err instanceof RelayStoreError && err.reason === 'conflict')) throw err
     }
-    let res = await request('PUT', id, { body, headers })
-    if (res.status === 501) {
-      if (cond.ifNoneMatch && !ifNoneMatchUnsupported) {
-        ifNoneMatchUnsupported = true
-        // Never blindly overwrite an existing room when If-None-Match: * is unsupported
-        await assertRoomAbsent(id)
-        res = await request('PUT', id, { body, headers: { 'Content-Type': 'application/json' } })
-      } else if (cond.ifMatch && !ifMatchUnsupported) {
-        ifMatchUnsupported = true
-        res = await request('PUT', id, { body, headers: { 'Content-Type': 'application/json' } })
-      }
+    try {
+      await putBody('check', '{}', { 'If-Match': '"stale"' })
+    } catch (err) {
+      if (err instanceof RelayStoreError && err.reason === 'conflict') return
+      throw err
     }
-    if (res.status === 412) throw new RelayStoreError('conflict', 412)
-    if (res.status === 401 || res.status === 403) throw new RelayStoreError('auth', 502)
-    if (res.status < 200 || res.status >= 300) throw new RelayStoreError('reach', 502)
-    return { etag: res.etag || `"${sha256Hex(body).slice(0, 16)}"` }
+    throw new RelayStoreError('unsupported', 501)
   }
 
   return {
@@ -205,14 +192,15 @@ export function createS3RelayStore(cfg: RelayS3Config, fetcher: typeof fetch = f
       if (!room || typeof room.ct !== 'string' || typeof room.writeHash !== 'string' || typeof room.ownerHash !== 'string') {
         throw new RelayStoreError('reach', 502)
       }
-      return { status: 200, room, etag: res.etag || `"${sha256Hex(res.text).slice(0, 16)}"` }
+      if (!res.etag) throw new RelayStoreError('reach', 502)
+      return { status: 200, room, etag: res.etag }
     },
     async create(id, room) {
-      if (ifNoneMatchUnsupported) await assertRoomAbsent(id)
-      return putBody(id, JSON.stringify(room), { ifNoneMatch: true })
+      await checkConditionalWrites()
+      return putBody(id, JSON.stringify(room), { 'If-None-Match': '*' })
     },
     put(id, room, ifMatch) {
-      return putBody(id, JSON.stringify(room), ifMatch ? { ifMatch } : {})
+      return putBody(id, JSON.stringify(room), { 'If-Match': ifMatch })
     },
     async delete(id) {
       const res = await request('DELETE', id)
@@ -250,7 +238,7 @@ export function createMemoryRelayStore(): RelayStore {
     },
     async put(id, room, ifMatch) {
       const existing = map.get(id)
-      if (ifMatch && (!existing || normalizeEtag(ifMatch) !== normalizeEtag(existing.etag))) {
+      if (!existing || normalizeEtag(ifMatch) !== normalizeEtag(existing.etag)) {
         throw new RelayStoreError('conflict', 412)
       }
       const etag = `"m${++seq}"`

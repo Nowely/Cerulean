@@ -4,11 +4,12 @@
 // (upgrading viewer -> editor when `w` is present), or previews the page with 1-tap Join / Save Copy.
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useHead, useRoute, useRouter } from '#imports'
-import { decryptRoomPayload, isValidRoomId, parseRelayHash, type ShareErrorKind } from '~/domain/sharedCrypto'
+import { decryptRoomPayload, isValidRoomId, type ShareErrorKind } from '~/domain/sharedCrypto'
 import { parseSharedPageText, type SharedPageDoc } from '~/domain/sharedPage'
 import { fetchRelayRoom, shareErrorText, ShareTransportError } from '~/domain/shareTransport'
 import { useDataStore } from '~/stores/data'
 import { useShareStore } from '~/stores/share'
+import { usePendingRelay } from '~/composables/usePendingPageShare'
 import { useNotify } from '~/composables/useNotify'
 import AppScreen from '~/components/shell/AppScreen.vue'
 import ScreenHeader from '~/components/shell/ScreenHeader.vue'
@@ -20,6 +21,7 @@ const router = useRouter()
 const data = useDataStore()
 const share = useShareStore()
 const notify = useNotify()
+const invite = usePendingRelay()
 
 const roomId = computed(() => String(route.params.id ?? '').trim())
 const status = ref<'loading' | 'ready' | 'error'>('loading')
@@ -48,6 +50,7 @@ async function loadRoom() {
   canRetry.value = false
   doc.value = null
 
+  const parsed = invite.consume(id)
   if (!isValidRoomId(id)) {
     status.value = 'error'
     errorText.value = 'Неверная ссылка на общую страницу'
@@ -57,18 +60,12 @@ async function loadRoom() {
   let activeKey = cachedRoomId.value === id ? encKey.value : ''
   let activeWrite = cachedRoomId.value === id ? writeToken.value : undefined
 
-  const rawHash = typeof window !== 'undefined' ? window.location.hash : route.hash
-  const parsed = parseRelayHash(rawHash)
   if (parsed) {
     activeKey = parsed.encKey
     activeWrite = parsed.writeToken
     cachedRoomId.value = id
     encKey.value = activeKey
     writeToken.value = activeWrite
-    // Scrub encryption key and write token from browser history/URL bar immediately
-    if (typeof window !== 'undefined' && window.location.hash) {
-      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
-    }
   } else if (!activeKey) {
     // Already joined without fragment (e.g. from bookmark) -> open existing local page
     const existing = data.pageByRoom(id)
@@ -195,6 +192,9 @@ async function saveCopy() {
 
 onMounted(() => {
   void loadRoom()
+})
+watch(invite.relay, (item) => {
+  if (item?.roomId === roomId.value) void loadRoom()
 })
 watch(roomId, () => {
   void loadRoom()

@@ -13,7 +13,7 @@ import {
 } from '../server/utils/relayStorage'
 import { decryptRoomPayload, formatRelayShareLink, parseRelayHash } from '~/domain/sharedCrypto'
 import { parseSharedPageText, toLocalRecId, toRoomRecId } from '~/domain/sharedPage'
-import { fetchRelayRoom, fetchS3ShareRoom } from '~/domain/shareTransport'
+import { createS3ShareTransport, fetchRelayRoom, fetchS3ShareRoom } from '~/domain/shareTransport'
 import { newPage } from '~/domain/factory'
 import { YANDEX } from '~/domain/s3'
 import { toJSON } from '~/domain/export'
@@ -111,11 +111,11 @@ let relay: RelayStore
 let s3: FakeS3
 let devices: { cloud: ReturnType<typeof useCloudStore> }[] = []
 
-async function makeDevice() {
+async function makeDevice(dbName = `share-test-${++dbSeq}`) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const data = useDataStore(pinia)
-  await data.init({ dbName: `share-test-${++dbSeq}` })
+  await data.init({ dbName })
   const cloud = useCloudStore(pinia)
   const share = useShareStore(pinia)
   devices.push({ cloud })
@@ -231,6 +231,143 @@ describe('server/utils/relayStorage Yandex S3 SigV4 adapter & production safety'
 })
 
 describe('2-device collaborative page sync via E2E Relay', () => {
+  it('only releases the winning owner link after a durable commit, including after a storage refusal', async () => {
+    const first = await makeDevice('owner-link')
+    const page = first.on(() => first.data.createPage({ title: 'План' }))
+    await first.data.flush()
+    const second = await makeDevice('owner-link')
+    const publish = (device: typeof first) => device.on(() => device.share.createRelayShare(page.id, { origin: RELAY_ORIGIN }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const disk = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+      throw new DOMException('Full', 'QuotaExceededError')
+    })
+    const removed = vi.spyOn(relay, 'delete')
+    await expect(publish(first)).rejects.toThrow()
+    disk.mockRestore()
+    expect(first.share.bindingOf(page.id)).toBeNull()
+    expect(removed).toHaveBeenCalledTimes(1)
+
+    const results = await Promise.allSettled([publish(first), publish(second)])
+    const winners = results.flatMap(r => r.status === 'fulfilled' ? [r.value.binding.roomId] : [])
+    expect(winners).toHaveLength(1)
+    expect(removed).toHaveBeenCalledTimes(2)
+    const reopened = await makeDevice('owner-link')
+    expect(reopened.share.bindingOf(page.id)?.roomId === winners[0]).toBe(true)
+    await reopened.on(() => reopened.share.revokeShare(page.id))
+    expect((await relay.get(winners[0]!)).status).toBe(404)
+  })
+
+  it('pauses only this device after a failed revoke and keeps an independent copy on request', async () => {
+    const phone = await makeDevice('paused-phone')
+    const laptop = await makeDevice()
+    for (const device of [phone, laptop]) {
+      expect((await device.on(() => device.cloud.connect({ bucket: 'pause', ...PERSONAL_KEY }))).ok).toBe(true)
+    }
+    const page = phone.on(() => phone.data.createPage({ title: 'План' }))
+    const record = phone.on(() => phone.data.addRecord({ pageId: page.id, text: 'Первая версия' }))
+    const { binding } = await phone.on(() => phone.share.createRelayShare(page.id, { origin: RELAY_ORIGIN }))
+    vi.spyOn(relay, 'delete').mockRejectedValueOnce(new Error('offline'))
+    await expect(phone.on(() => phone.share.revokeShare(page.id))).rejects.toThrow()
+    phone.on(() => phone.share.pauseShare(page.id))
+    await phone.on(() => phone.cloud.roundTrip())
+    await laptop.on(() => laptop.cloud.roundTrip())
+    expect(laptop.share.bindingOf(page.id)?.role).toBe('owner')
+    expect(laptop.share.isReadonly(page.id)).toBe(false)
+    expect(laptop.data.livePages.filter(p => p.title === page.title)).toHaveLength(1)
+
+    const reopened = await makeDevice('paused-phone')
+    expect(reopened.share.stateOf(page.id)?.paused).toBe(true)
+    const copy = await reopened.on(() => reopened.share.savePersonalCopy(page.id))
+    expect(reopened.share.bindingOf(copy.pageId)).toBeNull()
+    laptop.on(() => laptop.data.updateRecord(record.id, { text: 'Обновление' }))
+    await laptop.on(() => laptop.share.syncPage(page.id))
+    await reopened.on(() => reopened.share.syncPage(page.id))
+    expect(reopened.data.records[record.id]?.text).toBe('Первая версия')
+    reopened.on(() => reopened.share.resumeShare(page.id))
+    await reopened.on(() => reopened.share.syncPage(page.id))
+    expect(reopened.data.records[record.id]?.text).toBe('Обновление')
+    expect(reopened.data.recordsOf(copy.pageId)[0]?.text).toBe('Первая версия')
+    await laptop.on(() => laptop.share.revokeShare(page.id))
+    expect((await relay.get(binding.roomId)).status).toBe(404)
+  })
+
+  it.each(['manual', 'expiry'])('keeps owner controls after %s Trash cleanup until revoke succeeds', async (mode) => {
+    const db = `purge-${mode}`
+    const owner = await makeDevice(db)
+    const page = owner.on(() => owner.data.createPage({ title: 'План' }))
+    const { binding } = await owner.on(() => owner.share.createRelayShare(page.id, { origin: RELAY_ORIGIN }))
+    owner.on(() => owner.data.removePage(page.id))
+    await owner.data.flush()
+    if (mode === 'manual') {
+      expect(await owner.on(() => owner.data.preparePurge('all')())).toBe(true)
+    } else {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 86400000)
+    }
+    const reopened = await makeDevice(db)
+    await reopened.data.flush()
+    expect(reopened.data.pages[page.id]).toBeUndefined()
+    expect(reopened.data.shares[page.id]?.removedTitle).toBe('План')
+    expect(reopened.share.sharedPageIds).not.toContain(page.id)
+    vi.spyOn(relay, 'delete').mockRejectedValueOnce(new Error('offline'))
+    await expect(reopened.on(() => reopened.share.revokeShare(page.id))).rejects.toThrow()
+    expect(reopened.share.bindingOf(page.id)?.role).toBe('owner')
+    await reopened.on(() => reopened.share.revokeShare(page.id))
+    expect(reopened.share.bindingOf(page.id)).toBeNull()
+    expect((await relay.get(binding.roomId)).status).toBe(404)
+  })
+
+  it('hands polling to the visible tab and releases a queued turn when hidden', async () => {
+    const first = await makeDevice()
+    const second = await makeDevice()
+    for (const d of [first, second]) {
+      const page = d.on(() => d.data.createPage({ title: 'План' }))
+      await d.on(() => d.share.createRelayShare(page.id, { origin: RELAY_ORIGIN }))
+      d.share.setActivePage(page.id)
+    }
+    let queue = Promise.resolve()
+    const request = vi.fn((_name: string, _opts: unknown, run: () => Promise<void>) => {
+      queue = queue.then(run)
+      return queue
+    })
+    vi.useFakeTimers()
+    vi.stubGlobal('navigator', { locks: { request } })
+    vi.stubGlobal('window', new EventTarget())
+    let finishFirst!: () => void
+    const reads = vi.spyOn(relay, 'get').mockImplementationOnce(() => new Promise((resolve) => {
+      finishFirst = () => resolve({ status: 404 })
+    }))
+    const show = (doc: EventTarget, state: string) => {
+      vi.stubGlobal('document', Object.assign(doc, { visibilityState: state }))
+      doc.dispatchEvent(new Event('visibilitychange'))
+    }
+    try {
+      const a = new EventTarget()
+      const b = new EventTarget()
+      show(a, 'visible')
+      first.share.start()
+      show(b, 'visible')
+      second.share.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reads).toHaveBeenCalledTimes(1)
+      show(a, 'hidden')
+      show(b, 'visible')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reads).toHaveBeenCalledTimes(3)
+      finishFirst()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(first.share.stateOf(first.share.activePageId!)?.error).toBeNull()
+      expect(reads.mock.calls[0]?.[0]).not.toBe(reads.mock.calls[1]?.[0])
+      expect(reads.mock.calls[1]?.[0]).toBe(reads.mock.calls[2]?.[0])
+      show(a, 'visible')
+      show(a, 'hidden')
+      show(b, 'hidden')
+      await queue
+      expect(reads).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('syncs shopping edits both ways, resolves 412 concurrent conflicts, handles offline purge/move-out, and revokes cleanly', async () => {
     const josh = await makeDevice()
     const partner = await makeDevice()
@@ -405,6 +542,26 @@ describe('2-device sync via Dedicated Shared S3 Bucket', () => {
     await owner.on(() => owner.share.revokeShare(pageId))
     await partner.on(() => partner.share.syncPage(joined.pageId))
     expect(partner.share.stateOf(joined.pageId)?.error).toBe('revoked')
+
+    // A delayed editor PUT must not overwrite the owner's tombstone, even on a 501 response.
+    const editor = createS3ShareTransport({ ...binding, role: 'editor' })
+    const fetch = vi.spyOn(s3, 'fetch')
+    fetch.mockResolvedValueOnce(new Response('NotImplemented', { status: 501 }))
+    await expect(editor.push('stale', { ifMatch: pulled.etag })).rejects.toMatchObject({ reason: 'unsupported' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await expect(editor.pull()).rejects.toMatchObject({ reason: 'revoked' })
+  })
+
+  it('rejects shared buckets that silently accept a stale version', async () => {
+    const owner = await makeDevice()
+    const page = owner.on(() => owner.data.createPage({ title: 'План' }))
+    const bucket = { bucket: 'ignores-version', ...SHARED_KEY, ...YANDEX }
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      if (init?.method === 'PUT' && new Headers(init.headers).has('If-Match')) return new Response(null, { status: 200 })
+      return s3.fetch(input, init)
+    })
+    await expect(owner.on(() => owner.share.createS3Share(page.id, bucket))).rejects.toMatchObject({ reason: 'unsupported' })
+    expect(owner.share.bindingOf(page.id)).toBeNull()
   })
 })
 
@@ -734,7 +891,7 @@ describe('Phone -> Laptop automatic shared-page pickup via Personal S3 & export 
     expect(laptop.data.recordsOf(secondJoin.pageId).map(r => r.text).sort()).toEqual(['Йогурт', 'Молоко 3.2%', 'Хлеб'])
   })
 
-  it('viewer converges to remote collaborator edits even after locally favoriting a record (higher local updatedAt)', async () => {
+  it.each(['viewer', 'editor'])('%s favorites stay personal and cannot replace a collaborator edit', async (role) => {
     const owner = await makeDevice()
     const viewer = await makeDevice()
 
@@ -744,7 +901,7 @@ describe('Phone -> Laptop automatic shared-page pickup via Personal S3 & export 
       return { pageId: p.id, recId: r.id }
     })
     const created = await owner.on(() => owner.share.createRelayShare(pageId, { origin: RELAY_ORIGIN }))
-    const viewHash = parseRelayHash(new URL(created.viewLink).hash)!
+    const viewHash = parseRelayHash(new URL(role === 'editor' ? created.editLink : created.viewLink).hash)!
     const pulled = await fetchRelayRoom(created.binding.roomId, RELAY_ORIGIN)
     if (pulled.status !== 200) throw new Error('Expected 200')
     const { doc } = parseSharedPageText(await decryptRoomPayload(pulled.ct, viewHash.encKey, created.binding.roomId))
@@ -752,27 +909,57 @@ describe('Phone -> Laptop automatic shared-page pickup via Personal S3 & export 
     const joined = await viewer.on(() => viewer.share.joinRelayShare({
       roomId: created.binding.roomId,
       encKey: viewHash.encKey,
+      writeToken: viewHash.writeToken,
       origin: RELAY_ORIGIN,
       doc,
       etag: pulled.etag
     }))
 
-    // Viewer stars the record locally AND simulates clock skew ahead of owner
+    const laptop = await makeDevice()
+    for (const device of [viewer, laptop]) {
+      expect((await device.on(() => device.cloud.connect({ bucket: 'favorites', ...PERSONAL_KEY }))).ok).toBe(true)
+    }
+    await viewer.on(() => viewer.cloud.roundTrip())
+    await laptop.on(() => laptop.cloud.roundTrip())
+    await laptop.on(() => laptop.share.syncPage(joined.pageId))
+    const puts = vi.spyOn(relay, 'put')
     const viewerRecId = viewer.data.recordsOf(joined.pageId)[0]!.id
-    viewer.on(() => {
-      viewer.data.toggleFavorite({ kind: 'record', id: viewerRecId })
-      viewer.data.records[viewerRecId]!.updatedAt = Date.now() + 60_000
-    })
+    const ahead = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    viewer.on(() => viewer.data.toggleFavorite({ kind: 'record', id: viewerRecId }))
+    ahead.mockRestore()
+    await viewer.on(() => viewer.share.syncPage(joined.pageId))
+    await viewer.on(() => viewer.cloud.roundTrip())
+    expect(puts).not.toHaveBeenCalled()
 
     // Owner updates the record at normal clock time (earlier than viewer's skewed updatedAt!)
     owner.on(() => owner.data.updateRecord(recId, { text: 'Мука 250 г' }))
     await owner.on(() => owner.share.syncPage(pageId))
 
-    // Viewer pulls -> MUST accept Owner's new text while keeping local favorite intact!
+    // Laptop gets fresh text before receiving the phone's later favorite with stale text.
+    await laptop.on(() => laptop.share.syncPage(joined.pageId))
+    await laptop.on(() => laptop.cloud.roundTrip())
+    expect(laptop.data.records[viewerRecId]?.text).toBe('Мука 250 г')
+    expect(laptop.data.records[viewerRecId]?.favorite).toBe(viewer.data.records[viewerRecId]?.favorite)
+    await laptop.on(() => laptop.share.syncPage(joined.pageId))
+
+    // Phone gets the same edit after setting its favorite.
     await viewer.on(() => viewer.share.syncPage(joined.pageId))
     const after = viewer.data.records[viewerRecId]!
     expect(after.text).toBe('Мука 250 г')
     expect(after.favorite).not.toBeNull()
+    await viewer.on(() => viewer.share.syncPage(joined.pageId))
+    await viewer.on(() => viewer.cloud.roundTrip())
+    await laptop.on(() => laptop.cloud.roundTrip())
+    expect(laptop.data.records[viewerRecId]?.text).toBe('Мука 250 г')
+    expect(laptop.data.records[viewerRecId]?.favorite).toBe(after.favorite)
+    expect(puts).toHaveBeenCalledTimes(1)
+    if (role === 'editor') {
+      viewer.on(() => viewer.data.updateRecord(viewerRecId, { text: 'Мука 300 г' }))
+      await viewer.on(() => viewer.share.syncPage(joined.pageId))
+      await owner.on(() => owner.share.syncPage(pageId))
+      expect(owner.data.records[recId]?.text).toBe('Мука 300 г')
+      expect(owner.data.records[recId]?.favorite).toBeNull()
+    }
   })
 })
 
@@ -842,7 +1029,7 @@ describe('sync error resilience (413 tooLarge suppression, 403 auth auto-poll ha
 })
 
 describe('relayStorage hardening (501 split, NoSuchBucket, 403 fallback & fail-closed env)', () => {
-  it('fails closed when NODE_ENV is unset and keeps create conflict check even if PUT If-Match returns 501', async () => {
+  it('fails closed when NODE_ENV is unset or the relay bucket refuses conditional writes', async () => {
     const prevEnv = process.env.NODE_ENV
     const prevBucket = process.env.RELAY_S3_BUCKET
     const prevMem = process.env.RELAY_DEV_MEMORY
@@ -860,11 +1047,12 @@ describe('relayStorage hardening (501 split, NoSuchBucket, 403 fallback & fail-c
     // Simulate an S3 endpoint that returns 501 strictly on If-Match PUT (but supports If-None-Match)
     const relayKey = { keyId: 'YCAJE501', secret: 'YCP501secret' }
     const bucket = fakeS3({ [relayKey.keyId]: relayKey.secret })
+    let unsupported = true
     const customFetch: typeof fetch = async (input, init) => {
       const method = (init?.method ?? 'GET').toUpperCase()
       const headers = (init?.headers ?? {}) as Record<string, string>
       const hasIfMatch = Object.keys(headers).some(k => k.toLowerCase() === 'if-match')
-      if (method === 'PUT' && hasIfMatch) return new Response('NotImplemented', { status: 501 })
+      if (method === 'PUT' && unsupported && hasIfMatch) return new Response('NotImplemented', { status: 501 })
       return bucket.fetch(input, init)
     }
 
@@ -885,14 +1073,18 @@ describe('relayStorage hardening (501 split, NoSuchBucket, 403 fallback & fail-c
       createdAt: 1000,
       updatedAt: 1000
     }
+    await expect(store.create('room_501_test_00001', room)).rejects.toMatchObject({ reason: 'unsupported' })
+    expect((await store.get('room_501_test_00001')).status).toBe(404)
+    unsupported = false
     const created = await store.create('room_501_test_00001', room)
-    // Trigger 501 on If-Match PUT -> falls back to plain PUT
-    await store.put('room_501_test_00001', { ...room, updatedAt: 2000 }, created.etag)
-    // Duplicate create MUST still fail with conflict (not silently overwrite!)
+    unsupported = true
+    await expect(store.put('room_501_test_00001', { ...room, updatedAt: 2000 }, created.etag)).rejects.toMatchObject({ reason: 'unsupported' })
+    expect(await store.get('room_501_test_00001')).toMatchObject({ status: 200, etag: created.etag })
+    unsupported = false
     await expect(store.create('room_501_test_00001', room)).rejects.toMatchObject({ reason: 'conflict' })
   })
 
-  it('classifies S3 404 NoSuchBucket as reach (502) and create() 501->403 fallback as auth (not conflict)', async () => {
+  it('classifies S3 404 NoSuchBucket as reach and 403 on create as auth, never conflict', async () => {
     const noSuchBucketXml = '<?xml version="1.0"?><Error><Code>NoSuchBucket</Code></Error>'
     const missingBucketStore = createS3RelayStore({
       endpoint: YANDEX.endpoint,
@@ -906,7 +1098,6 @@ describe('relayStorage hardening (501 split, NoSuchBucket, 403 fallback & fail-c
     await expect(missingBucketStore.get('room_missing_bucket1')).rejects.toMatchObject({ reason: 'reach', status: 502 })
     await expect(missingBucketStore.delete('room_missing_bucket1')).rejects.toMatchObject({ reason: 'reach', status: 502 })
 
-    // If-None-Match 501 -> fallback GET returns 403 -> must surface auth (502), never false conflict (412)!
     const authFailStore = createS3RelayStore({
       endpoint: YANDEX.endpoint,
       region: YANDEX.region,
@@ -914,11 +1105,7 @@ describe('relayStorage hardening (501 split, NoSuchBucket, 403 fallback & fail-c
       keyId: 'YCAJEdeny',
       secret: 'YCPdenysecret',
       prefix: 'share/'
-    }, async (_input, init) => {
-      const method = (init?.method ?? 'GET').toUpperCase()
-      if (method === 'PUT') return new Response('NotImplemented', { status: 501 })
-      return new Response('AccessDenied', { status: 403 })
-    })
+    }, async () => new Response('AccessDenied', { status: 403 }))
     const room: StoredRoom = {
       v: 1,
       ct: 'abcdefghijklmnopqrstuvwxyz0123456789',
@@ -1092,12 +1279,18 @@ describe('Round 2 regression invariants (bijective idPrefix, viewer tombstone fl
     const owner = await makeDevice()
     const viewer = await makeDevice()
 
-    const { pageId, softDeletedId } = owner.on(() => {
+    const { pageId, softDeletedId, hiddenId } = owner.on(() => {
       const p = owner.data.createPage({ title: 'Семейные покупки' })
       owner.data.addRecord({ pageId: p.id, text: 'Яблоки' })
       const goneRec = owner.data.addRecord({ pageId: p.id, text: 'Удалённый сыр' })
-      owner.data.removeRecords([goneRec.id])
-      return { pageId: p.id, softDeletedId: goneRec.id }
+      const hidden = owner.data.addRecord({ pageId: p.id, text: 'Текст до публикации', note: 'Личная заметка' })
+      owner.data.addRecord({ pageId: p.id, parentId: hidden.id, text: 'Личный подпункт' })
+      owner.data.setBody({ kind: 'page', id: p.id }, {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'mention', attrs: { id: hidden.id, label: 'Текст до публикации' } }] }]
+      })
+      owner.data.removeRecords([hidden.id])
+      return { pageId: p.id, softDeletedId: goneRec.id, hiddenId: hidden.id }
     })
     const created = await owner.on(() => owner.share.createRelayShare(pageId, { origin: RELAY_ORIGIN }))
     const viewHash = parseRelayHash(new URL(created.viewLink).hash)!
@@ -1112,7 +1305,17 @@ describe('Round 2 regression invariants (bijective idPrefix, viewer tombstone fl
       doc,
       etag: pulled.etag
     }))
+    for (const text of ['Текст до публикации', 'Личная заметка', 'Личный подпункт']) expect(JSON.stringify(doc)).not.toContain(text)
+    owner.on(() => {
+      owner.data.purgeRecords([hiddenId])
+      owner.data.removeRecords([softDeletedId])
+    })
+    await owner.on(() => owner.share.syncPage(pageId))
+    await viewer.on(() => viewer.share.syncPage(joined.pageId))
+    const localRecords = Object.values(viewer.data.records).filter(row => row.pageId === joined.pageId)
+    expect(localRecords.map(row => row.text).sort()).toEqual(['Удалённый сыр', 'Яблоки'])
     const readonlyPage = viewer.data.pages[joined.pageId]!
+    expect(JSON.stringify(readonlyPage.body)).not.toContain('Текст до публикации')
 
     // 1. Direct move into a read-only shared page is refused ('missing')
     const kefirId = viewer.on(() => viewer.data.addRecord({ pageId: viewer.data.inbox!.id, text: 'Кефир' }).id)
@@ -1141,6 +1344,11 @@ describe('Round 2 regression invariants (bijective idPrefix, viewer tombstone fl
     const purgeAll = viewer.on(() => viewer.data.preparePurge('all'))
     await viewer.on(() => purgeAll())
     expect(viewer.data.storedRecords[viewerDeletedId]).toBeDefined()
+
+    owner.on(() => owner.data.restoreRecords([softDeletedId]))
+    await owner.on(() => owner.share.syncPage(pageId))
+    await viewer.on(() => viewer.share.syncPage(joined.pageId))
+    expect(viewer.data.records[viewerDeletedId]?.deletedAt).toBeNull()
 
     // 4. Viewer can still delete & restore/purge their own copy of the shared page itself
     viewer.on(() => viewer.data.removePage(joined.pageId))

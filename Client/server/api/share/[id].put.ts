@@ -76,6 +76,10 @@ export default defineEventHandler(async (event) => {
     setHeader(event, 'ETag', etag)
     return { etag, updatedAt }
   } catch (err) {
+    if (err instanceof RelayStoreError && err.reason === 'unsupported') {
+      setResponseStatus(event, 501)
+      return { code: 'conditional_writes_required', message: 'Relay storage requires conditional writes' }
+    }
     if (err instanceof RelayStoreError && err.reason === 'conflict') {
       setResponseStatus(event, 412)
       return { code: 'conflict', message: 'Concurrent update conflict' }

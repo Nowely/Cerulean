@@ -51,6 +51,7 @@ function mapRelayError(status: number, body: Record<string, unknown> | null): Sh
   if (status === 401 || status === 403) return new ShareTransportError('auth', status, code)
   if (status === 412) return new ShareTransportError('conflict', status, code)
   if (status === 413) return new ShareTransportError('tooLarge', status, code)
+  if (status === 501 && code === 'conditional_writes_required') return new ShareTransportError('unsupported', status, code)
   if (status === 503 && code === 'relay_unconfigured') return new ShareTransportError('unconfigured', status, code)
   return new ShareTransportError('reach', status, code)
 }
@@ -219,6 +220,13 @@ export async function probeSharedS3(cfg: S3Config): Promise<void> {
     if (e instanceof ShareTransportError) throw e
     throw mapS3Error(e)
   }
+  try {
+    await putObject(cfg, SHARED_S3_CHECK_KEY, probe, { ifMatch: '"stale"' })
+  } catch (e) {
+    if (e instanceof S3Error && e.reason === 'conflict') return
+    throw mapS3Error(e)
+  }
+  throw new ShareTransportError('unsupported', 501, 'IgnoredIfMatch')
 }
 
 /** Creates the initial encrypted object in a shared S3 bucket */
@@ -228,13 +236,6 @@ export async function createS3ShareRoom(cfg: S3Config, roomId: string, ct: strin
   try {
     return await putObject(cfg, s3KeyOf(roomId), body, { ifNoneMatch: true })
   } catch (e) {
-    if (e instanceof S3Error && e.reason === 'unsupported') {
-      try {
-        return await putObject(cfg, s3KeyOf(roomId), body)
-      } catch (e2) {
-        throw mapS3Error(e2)
-      }
-    }
     throw mapS3Error(e)
   }
 }
@@ -269,26 +270,18 @@ export async function fetchS3ShareRoom(cfg: S3Config, roomId: string, etag?: str
 /** Shared S3 bucket transport using the same interface as RelayTransport */
 export function createS3ShareTransport(binding: S3ShareBinding): ShareTransport {
   const key = s3KeyOf(binding.roomId)
-  let plainWrites = false
   return {
     pull(etag) {
       return fetchS3ShareRoom(binding.s3, binding.roomId, etag)
     },
     async push(ct, opts = {}) {
       if (binding.role === 'viewer') throw new ShareTransportError('auth', 403, 'ReadOnly')
+      if (!opts.ifMatch) throw new ShareTransportError('conflict', 412, 'MissingVersion')
       const envelope: S3SharedEnvelope = { app: 'cerulean-shared', v: 1, ct, updatedAt: Date.now() }
       const body = JSON.stringify(envelope)
       try {
-        return await putObject(binding.s3, key, body, plainWrites ? {} : opts)
+        return await putObject(binding.s3, key, body, { ifMatch: opts.ifMatch })
       } catch (e) {
-        if (e instanceof S3Error && e.reason === 'unsupported' && !plainWrites) {
-          plainWrites = true
-          try {
-            return await putObject(binding.s3, key, body)
-          } catch (e2) {
-            throw mapS3Error(e2)
-          }
-        }
         throw mapS3Error(e)
       }
     },
@@ -337,6 +330,7 @@ export function shareStateText(
   syncing = false
 ): { text: string, warn: boolean } {
   if (state?.error === 'revoked') return { text: SHARE_ERRORS.revoked, warn: true }
+  if (state?.paused) return { text: 'Обмен на этом устройстве приостановлен', warn: false }
   if (state?.newer || state?.error === 'newer') return { text: SHARE_ERRORS.newer, warn: true }
   if (state?.error && state.error !== 'offline') return { text: SHARE_ERRORS[state.error], warn: true }
   if (offline) return { text: 'Ждёт сети · изменения сохранены локально', warn: false }

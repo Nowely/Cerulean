@@ -88,7 +88,22 @@ async function handle(b, route) {
 /** A device: its own browser profile on the fake bucket */
 async function device(p, b, path = '/settings', demo = false) {
   await b.attach(p.context())
+  const hash = path.includes('#') ? path.slice(path.indexOf('#')) : ''
+  let logged = false
+  const inspectLog = (message) => {
+    if (message.text().includes(hash)) logged = true
+  }
+  if (hash) p.on('console', inspectLog)
   await open(p, path, demo)
+  if (hash) {
+    p.off('console', inspectLog)
+    expect(!logged, 'invite fragment reached the browser console')
+    const clean = await p.evaluate(() => {
+      const router = document.querySelector('#__nuxt').__vue_app__.config.globalProperties.$router
+      return !window.location.hash && !router.currentRoute.value.hash && !window.history.state?.current?.includes('#')
+    })
+    expect(clean, 'invite fragment reached the URL or router history')
+  }
   return p
 }
 
@@ -612,28 +627,26 @@ export default [
     })
     await shareView.locator('[data-sync-copy-token]').click()
     const plainToken = await p.evaluate(() => window.__copied.at(-1))
-    expect(plainToken?.startsWith('cerulean-sync:v1.') && !plainToken.includes(SECRET) && !plainToken.includes(KEY_ID), `plain token: ${plainToken}`)
+    expect(plainToken?.startsWith('cerulean-sync:v1.') && !plainToken.includes(SECRET) && !plainToken.includes(KEY_ID), 'invalid or exposed plain token')
     // Enable passphrase protection -> AES-256-GCM v1e. payload + generated passphrase
     await shareView.getByRole('switch', { name: 'Защитить паролем' }).click()
     const passInput = shareView.locator('input[data-sync-share-pass]')
     await passInput.waitFor()
     const pass = (await passInput.inputValue()).trim()
-    expect(/^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/.test(pass), `generated pass: ${pass}`)
+    expect(/^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/.test(pass), 'invalid generated passphrase')
     // Wait for async PBKDF2 + AES-GCM QR generation
     await p.waitForFunction(() => !document.querySelector('[data-sync-copy-link]')?.disabled, { timeout: 10000 })
     const encD = await qrPath.getAttribute('d')
     expect((encD?.length ?? 0) > 100 && encD !== plainD, 'encrypted QR did not update')
     await shareView.locator('[data-sync-copy-link]').click()
     const link = await p.evaluate(() => window.__copied.at(-1))
-    expect(link?.includes('#sync=v1e.') && !link.includes(SECRET), `encrypted link: ${link}`)
+    expect(link?.includes('#sync=v1e.') && !link.includes(SECRET), 'invalid encrypted link')
     // Open Device B with the #sync= magic link: hash must scrub immediately and open decrypt prompt
     const parsedLink = new URL(link)
     const hashPath = `${parsedLink.pathname}${parsedLink.hash}`
     const other = await another(p, b, hashPath, false)
     const decryptForm = other.locator('[data-sync-decrypt-form]')
     await decryptForm.waitFor({ timeout: 10000 })
-    const currentHash = await other.evaluate(() => window.location.hash)
-    expect(currentHash === '', `#sync= hash was not scrubbed: ${currentHash}`)
     // Wrong password rejected
     await decryptForm.locator('input[data-sync-decrypt-input]').fill('wrong-pass-0000')
     await decryptForm.locator('[data-sync-decrypt-submit]').click()
@@ -672,12 +685,16 @@ export default [
     await p.getByRole('button', { name: 'Действия со страницей' }).click()
     await p.getByRole('button', { name: /Поделиться/ }).click()
     await p.locator('[data-share-create-relay]').waitFor({ timeout: 10000 })
+    expect(await p.getByRole('radio', { name: 'Только просмотр' }).isChecked(), 'relay should default to view-only')
+    await p.getByRole('radio', { name: 'Редактирование' }).click()
     await p.locator('[data-share-create-relay]').click()
     await p.locator('[data-share-active]').waitFor({ timeout: 10000 })
     await p.waitForFunction(() => !document.querySelector('[data-share-copy-link]')?.disabled, { timeout: 10000 })
+    await p.waitForFunction(() => window.__copied.length === 1)
+    expect(await p.evaluate(() => window.__copied[0]?.includes('&w=')), 'creation lost the selected editing mode')
     await p.locator('[data-share-copy-link]').click()
     const editLink = await p.evaluate(() => window.__copied.at(-1))
-    expect(editLink?.includes('/s/') && editLink.includes('#k=') && editLink.includes('&w='), `relay edit link: ${editLink}`)
+    expect(editLink?.includes('/s/') && editLink.includes('#k=') && editLink.includes('&w='), 'relay editor link missing write permission')
     const parsedUrl = new URL(editLink)
 
     // Device B (partner) opens the relay link in a separate browser context, previews, and joins
@@ -742,13 +759,11 @@ export default [
     await p.locator('[data-share-snapshot-copy]').click()
     await p.waitForFunction(() => (window.__copied?.length ?? 0) > 0, { timeout: 10000 })
     const snapLink = await p.evaluate(() => window.__copied.at(-1))
-    expect(snapLink?.includes('/share#snapshot=s1'), `snapshot link: ${snapLink}`)
+    expect(snapLink?.includes('/share#snapshot=s1'), 'invalid snapshot link')
 
     const snapUrl = new URL(snapLink)
     const guest = await another(p, b, `${snapUrl.pathname}${snapUrl.hash}`, false)
     await guest.locator('[data-shared-preview-title]').waitFor({ timeout: 10000 })
-    const scrubbedSnapHash = await guest.evaluate(() => window.location.hash)
-    expect(scrubbedSnapHash === '', `#snapshot= hash was not scrubbed: ${scrubbedSnapHash}`)
     await guest.locator('[data-share-save-copy]').click()
     await guest.waitForURL(/\/p\//)
     const savedShop = await store(guest, data => data.livePages.some(pg => pg.title === 'Покупки'))
@@ -765,13 +780,11 @@ export default [
     await p.waitForFunction(() => !document.querySelector('[data-share-copy-link]')?.disabled, { timeout: 10000 })
     await p.locator('[data-share-copy-link]').click()
     const s3Link = await p.evaluate(() => window.__copied.at(-1))
-    expect(s3Link?.includes('/share#s3=p1.') && !s3Link.includes(SECRET), `s3 share link: ${s3Link}`)
+    expect(s3Link?.includes('/share#s3=p1.') && !s3Link.includes(SECRET), 'invalid shared S3 link')
 
     const s3Url = new URL(s3Link)
     const peer = await another(p, b, `${s3Url.pathname}${s3Url.hash}`, false)
     await peer.locator('[data-shared-preview-title]').waitFor({ timeout: 10000 })
-    const scrubbedS3Hash = await peer.evaluate(() => window.location.hash)
-    expect(scrubbedS3Hash === '', `#s3= hash was not scrubbed: ${scrubbedS3Hash}`)
     await peer.locator('[data-share-join]').click()
     await peer.waitForURL(/\/p\//)
 
@@ -799,11 +812,11 @@ export default [
     const shareRow = p.getByRole('button', { name: /^Общий S3-бакет/ })
     await shareRow.waitFor({ timeout: 10000 })
     const rowText = await shareRow.innerText()
-    expect(rowText.replace(/\u2011/g, '-').includes(BUCKET) && !rowText.includes(SECRET), `settings share S3 row: ${rowText}`)
+    expect(rowText.replace(/\u2011/g, '-').includes(BUCKET) && !rowText.includes(SECRET), 'invalid shared S3 settings row')
     await shareRow.click()
     await p.locator('[data-share-bucket-status]').waitFor({ timeout: 10000 })
     const maskedText = (await p.locator('[data-share-bucket-masked]').innerText()).trim()
-    expect(maskedText.startsWith('••••••••') && !maskedText.includes(SECRET), `masked secret: ${maskedText}`)
+    expect(maskedText.startsWith('••••••••') && !maskedText.includes(SECRET), 'unmasked secret')
 
     // Even when server relay IS configured, saved Shared S3 is primary and Relay appears only as auxiliary fallback
     await p.goto(`${new URL(p.url()).origin}/`)
@@ -814,6 +827,22 @@ export default [
     await p.locator('[data-share-s3-primary]').waitFor({ timeout: 10000 })
     await p.locator('[data-share-relay-fallback]').waitFor({ timeout: 10000 })
     expect(await p.locator('[data-share-relay-primary]').count() === 0, 'relay should be auxiliary when default Shared S3 is configured')
+
+    const fallback = p.locator('[data-share-relay-fallback]')
+    expect(await fallback.getByRole('radio', { name: 'Только просмотр' }).isChecked(), 'auxiliary relay should default to view-only')
+    await p.evaluate(() => {
+      window.__copied = []
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async t => void window.__copied.push(t) }
+      })
+    })
+    await fallback.locator('[data-share-create-relay]').click()
+    await p.waitForFunction(() => window.__copied.length === 1)
+    expect(await p.evaluate(() => window.__copied[0].includes('#k=') && !window.__copied[0].includes('&w=')), 'auxiliary relay leaked edit access')
+    await p.locator('[data-share-revoke]').click()
+    await p.getByRole('button', { name: 'Закрыть доступ' }).click()
+    await p.locator('[data-share-setup]').waitFor({ timeout: 10000 })
 
     // When server relay is unconfigured, auxiliary Relay disappears cleanly and 1-tap Shared S3 creates the share
     await p.route('**/api/share/status', route => route.fulfill({

@@ -64,6 +64,7 @@ export interface MoveActionsContext {
   changed: () => void
   saveLearned: () => void
   isReadonlyPage: (id: Id) => boolean
+  isShared: (id: Id) => boolean
 }
 
 export function createMoveActions(ctx: MoveActionsContext) {
@@ -106,6 +107,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
       return true
     }
     return async () => {
+      if (propPage && isReadonlyPage(propPage)) return false
       if (!hasStorage()) {
         const { updates, dropId, page, complete } = change(records.value, pages.value)
         if (page) updatePage(page.id, page)
@@ -139,6 +141,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
           const deleted = scope === 'move' ? await getMeta('gone') as Gone | undefined : undefined
           const entry = route && (await getAll('entries', route.after.id))[0]
           // A stale edit asks for a fresh choice. Keep the retry action for an interrupted undo.
+          if (propPage && isReadonlyPage(propPage)) return false
           if (editingProps && (!current() || unsaved.value)) return false
           if (!current()) throw new Error('Data changed during undo')
           if (propPage && unsaved.value) throw new Error('Unsaved property changes')
@@ -210,7 +213,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
   }
 
   function editable(r: Rec | undefined): r is Rec {
-    return !!r && !(r.id in waiting.value) && !hasEdit(`records:${r.id}`)
+    return !!r && !isReadonlyPage(r.pageId) && !(r.id in waiting.value) && !hasEdit(`records:${r.id}`)
       && (holding.value !== r.id || same(records.value[r.id], r, true))
   }
 
@@ -263,7 +266,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
       const expected = new Map(selected.flat().map(r => [r.id, r]))
       const from = new Set([...expected.values()].map(r => r.pageId))
       const byTitle = (allPages: Page[]) => single?.byTitle
-        ? allPages.find(p => (p.kind === 'page' || p.kind === 'inbox') && choosable([p]).length > 0 && !isReadonlyPage(p.id) && p.title.trim().toLowerCase() === single.page.title.toLowerCase())
+        ? allPages.find(p => (p.kind === 'page' || p.kind === 'inbox') && choosable([p]).length > 0 && !ctx.isShared(p.id) && p.title.trim().toLowerCase() === single.page.title.toLowerCase())
         : undefined
       const existing = byTitle(livePages.value)
       const draft = single?.create && !existing ? single.page : undefined

@@ -45,6 +45,8 @@ export type ShareBinding = RelayShareBinding | S3ShareBinding
  */
 export interface ShareBindingEntry {
   binding: ShareBinding | null
+  /** Identifies an owner's link that can still be revoked after emptying Trash. */
+  removedTitle?: string
   updatedAt: number
 }
 
@@ -59,9 +61,10 @@ export interface ShareS3DefaultEntry {
 }
 
 /** Strictly local-only sync cursor and error state per shared page (never exported or synced to S3) */
-export type ShareErrorKind = 'offline' | 'reach' | 'auth' | 'revoked' | 'decrypt' | 'tooLarge' | 'unconfigured' | 'newer'
+export type ShareErrorKind = 'offline' | 'reach' | 'auth' | 'revoked' | 'decrypt' | 'tooLarge' | 'unconfigured' | 'unsupported' | 'newer'
 
 export interface ShareRuntimeState {
+  paused?: boolean
   etag: string | null
   lastSyncedAt: number
   lastMetaHash: string | null

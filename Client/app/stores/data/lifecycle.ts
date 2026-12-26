@@ -66,6 +66,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
     const patches = new Map<Id, Partial<Rec>>()
     const changes = new Map<Id, UndoField>()
     for (const r of targets) {
+      if (isReadonlyPage(r.pageId)) continue
       const next = due && !due.time && !due.repeat ? { ...r.due, date: due.date } : due
       const before = clonePlain(r.due)
       const after = clonePlain(next)
@@ -81,6 +82,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
     const patches = new Map<Id, Partial<Rec>>()
     const changes = new Map<Id, UndoField>()
     for (const r of targets) {
+      if (isReadonlyPage(r.pageId)) continue
       if (markDone && !r.parentId && stock && typeof r.values[stock.amountProp] === 'number') {
         const next = purchaseStock(r, stock, ts)
         if (!next) continue
@@ -130,7 +132,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
     | { kind: 'repeated', next: Due, undo: RepeatUndo }
     | { kind: 'undoRepeat', result: Promise<boolean>, undo: RepeatUndo } {
     const rec = records.value[id]
-    if (!rec) return
+    if (!rec || isReadonlyPage(rec.pageId)) return
     const pendingRepeat = repeats.get(id)
     if (pendingRepeat) return { kind: 'undoRepeat', result: pendingRepeat(), undo: pendingRepeat }
     const pending = purchases.get(id)
@@ -220,7 +222,7 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
     let now = Date.now()
     const used = new Set(Object.values(records.value).map(r => r.deletedAt).filter((at): at is number => !!at))
     while (used.has(now)) now++
-    const removed = descendants(ids).filter(r => !r.deletedAt).map(r => r.id)
+    const removed = descendants(ids).filter(r => !r.deletedAt && !isReadonlyPage(r.pageId)).map(r => r.id)
     updateRecords(new Map(removed.map(id => [id, { deletedAt: now }])))
     return prepareRecordChange(removed, (rows, hosts) => {
       const restore = new Set(removed.filter(id => editable(rows[id]) && rows[id]?.deletedAt === now))
@@ -288,24 +290,32 @@ export function createLifecycleActions(ctx: LifecycleActionsContext) {
 
   /** Clears a specific list of ticked records (used by the inline collapsible «Сделано» / «Куплено» section). */
   function clearDoneIds(ids: Id[]) {
-    const valid = ids.filter(id => records.value[id]?.done && !records.value[id]?.deletedAt)
+    const valid = ids.filter((id) => {
+      const row = records.value[id]
+      return row?.done && !row.deletedAt && !isReadonlyPage(row.pageId)
+    })
     return { count: valid.length, undo: removeRecords(valid) }
   }
 
   /** Gone for good: used by «Отменить» in a receipt and by automatic expiry */
   function purgeRecords(ids: Id[], writer?: BatchWriter) {
     if (!ids.length) return
-    const all = new Set([...ids, ...descendants(ids, storedRecords.value).map(r => r.id)])
-    for (const id of all) delete records.value[id]
-    drop('records', [...all], writer)
+    const rows = storedRecords.value
+    const all = new Set([...ids, ...descendants(ids, rows).map(r => r.id)])
+    const purge = [...all].filter((id) => {
+      const row = rows[id]
+      return !row || !pages.value[row.pageId] || !isReadonlyPage(row.pageId)
+    })
+    for (const id of purge) delete records.value[id]
+    if (purge.length) drop('records', purge, writer)
   }
 
   function purgePages(ids: Id[], writer?: BatchWriter) {
     if (!ids.length) return
     const recs = Object.values(storedRecords.value).filter(r => ids.includes(r.pageId)).map(r => r.id)
+    onPurgePages(ids, writer)
     for (const id of ids) delete pages.value[id]
     drop('pages', ids, writer)
-    onPurgePages(ids, writer)
     purgeRecords(recs, writer)
   }
 

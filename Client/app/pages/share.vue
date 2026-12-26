@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Inbound share route for serverless `#snapshot=` links and dedicated Shared S3 `#s3=` links.
-// Immediately scrubs `#s3=` / `#snapshot=` from the URL bar via usePendingPageShare.
+// The history adapter has already removed the invitation from the URL.
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useHead, useRouter } from '#imports'
 import { decodeSnapshotToken, parseSharedPageText, type SharedPageDoc } from '~/domain/sharedPage'
@@ -9,7 +9,7 @@ import {
   type S3ShareInvite, type ShareErrorKind
 } from '~/domain/sharedCrypto'
 import { fetchS3ShareRoom, shareErrorText, ShareTransportError } from '~/domain/shareTransport'
-import { capturePageShareHash, usePendingPageShare } from '~/composables/usePendingPageShare'
+import { usePendingPageShare } from '~/composables/usePendingPageShare'
 import { useDataStore } from '~/stores/data'
 import { useShareStore } from '~/stores/share'
 import { useNotify } from '~/composables/useNotify'
@@ -125,11 +125,7 @@ async function initFromPending() {
   errorText.value = ''
   canRetry.value = false
   doc.value = null
-  let item = pendingShare.consume()
-  if (!item) {
-    capturePageShareHash()
-    item = pendingShare.consume()
-  }
+  const item = pendingShare.consume()
   if (!item) {
     phase.value = 'error'
     errorText.value = 'В ссылке нет данных страницы Cerulean.'

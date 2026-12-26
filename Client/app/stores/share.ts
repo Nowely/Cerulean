@@ -10,7 +10,7 @@ import { YANDEX, type S3Config } from '~/domain/s3'
 import {
   decryptRoomPayload, emptyShareRuntime, encryptRoomPayload, formatRelayShareLink, generateRoomSecrets,
   generateShareIdPrefix, sha256Hex, type RelayShareBinding, type S3ShareBinding, type S3ShareInvite,
-  type ShareBinding, type ShareErrorKind, type ShareRuntimeState
+  type ShareBinding, type ShareRuntimeState
 } from '~/domain/sharedCrypto'
 import {
   canonicalDocHash, encodeSnapshotToken, extractSharedPageMeta, formatSnapshotLink, mergeSharedDocs, metaFingerprint,
@@ -93,29 +93,20 @@ export const useShareStore = defineStore('share', () => {
     }
   }
 
-  /** Live non-deleted user page IDs that currently have an active share binding */
-  const sharedPageIds = computed<Id[]>(() => {
-    const out: Id[] = []
-    for (const [pageId, entry] of Object.entries(data.shares)) {
-      if (!entry.binding) continue
-      const page = data.pages[pageId]
-      if (!page || page.kind !== 'page' || page.deletedAt) continue
-      out.push(pageId)
-    }
-    return out
-  })
-
+  /** Only live, unpaused pages participate in scheduled sync. */
   const sharedSignatures = computed<Map<Id, string>>(() => {
     const map = new Map<Id, string>()
     for (const [pageId, entry] of Object.entries(data.shares)) {
       const b = entry.binding
-      if (!b) continue
+      if (!b || data.shareStateOf(pageId)?.paused) continue
       const page = data.pages[pageId]
       if (!page || page.kind !== 'page' || page.deletedAt) continue
       map.set(pageId, bindingSig(b))
     }
     return map
   })
+
+  const sharedPageIds = computed(() => [...sharedSignatures.value.keys()])
 
   function bindingOf(pageId: Id): ShareBinding | null {
     return data.shareOf(pageId)
@@ -129,12 +120,7 @@ export const useShareStore = defineStore('share', () => {
     return Boolean(data.shareOf(pageId))
   }
 
-  function isReadonly(pageId: Id): boolean {
-    const b = data.shareOf(pageId)
-    if (!b) return false
-    if (b.role === 'viewer' || (b.kind === 'relay' && !b.writeToken)) return true
-    return Boolean(data.shareStateOf(pageId)?.newer)
-  }
+  const isReadonly = data.isReadonlyPage
 
   function isSyncing(pageId: Id): boolean {
     return Boolean(syncingIds.value[pageId])
@@ -158,9 +144,16 @@ export const useShareStore = defineStore('share', () => {
 
   // ---------- packing local state ----------
 
-  function packLocal(pageId: Id, state: ShareRuntimeState, idPrefix?: string): {
+  function sharedName(id: Id, label?: string) {
+    const record = data.storedRecords[id]
+    const page = data.pages[id]
+    if (record?.deletedAt || (!record && id in data.gone.records)) return 'Удалённая запись'
+    if (page?.deletedAt || (!page && id in data.gone.pages)) return 'Удалённая страница'
+    return data.nameOf(id, label)
+  }
+
+  function packLocal(pageId: Id, state: ShareRuntimeState, idPrefix?: string, remote?: SharedPageDoc): {
     page: Page
-    pageRecords: Rec[]
     pageRecMap: Map<Id, Rec>
     pageRoomMap: Map<Id, Rec>
     doc: SharedPageDoc
@@ -174,12 +167,16 @@ export const useShareStore = defineStore('share', () => {
     const pageRecords: Rec[] = []
     const pageRecMap = new Map<Id, Rec>()
     const pageRoomMap = new Map<Id, Rec>()
+    // A cold device has no cursor yet. The remote version proves which deleted rows were already shared.
+    const published = new Set(state.knownRecordIds)
+    for (const r of remote?.records ?? []) published.add(r.id)
     for (const r of Object.values(allStored)) {
-      if (r.pageId === pageId) {
-        pageRecords.push(r)
-        pageRecMap.set(r.id, r)
-        pageRoomMap.set(toRoomRecId(r.id, idPrefix), r)
-      }
+      if (r.pageId !== pageId) continue
+      const roomId = toRoomRecId(r.id, idPrefix)
+      if (r.deletedAt && !published.has(roomId)) continue
+      pageRecords.push(r)
+      pageRecMap.set(r.id, r)
+      pageRoomMap.set(roomId, r)
     }
 
     const roomGone: Record<Id, number> = { ...state.roomGone }
@@ -200,7 +197,7 @@ export const useShareStore = defineStore('share', () => {
     }
 
     const allowedIds = new Set<Id>(pageRecords.map(r => r.id))
-    const currentMeta = extractSharedPageMeta(page, allowedIds, data.nameOf, idPrefix)
+    const currentMeta = extractSharedPageMeta(page, allowedIds, sharedName, idPrefix)
     const metaHash = metaFingerprint(currentMeta)
     let metaAt: number
     if (state.lastMetaHash !== null && state.lastMetaHash === metaHash) {
@@ -218,13 +215,12 @@ export const useShareStore = defineStore('share', () => {
     const doc = packSharedPage(page, pageRecords, {
       metaAt,
       gone: roomGone,
-      nameOf: data.nameOf,
+      nameOf: sharedName,
       includeDeleted: true,
       idPrefix
     })
     return {
       page,
-      pageRecords,
       pageRecMap,
       pageRoomMap,
       doc,
@@ -286,8 +282,6 @@ export const useShareStore = defineStore('share', () => {
   async function runOnce(pageId: Id, binding: ShareBinding, mine: number, forceFullGet = false, manual = false): Promise<'ok' | 'conflict'> {
     const state = data.shareStateOf(pageId) ?? emptyShareRuntime()
     const idPrefix = binding.idPrefix
-    const packed = packLocal(pageId, state, idPrefix)
-    if (!packed) return 'ok'
 
     const transport = transportFor(pageId, binding)
     const canWrite = binding.role !== 'viewer' && (binding.kind !== 'relay' || Boolean(binding.writeToken))
@@ -347,7 +341,7 @@ export const useShareStore = defineStore('share', () => {
 
     // Re-read latest local state right before merge so edits made during the network call are never lost
     const latestState = data.shareStateOf(pageId) ?? state
-    const latestPacked = packLocal(pageId, latestState, idPrefix)
+    const latestPacked = packLocal(pageId, latestState, idPrefix, parsed.doc)
     if (!latestPacked) return 'ok'
 
     // Include any purged local IDs that appear in remote records (handles purges before knownRecordIds warmed up)
@@ -379,7 +373,7 @@ export const useShareStore = defineStore('share', () => {
 
     const shouldPush = merged.ahead && canWrite && !parsed.newer
     const skipTooLargePush = shouldPush && !manual && tooLargeHash.get(pageId) === settledDocHash
-    const applied = await data.applySharedMerge(pageId, merged, {
+    const applied = await data.applySharedMerge(pageId, merged, state.etag, {
       etag: got.etag,
       lastSyncedAt: Date.now(),
       lastMetaHash: mergedMetaHash,
@@ -425,9 +419,9 @@ export const useShareStore = defineStore('share', () => {
         online.value = false
         return
       }
-      if (err.reason === 'revoked' || err.reason === 'auth' || err.reason === 'tooLarge' || err.reason === 'unconfigured') {
+      if (err.reason === 'revoked' || err.reason === 'auth' || err.reason === 'tooLarge' || err.reason === 'unconfigured' || err.reason === 'unsupported') {
         reachFails.delete(pageId)
-        data.patchShareState(pageId, { error: err.reason as ShareErrorKind })
+        data.patchShareState(pageId, { error: err.reason })
         return
       }
     }
@@ -462,7 +456,8 @@ export const useShareStore = defineStore('share', () => {
         const page = data.pages[pageId]
         if (!binding || !page || page.deletedAt || !online.value) return
         const st = data.shareStateOf(pageId)
-        if (!isManual && (st?.error === 'revoked' || st?.error === 'decrypt' || st?.error === 'unconfigured' || st?.error === 'auth')) return
+        if (st?.paused) return
+        if (!isManual && (st?.error === 'revoked' || st?.error === 'decrypt' || st?.error === 'unconfigured' || st?.error === 'unsupported' || st?.error === 'auth')) return
 
         const mine = sessions.get(pageId) ?? 0
         sessions.set(pageId, mine)
@@ -510,13 +505,32 @@ export const useShareStore = defineStore('share', () => {
     return typeof window !== 'undefined' ? window.location.origin : ''
   }
 
+  async function attachOwner(page: Page, binding: ShareBinding, doc: SharedPageDoc, etag: string | null) {
+    try {
+      if (data.pages[page.id] !== page || page.deletedAt) throw new Error('Страница недоступна')
+      await data.setPageShare(page.id, binding, {
+        etag,
+        lastSyncedAt: Date.now(),
+        lastMetaHash: metaFingerprint(doc.page),
+        lastMetaAt: doc.metaAt,
+        lastDocHash: docHashOf(doc),
+        knownRecordIds: doc.records.map(r => r.id),
+        roomGone: doc.gone
+      })
+    } catch (error) {
+      // The room was never advertised. Best effort cleanup must not touch the winning tab's room.
+      await createShareTransport(binding).revoke?.().catch(() => {})
+      throw error
+    }
+  }
+
   /** Creates a new E2E-encrypted room on the relay and attaches it to `pageId` */
   async function createRelayShare(
     pageId: Id,
     opts: { origin?: string } = {}
   ): Promise<{ binding: RelayShareBinding, editLink: string, viewLink: string }> {
     const page = data.pages[pageId]
-    if (!page || page.kind !== 'page' || page.deletedAt) throw new Error('Страница недоступна')
+    if (!page || page.kind !== 'page' || page.deletedAt || data.storageError) throw new Error('Страница недоступна')
     const baseState = emptyShareRuntime()
     const packed = packLocal(pageId, { ...baseState, lastMetaAt: Math.max(page.updatedAt ?? 0, data.clockNow(), Date.now()) })
     if (!packed) throw new Error('Страница недоступна')
@@ -556,21 +570,7 @@ export const useShareStore = defineStore('share', () => {
       role: 'owner',
       createdAt: Date.now()
     }
-    bumpSession(pageId)
-    tooLargeHash.delete(pageId)
-    evictTransport(pageId)
-    knownSignatures.set(pageId, bindingSig(binding))
-    data.setPageShare(pageId, binding, {
-      etag: created.etag,
-      lastSyncedAt: Date.now(),
-      lastMetaHash: packed.metaHash,
-      lastMetaAt: packed.doc.metaAt,
-      lastDocHash: packed.docHash,
-      knownRecordIds: packed.doc.records.map(r => r.id),
-      roomGone: packed.doc.gone,
-      error: null,
-      newer: false
-    })
+    await attachOwner(page, binding, packed.doc, created.etag)
     return {
       binding,
       editLink: formatRelayShareLink(binding.roomId, binding.encKey, origin, binding.writeToken),
@@ -581,7 +581,7 @@ export const useShareStore = defineStore('share', () => {
   /** Probes a shared S3 bucket, uploads the encrypted page object, attaches the S3 binding, and optionally saves the bucket as default */
   async function createS3Share(pageId: Id, s3: S3Config, opts: { remember?: boolean } = {}): Promise<{ binding: S3ShareBinding }> {
     const page = data.pages[pageId]
-    if (!page || page.kind !== 'page' || page.deletedAt) throw new Error('Страница недоступна')
+    if (!page || page.kind !== 'page' || page.deletedAt || data.storageError) throw new Error('Страница недоступна')
     const cleanS3 = normalizeS3(s3)
     await probeSharedS3(cleanS3)
 
@@ -601,21 +601,7 @@ export const useShareStore = defineStore('share', () => {
       role: 'owner',
       createdAt: Date.now()
     }
-    bumpSession(pageId)
-    tooLargeHash.delete(pageId)
-    evictTransport(pageId)
-    knownSignatures.set(pageId, bindingSig(binding))
-    data.setPageShare(pageId, binding, {
-      etag,
-      lastSyncedAt: Date.now(),
-      lastMetaHash: packed.metaHash,
-      lastMetaAt: packed.doc.metaAt,
-      lastDocHash: packed.docHash,
-      knownRecordIds: packed.doc.records.map(r => r.id),
-      roomGone: packed.doc.gone,
-      error: null,
-      newer: false
-    })
+    await attachOwner(page, binding, packed.doc, etag)
     if (opts.remember) data.setShareS3Default(cleanS3)
     return { binding }
   }
@@ -650,7 +636,7 @@ export const useShareStore = defineStore('share', () => {
 
       const idPrefix = nextBinding.idPrefix ?? prev.idPrefix
       const latestState = data.shareStateOf(pageId) ?? emptyShareRuntime()
-      const latestPacked = packLocal(pageId, latestState, idPrefix)
+      const latestPacked = packLocal(pageId, latestState, idPrefix, resolved.doc)
       if (!latestPacked) return false
 
       const mergedLocalGone = { ...latestPacked.roomGone }
@@ -674,7 +660,7 @@ export const useShareStore = defineStore('share', () => {
       const expectedLocalDoc: SharedPageDoc = ignored.size
         ? { ...merged.mergedDoc, records: merged.mergedDoc.records.filter(r => !ignored.has(r.id)) }
         : merged.mergedDoc
-      const applied = await data.applySharedMerge(pageId, merged, {
+      const applied = await data.applySharedMerge(pageId, merged, latestState.etag, {
         etag: resolved.etag,
         lastSyncedAt: Date.now(),
         lastMetaHash: mergedMetaHash,
@@ -689,7 +675,7 @@ export const useShareStore = defineStore('share', () => {
     }
 
     knownSignatures.set(pageId, bindingSig(nextBinding))
-    data.setPageShare(pageId, nextBinding)
+    await data.setPageShare(pageId, nextBinding)
     void syncPage(pageId, { manual: true })
     return true
   }
@@ -800,18 +786,25 @@ export const useShareStore = defineStore('share', () => {
     return { pageId: page.id }
   }
 
-  /** Generates a serverless `#snapshot=` URL for a page (excludes deleted records) */
-  async function makeSnapshotLink(pageId: Id, origin?: string): Promise<{ link: string, token: string }> {
+  function snapshotOf(pageId: Id): SharedPageDoc {
     const page = data.pages[pageId]
     if (!page || page.kind !== 'page') throw new Error('Страница недоступна')
     const pageRecords = Object.values(data.storedRecords).filter(r => r.pageId === pageId && !r.deletedAt)
-    const doc = packSharedPage(page, pageRecords, {
+    return packSharedPage(page, pageRecords, {
       metaAt: page.updatedAt ?? Date.now(),
-      nameOf: data.nameOf,
+      nameOf: sharedName,
       includeDeleted: false,
       idPrefix: data.shareOf(pageId)?.idPrefix
     })
-    const token = await encodeSnapshotToken(doc)
+  }
+
+  function savePersonalCopy(pageId: Id) {
+    return saveSnapshotCopy(snapshotOf(pageId))
+  }
+
+  /** Generates a serverless `#snapshot=` URL for a page (excludes deleted records) */
+  async function makeSnapshotLink(pageId: Id, origin?: string): Promise<{ link: string, token: string }> {
+    const token = await encodeSnapshotToken(snapshotOf(pageId))
     return { token, link: formatSnapshotLink(token, originNow(origin)) }
   }
 
@@ -823,22 +816,38 @@ export const useShareStore = defineStore('share', () => {
     const transport = transportFor(pageId, binding)
     if (binding.role === 'owner' && transport.revoke) {
       await transport.revoke()
+      if (data.shareOf(pageId)?.roomId !== binding.roomId) return
     }
     reachFails.delete(pageId)
     tooLargeHash.delete(pageId)
     evictTransport(pageId)
     knownSignatures.delete(pageId)
-    data.setPageShare(pageId, null)
+    await data.setPageShare(pageId, null)
+  }
+
+  function pauseShare(pageId: Id) {
+    if (data.shareOf(pageId)?.role !== 'owner') return
+    bumpSession(pageId)
+    data.patchShareState(pageId, { paused: true })
+  }
+
+  function resumeShare(pageId: Id) {
+    if (!data.shareStateOf(pageId)?.paused) return
+    data.patchShareState(pageId, { paused: false, error: null })
   }
 
   /** Detaches local sync for a shared page (collaborator leaving, or cleaning up after owner revoked), keeping the local copy */
   function detachShare(pageId: Id) {
+    if (data.shareOf(pageId)?.role === 'owner' && stateOf(pageId)?.error !== 'revoked') {
+      pauseShare(pageId)
+      return
+    }
     bumpSession(pageId)
     reachFails.delete(pageId)
     tooLargeHash.delete(pageId)
     evictTransport(pageId)
     knownSignatures.delete(pageId)
-    data.setPageShare(pageId, null)
+    void data.setPageShare(pageId, null)
   }
 
   let activeOwner: symbol | null = null
@@ -917,9 +926,6 @@ export const useShareStore = defineStore('share', () => {
     window.addEventListener('offline', () => {
       online.value = false
     })
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && leader) void syncAll()
-    })
 
     // Fast 5s poll strictly for the currently open shared page
     setInterval(() => {
@@ -941,9 +947,44 @@ export const useShareStore = defineStore('share', () => {
       leader = true
       if (sharedPageIds.value.length) void syncAll()
     }
-    const locks = (navigator as Navigator & { locks?: LockManager }).locks
-    if (locks?.request) void locks.request('cerulean-share-sync', () => new Promise<void>(() => lead())).catch(lead)
-    else lead()
+    let turn: AbortController | undefined
+    function release() {
+      if (leader) {
+        for (const id of inFlight.keys()) {
+          bumpSession(id)
+          rerun.delete(id)
+        }
+      }
+      leader = false
+      turn?.abort()
+      turn = undefined
+    }
+    function followVisibility() {
+      if (document.visibilityState === 'hidden') {
+        release()
+        return
+      }
+      if (turn) return
+      turn = new AbortController()
+      const { signal } = turn
+      if (!navigator.locks?.request) {
+        lead()
+        return
+      }
+      // Abort cancels a queued request. After acquisition the callback itself must release the lock.
+      void navigator.locks.request('cerulean-share-sync', { signal }, async () => {
+        if (signal.aborted) return
+        const released = new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+        lead()
+        await released
+      }).catch(() => {
+        if (!signal.aborted) lead()
+      })
+    }
+    document.addEventListener('visibilitychange', followVisibility)
+    window.addEventListener('pagehide', release)
+    window.addEventListener('pageshow', followVisibility)
+    followVisibility()
   }
 
   return {
@@ -972,6 +1013,9 @@ export const useShareStore = defineStore('share', () => {
     joinRelayShare,
     joinS3Share,
     saveSnapshotCopy,
+    savePersonalCopy,
+    pauseShare,
+    resumeShare,
     makeSnapshotLink,
     revokeShare,
     detachShare

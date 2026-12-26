@@ -13,6 +13,9 @@ import type { Creation, Publication, Save, SyncEntity, SystemEditEntry } from '.
 
 /** Opening a page is not a change to sync: it rides along with the page's next change */
 const QUIET_PAGE = new Set(['seenAt', 'openedAt'])
+// Only local layout and bookkeeping survive a read-only lock. A mixed patch is rejected as a unit.
+const PERSONAL_PAGE = new Set([...QUIET_PAGE, 'sectionId', 'order', 'homeOrder', 'favorite', 'description', 'departmentMemory', 'deletedAt'])
+const PERSONAL_RECORD = new Set(['favorite', 'openedAt', 'guesses', 'via', 'seed'])
 
 export interface EntityActionsContext {
   pages: Ref<Record<Id, Page>>
@@ -63,6 +66,7 @@ export function createEntityActions(ctx: EntityActionsContext) {
   }
 
   function createPage(init: Partial<Page> = {}): Page {
+    if (init.id && isReadonlyPage(init.id)) throw new Error('Страница доступна только для просмотра')
     const page = makePage(init, livePages.value)
     pages.value[page.id] = page
     save('pages', page, 'create')
@@ -71,7 +75,7 @@ export function createEntityActions(ctx: EntityActionsContext) {
 
   function updatePage(id: Id, patch: Partial<Page>) {
     const page = pages.value[id]
-    if (!page) return
+    if (!page || (isReadonlyPage(id) && !Object.keys(patch).every(k => PERSONAL_PAGE.has(k)))) return
     const was = page.title
     Object.assign(page, patch)
     const visit = Object.keys(patch).every(k => QUIET_PAGE.has(k))
@@ -118,6 +122,10 @@ export function createEntityActions(ctx: EntityActionsContext) {
   // ---------- records ----------
 
   function addRecord(init: Partial<Rec> & Pick<Rec, 'pageId' | 'text'>, mode: Creation = 'create'): Rec {
+    const previous = init.id && records.value[init.id]
+    if (isReadonlyPage(init.pageId) || (previous && isReadonlyPage(previous.pageId))) {
+      throw new Error('Страница доступна только для просмотра')
+    }
     const siblings = init.parentId ? subitemsOf(init.parentId) : recordsOf(init.pageId)
     // Subitems go to the end, records of a page on top
     const order = init.parentId ? siblings.reduce((m, r) => Math.max(m, r.order), -1) + 1 : topOrder(siblings)
@@ -135,7 +143,7 @@ export function createEntityActions(ctx: EntityActionsContext) {
 
   /** Templates and selected lines from a note append rows in the order shown. */
   function addGeneratedRows(pageId: Id, parentId: Id | null, items: Pick<Rec, 'text' | 'due'>[], via: Rec['via'] = 'manual') {
-    if (!items.length) return []
+    if (!items.length || isReadonlyPage(pageId)) return []
     const host = pages.value[pageId]
     if (parentId && host?.kind === 'page' && !host.hasSubitems) {
       host.hasSubitems = true
@@ -146,9 +154,14 @@ export function createEntityActions(ctx: EntityActionsContext) {
     return items.map(({ text, due }) => addRecord({ pageId, parentId, text, due, via, order: order++ }, 'inline').id)
   }
 
+  function canPatch(rec: Rec, patch: Partial<Rec>) {
+    if (isReadonlyPage(rec.pageId)) return Object.keys(patch).every(k => PERSONAL_RECORD.has(k))
+    return patch.pageId === undefined || !isReadonlyPage(patch.pageId)
+  }
+
   function updateRecord(id: Id, patch: Partial<Rec>) {
     const rec = records.value[id]
-    if (!rec) return
+    if (!rec || !canPatch(rec, patch)) return
     const was = rec.text
     const oldPage = rec.pageId
     Object.assign(rec, patch)
@@ -156,7 +169,8 @@ export function createEntityActions(ctx: EntityActionsContext) {
     const systemEdit = oldPage === rec.pageId && system.size
       ? { pages: system, fields: Object.keys(patch) as (keyof Rec)[] }
       : undefined
-    saveMany('records', [rec], 'edit', systemEdit)
+    const personal = Object.keys(patch).every(key => PERSONAL_RECORD.has(key))
+    saveMany('records', [rec], personal ? 'personal' : 'edit', systemEdit)
     if (patch.pageId !== undefined && patch.pageId !== oldPage) {
       const children = descendants([id]).slice(1).filter(r => r.pageId !== rec.pageId)
       for (const child of children) child.pageId = rec.pageId
@@ -176,7 +190,7 @@ export function createEntityActions(ctx: EntityActionsContext) {
 
     for (const [id, patch] of patches) {
       const rec = records.value[id]
-      if (!rec) continue
+      if (!rec || !canPatch(rec, patch)) continue
       const was = rec.text
       const oldPage = rec.pageId
       Object.assign(rec, patch)
@@ -191,7 +205,7 @@ export function createEntityActions(ctx: EntityActionsContext) {
     if (!updated.length) return
 
     for (const [id, patch] of patches) {
-      if (patch.pageId === undefined) continue
+      if (patch.pageId === undefined || !touchedIds.has(id)) continue
       const rec = records.value[id]
       if (!rec) continue
       for (const child of descendants([id]).slice(1)) {

@@ -43,7 +43,7 @@ export function useCreatePage() {
     const same = data.livePages.find(p =>
       (p.kind === 'page' || p.kind === 'inbox')
       && !onlyCollects(p)
-      && !share.isReadonly(p.id)
+      && !share.isShared(p.id)
       && p.title.trim().toLowerCase() === low
     )
     if (same) return same

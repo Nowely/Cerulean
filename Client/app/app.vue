@@ -4,6 +4,7 @@ import { useColorMode, useRoute, useRouter } from '#imports'
 import { useDataStore } from '~/stores/data'
 import { useCloudStore } from '~/stores/cloud'
 import { useShareStore } from '~/stores/share'
+import { captureInviteHash, takeInviteHash } from '~/utils/inviteHash'
 import { captureSyncHash } from '~/composables/usePendingSyncShare'
 import { capturePageShareHash } from '~/composables/usePendingPageShare'
 import AppShell from '~/components/shell/AppShell.vue'
@@ -17,24 +18,31 @@ const route = useRoute()
 const router = useRouter()
 const colorMode = useColorMode()
 
-// Immediately capture and scrub any incoming #sync=, #s3=, or #snapshot= hash from the address bar before data loads
-let incomingSync = captureSyncHash()
-let incomingPageShare = capturePageShareHash()
-
-function openCapturedSync() {
-  void router.replace({ path: '/settings', query: { sync: null } })
+function captureIncoming(): 'page' | 'sync' | undefined {
+  captureInviteHash()
+  const item = takeInviteHash()
+  if (!item) return
+  const { hash, pathname } = item
+  if (hash.startsWith('#sync=')) {
+    if (captureSyncHash(hash)) return 'sync'
+  } else if (capturePageShareHash(hash, pathname)) {
+    return 'page'
+  }
 }
 
-function openCapturedPageShare() {
-  if (route.path !== '/share') void router.replace({ path: '/share' })
+function openInvite(kind: ReturnType<typeof captureIncoming>) {
+  if (kind === 'sync') void router.replace({ path: '/settings', query: { sync: null } })
+  if (kind === 'page' && route.path !== '/share') void router.replace({ path: '/share' })
 }
 
+let incoming = captureIncoming()
 function onHashChange() {
-  if (captureSyncHash()) openCapturedSync()
-  else if (capturePageShareHash()) openCapturedPageShare()
+  incoming = captureIncoming()
+  if (data.ready) openInvite(incoming)
 }
 
 onMounted(async () => {
+  window.addEventListener('popstate', captureInviteHash, true)
   window.addEventListener('hashchange', onHashChange)
   await data.init({ demo: route.query.demo !== undefined })
   // Sync (when connected) starts once the data is read; the theme follows the person too, through color-mode
@@ -45,16 +53,11 @@ onMounted(async () => {
     }
   })
   share.start()
-  if (incomingSync) {
-    incomingSync = null
-    openCapturedSync()
-  } else if (incomingPageShare) {
-    incomingPageShare = null
-    openCapturedPageShare()
-  }
+  openInvite(incoming)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('popstate', captureInviteHash, true)
   window.removeEventListener('hashchange', onHashChange)
 })
 </script>

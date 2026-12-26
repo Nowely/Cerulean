@@ -158,7 +158,7 @@ describe('mergeSharedDocs per-record LWW, personal layout safety, and move-out t
     const here = packSharedPage(localPage, [milkLocal, breadLocal], { metaAt: 1000 })
 
     // Partner renamed the page, kept milk old, and added Eggs
-    const remotePage = makeShopPage({ title: 'Покупки · Суббота' })
+    const remotePage = makeShopPage({ title: 'Покупки · Суббота', views: [listView('Новый вид'), ...localPage.views] })
     const milkRemote = makeRec({ id: 'r_milk', text: 'Молоко', done: false, updatedAt: 1000 })
     const eggsRemote = makeRec({ id: 'r_eggs', text: 'Яйца', done: false, updatedAt: 2500 })
     const there = packSharedPage(remotePage, [milkRemote, breadLocal, eggsRemote], { metaAt: 2200 })
@@ -176,6 +176,9 @@ describe('mergeSharedDocs per-record LWW, personal layout safety, and move-out t
     expect(res.pageUpdate?.favorite).toBe(7)
     expect(res.pageUpdate?.sectionId).toBe('sec_my')
     expect(res.pageUpdate?.description).toBe('Моё')
+    expect(res.pageUpdate?.views[0]?.from).toBeUndefined()
+    expect(res.pageUpdate?.views[1]).toMatchObject({ from: 'pick', pages: ['p_private_other'] })
+    expect(JSON.stringify(res.mergedDoc)).not.toContain('p_private_other')
 
     // Remote eggs taken locally with exact remote updatedAt
     expect(res.takeRecords.map(r => r.id)).toEqual(['r_eggs'])
@@ -187,6 +190,20 @@ describe('mergeSharedDocs per-record LWW, personal layout safety, and move-out t
     const mergedEggs = res.mergedDoc.records.find(r => r.id === 'r_eggs')!
     expect(mergedMilk.done).toBe(true)
     expect(mergedEggs.text).toBe('Яйца')
+  })
+
+  it('takes newer room content with identical personal stamps regardless of device clock order', () => {
+    const page = makeShopPage()
+    const binding: RelayShareBinding = { kind: 'relay', roomId: 'room', role: 'editor', encKey: 'example', createdAt: 1 }
+    const shares = { [page.id]: { binding, updatedAt: 1 } }
+    const a = makeRec({ updatedAt: 500, contentUpdatedAt: 200, favorite: 3, personalUpdatedAt: 300 })
+    const b = { ...a, updatedAt: 400, contentUpdatedAt: 250, text: 'Новый текст' }
+    const side = (record: Rec) => ({ ...emptySide(), shares, records: [record] })
+    const result = mergeSides(side(a), side(b))
+    const merged = result.take.records[0]!
+    expect(merged).toMatchObject({ favorite: 3, contentUpdatedAt: 250, text: b.text })
+    expect(mergeSides(side(b), side(a)).take.records).toEqual([merged])
+    expect(mergeSides(side(merged), side(merged)).ahead).toBe(false)
   })
 
   it('emits a room tombstone without clobbering a record moved out to a private page', () => {
