@@ -291,10 +291,16 @@ export interface Rec {
   order: number
   favorite: number | null
   openedAt?: number
+  /** Favorite and other personal fields can change independently of the shared content. */
+  personalUpdatedAt?: number
+  /** Shared content timestamp when a later personal edit advanced updatedAt. */
+  contentUpdatedAt?: number
   deletedAt: number | null
   /** See `Page.updatedAt` */
   updatedAt?: number
 }
+
+export const recordContentAt = (rec: Rec) => rec.contentUpdatedAt ?? rec.updatedAt ?? rec.addedAt ?? 0
 
 export interface Section {
   id: Id

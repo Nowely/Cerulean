@@ -1,6 +1,7 @@
 // Actions on records with the one-tap fix: deleting shows a toast with «Отменить»
 import type { Id, Rec } from '~/domain/types'
 import { useDataStore, type MovePlan } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useJournalStore, type Choice } from '~/stores/journal'
 import { count, into, RECORD_FORMS } from '~/domain/text'
@@ -9,9 +10,15 @@ import { useNotify } from './useNotify'
 
 export function useRecordActions() {
   const data = useDataStore()
+  const share = useShareStore()
   const ui = useUiStore()
   const journal = useJournalStore()
   const notify = useNotify()
+
+  function isWritableRecord(id: Id): boolean {
+    const rec = data.records[id]
+    return Boolean(rec && !rec.deletedAt && !share.isReadonly(rec.pageId))
+  }
 
   async function runUndo(undo: () => Promise<boolean>, attempted?: Promise<boolean>) {
     try {
@@ -39,7 +46,7 @@ export function useRecordActions() {
   }
 
   function remove(ids: Id[]) {
-    const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
+    const list = [...new Set(ids)].filter(isWritableRecord)
     if (!list.length) return
     const { total, trashed } = data.recordScope(list)
     const removed = total - trashed
@@ -74,7 +81,7 @@ export function useRecordActions() {
   }
 
   function prepareTriage(ids: Id[]) {
-    const move = data.prepareMove(ids)
+    const move = data.prepareMove(ids.filter(isWritableRecord))
     return async (choices: Map<Id, Id>): Promise<'moved' | 'stale' | 'retry'> => {
       const result = await applyMove(move, choices)
       if (result && typeof result !== 'string') {
@@ -87,7 +94,7 @@ export function useRecordActions() {
 
   /** «Переместить»: only the chosen records and their subitems move. */
   function move(ids: Id[], opts?: { onMoved?: () => void }) {
-    const list = [...new Set(ids)].filter(id => data.records[id] && !data.records[id]?.deletedAt)
+    const list = [...new Set(ids)].filter(isWritableRecord)
     const first = list.length ? data.records[list[0]!] : undefined
     if (!first) return
     const allSamePage = list.every(id => data.records[id]?.pageId === first.pageId)

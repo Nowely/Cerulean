@@ -17,7 +17,7 @@ import AddRow from '../common/AddRow.vue'
 import DatePicker from './DatePicker.vue'
 import TemplateSub from './TemplateSub.vue'
 
-const props = defineProps<{ tpl: RecTemplate, page: Page }>()
+const props = defineProps<{ tpl: RecTemplate, page: Page, readonly?: boolean }>()
 const data = useDataStore()
 const ui = useUiStore()
 const today = useToday()
@@ -25,7 +25,7 @@ const openDateProp = ref<Id | null>(null)
 
 const titleField = useTemplateRef<InstanceType<typeof TitleField>>('titleField')
 watch([() => ui.focusTitle, titleField], async ([id, field]) => {
-  if (id !== props.tpl.id || !field) return
+  if (props.readonly || id !== props.tpl.id || !field) return
   ui.focusTitle = null
   await nextTick()
   field.focus()
@@ -37,6 +37,7 @@ const editableProps = computed(() =>
 const values = computed(() => props.tpl.values ?? {})
 
 function setVal(propId: Id, val: Rec['values'][Id]) {
+  if (props.readonly) return
   const next = { ...values.value }
   if (val === null || val === undefined || val === '' || val === false) delete next[propId]
   else next[propId] = val
@@ -55,22 +56,26 @@ function dateLabel(prop: PropDef): string {
 }
 
 const subs = computed(() => props.tpl.subs)
-const showSubs = computed(() => data.pageHasSubitems(props.page) || subs.value.length > 0)
+const showSubs = computed(() => subs.value.length > 0 || (!props.readonly && data.pageHasSubitems(props.page)))
 const rows: (InstanceType<typeof TemplateSub> | null)[] = []
 const keepRow = (i: number, el: unknown) => {
   rows[i] = el as InstanceType<typeof TemplateSub> | null
 }
 function addSub(text: string) {
+  if (props.readonly) return
   data.updateTemplate(props.tpl.id, { subs: [...subs.value, text] })
 }
 function save(i: number, text: string) {
+  if (props.readonly) return
   data.updateTemplate(props.tpl.id, { subs: subs.value.map((s, j) => j === i ? text : s) })
 }
 function remove(i: number) {
+  if (props.readonly) return
   data.updateTemplate(props.tpl.id, { subs: subs.value.filter((_, j) => j !== i) })
 }
 /** Alt+↑/↓: the subitem, with its edit, one place up or down; the caret goes with it */
 async function move(i: number, by: -1 | 1, text: string) {
+  if (props.readonly) return
   const to = i + by
   if (to < 0 || to >= subs.value.length) return
   const list = [...subs.value]
@@ -100,12 +105,19 @@ async function move(i: number, by: -1 | 1, text: string) {
           />
         </span>
         <TitleField
+          v-if="!readonly"
           ref="titleField"
           :value="tpl.name"
           label="Название шаблона"
           required
           @save="t => data.updateTemplate(tpl.id, { name: t })"
         />
+        <h1
+          v-else
+          class="min-w-0 flex-1 break-words text-title text-highlighted"
+        >
+          {{ tpl.name }}
+        </h1>
       </div>
       <p class="mt-1 text-13 text-toned">
         Шаблон для новых записей на странице «{{ page.title || 'Без названия' }}»
@@ -135,34 +147,56 @@ async function move(i: number, by: -1 | 1, text: string) {
             v-if="p.type === 'checkbox'"
             :checked="values[p.id] === true"
             :label="p.name"
+            :static="readonly"
             size="sm"
             hit="tight"
-            class="-ml-2"
-            @toggle="setVal(p.id, values[p.id] !== true)"
+            :class="readonly ? '' : '-ml-2'"
+            @toggle="!readonly && setVal(p.id, values[p.id] !== true)"
           />
           <div
             v-else-if="p.type === 'select'"
             class="flex flex-wrap items-center gap-1 py-0.5"
           >
-            <button
-              v-for="opt in p.options ?? []"
-              :key="opt.id"
-              type="button"
-              class="cursor-pointer rounded-opt transition-opacity"
-              :class="values[p.id] === opt.id ? 'opacity-100 ring-1 ring-accent' : 'opacity-65 hover:opacity-100'"
-              :aria-pressed="values[p.id] === opt.id"
-              @click="setVal(p.id, values[p.id] === opt.id ? null : opt.id)"
-            >
+            <template v-if="readonly">
               <OptionPill
+                v-for="opt in (p.options ?? []).filter(o => values[p.id] === o.id)"
+                :key="opt.id"
                 :name="opt.name"
                 :color="optionColor(p.options ?? [], opt)"
               />
-            </button>
-            <span
-              v-if="!(p.options ?? []).length"
-              class="text-record text-dimmed lg:text-sm"
-            >Нет вариантов</span>
+              <span
+                v-if="!(p.options ?? []).some(o => values[p.id] === o.id)"
+                class="text-record text-dimmed lg:text-sm"
+              >Пусто</span>
+            </template>
+            <template v-else>
+              <button
+                v-for="opt in p.options ?? []"
+                :key="opt.id"
+                type="button"
+                class="cursor-pointer rounded-opt transition-opacity"
+                :class="values[p.id] === opt.id ? 'opacity-100 ring-1 ring-accent' : 'opacity-65 hover:opacity-100'"
+                :aria-pressed="values[p.id] === opt.id"
+                @click="setVal(p.id, values[p.id] === opt.id ? null : opt.id)"
+              >
+                <OptionPill
+                  :name="opt.name"
+                  :color="optionColor(p.options ?? [], opt)"
+                />
+              </button>
+              <span
+                v-if="!(p.options ?? []).length"
+                class="text-record text-dimmed lg:text-sm"
+              >Нет вариантов</span>
+            </template>
           </div>
+          <span
+            v-else-if="p.type === 'date' && readonly"
+            class="text-record lg:text-sm"
+            :class="values[p.id] ? 'text-highlighted' : 'text-dimmed'"
+          >
+            {{ dateLabel(p) }}
+          </span>
           <AdaptiveOverlay
             v-else-if="p.type === 'date'"
             :open="openDateProp === p.id"
@@ -187,6 +221,13 @@ async function move(i: number, by: -1 | 1, text: string) {
               @close="openDateProp = null"
             />
           </AdaptiveOverlay>
+          <span
+            v-else-if="readonly"
+            class="truncate text-record lg:text-sm"
+            :class="values[p.id] !== undefined && values[p.id] !== null && values[p.id] !== '' ? 'text-highlighted' : 'text-dimmed'"
+          >
+            {{ values[p.id] !== undefined && values[p.id] !== null && values[p.id] !== '' ? `${values[p.id]}${p.unit ? ` ${p.unit}` : ''}` : 'Пусто' }}
+          </span>
           <input
             v-else-if="p.type === 'number'"
             type="text"
@@ -212,7 +253,10 @@ async function move(i: number, by: -1 | 1, text: string) {
 
     <div class="mx-4 mt-3.5 border-t border-line lg:mx-0 lg:mt-4" />
 
-    <div class="body-target relative isolate mx-4 mt-3 mb-1.5 lg:mx-0 lg:mt-4">
+    <div
+      class="relative isolate mx-4 mt-3 mb-1.5 lg:mx-0 lg:mt-4"
+      :class="{ 'body-target': !readonly }"
+    >
       <BodyField
         :key="tpl.id"
         :owner="{ kind: 'template', id: tpl.id }"
@@ -220,6 +264,7 @@ async function move(i: number, by: -1 | 1, text: string) {
         placeholder="Заметка шаблона…"
         label="Заметка"
         :context="tpl.name"
+        :editable="!readonly"
       />
     </div>
 
@@ -239,7 +284,19 @@ async function move(i: number, by: -1 | 1, text: string) {
           v-for="(s, i) in subs"
           :key="i"
         >
+          <div
+            v-if="readonly"
+            class="flex min-h-10 items-center gap-2.5 px-4 text-record text-highlighted lg:px-0"
+          >
+            <CheckBox
+              :checked="false"
+              size="sm"
+              static
+            />
+            <span class="min-w-0 flex-1 break-words">{{ s }}</span>
+          </div>
           <TemplateSub
+            v-else
             :ref="el => keepRow(i, el)"
             :text="s"
             @save="t => save(i, t)"
@@ -249,6 +306,7 @@ async function move(i: number, by: -1 | 1, text: string) {
         </li>
       </ul>
       <AddRow
+        v-if="!readonly"
         label="Подпункт"
         :class="subs.length ? 'pt-0.5' : 'pt-1'"
         @add="addSub"

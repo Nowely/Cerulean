@@ -95,6 +95,7 @@ export function useBodyCut(ctx: BodyCutContext) {
     const rec = owner.kind === 'record' ? data.records[owner.id] : undefined
     const page = owner.kind === 'page' ? data.pages[owner.id] : undefined
     if ((!rec && !page) || (rec && recordDepth(data.records, rec.id) >= MAX_RECORD_DEPTH)) return
+    if (data.isReadonlyPage(rec?.pageId ?? owner.id)) return
     const cut = cutSelection()
     if (!cut) return
     const made = data.addRecord({ pageId: rec?.pageId ?? owner.id, parentId: rec?.id ?? null, text: cut.text }, 'inline')

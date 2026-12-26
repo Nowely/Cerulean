@@ -5,6 +5,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from '#imports'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useToday } from '~/composables/useNow'
 import { usePeek } from '~/composables/usePeek'
 import { useRecordActions } from '~/composables/useRecordActions'
@@ -21,6 +22,7 @@ const props = defineProps<{
 }>()
 
 const data = useDataStore()
+const share = useShareStore()
 const today = useToday()
 const peek = usePeek()
 const router = useRouter()
@@ -32,6 +34,7 @@ function matchesOwnerQuery(r: Rec) {
 }
 
 const todayGroups = computed(() => groupByDue(dueToday(data.liveRecords, today.value, data.leaving).filter(matchesOwnerQuery), today.value))
+const writableOverdue = computed(() => (todayGroups.value.find(g => g.key === 'late')?.records ?? []).filter(r => !share.isReadonly(r.pageId)))
 const todayDoneOpen = ref(false)
 const todayDone = computed(() => {
   const key = dayKey(today.value)
@@ -41,10 +44,10 @@ const todayDone = computed(() => {
 })
 
 function rescueOverdue() {
-  const lateGroup = todayGroups.value.find(g => g.key === 'late')
-  if (!lateGroup?.records.length) return
-  const undo = data.bulkSetDue(lateGroup.records, { date: dayKey(today.value) })
-  recordActions.undoNotice(`Перенесено на сегодня: ${lateGroup.records.length}`, undo)
+  const targets = writableOverdue.value
+  if (!targets.length) return
+  const undo = data.bulkSetDue(targets, { date: dayKey(today.value) })
+  recordActions.undoNotice(`Перенесено на сегодня: ${targets.length}`, undo)
 }
 
 /**
@@ -62,6 +65,7 @@ function toggleWeek() {
 }
 
 function todayMenu(r: Rec): MenuItem[][] {
+  const readonly = share.isReadonly(r.pageId)
   const hostPage = data.pages[r.pageId]
   const openGroup: MenuItem[] = [
     { label: 'Открыть запись', icon: 'i-lucide-arrow-up-right', onSelect: () => void router.push(`/r/${r.id}`) },
@@ -69,14 +73,16 @@ function todayMenu(r: Rec): MenuItem[][] {
       ? [{ label: `Открыть страницу «${clip(hostPage.title || 'Без названия', 24)}»`, icon: 'i-lucide-file-text', onSelect: () => void router.push(`/p/${hostPage.id}`) }]
       : [])
   ]
-  const orgGroup: MenuItem[] = [
-    recordActions.favoriteItem(() => r),
-    ...(r.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => recordActions.move([r.id]) }])
-  ]
+  const orgGroup: MenuItem[] = readonly
+    ? []
+    : [
+        recordActions.favoriteItem(() => r),
+        ...(r.parentId ? [] : [{ label: 'Переместить на другую страницу', icon: 'i-lucide-folder-input', onSelect: () => recordActions.move([r.id]) }])
+      ]
   return [
     openGroup,
-    orgGroup,
-    [{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => recordActions.remove([r.id]) }]
+    ...(orgGroup.length ? [orgGroup] : []),
+    ...(readonly ? [] : [[{ label: 'Удалить', icon: 'i-lucide-trash-2', danger: true, onSelect: () => recordActions.remove([r.id]) }]])
   ]
 }
 </script>
@@ -95,7 +101,7 @@ function todayMenu(r: Rec): MenuItem[][] {
         {{ g.label }}
       </h3>
       <button
-        v-if="full && g.key === 'late' && g.records.length"
+        v-if="full && g.key === 'late' && writableOverdue.length"
         type="button"
         class="hit-44 relative cursor-pointer rounded-item px-2 py-0.5 text-13 font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
         @click="rescueOverdue"

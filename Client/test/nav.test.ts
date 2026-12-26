@@ -26,7 +26,7 @@ describe('the page picker (v22, U8, B31)', () => {
   it('lists every page once: «Открыто недавно», sections, «Системные»', async () => {
     const { data } = await fresh()
     const ideas = idOf(data, 'Идеи')
-    data.updatePage(ideas, { openedAt: Date.now() })
+    data.updatePage(ideas, { openedAt: Math.max(Date.now(), ...data.livePages.map(p => p.openedAt)) + 1 })
     const groups = pickerGroups({ pages: data.livePages, sections: data.sectionList })
     const all = titles(groups)
     expect(all.length).toBe(new Set(all).size)

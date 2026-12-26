@@ -13,6 +13,7 @@ import { useOnline } from '@vueuse/core'
 import type { Due, Id } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useJournalStore } from '~/stores/journal'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useNotify } from '~/composables/useNotify'
 import { applyUpdate, bannerHidden, updateStale } from '~/composables/useAppUpdate'
@@ -35,7 +36,7 @@ import { DOCK_LINE } from '~/composables/useDockEdge'
 import { useCollecting } from '~/composables/useCollecting'
 import { useCalendarDay } from '~/composables/useCalendarDay'
 import { useBoardStage } from '~/composables/useBoardStage'
-import { collects, firstDay, onlyCollects } from '~/domain/collect'
+import { collects, firstDay } from '~/domain/collect'
 import { collectingDestination, isChoosable } from '~/domain/picker'
 import { extractCapture } from '~/domain/capture'
 import type { RepeatSource } from '~/domain/repeat'
@@ -61,6 +62,7 @@ const props = withDefaults(defineProps<{
 const route = useRoute()
 const data = useDataStore()
 const journal = useJournalStore()
+const share = useShareStore()
 const ui = useUiStore()
 const notify = useNotify()
 const today = useToday()
@@ -89,14 +91,18 @@ const manualDue = ref<Due | null>(null)
 /** A dismissed model deadline belongs to the title it was read from. */
 const noModelDue = ref<string | null>(null)
 const desktopHome = computed(() => isDesktop.value && props.mode === 'home')
-/** Phone Home remembers the destination. On desktop both a manual choice and Авто last one send. */
-const picked = ref<Id | null>(props.mode === 'home' && !desktopHome.value ? ui.homePlace : null)
+/** Only a private destination is remembered on the phone. */
+const picked = ref<Id | null>(props.mode === 'home' && !desktopHome.value ? journal.rememberedPlace(ui.homePlace) : null)
 const auto = ref(false)
 watch(picked, (id) => {
-  if (props.mode === 'home' && !desktopHome.value) ui.homePlace = id
+  if (props.mode === 'home' && !desktopHome.value) ui.homePlace = journal.rememberedPlace(id)
 })
 
-const todo = computed(() => data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)))
+// A previously private destination may become shared while this field stays mounted.
+watch([picked, () => picked.value && share.isShared(picked.value)], ([id, shared], [before, wasShared]) => {
+  if (id === before && shared && !wasShared) picked.value = null
+})
+
 // The right pane only determines whether a send needs a notice.
 const rightPage = computed(() => {
   if (!desktopHome.value) return null
@@ -158,7 +164,7 @@ watch(title, (t) => {
 // ---------- where it goes ----------
 
 const page = computed(() => props.pageId ? data.pages[props.pageId] : undefined)
-const pickedLive = computed(() => picked.value && isChoosable(data.pages[picked.value]) ? picked.value : null)
+const pickedLive = computed(() => picked.value && isChoosable(data.pages[picked.value]) && !share.isReadonly(picked.value) ? picked.value : null)
 /** The view this page shows while it collects from other pages (v24): Авто chooses, unless it collects from one page */
 const collecting = useCollecting()
 const collectView = computed(() => {
@@ -188,10 +194,10 @@ const home = computed<{ pageId: Id, by: 'page' } | null>(() => {
   const v = collectView.value
   if (v) {
     const pageId = collectingDestination(v, data.pages)
-    return pageId ? { pageId, by: 'page' } : null
+    return pageId && !share.isShared(pageId) ? { pageId, by: 'page' } : null
   }
-  if (props.mode === 'page' && page.value && isChoosable(page.value)) return { pageId: page.value.id, by: 'page' }
-  if (props.mode === 'today' && todo.value) return { pageId: todo.value.id, by: 'page' }
+  if (props.mode === 'page' && page.value && isChoosable(page.value) && !share.isReadonly(page.value.id)) return { pageId: page.value.id, by: 'page' }
+  if (props.mode === 'today') return { pageId: journal.todayTarget.id, by: 'page' }
   return null
 })
 const place = computed<LineContext['place']>(() => pickedLive.value ? { pageId: pickedLive.value, by: 'user' } : home.value)
@@ -205,6 +211,7 @@ const byTemplate = ref<Id | null>(null)
 const modelOn = computed(() => journal.hasModel() && online.value)
 const ctx = computed<LineContext>(() => ({
   pages: journal.targets(),
+  choices: journal.choices,
   inboxId: data.inbox.id,
   now: today.value,
   place: place.value,
@@ -213,7 +220,8 @@ const ctx = computed<LineContext>(() => ({
   today: props.mode === 'today',
   skippedProps: skippedProps.value,
   day: manualDue.value ? null : day.value,
-  route: modelOn.value && data.settings.aiRoute !== false && !(desktopHome.value && place.value),
+  route: modelOn.value && data.settings.aiRoute !== false && props.mode !== 'today'
+    && !(place.value && (desktopHome.value || share.isShared(place.value.pageId))),
   split: modelOn.value && data.settings.aiSplit !== false,
   department: modelOn.value && data.settings.aiDepartment !== false
 }))
@@ -222,7 +230,7 @@ const local = computed(() => readLine(title.value, note.value, ctx.value))
 
 // ---------- the model reads after a pause in typing ----------
 
-const { fresh, modelDrafts, schedule, clear: clearReading } = useComposerReader({
+const { fresh, sharedRows, modelDrafts, schedule, clear: clearReading } = useComposerReader({
   title,
   note,
   noteOpen,
@@ -251,7 +259,7 @@ const chipSparkles = computed(() => props.mode === 'home' && modelOn.value && !p
 const autoRow = computed(() => props.mode === 'home' && modelOn.value && pop.value === 'main' ? { on: !place.value } : null)
 const targetTemplates = computed(() => chipPageObj.value?.templates ?? [])
 const template = computed(() => targetTemplates.value.find(t => t.id === byTemplate.value) ?? null)
-const chipName = computed(() => chipSparkles.value ? 'Авто' : chipPageObj.value?.title || 'Без названия')
+const chipName = computed(() => chipSparkles.value ? 'Авто' : data.destinationName(chipPageObj.value))
 
 const due = computed(() => manualDue.value ?? schedule.value?.due ?? null)
 const dueText = computed(() => {
@@ -410,7 +418,14 @@ function pick(id: Id) {
   pop.value = null
   if (typeof at === 'number') {
     const d = list.value?.drafts[at]
-    if (d) rows.value = { ...rows.value, [d.text]: id }
+    if (!d || !fresh.value) return
+    if (share.isShared(id)) {
+      sharedRows.value = { ...sharedRows.value, [at]: id }
+    } else {
+      const { [at]: _old, ...rest } = sharedRows.value
+      sharedRows.value = rest
+      rows.value = { ...rows.value, [d.text]: id }
+    }
   } else {
     auto.value = false
     byTemplate.value = null
@@ -818,12 +833,12 @@ function titleKey(e: KeyboardEvent) {
               </span>
               <span class="relative -mt-0.75">
                 <PlaceChip
-                  :name="data.pages[d.pageId]?.title || 'Без названия'"
+                  :name="data.destinationName(data.pages[d.pageId])"
                   :auto="d.by === 'auto' && d.pageId !== data.inbox.id"
                   small
                   data-places-chip
                   data-chip="row"
-                  :aria-label="`Куда: ${data.pages[d.pageId]?.title || 'Без названия'}. Выбрать другое место`"
+                  :aria-label="`Куда: ${data.destinationName(data.pages[d.pageId])}. Выбрать другое место`"
                   :aria-expanded="pop === i"
                   @click="togglePlaces(i)"
                 />

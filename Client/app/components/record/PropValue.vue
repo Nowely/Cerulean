@@ -39,6 +39,12 @@ const stockOpen = ref(false)
 const dueOpen = ref(false)
 const sessionOpen = computed(() => choosing.value || editing.value || stockOpen.value || dueOpen.value)
 watch(sessionOpen, on => emit('open-change', on))
+watch(() => props.readonly, (ro) => {
+  if (!ro) return
+  editing.value = false
+  choosing.value = false
+  stockOpen.value = false
+})
 onBeforeUnmount(() => {
   if (sessionOpen.value) emit('open-change', false)
 })
@@ -321,7 +327,7 @@ defineExpose({
     <button
       v-else
       type="button"
-      class="hit-y-44 relative flex min-h-8 min-w-0 cursor-pointer items-center truncate rounded-item px-2 text-left text-highlighted hover:bg-hover active:bg-pressed"
+      class="hit-y-44 relative flex min-h-8 min-w-0 cursor-pointer items-center truncate rounded-item px-2 text-left text-highlighted hover:bg-hover active:bg-pressed disabled:cursor-default disabled:hover:bg-transparent disabled:active:bg-transparent"
       :disabled="readonly"
       @click="edit"
     >
@@ -357,6 +363,22 @@ defineExpose({
     />
   </div>
 
+  <span
+    v-else-if="readonly"
+    class="flex min-w-0 items-center gap-1.5"
+    :class="[
+      text ? 'text-highlighted' : 'text-dimmed',
+      table ? 'min-h-8' : 'min-h-7'
+    ]"
+  >
+    <UIcon
+      v-if="!table"
+      :name="hasNorm ? 'i-lucide-package' : TYPE_ICONS[prop!.type]"
+      class="size-4 shrink-0"
+    />
+    <span class="min-w-0 break-words">{{ display || 'Пусто' }}</span>
+  </span>
+
   <button
     v-else
     type="button"
@@ -365,7 +387,6 @@ defineExpose({
       text ? 'text-highlighted' : 'text-toned',
       table ? '-ml-2 min-h-8 px-2' : '-mx-0.5 min-h-7 px-0.5'
     ]"
-    :disabled="readonly"
     :aria-label="`${prop?.name}: ${display || (prop?.type === 'url' ? 'Добавить ссылку' : 'Добавить')}`"
     @click="edit"
   >

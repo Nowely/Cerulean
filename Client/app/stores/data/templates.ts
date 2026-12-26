@@ -28,13 +28,14 @@ export interface TemplateActionsContext {
   setSettings: (patch: Partial<Settings>) => void
   follow: (id: Id, was: string, now: string) => void
   setBody: (owner: BodyOwner, doc: BodyDoc | null) => void
+  isReadonlyPage: (id: Id) => boolean
 }
 
 export function createTemplateActions(ctx: TemplateActionsContext) {
   const {
     pages, records, settings, livePages, recordsOf, subitemsOf,
     makePage, savePage, savePageWithRecords, updatePage, updateRecord,
-    addRecord, addGeneratedRows, setSettings, follow, setBody
+    addRecord, addGeneratedRows, setSettings, follow, setBody, isReadonlyPage
   } = ctx
 
   // ---------- page templates & Quick Start ----------
@@ -42,7 +43,7 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
   /** Populates a page with the interactive 3-view «Быстрый старт» showcase */
   function applyQuickStart(id: Id): Page | null {
     const page = pages.value[id]
-    if (!page || page.deletedAt || page.kind !== 'page') return null
+    if (!page || page.deletedAt || page.kind !== 'page' || isReadonlyPage(id)) return null
     const was = page.title
     const shopPage = livePages.value.find(p => p.id !== id && (p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки'))
     const todoPage = livePages.value.find(p => p.id !== id && (p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи'))
@@ -147,7 +148,7 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
       }
       if (opts.targetPageId) {
         const target = pages.value[opts.targetPageId]
-        if (!target || target.deletedAt || target.kind !== 'page') return null
+        if (!target || target.deletedAt || target.kind !== 'page' || isReadonlyPage(target.id)) return null
         const was = target.title
         Object.assign(target, applyTemplate(target, source.builtin), { autoGlyph: false, seenAt: now })
         savePage(target, 'edit')
@@ -165,7 +166,7 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
     if (!tpl || tpl.deletedAt || tpl.kind !== 'template') return null
     if (opts.targetPageId) {
       const target = pages.value[opts.targetPageId]
-      if (!target || target.deletedAt || target.kind !== 'page') return null
+      if (!target || target.deletedAt || target.kind !== 'page' || isReadonlyPage(target.id)) return null
       const was = target.title
       const { patch, records: created } = instantiatePageTemplate(tpl, target.id, { title: target.title, now })
       Object.assign(target, patch)
@@ -192,6 +193,7 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
 
   /** The page's templates, with `tpl` put in or taken out at its place */
   function placeTemplate(pageId: Id, tpl: RecTemplate, at: number | null) {
+    if (isReadonlyPage(pageId)) return
     const list = (pages.value[pageId]?.templates ?? []).filter(t => t.id !== tpl.id)
     if (at !== null) list.splice(Math.min(at, list.length), 0, tpl)
     updatePage(pageId, { templates: list })
@@ -204,7 +206,7 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
   function makeTemplate(recId: Id): { tpl: RecTemplate, page: Page, updated: boolean, undo: () => void } | null {
     const rec = records.value[recId]
     const page = rec && pages.value[rec.pageId]
-    if (!rec || !page) return null
+    if (!rec || !page || isReadonlyPage(page.id)) return null
     const list = page.templates ?? []
     const at = list.findIndex(t => t.name === rec.text)
     const had = list[at]
@@ -227,14 +229,14 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
 
   function updateTemplate(id: Id, patch: Partial<Omit<RecTemplate, 'id'>>) {
     const found = templateOf(id)
-    if (!found) return
+    if (!found || isReadonlyPage(found.page.id)) return
     updatePage(found.page.id, { templates: found.page.templates!.map(t => t.id === id ? { ...t, ...patch } : t) })
   }
 
   /** «Удалить шаблон» (medium): it goes at once and `undo` puts it back in its place; records made by it stay */
   function removeTemplate(id: Id): { tpl: RecTemplate, page: Page, undo: () => void } | null {
     const found = templateOf(id)
-    if (!found) return null
+    if (!found || isReadonlyPage(found.page.id)) return null
     const at = found.page.templates!.findIndex(t => t.id === id)
     placeTemplate(found.page.id, found.tpl, null)
     return { ...found, undo: () => placeTemplate(found.page.id, found.tpl, at) }
@@ -243,7 +245,7 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
   /** Creates a blank record template directly on a page so templates do not require creating a record first. */
   function createTemplate(pageId: Id, name = 'Новый шаблон'): RecTemplate | null {
     const page = pages.value[pageId]
-    if (!page || page.deletedAt || page.kind !== 'page') return null
+    if (!page || page.deletedAt || page.kind !== 'page' || isReadonlyPage(pageId)) return null
     const list = page.templates ?? []
     const tpl: RecTemplate = { id: uid('t'), name: name.trim() || 'Новый шаблон', body: null, subs: [] }
     placeTemplate(page.id, tpl, list.length)
@@ -254,7 +256,7 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
   function fillFromTemplate(recId: Id, tplId: Id) {
     const found = templateOf(tplId)
     const rec = records.value[recId]
-    if (!found || !rec) return []
+    if (!found || !rec || isReadonlyPage(rec.pageId)) return []
     const host = pages.value[rec.pageId]
     if (found.tpl.values && Object.keys(found.tpl.values).length && host) {
       const valid: Rec['values'] = {}
@@ -283,7 +285,7 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
   function createFromRecordTemplate(pageId: Id, tplId: Id): Rec | null {
     const page = pages.value[pageId]
     const tpl = page?.templates?.find(t => t.id === tplId)
-    if (!page || page.deletedAt || !tpl) return null
+    if (!page || page.deletedAt || !tpl || isReadonlyPage(pageId)) return null
     const rec = addRecord({ pageId: page.id, text: tpl.name || 'Новая запись', via: 'manual' }, 'inline')
     fillFromTemplate(rec.id, tpl.id)
     return records.value[rec.id] ?? rec

@@ -23,9 +23,13 @@ export function useInboxTriage(input: Rec[]) {
   const journal = useJournalStore()
   const records = sortRecords(input, 'manual')
   const move = useRecordActions().prepareTriage(records.map(r => r.id))
-  const targets = computed(() => journal.targets().filter(p => p.kind === 'page'))
+  const targets = computed(() => journal.choices.filter(p => p.kind === 'page'))
+  const automatic = computed(() => journal.targets().filter(p => p.kind === 'page'))
   const byId = computed(() => new Map(targets.value.map(p => [p.id, p])))
-  const destination = (row: TriageRow) => row.pageId ? byId.value.get(row.pageId) : undefined
+  const destination = (row: TriageRow) => {
+    if (!row.pageId || (row.source !== 'manual' && data.shareOf(row.pageId))) return undefined
+    return byId.value.get(row.pageId)
+  }
   const rows = ref<TriageRow[]>([])
   const moreCount = computed(() => Math.min(TRIAGE_BATCH, records.length - rows.value.length))
   const selected = computed(() => rows.value.filter(r => r.checked))
@@ -39,18 +43,18 @@ export function useInboxTriage(input: Rec[]) {
   function showMore() {
     const start = rows.value.length
     for (const rec of records.slice(start, start + TRIAGE_BATCH)) {
-      const pageId = rec.guesses?.find(id => byId.value.has(id))
-        ?? classify(rec.text, targets.value, data.learned).pageId
+      const pageId = rec.guesses?.find(id => byId.value.has(id) && !data.shareOf(id))
+        ?? classify(rec.text, automatic.value, data.learned).pageId
       rows.value.push({ rec, pageId, checked: !cleared && !!pageId, touched: false, source: pageId ? 'history' : 'manual' })
     }
   }
 
   async function refine(first: TriageRow[]) {
-    if (!targets.value.length || data.settings.aiRoute === false || !journal.hasModel() || navigator.onLine === false) return
+    if (!automatic.value.length || data.settings.aiRoute === false || !journal.hasModel() || navigator.onLine === false) return
     loading.value = true
     try {
       const answers = await askBatchTriage(
-        data.settings, first.map(({ rec }) => ({ id: rec.id, text: rec.text })), targets.value, controller.signal
+        data.settings, first.map(({ rec }) => ({ id: rec.id, text: rec.text })), automatic.value, controller.signal
       )
       if (controller.signal.aborted) return
       const suggestions = new Map(answers.map(a => [a.id, a.pageId]))
@@ -58,7 +62,7 @@ export function useInboxTriage(input: Rec[]) {
       for (const row of first) {
         const id = suggestions.get(row.rec.id)
         if (row.touched || id === undefined) continue
-        row.pageId = id && byId.value.has(id) ? id : null
+        row.pageId = id && byId.value.has(id) && !data.shareOf(id) ? id : null
         row.checked = !!row.pageId
         row.source = row.pageId ? 'ai' : 'manual'
       }

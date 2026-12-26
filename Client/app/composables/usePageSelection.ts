@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
 import type { Due, Id, Layout, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useToday } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
@@ -25,6 +26,7 @@ export interface PageSelectionContext {
 
 export function usePageSelection(ctx: PageSelectionContext) {
   const data = useDataStore()
+  const share = useShareStore()
   const today = useToday()
   const notify = useNotify()
   const recordActions = useRecordActions()
@@ -34,20 +36,29 @@ export function usePageSelection(ctx: PageSelectionContext) {
   const selectedIds = shallowRef<Set<Id>>(new Set())
   const lastSelectedId = ref<Id | null>(null)
 
+  function isWritableId(id: Id): boolean {
+    const rec = data.records[id]
+    return Boolean(rec && !rec.deletedAt && !share.isReadonly(rec.pageId))
+  }
+
   const visibleIds = computed<Id[]>(() => {
     if (!ctx.full.value || ctx.today.value || ctx.layout.value === 'calendar') return []
-    if (ctx.collecting.value && ctx.layout.value === 'list') return ctx.collectedRows.value.map(r => r.id)
-    return ctx.layoutVisibleIds.value
+    const raw = ctx.collecting.value && ctx.layout.value === 'list'
+      ? ctx.collectedRows.value.map(r => r.id)
+      : ctx.layoutVisibleIds.value
+    return raw.filter(isWritableId)
   })
   const canSelect = computed(() => ctx.full.value && !ctx.today.value && ctx.layout.value !== 'calendar' && visibleIds.value.length > 0)
 
   function startSelect(initialId?: Id) {
-    if (!ctx.full.value || ctx.today.value || ctx.layout.value === 'calendar') return
+    if (!canSelect.value) return
+    const seeded = initialId && isWritableId(initialId) ? initialId : undefined
+    if (initialId && !seeded) return
     const active = document.activeElement
     if (active instanceof HTMLElement && active.closest('input, textarea, [contenteditable="true"]')) active.blur()
     selecting.value = true
-    selectedIds.value = initialId ? new Set([initialId]) : new Set()
-    lastSelectedId.value = initialId ?? null
+    selectedIds.value = seeded ? new Set([seeded]) : new Set()
+    lastSelectedId.value = seeded ?? null
   }
 
   function exitSelection() {
@@ -67,6 +78,7 @@ export function usePageSelection(ctx: PageSelectionContext) {
   })
 
   function toggleSelect(id: Id, shiftKey = false) {
+    if (!isWritableId(id)) return
     const next = new Set(selectedIds.value)
     if (shiftKey && lastSelectedId.value && visibleIds.value.length) {
       const a = visibleIds.value.indexOf(lastSelectedId.value)
@@ -92,7 +104,9 @@ export function usePageSelection(ctx: PageSelectionContext) {
   }
 
   const selectedRecords = computed(() =>
-    [...selectedIds.value].map(id => data.records[id]).filter((r): r is Rec => Boolean(r && !r.deletedAt))
+    [...selectedIds.value]
+      .map(id => data.records[id])
+      .filter((r): r is Rec => Boolean(r && !r.deletedAt && !share.isReadonly(r.pageId)))
   )
   const buyStockConfig = computed(() => !ctx.collecting.value && ctx.view().stock?.mode === 'buy'
     ? (ctx.page().stocks ?? []).find(s => s.amountProp === ctx.view().stock?.amountProp && s.normProp === ctx.view().stock?.normProp)

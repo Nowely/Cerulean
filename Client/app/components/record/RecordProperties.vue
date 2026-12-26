@@ -22,6 +22,7 @@ const props = defineProps<{
   parent?: Rec
   full: boolean
   glance: boolean
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -36,8 +37,9 @@ const propSheets = usePropSheets()
 const PROP_FORMS: [string, string, string] = ['свойство', 'свойства', 'свойств']
 const SUBITEMS_KEY = '__subitems__'
 
+const locked = computed(() => props.glance || Boolean(props.readonly))
 const depth = computed(() => recordDepth(data.records, props.rec.id))
-const canAddSub = computed(() => props.full && depth.value < MAX_RECORD_DEPTH)
+const canAddSub = computed(() => props.full && !locked.value && depth.value < MAX_RECORD_DEPTH)
 const subs = computed(() => data.subitemsOf(props.rec.id))
 
 // A just-created empty property stays visible until its editor closes.
@@ -71,7 +73,7 @@ function isRowVisible(p: ListedProp): boolean {
 }
 const visibleRows = computed(() => cardProps.value.filter(isRowVisible))
 const hiddenRows = computed(() => cardProps.value.filter(p => !isRowVisible(p)))
-const renderedRows = computed(() => (!props.glance && showHidden.value) ? [...visibleRows.value, ...hiddenRows.value] : visibleRows.value)
+const renderedRows = computed(() => (!locked.value && showHidden.value) ? [...visibleRows.value, ...hiddenRows.value] : visibleRows.value)
 
 // Opt-in Notion-style Sub-items property (Вариант В); lists support at most 3 levels (depth 0, 1, 2)
 const subitemsEnabled = computed(() => pageHasSubitems(props.page, data.liveRecords))
@@ -86,7 +88,7 @@ const subitemsRowVisible = computed(() => {
 const subitemsHidden = computed(() => hasSubitemsProp.value && !subitemsRowVisible.value)
 const hiddenCount = computed(() => hiddenRows.value.length + (subitemsHidden.value ? 1 : 0))
 const showSubitemsRow = computed(() =>
-  (hasSubitemsProp.value && (subitemsRowVisible.value || (!props.glance && showHidden.value)))
+  (hasSubitemsProp.value && (subitemsRowVisible.value || (!locked.value && showHidden.value)))
   || labelMenuKey.value === SUBITEMS_KEY
   || labelMenuMountedKey.value === SUBITEMS_KEY
 )
@@ -207,7 +209,7 @@ function onLabelMenuClosed(key: Id) {
       >
         <!-- All card labels control visibility. Only page-defined properties can be edited or deleted. -->
         <AdaptiveOverlay
-          v-if="!glance && page"
+          v-if="!locked && page"
           :open="labelMenuKey === p.key"
           :title="p.name"
           width="w-60"
@@ -297,7 +299,7 @@ function onLabelMenuClosed(key: Id) {
             :rec="rec"
             :prop="p.prop"
             :due="p.key === 'due'"
-            :readonly="glance"
+            :readonly="locked"
             table
             @open-change="on => propOpenChange(p.key, on)"
             @closed="valueClosed(p.key)"
@@ -314,6 +316,7 @@ function onLabelMenuClosed(key: Id) {
         :subitems-display="subitemsDisplay"
         :full="full"
         :glance="glance"
+        :readonly="readonly"
         :can-add-sub="canAddSub"
         :label-menu-open="labelMenuKey === SUBITEMS_KEY"
         @label-open="v => onLabelMenuOpen(SUBITEMS_KEY, v)"
@@ -326,7 +329,7 @@ function onLabelMenuClosed(key: Id) {
 
     <!-- Inline Notion footer: expand hidden/empty properties + direct 1-tap new property catalog -->
     <div
-      v-if="!glance && (hiddenCount || page?.kind === 'page')"
+      v-if="!locked && (hiddenCount || page?.kind === 'page')"
       class="flex flex-wrap items-center gap-x-1 gap-y-2.5 lg:gap-y-0.5"
       :class="parent || renderedRows.length || showSubitemsRow ? 'mt-1.5 lg:mt-0.5' : ''"
     >

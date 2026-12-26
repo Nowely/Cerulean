@@ -1,6 +1,7 @@
 // Shared record completion toggle with consistent stock-norm, conflict, and recurring-reschedule notifications.
 import type { Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { formatDue } from '~/domain/dates'
 import { useNotify } from './useNotify'
@@ -11,11 +12,13 @@ const repeatNotices = new WeakMap<() => Promise<boolean>, number>()
 
 export function useToggleDone() {
   const data = useDataStore()
+  const share = useShareStore()
   const ui = useUiStore()
   const notify = useNotify()
   const { undoNotice, runUndo } = useRecordActions()
 
   return function toggleRecordDone(rec: Rec, opts: { page?: Page, view?: ViewDef, readonly?: boolean, purchase?: boolean } = {}) {
+    if (share.isReadonly(rec.pageId)) return
     const context = opts.purchase && !opts.readonly && !rec.parentId && opts.page && opts.view && (!opts.view.from || opts.view.from === 'self')
       ? { pageId: opts.page.id, viewId: opts.view.id }
       : undefined
