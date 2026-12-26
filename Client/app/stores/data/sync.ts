@@ -67,6 +67,9 @@ export interface SyncActionsContext {
 
 const NO_PENDING: { count: number, first: number | null } = Object.freeze({ count: 0, first: null })
 
+/** Background checks can update ETags and timestamps without changing the connection. */
+export const connectionIdentity = (m?: CloudMeta | null) => m ? [m.device, m.endpoint, m.region, m.bucket, m.keyId, m.secret] : null
+
 export function createSyncActions(ctx: SyncActionsContext) {
   const {
     pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, lastStamp, unsaved,
@@ -148,9 +151,6 @@ export function createSyncActions(ctx: SyncActionsContext) {
 
   // ---------- sync through a bucket (stores/cloud.ts runs it) ----------
 
-  // Check identity, allowing a background check to have refreshed only the ETag and timestamps.
-  const identity = (m?: CloudMeta | null) => m ? [m.device, m.endpoint, m.region, m.bucket, m.keyId, m.secret] : null
-
   async function disconnectCloud() {
     const expected = cloud.value
     if (!expected || !hasStorage() || isReplacing()) return null
@@ -159,7 +159,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
     const previous = await runBatch(async (writer, getMeta) => {
       const [id, saved] = await Promise.all([getMeta('datasetId'), getMeta('cloud')])
       const connection = saved as CloudMeta | null
-      if (id !== dataset || !same(identity(connection), identity(expected))) return null
+      if (id !== dataset || !same(connectionIdentity(connection), connectionIdentity(expected))) return null
       writer.setMeta('cloud', null)
       writer.setMeta('disconnectId', token)
       return connection
@@ -382,9 +382,9 @@ export function createSyncActions(ctx: SyncActionsContext) {
   /** Capture the dataset before the network probe. A wipe changes it even if sync was already off. */
   function beginConnect() {
     const initial = getDatasetId()
-    const previous = identity(cloud.value)
+    const previous = connectionIdentity(cloud.value)
     return async (connection: Omit<CloudMeta, 'synced' | 'system'>, there: Side) => {
-      const accept = (saved?: CloudMeta) => same(previous, identity(cloud.value)) && same(previous, identity(saved))
+      const accept = (saved?: CloudMeta) => same(previous, connectionIdentity(cloud.value)) && same(previous, connectionIdentity(saved))
       const result = await mergeBatch(accept, (writer, _latest, revision) => {
         const first = firstMerge({ ...side(), gone: clonePlain(gone.value) }, there)
         // Retire the bucket's duplicate starters without changing local tombstones before commit.

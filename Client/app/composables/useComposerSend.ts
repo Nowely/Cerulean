@@ -252,6 +252,10 @@ export function useComposerSend(opts: ComposerSendContext) {
       if (!data.discardRefusedFiling(filed.sent)) return
       returnDraft(filed, back)
       const retry = () => {
+        if (data.getDatasetId() !== filed.sent.dataset) {
+          notify('Данные изменились. Проверьте, куда добавить запись')
+          return
+        }
         if (back && JSON.stringify(snapshot()) === JSON.stringify(back)) send(false)
         else file(text, drafts, typed, templateId, column)
       }

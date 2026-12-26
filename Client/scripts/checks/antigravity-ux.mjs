@@ -182,6 +182,12 @@ export default [
     await p.locator('[data-composer-add]').click()
     await p.locator('[data-composer-add-menu]').getByRole('menuitem', { name: 'Завтра' }).click()
     expect(await text(p.locator('[data-date-chip]')) === 'завтра', 'manual date not shown')
+    await p.keyboard.press('Escape')
+    await card(p, 'Идеи').locator('a').tap()
+    await p.getByRole('link', { name: 'Главная', exact: true }).tap()
+    await deadline(p).waitFor()
+    expect(!await isFocused(titleBox(p)) && await text(mainChip(p)) === 'Покупки' && await text(deadline(p)) === 'завтра',
+      'returning to Home hid the manual destination or date, or raised the keyboard')
     await p.locator('[data-date-chip-clear]').click()
     await p.waitForTimeout(120)
     expect(!(await p.locator('[data-date-chip]').count()), 'date chip did not clear')

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
 import { applyView } from '~/domain/views'
-import { limitGroups } from '~/components/page/layouts/listTree'
+import { limitGroups, rootDropIndex } from '~/components/page/layouts/listTree'
 
 const NOW = new Date('2026-11-02T12:00:00').getTime()
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v, (key, value) => key === 'updatedAt' ? undefined : value))
@@ -117,6 +117,34 @@ describe('tree moves in grouped and sorted views', () => {
     expect(ids()).toEqual(before)
     expect(displayed()).toEqual(shown[0]!.records.map(r => r.id))
     expect(child.parentId).toBe(roots[0]!.id)
+  })
+
+  it('keeps the first hidden sibling after a root drop or outdent at the manual list boundary', () => {
+    const data = useDataStore()
+    const page = data.createPage({ title: 'Manual' })
+    const view = page.views[0]!
+    const add = (text: string, order: number, parentId: string | null = null) =>
+      data.addRecord({ pageId: page.id, text, order, parentId, addedAt: NOW - 1 })
+    const first = add('A', 1)
+    const child = add('Child', 1, first.id)
+    add('B', 2)
+    add('C', 2.5)
+    const fresh = add('D', 3)
+    data.updateRecord(fresh.id, { addedAt: NOW })
+    const groups = () => applyView(page, data.recordsOf(page.id), view, NOW)
+    const names = () => groups()[0]!.records.map(r => r.text)
+    const roots = groups()[0]!.records
+    const shown = limitGroups(groups(), { limit: 3, since: NOW, childrenOf: data.subitemsOf, foldedRecords: new Set() }).shown[0]!.records
+    expect(shown.map(r => r.text)).toEqual(['A', 'B', 'D'])
+    expect(rootDropIndex(shown, roots, first.id, 2)).toBe(3)
+    const index = rootDropIndex(shown, roots, first.id, 1)
+    const move = data.placeRecord(page.id, view.id, groups(), first.id, 'all', index)
+    expect(names()).toEqual(['B', 'A', 'C', 'D'])
+    expect(move?.undo()).toBe('restored')
+    const outdent = data.placeTreeRecord(page.id, view.id, groups(), child.id, null, 'all', 2, NOW)
+    expect(names()).toEqual(['A', 'B', 'Child', 'C', 'D'])
+    expect(outdent.ok && outdent.undo()).toBe('restored')
+    expect(names()).toEqual(['A', 'B', 'C', 'D'])
   })
 
   it('keeps a later property sort when undoing a drop from a built-in sort', () => {

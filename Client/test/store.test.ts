@@ -59,7 +59,7 @@ describe('data store', () => {
     expect(docText(bodyOf(steps[3]))).not.toContain('10 мин')
     expect(help).toContain('во «Входящие» на Главной')
     expect(data.liveRecords.every(r => r.due === null)).toBe(true)
-    expect(docText(bodyOf(steps[1]))).toContain('«Добавить срок»')
+    expect(docText(bodyOf(steps[1]))).toContain('«Ещё…» → «Выбрать дату»')
     // Step 3 carries two showcase subitems (1 done, 1 open)
     const subs = data.subitemsOf(steps[2]!.id)
     expect(subs).toHaveLength(2)

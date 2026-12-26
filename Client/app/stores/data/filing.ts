@@ -31,13 +31,16 @@ function unchanged(original: Rec | Entry, current: Rec | Entry, sent: Sent, name
 export function planFiling(sent: Sent, replacement: Rec[] | null, entry: Entry | undefined, records: Record<Id, Rec>, nameOf: (id: Id) => string): FilingChange | null {
   if (!entry || !unchanged(sent.entry, entry, sent, nameOf)) return null
   const expected = new Map(sent.rows.map(r => [r.id, r]))
+  const original = Object.fromEntries(expected)
+  const previousChildren = allChildren(original)
   const children = allChildren(records)
   const keep: Id[] = []
   const remove: Id[] = []
   const next = new Set(replacement?.map(r => r.id))
   for (const id of entry.recordIds ?? []) {
     const branch = descendantsOf([id], records, children)
-    const matches = branch.length > 0 && branch.every((row) => {
+    const before = descendantsOf([id], original, previousChildren)
+    const matches = branch.length === before.length && branch.length > 0 && branch.every((row) => {
       const was = expected.get(row.id)
       return was && unchanged(was, row, sent, nameOf)
     })

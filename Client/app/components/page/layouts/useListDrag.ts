@@ -9,9 +9,9 @@ import { useListTreeHold, type TreeDrop } from '~/composables/useListTreeHold'
 import { useDragSort } from '~/composables/useDragSort'
 import { hasOpenSwipe } from '~/composables/useSwipe'
 import { useFreezeHeader } from '~/composables/useScreenHeader'
-import { asListed, groupRecords, type Group } from '~/domain/views'
+import { asListed, groupRecords, isManualOrder, type Group } from '~/domain/views'
 import { needsRefill } from '~/domain/stock'
-import { canPlaceListRoot, type TreeMatches, type VisibleListGroup } from './listTree'
+import { canPlaceListRoot, rootDropIndex, type TreeMatches, type VisibleListGroup } from './listTree'
 import type RecordRow from '../../record/RecordRow.vue'
 
 /** Moves and deletions keep their «Отменить» for 8 s */
@@ -26,8 +26,8 @@ export interface ListDragOptions {
   isDesktop: () => boolean
   now: () => number
   root: Readonly<ShallowRef<HTMLElement | null>>
+  groups: ComputedRef<Group[]>
   visibleGroups: ComputedRef<VisibleListGroup[]>
-  stockGroup: ComputedRef<VisibleListGroup | undefined>
   groupProp: ComputedRef<PropDef | undefined>
   section: ComputedRef<StockConfig | undefined>
   hasSubitems: ComputedRef<boolean>
@@ -39,6 +39,9 @@ export interface ListDragOptions {
 export function useListDrag(opts: ListDragOptions) {
   const data = useDataStore()
   const notify = useNotify()
+  // Manual slots need the next hidden sibling. Switching a sort to manual only renumbers visible roots.
+  const orderGroups = computed(() => isManualOrder(opts.view()) ? opts.groups.value : opts.visibleGroups.value)
+  const stockGroup = computed(() => orderGroups.value.find(g => g.stock))
 
   const rows = new Map<Id, { group: string, el: InstanceType<typeof RecordRow> }>()
   function bindRow(group: string, id: Id, el: unknown) {
@@ -82,8 +85,8 @@ export function useListDrag(opts: ListDragOptions) {
   function place(id: Id, to: string, index: number) {
     if (opts.stockSessions.value.size) return
     const rec = data.records[id]
-    if (!rec || !canPlaceListRoot(opts.stockGroup.value, rec, to, index, passive)) return
-    const done = data.placeRecord(opts.page().id, opts.view().id, opts.visibleGroups.value, id, to, index)
+    if (!rec || !canPlaceListRoot(stockGroup.value, rec, to, index, passive)) return
+    const done = data.placeRecord(opts.page().id, opts.view().id, orderGroups.value, id, to, index)
     if (!done) return
     opts.onPlaced(id)
     if (done.into) notify(`${rec.text} → ${done.into.label}`, { label: 'Отменить', run: () => undoPlacement(done.undo) }, UNDO_MS)
@@ -96,12 +99,12 @@ export function useListDrag(opts: ListDragOptions) {
    */
   function shift(rec: Rec, by: -1 | 1) {
     if (opts.matches() || opts.stockSessions.value.size) return
-    const gi = opts.visibleGroups.value.findIndex(g => g.records.some(r => r.id === rec.id))
-    const g = opts.visibleGroups.value[gi]
+    const gi = orderGroups.value.findIndex(g => g.records.some(r => r.id === rec.id))
+    const g = orderGroups.value[gi]
     if (!g) return
     const focused = document.activeElement
     const i = g.records.findIndex(r => r.id === rec.id)
-    const next: Group | undefined = opts.visibleGroups.value[gi + by]
+    const next = orderGroups.value[gi + by]
     if (i + by >= 0 && i + by < g.records.length) place(rec.id, g.key, i + by)
     else if (next && opts.groupProp.value) place(rec.id, next.key, by < 0 ? next.records.length : 0)
     else return
@@ -114,10 +117,14 @@ export function useListDrag(opts: ListDragOptions) {
 
   // A long press lifts a row on a phone; desktop drags by the ⋮⋮ handle only, so a slow click still opens the row
   const drag = useDragSort({
-    onDrop: place,
+    onDrop(id, to, slot) {
+      const visible = opts.visibleGroups.value.find(g => g.key === to)
+      const target = orderGroups.value.find(g => g.key === to)
+      if (visible && target) place(id, to, rootDropIndex(visible.records, target.records, id, slot))
+    },
     onPress: id => rows.get(id)?.el.openMenu(),
     // Groups by date, and a list without groups, take no rows from another group: the row goes back
-    accepts: (_id, from, to) => from === to || (!!opts.groupProp.value && from !== opts.stockGroup.value?.key && to !== opts.stockGroup.value?.key),
+    accepts: (_id, from, to) => from === to || (!!opts.groupProp.value && from !== stockGroup.value?.key && to !== stockGroup.value?.key),
     disabled: () => !!opts.readonly() || !!opts.selecting() || !!opts.matches() || opts.stockSessions.value.size > 0
   })
 
@@ -142,11 +149,11 @@ export function useListDrag(opts: ListDragOptions) {
     if (!rec || !target || !group || !from || rec.id === target.id || rec.pageId !== page.id || target.pageId !== page.id) return null
     // The inventory key is neither a select option nor a due bucket. Only reorder its roots.
     if ((from.stock || group.stock) && (from !== group || rec.parentId || target.parentId || drop.zone === 'inside')) return null
+    if (from.key !== group.key && !opts.groupProp.value && view.groupBy !== 'due') return null
     const badDue = !group.stock && view.groupBy === 'due' && groupRecords([rec], 'due', page, opts.now())[0]?.key !== group.key
     if (drop.zone === 'inside') {
       if (!opts.hasSubitems.value) return null
       if (!data.canPlaceSubtree(rec.id, target.id)) return null
-      if (from.key !== group.key && !opts.groupProp.value && view.groupBy !== 'due') return null
       return { parentId: target.id, index: data.subitemsOf(target.id).filter(r => r.id !== rec.id).length, depth: 1, group, topLevel: false, badDue }
     }
     const visible = group.rows.find(row => row.rec.id === target.id)
@@ -161,19 +168,14 @@ export function useListDrag(opts: ListDragOptions) {
     }
     const parentId = anchor.parentId
     const topLevel = !rec.parentId && !parentId
-    if (topLevel) {
-      if (from.key !== group.key && !opts.groupProp.value && view.groupBy !== 'due') return null
-      const siblings = group.records.filter(r => r.id !== rec.id)
-      const at = siblings.findIndex(r => r.id === anchor.id)
-      const index = at + (drop.zone === 'after' ? 1 : 0)
-      if (at < 0 || !canPlaceListRoot(opts.stockGroup.value, rec, group.key, index, passive)) return null
-      return { parentId, index, depth, group, topLevel, badDue }
-    }
-    if ((from.key !== group.key && !opts.groupProp.value && view.groupBy !== 'due') || !data.canPlaceSubtree(rec.id, parentId)) return null
-    const siblings = (parentId ? data.subitemsOf(parentId) : group.records).filter(r => r.id !== rec.id)
+    if (anchor.id === rec.id || (!topLevel && !data.canPlaceSubtree(rec.id, parentId))) return null
+    const siblings = parentId ? data.subitemsOf(parentId) : orderGroups.value.find(g => g.key === group.key)!.records
     const at = siblings.findIndex(r => r.id === anchor.id)
     if (at < 0) return null
-    return { parentId, index: at + (drop.zone === 'after' ? 1 : 0), depth, group, topLevel, badDue }
+    const lifted = siblings.findIndex(r => r.id === rec.id)
+    const index = at + (drop.zone === 'after' ? 1 : 0) - (lifted >= 0 && lifted < at ? 1 : 0)
+    if (topLevel && !canPlaceListRoot(stockGroup.value, rec, group.key, index, passive)) return null
+    return { parentId, index, depth, group, topLevel, badDue }
   }
 
   function dropTree(drop: TreeDrop) {
@@ -189,7 +191,7 @@ export function useListDrag(opts: ListDragOptions) {
     const oldParent = rec.parentId
     const siblings = oldParent ? data.subitemsOf(oldParent) : [...data.recordsOf(rec.pageId)].sort((a, b) => a.order - b.order)
     if (oldParent === dest.parentId && siblings.findIndex(r => r.id === rec.id) === dest.index) return
-    const result = data.placeTreeRecord(opts.page().id, opts.view().id, opts.visibleGroups.value, rec.id, dest.parentId, dest.group.key, dest.index, opts.now())
+    const result = data.placeTreeRecord(opts.page().id, opts.view().id, orderGroups.value, rec.id, dest.parentId, dest.group.key, dest.index, opts.now())
     if (!result.ok) {
       if (result.reason === 'due-group') notify('Нельзя переместить: срок записи не соответствует выбранной группе.')
       else if (result.reason === 'order-conflict') notify('Не удалось переместить: порядок записей нельзя сохранить.')

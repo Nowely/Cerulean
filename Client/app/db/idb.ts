@@ -193,12 +193,15 @@ export class Storage {
   }
 
   /** Replaces everything (import, «Удалить всё») in one transaction */
-  replaceAll(data: Omit<Loaded, 'meta'>, meta: Map<string, unknown>): Promise<void> {
+  replaceAll(
+    data: Omit<Loaded, 'meta'>, meta: Map<string, unknown>, accept?: (readMeta: ReadMeta) => Promise<boolean>
+  ): Promise<'saved' | 'dataset-changed' | 'metadata-changed'> {
     const copy = plain(data)
     const metaCopy = [...meta].map(([k, v]) => [k, plain(v)] as const)
     const dataset = this.scope?.getDatasetId()
     return this.atomic(async (raw, readMeta) => {
-      if (this.scope && await readMeta('datasetId') !== dataset) throw new Error('Data already replaced')
+      if (this.scope && await readMeta('datasetId') !== dataset) return 'dataset-changed'
+      if (accept && !await accept(readMeta)) return 'metadata-changed'
       for (const kind of KINDS) {
         const store = raw.objectStore(kind)
         store.clear()
@@ -207,6 +210,7 @@ export class Storage {
       const store = raw.objectStore('meta')
       store.clear()
       for (const [k, v] of metaCopy) store.put(v, k)
+      return 'saved'
     })
   }
 

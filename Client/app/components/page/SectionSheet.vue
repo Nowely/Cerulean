@@ -5,6 +5,7 @@ import { ref } from 'vue'
 import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import AddRow from '../common/AddRow.vue'
 
@@ -13,44 +14,33 @@ const open = defineModel<boolean>('open', { default: false })
 const data = useDataStore()
 const notify = useNotify()
 
+const { undoNotice } = useRecordActions()
 const saving = ref(false)
 
-function moved(id: Id, from: Id | null, to: Id | null) {
-  open.value = false
-  const label = to ? `Страница в секции «${data.sections[to]?.name ?? ''}»` : 'Страница перенесена в «Мои страницы»'
-  notify(label, {
-    label: 'Отменить',
-    run: () => {
-      if (data.pages[id]?.sectionId !== to) return
-      data.updatePage(id, { sectionId: from && data.sections[from] ? from : null })
-    }
-  })
-}
-
-function move(to: Id | null) {
-  if (saving.value) return
-  const { id, sectionId } = props.page
-  if (to === sectionId) {
+function move(to: Id | null | { name: string }) {
+  if (to === props.page.sectionId) {
     open.value = false
     return
   }
-  data.updatePage(id, { sectionId: to })
-  moved(id, sectionId, to)
-}
-
-async function createAndMove(name: string) {
-  if (saving.value) return
-  const { id, sectionId } = props.page
-  saving.value = true
-  try {
-    const to = await data.createSectionForPage(id, name)
-    if (to) moved(id, sectionId, to)
-    else notify('Страница уже перемещена или удалена')
-  } catch {
-    notify('Не удалось создать секцию', { label: 'Повторить', run: () => createAndMove(name) })
-  } finally {
-    saving.value = false
+  const commit = data.prepareSectionMove(props.page.id, to)
+  async function attempt() {
+    if (saving.value) return
+    saving.value = true
+    try {
+      const moved = await commit()
+      if (!moved) {
+        notify('Страница или секция изменилась. Выберите секцию заново')
+        return
+      }
+      open.value = false
+      undoNotice(moved.section ? `Страница в секции «${moved.section.name}»` : 'Страница перенесена в «Мои страницы»', moved.undo)
+    } catch {
+      notify('Не удалось переместить страницу', { label: 'Повторить', run: attempt })
+    } finally {
+      saving.value = false
+    }
   }
+  void attempt()
 }
 </script>
 
@@ -82,7 +72,7 @@ async function createAndMove(name: string) {
         <AddRow
           label="Новая секция"
           :submit-on-blur="false"
-          @add="createAndMove"
+          @add="name => move({ name })"
         />
       </div>
     </div>

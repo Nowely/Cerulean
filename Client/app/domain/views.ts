@@ -350,10 +350,14 @@ export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leav
   return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
 }
 
+export function isManualOrder(view: ViewDef) {
+  return view.sort === 'manual' && !view.sortProp
+}
+
 /** Only an explicit position replaces a sort. A column command puts the card first on a manual board. */
 export function dropOrder(view: ViewDef, groups: Group[], index: number | null) {
   const { sort, sortProp, sortDir } = view
-  const sorted = sort !== 'manual' || Boolean(sortProp)
+  const sorted = !isManualOrder(view)
   const previousSort = sorted && index !== null ? { sort, sortProp, sortDir } : null
   const positions = new Map<Id, number>()
   if (previousSort) {

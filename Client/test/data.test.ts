@@ -674,6 +674,17 @@ describe('«Загрузить копию»', () => {
 })
 
 describe('two tabs', () => {
+  it('concurrent first visits share the winning dataset and both keep working storage', async () => {
+    const dbName = `first-${++n}`
+    const [{ data: a }, { data: b }] = await Promise.all([tab(dbName), tab(dbName)])
+    expect([a.storageError, b.storageError, a.writeFailed, b.writeFailed]).toEqual([null, null, null, null])
+    expect(a.inbox.id).toBe(b.inbox.id)
+    const ids = [a, b].map(data => data.createPage({ title: 'Планы' }).id)
+    await Promise.all([a.flush(), b.flush()])
+    const { data } = await tab(dbName)
+    expect(ids.every(id => data.pages[id])).toBe(true)
+  })
+
   it.each(['wipe', 'import'])('rejects ordinary writes queued in a stale tab after %s', async (action) => {
     const { data, dbName } = await tab()
     const page = data.createPage({ title: 'Before' })
@@ -767,20 +778,55 @@ describe('two tabs', () => {
     await data.flush()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const put = IDBObjectStore.prototype.put
-    const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
-      if (this.name === 'pages') throw new DOMException('Full', 'QuotaExceededError')
+    let refuse = true
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (refuse && this.name === 'pages') throw new DOMException('Full', 'QuotaExceededError')
       return put.call(this, value, key)
     })
-    await expect(data.createSectionForPage(page.id, 'Work')).rejects.toThrow()
-    fail.mockRestore()
+    const move = data.prepareSectionMove(page.id, { name: 'Work' })
+    await expect(move()).rejects.toThrow()
+    refuse = false
     for (const d of [data, (await tab(dbName)).data]) {
       expect(d.pages[page.id]?.sectionId).toBeNull()
       expect(d.sectionList.some(s => s.name === 'Work')).toBe(false)
     }
-    const id = await data.createSectionForPage(page.id, 'Work')
+    const moved = (await move())!
+    const id = moved.section!.id
     const { data: after } = await tab(dbName)
     expect(after.pages[page.id]?.sectionId).toBe(id)
-    expect(after.sections[id!]?.name).toBe('Work')
+    expect(after.sections[id]?.name).toBe('Work')
+    refuse = true
+    await expect(moved.undo()).rejects.toThrow()
+    refuse = false
+    expect(page.sectionId).toBe(id)
+    expect((await tab(dbName)).data.pages[page.id]?.sectionId).toBe(id)
+    expect(await moved.undo()).toBe(true)
+    expect((await tab(dbName)).data.pages[page.id]?.sectionId).toBeNull()
+  })
+
+  it('moves and undoes against the latest page without overwriting peer edits or a later move', async () => {
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Travel' })
+    const section = data.createSection('Work')
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    peer.updatePage(page.id, { title: 'Peer title' })
+    await peer.flush()
+    const moved = (await data.prepareSectionMove(page.id, section.id)())!
+    expect(page.title).toBe('Peer title')
+    const { data: other } = await tab(dbName)
+    other.updatePage(page.id, { description: 'Peer notes' })
+    await other.flush()
+    expect(await moved.undo()).toBe(true)
+    expect((await tab(dbName)).data.pages[page.id]).toMatchObject({ title: 'Peer title', description: 'Peer notes', sectionId: null })
+
+    const again = (await data.prepareSectionMove(page.id, { name: 'Plans' })())!
+    const { data: latest } = await tab(dbName)
+    latest.updatePage(page.id, { sectionId: section.id })
+    await latest.flush()
+    expect(await again.undo()).toBe(false)
+    expect((await tab(dbName)).data.pages[page.id]?.sectionId).toBe(section.id)
   })
 
   it('a change in one tab applies in the other at once, without being written back', async () => {

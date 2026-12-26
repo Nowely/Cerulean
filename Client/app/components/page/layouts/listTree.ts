@@ -1,6 +1,18 @@
 import type { Id, Rec } from '~/domain/types'
 import type { Group } from '~/domain/views'
 
+/** Desktop drag reports a slot among mounted roots, excluding the lifted row.
+ * A fresh root can appear after a gap. Anchor the slot to the row just crossed. */
+export function rootDropIndex(visible: Rec[], roots: Rec[], id: Id, slot: number) {
+  if (visible === roots) return slot
+  // Within a group the original (pre-lift) index of the crossed row is the new slot.
+  const after = slot > 0 && !visible.some(r => r.id === id)
+  const anchor = visible[after ? slot - 1 : slot]
+  if (!anchor) return slot
+  const at = roots.findIndex(r => r.id === anchor.id)
+  return after ? at + 1 : at
+}
+
 /** Reordering never assigns the synthetic stock key to a select property or crosses the replenishment boundary. */
 export function canPlaceListRoot(stock: Group | undefined, rec: Rec, to: string, index: number, passive: (rec: Rec) => boolean) {
   if (!stock) return true

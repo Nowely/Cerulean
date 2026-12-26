@@ -11,7 +11,7 @@ import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
 import { DEFAULT_SETTINGS } from './factory'
 import { homeOrder, type HomePosition } from './homeOrder'
-import { formatRecordProp, isStockProperty, isSystemPropType, quantityProp, safeHref } from './props'
+import { formatRecordProp, isStockProperty, isSystemPropType, indexMoveProperties, quantityProp, safeHref } from './props'
 
 export interface Snapshot {
   app: 'cerulean'
@@ -349,6 +349,14 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
     pageOf.set(p.id, made.id)
   }
 
+  // A record moved through several pages can also hold their values and select option IDs.
+  const fields = indexMoveProperties(file.pages)
+  function mappedField(id: Id) {
+    const field = fields.get(id)
+    if (!field || !pageOf.has(field.pageId)) return
+    return propsOf.get(field.pageId)?.get(id) ?? { id, options: undefined }
+  }
+
   // Records: parents first, so that a subitem follows its parent (or the record here that parent matched)
   const recordOf = new Map<Id, Id>()
   const place = (pageId: Id, parentId: Id | null, text: string) => `${pageId}|${parentId ?? ''}|${key(text)}`
@@ -401,13 +409,23 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
       const props = propsOf.get(r.pageId)
       const values: Rec['values'] = {}
       for (const [propId, value] of Object.entries(r.values)) {
-        const to = props ? props.get(propId) : { id: propId, options: new Map<Id, Id>() }
-        if (to) values[to.id] = typeof value === 'string' ? to.options.get(value) ?? value : value
+        const owner = fields.get(propId)
+        if (owner && owner.pageId !== r.pageId && pageOf.get(owner.pageId) === pageId) continue
+        const to = props?.get(propId) ?? mappedField(propId)
+        if (to) values[to.id] = typeof value === 'string' ? to.options?.get(value) ?? value : value
+        else if (!props) values[propId] = value
       }
       const made = { ...r, id: own(r.id, 'r'), pageId, parentId, values, order: nextOrder(pageId, parentId), favorite: fav(r.favorite) }
+      if (r.valueOrigins) {
+        const links: Record<Id, Id> = {}
+        for (const [copy, origin] of Object.entries(r.valueOrigins)) {
+          const to = mappedField(copy)?.id
+          const from = mappedField(origin)?.id
+          if (to && from && to !== from) links[to] = from
+        }
+        made.valueOrigins = Object.keys(links).length ? links : undefined
+      }
       if (props) {
-        // Only values from the imported page survive schema remapping. Old property IDs no longer identify copies.
-        delete made.valueOrigins
         const remapStock = <T>(items: Record<Id, T> | undefined): Record<Id, T> | undefined => items && Object.fromEntries(
           Object.entries(items).flatMap(([id, value]) => props.has(id) ? [[props.get(id)!.id, value]] : [])
         )

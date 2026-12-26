@@ -163,10 +163,7 @@ export function buildQuickStart(pageId: Id, opts: QuickStartOptions = {}): { pat
     'Попробуйте срок и повтор',
     optCapture.id,
     1,
-    [
-      para('Откройте запись. Если «Срок» скрыт, нажмите «Ещё…».'),
-      para('Нажмите «Добавить срок» и выберите дату и повтор.')
-    ]
+    [para('Откройте запись → «Ещё…» → «Выбрать дату».')]
   )
 
   // 3. Rich document showcase + native [ ] checklist + Вариант В subitems property

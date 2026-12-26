@@ -1067,6 +1067,25 @@ describe('two devices on one bucket', () => {
     expect((await device({ dbName: local.dbName })).data.records[y.id]).toBeUndefined()
   })
 
+  it('refuses an import that would restore a disconnected bucket before the tab message arrives', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    await cloud.connect(FORM)
+    const peer = await device({ dbName, manual: true })
+    const copy = parseSnapshot(toJSON(peer.data.snapshot()))
+    const page = data.createPage({ title: 'Keep local' })
+    await data.flush()
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    expect(await cloud.disconnect()).toBeTypeOf('function')
+    expect(peer.cloud.on).toBe(true)
+    await expect(peer.data.importSnapshot(copy)).rejects.toThrow()
+    expect(peer.cloud.on).toBe(false)
+    const reopened = await device({ dbName, manual: true })
+    expect(reopened.data.pages[page.id]).toBeDefined()
+    expect(reopened.cloud.on).toBe(false)
+    await reopened.cloud.roundTrip()
+    expect(bucketFile().pages.some(p => p.id === page.id)).toBe(false)
+  })
+
   it('a wipe in another tab clears all metadata even after the former leader syncs', async () => {
     const a = await device()
     a.data.setSettings({ homeRows: 'compact' })

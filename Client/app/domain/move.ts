@@ -1,6 +1,7 @@
 import type { Id, Page, PropDef, Rec } from './types'
 import type { Learned } from './rules'
 import { stems } from './text'
+import { indexMoveProperties } from './props'
 import { topOrder } from './views'
 
 /** Plan a checked selection against the same snapshot used to validate the move. */
@@ -21,6 +22,7 @@ export function planMove(selected: Rec[][], destination: Page | Map<Id, Id>, row
   // prepends the entire block. Learn in selection order in either case.
   const orders = new Map<Id, number>()
   const conflicts = new Set<string>()
+  const linkedProps = moves.some(m => m.branch.some(r => r.valueOrigins)) ? indexMoveProperties(Object.values(hosts)) : undefined
   let learned: Learned | undefined
   const updates = moves.flatMap(({ branch, to }, i) => {
     const order = orders.get(to.id) ?? topOrder(roots.get(to.id)!)
@@ -29,7 +31,7 @@ export function planMove(selected: Rec[][], destination: Page | Map<Id, Id>, row
       learned ??= { ...words }
       for (const stem of stems(branch[0]!.text)) learned[stem] = to.id
     }
-    return moveBranch(branch, hosts, to, triage ? order : order - moves.length + i + 1, conflicts)
+    return moveBranch(branch, hosts, linkedProps, to, triage ? order : order - moves.length + i + 1, conflicts)
   })
   return { page: moves[0]!.to, moving: moves.map(m => m.branch), updates, words: learned ?? words, conflicts }
 }
@@ -43,41 +45,64 @@ function matchingOption(prop: PropDef, to: PropDef, value: Rec['values'][Id]) {
   return matches?.length === 1 ? matches[0]!.id : undefined
 }
 
-/** Keep both IDs for undo and older clients. Only our own copies follow subsequent edits and clears. */
-function moveValues(record: Rec, source: PropDef[], target: PropDef[], conflicts: Set<string>) {
+function copyValue(values: Rec['values'], prop: PropDef, to: PropDef, value: Rec['values'][Id] | undefined) {
+  if (to.type !== prop.type || (to.unit ?? '') !== (prop.unit ?? '')) return false
+  if (value === undefined) {
+    delete values[to.id]
+    return true
+  }
+  const mapped = prop.type === 'select' && value !== null ? matchingOption(prop, to, value) : value
+  if (mapped === undefined) return false
+  values[to.id] = mapped
+  return true
+}
+
+/** Refresh linked values when leaving their editor, even if the next page has no such field. */
+function moveValues(record: Rec, source: PropDef[], target: PropDef[], linkedProps: ReturnType<typeof indexMoveProperties> | undefined, conflicts: Set<string>) {
   const values = { ...record.values }
   const origins = { ...record.valueOrigins }
+  const links = Object.entries(origins)
   for (const prop of source) {
     const value = record.values[prop.id]
-    const origin = origins[prop.id] ?? prop.id
-    const copies = target.filter(p => (origins[p.id] ?? p.id) === origin)
-    if (value === undefined && !copies.length) continue
+    const origin = record.valueOrigins?.[prop.id] ?? prop.id
+    const copies = links.filter(([, root]) => root === origin).map(([id]) => id)
+    if (copies.length) {
+      // Rebase on this field. Incompatible copies keep their values and become independent in both directions.
+      delete origins[prop.id]
+      if (origin !== prop.id) copies.push(origin)
+      for (const id of copies) {
+        if (id === prop.id) continue
+        const sibling = linkedProps?.get(id)?.prop
+        if (sibling && copyValue(values, prop, sibling, value)) origins[id] = prop.id
+        else {
+          delete origins[id]
+          if (target.some(p => p.id === id)) conflicts.add(prop.name)
+        }
+      }
+    }
+    if (value === undefined) continue
+    const shared = target.find(p => p.id === prop.id)
+    if (shared) {
+      if (!copyValue(values, prop, shared, value)) conflicts.add(prop.name)
+      continue
+    }
+    if (target.some(p => copies.includes(p.id))) continue
     const matches = (p: PropDef) => p.name === prop.name && p.type === prop.type
-    const candidates = copies.length ? copies : target.filter(matches)
+    const candidates = target.filter(matches)
     const to = candidates[0]
     if (!to) continue
-    const independent = !copies.length && (to.id in values || to.id in origins || source.some(p => p.id !== prop.id && matches(p)))
-    if (independent || candidates.length > 1 || to.type !== prop.type || (to.unit ?? '') !== (prop.unit ?? '')) {
+    if (candidates.length > 1 || to.id in values || to.id in origins || source.some(p => p.id !== prop.id && matches(p))
+      || !copyValue(values, prop, to, value)) {
       conflicts.add(prop.name)
       continue
     }
-    if (value === undefined) {
-      delete values[to.id]
-      continue
-    }
-    const mapped = prop.type === 'select' && value !== null ? matchingOption(prop, to, value) : value
-    if (mapped === undefined) {
-      conflicts.add(prop.name)
-      continue
-    }
-    values[to.id] = mapped
-    if (!copies.length) origins[to.id] = origin
+    origins[to.id] = prop.id
   }
-  return { values, ...(Object.keys(origins).length ? { valueOrigins: origins } : {}) }
+  return { values, valueOrigins: Object.keys(origins).length ? origins : undefined }
 }
 
 /** Preserve matching properties and drop incompatible stock bindings on every level. */
-function moveBranch(branch: Rec[], hosts: Record<Id, Page>, target: Page, order: number, conflicts: Set<string>) {
+function moveBranch(branch: Rec[], hosts: Record<Id, Page>, linkedProps: ReturnType<typeof indexMoveProperties> | undefined, target: Page, order: number, conflicts: Set<string>) {
   const pageId = target.id
   const targetStockIds = new Set((target.stocks ?? []).flatMap(s => [s.amountProp, s.normProp]))
   const targetProps = target.props.filter(p => !targetStockIds.has(p.id))
@@ -95,7 +120,7 @@ function moveBranch(branch: Rec[], hosts: Record<Id, Page>, target: Page, order:
       ...Object.keys(record.stockBuy ?? {})
     ])
     const sourceProps = from?.props.filter(p => !sourceStockIds.has(p.id)) ?? []
-    const fields = moveValues(record, sourceProps, targetProps, conflicts)
+    const fields = moveValues(record, sourceProps, targetProps, linkedProps, conflicts)
     let clearStockMeta = false
     if (from?.id !== target.id) {
       for (const propId of sourceStockIds) {

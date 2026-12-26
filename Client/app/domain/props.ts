@@ -109,6 +109,17 @@ export const isNorm = (page: Pick<Page, 'props'>, p: PropDef) => page.props.some
 export const isStockProperty = (page: Pick<Page, 'stocks'>, id: Id): boolean =>
   !!page.stocks?.some(s => s.amountProp === id || s.normProp === id)
 
+/** A moved record can carry fields from other pages. Never infer an owner for a reused ID or stock pair. */
+export function indexMoveProperties(pages: Page[]) {
+  const fields = new Map<Id, { pageId: Id, prop: PropDef } | undefined>()
+  for (const page of pages) {
+    for (const prop of page.props) {
+      fields.set(prop.id, fields.has(prop.id) || isStockProperty(page, prop.id) ? undefined : { pageId: page.id, prop })
+    }
+  }
+  return fields
+}
+
 /** Only legacy pages with no role key can use the original label. Migration pins that result. */
 export function quantityProp(page: Pick<Page, 'props' | 'quantityPropId' | 'stocks'>): PropDef | undefined {
   if (page.quantityPropId === null) return

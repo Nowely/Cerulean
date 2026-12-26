@@ -114,7 +114,7 @@ export const useJournalStore = defineStore('journal', () => {
       via: opts.here(d) ? 'manual' : 'chat',
       addedAt: at,
       order: endOf(d.pageId)
-    }))
+    }, 'inline'))
     const ids = rows.map(r => r.id)
     const templateId = opts.templateId
     const children = templateId ? ids.flatMap(id => data.fillFromTemplate(id, templateId)) : []
