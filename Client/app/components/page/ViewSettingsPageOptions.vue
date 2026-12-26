@@ -4,9 +4,8 @@ import { computed } from 'vue'
 import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
-import { pageHasSubitems } from '~/domain/props'
 import { uid } from '~/domain/ids'
-import { disableStock, restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
+import { disableStock, restoreStockView, stockView as findStockView, undoDisableStock, type StockMode } from '~/domain/stock'
 
 const props = defineProps<{
   page: Page
@@ -23,7 +22,7 @@ function togglePageHasDone(on: boolean) {
   data.setPageHasDone(props.page.id, on)
 }
 
-const subitemsEnabled = computed(() => pageHasSubitems(props.page, data.liveRecords))
+const subitemsEnabled = computed(() => data.pageHasSubitems(props.page))
 function togglePageSubitems(on: boolean) {
   data.updatePage(props.page.id, { hasSubitems: on })
 }
@@ -48,16 +47,17 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
 function turnOffStocks() {
   const page = data.pages[props.page.id]
   if (!page || !page.stocks?.length) return
-  const snapshot = JSON.parse(JSON.stringify({
-    props: page.props,
-    views: page.views,
-    stocks: page.stocks
-  })) as Pick<Page, 'props' | 'views' | 'stocks'>
+  const before = { views: page.views, stocks: page.stocks }
   const next = disableStock(page)
   data.updatePage(page.id, { props: next.props, views: next.views, stocks: next.stocks })
   notify('Запасы выключены · числа сохранены в свойствах', {
     label: 'Отменить',
-    run: () => data.updatePage(page.id, snapshot)
+    run: () => {
+      const current = data.pages[page.id]
+      const restored = current && undoDisableStock(current, before, next.views)
+      if (restored) data.updatePage(page.id, restored)
+      else notify('Не удалось вернуть запасы. Свойства или виды изменились.')
+    }
   }, 8000)
 }
 </script>

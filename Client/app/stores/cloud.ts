@@ -123,34 +123,43 @@ export const useCloudStore = defineStore('cloud', () => {
   let plainWrites = false
 
   async function write(cfg: S3Config, body: string, cond: { ifMatch?: string | null, ifNoneMatch?: boolean }) {
+    const { signal } = session
     try {
-      return await putObject(cfg, DATA_KEY, body, plainWrites ? {} : cond)
+      return await putObject(cfg, DATA_KEY, body, plainWrites ? {} : cond, signal)
     } catch (e) {
-      if (!(e instanceof S3Error && e.reason === 'unsupported') || plainWrites) throw e
+      if (signal.aborted || !(e instanceof S3Error && e.reason === 'unsupported') || plainWrites) throw e
       plainWrites = true
-      return putObject(cfg, DATA_KEY, body)
+      return putObject(cfg, DATA_KEY, body, {}, signal)
     }
   }
 
   // ---------- a round trip ----------
 
-  /** Bumped whenever the connection changes: what a round trip of an older one brings is left out */
-  let session = 0
+  /** Stop requests and ignore any late response from a previous connection. */
+  let session = new AbortController()
+  function resetSession() {
+    session.abort()
+    session = new AbortController()
+    return session
+  }
+
   let knownConnection: string | null = connectionKey.value
   let fails: { reason: S3Fail | null, n: number } = { reason: null, n: 0 }
   let again = false
 
-  async function once(m: CloudMeta, mine: number) {
+  async function once(m: CloudMeta, mine: AbortController) {
     const cfg = config(m)
     const mark = data.clockNow()
-    const got = await getObject(cfg, DATA_KEY, m.etag)
+    const got = await getObject(cfg, DATA_KEY, m.etag, mine.signal)
     if (mine !== session || data.cloud !== m) return
     const there = got.status === 304 ? null : read(got)
     const newer = there?.newer ?? m.newer
     let etag = got.etag
     let synced = mark
-    let ahead = false
-    const applied = await data.syncIfCurrent(m, (writer, latest) => {
+    let syncedRevision = m.syncedRevision
+    let upload: string | undefined
+    const applied = await data.syncIfCurrent(m, (writer, latest, revision) => {
+      let ahead: boolean
       if (there) {
         const quiet = data.clockNow() === mark
         const merged = mergeSides(here(), there.side)
@@ -158,22 +167,28 @@ export const useCloudStore = defineStore('cloud', () => {
         ahead = merged.ahead
         if (quiet && !(ahead && newer)) synced = data.clockNow()
       } else {
-        ahead = latest > m.synced
+        // A delayed tab can save a different object below our clock. Older clients only advance stamps.
+        ahead = revision !== m.syncedRevision || latest > m.synced
       }
       // A device returning after a month offline must see restorations before expiring trash.
       if (!newer && data.purgeOld(writer)) ahead = true
+      if (ahead && newer) {
+        synced = m.synced
+        return
+      }
+      syncedRevision = revision
+      if (ahead) {
+        // Capture exactly this transaction, before another edit can enter the in-memory side.
+        synced = data.clockNow()
+        upload = JSON.stringify(fileOf(here()))
+      }
     })
     if (!applied || mine !== session) return
-    // A newer format is only read: changes here stay on the device (item 14)
-    if (ahead && !newer) {
-      const at = data.clockNow()
-      etag = (await write(cfg, JSON.stringify(fileOf(here())), got.status === 404 ? { ifNoneMatch: true } : { ifMatch: etag })).etag
+    if (upload) {
+      etag = (await write(cfg, upload, got.status === 404 ? { ifNoneMatch: true } : { ifMatch: etag })).etag
       if (mine !== session) return
-      synced = at
-    } else if (ahead && newer) {
-      synced = m.synced
     }
-    await data.patchCloud(m, { etag, at: Date.now(), synced, error: null, newer })
+    await data.patchCloud(m, { etag, at: Date.now(), synced, syncedRevision, error: null, newer })
   }
 
   async function failed(e: unknown, m: CloudMeta, canRetryConflict = false): Promise<boolean> {
@@ -198,6 +213,7 @@ export const useCloudStore = defineStore('cloud', () => {
   /** A key that stopped working or lost its rights waits for «Ввести ключ заново»; a bucket that does not answer is tried again */
   const waitsForKey = () => data.cloud?.error === 'key' || data.cloud?.error === 'access'
 
+  const disconnecting = ref(false)
   let current: Promise<void> | null = null
 
   /** One round trip at a time; asked during one, it runs once more right after. Resolves when they are through */
@@ -211,7 +227,7 @@ export const useCloudStore = defineStore('cloud', () => {
       do {
         again = false
         const m = data.cloud
-        if (!m || waitsForKey() || !online.value) return
+        if (!m || disconnecting.value || waitsForKey() || !online.value) return
         const mine = session
         try {
           await once(m, mine)
@@ -261,7 +277,7 @@ export const useCloudStore = defineStore('cloud', () => {
     watch(connectionKey, (next) => {
       if (next === knownConnection) return
       knownConnection = next
-      session++
+      resetSession()
       clearTimeout(soon)
       fails = { reason: null, n: 0 }
       plainWrites = false
@@ -328,7 +344,7 @@ export const useCloudStore = defineStore('cloud', () => {
     const result = await commit({ ...cfg, device, etag: got.etag, at: Date.now(), error: null, newer: there.newer }, there.side).catch(() => null)
     if (!result) return { ok: false, reason: 'storage' }
     knownConnection = connectionKey.value
-    const mine = ++session
+    const mine = resetSession()
     clearTimeout(soon)
     applyTheme(result.theme)
     fails = { reason: null, n: 0 }
@@ -337,7 +353,7 @@ export const useCloudStore = defineStore('cloud', () => {
     if (result.upload) {
       try {
         const put = await write(cfg, JSON.stringify(fileOf(here())), got.status === 404 ? { ifNoneMatch: true } : { ifMatch: got.etag })
-        if (mine === session) await data.patchCloud(m, { etag: put.etag, synced: result.at, at: Date.now() })
+        if (mine === session) await data.patchCloud(m, { etag: put.etag, synced: result.at, syncedRevision: result.revision, at: Date.now() })
       } catch (e) {
         if (mine === session) {
           // The check passed a moment ago: the next round trips send it
@@ -355,28 +371,26 @@ export const useCloudStore = defineStore('cloud', () => {
     await roundTrip()
   }
 
-  /**
-   * «Отключить» (item 10): at once; local data stays and nothing in the bucket is deleted. Returns «Отменить», which
-   * brings back the same bucket and key while the notice is up; after that the key is forgotten here
-   */
-  function disconnect(): () => void {
-    const was = data.cloud
-    session++
+  /** Stop this session immediately. Report success only when the browser has forgotten the key. */
+  async function disconnect() {
+    if (!data.cloud || disconnecting.value) return null
+    disconnecting.value = true
+    resetSession()
     clearTimeout(soon)
-    fails = { reason: null, n: 0 }
-    plainWrites = false
-    data.setCloud(null)
-    knownConnection = connectionKey.value
-    return () => {
-      if (data.cloud || !was) return
-      session++
+    try {
+      const restore = await data.disconnectCloud()
+      if (!restore) return null
       fails = { reason: null, n: 0 }
       plainWrites = false
-      data.setCloud(was)
-      knownConnection = connectionKey.value
-      void roundTrip()
+      return async () => {
+        if (!await restore()) return false
+        void roundTrip()
+        return true
+      }
+    } finally {
+      disconnecting.value = false
     }
   }
 
-  return { meta, on, online, working, stopped, pending, state, sign, start, connect, now, disconnect, roundTrip }
+  return { meta, on, online, working, stopped, pending, state, sign, start, connect, now, disconnect, disconnecting, roundTrip }
 })

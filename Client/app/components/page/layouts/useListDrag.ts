@@ -26,7 +26,6 @@ export interface ListDragOptions {
   isDesktop: () => boolean
   now: () => number
   root: Readonly<ShallowRef<HTMLElement | null>>
-  shown: ComputedRef<Group[]>
   visibleGroups: ComputedRef<VisibleListGroup[]>
   stockGroup: ComputedRef<VisibleListGroup | undefined>
   groupProp: ComputedRef<PropDef | undefined>
@@ -61,6 +60,7 @@ export function useListDrag(opts: ListDragOptions) {
     if (opts.stockSessions.value.size) return
     const placed = data.placeSubtree(rec.id, parent.id, data.subitemsOf(parent.id).length)
     if (!placed) return
+    opts.onPlaced(rec.id)
     if (data.settings.folded.includes(`record:${parent.id}`)) data.toggleFolded(`record:${parent.id}`)
     notify(`Вложено в «${parent.text}»`, { label: 'Отменить', run: placed.undo }, UNDO_MS)
   }
@@ -73,7 +73,9 @@ export function useListDrag(opts: ListDragOptions) {
     const index = siblings.findIndex(r => r.id === parent.id)
     if (index < 0) return
     const placed = data.placeSubtree(rec.id, parent.parentId, index + 1)
-    if (placed) notify(`Вынесено из «${parent.text}»`, { label: 'Отменить', run: placed.undo }, UNDO_MS)
+    if (!placed) return
+    opts.onPlaced(rec.id)
+    notify(`Вынесено из «${parent.text}»`, { label: 'Отменить', run: placed.undo }, UNDO_MS)
   }
 
   /** Puts a row at `index` of a group as the list shows it; a new group or a new sort order says so with «Отменить» */
@@ -81,7 +83,7 @@ export function useListDrag(opts: ListDragOptions) {
     if (opts.stockSessions.value.size) return
     const rec = data.records[id]
     if (!rec || !canPlaceListRoot(opts.stockGroup.value, rec, to, index, passive)) return
-    const done = data.placeRecord(opts.page().id, opts.view().id, opts.shown.value, id, to, index)
+    const done = data.placeRecord(opts.page().id, opts.view().id, opts.visibleGroups.value, id, to, index)
     if (!done) return
     opts.onPlaced(id)
     if (done.into) notify(`${rec.text} → ${done.into.label}`, { label: 'Отменить', run: () => undoPlacement(done.undo) }, UNDO_MS)
@@ -94,12 +96,12 @@ export function useListDrag(opts: ListDragOptions) {
    */
   function shift(rec: Rec, by: -1 | 1) {
     if (opts.matches() || opts.stockSessions.value.size) return
-    const gi = opts.shown.value.findIndex(g => g.records.some(r => r.id === rec.id))
-    const g = opts.shown.value[gi]
+    const gi = opts.visibleGroups.value.findIndex(g => g.records.some(r => r.id === rec.id))
+    const g = opts.visibleGroups.value[gi]
     if (!g) return
     const focused = document.activeElement
     const i = g.records.findIndex(r => r.id === rec.id)
-    const next: Group | undefined = opts.shown.value[gi + by]
+    const next: Group | undefined = opts.visibleGroups.value[gi + by]
     if (i + by >= 0 && i + by < g.records.length) place(rec.id, g.key, i + by)
     else if (next && opts.groupProp.value) place(rec.id, next.key, by < 0 ? next.records.length : 0)
     else return
@@ -187,13 +189,13 @@ export function useListDrag(opts: ListDragOptions) {
     const oldParent = rec.parentId
     const siblings = oldParent ? data.subitemsOf(oldParent) : [...data.recordsOf(rec.pageId)].sort((a, b) => a.order - b.order)
     if (oldParent === dest.parentId && siblings.findIndex(r => r.id === rec.id) === dest.index) return
-    const result = data.placeTreeRecord(opts.page().id, opts.view().id, opts.shown.value, rec.id, dest.parentId, dest.group.key, dest.index, opts.now())
+    const result = data.placeTreeRecord(opts.page().id, opts.view().id, opts.visibleGroups.value, rec.id, dest.parentId, dest.group.key, dest.index, opts.now())
     if (!result.ok) {
       if (result.reason === 'due-group') notify('Нельзя переместить: срок записи не соответствует выбранной группе.')
       else if (result.reason === 'order-conflict') notify('Не удалось переместить: порядок записей нельзя сохранить.')
       return
     }
-    if (!dest.parentId) opts.onPlaced(rec.id)
+    opts.onPlaced(rec.id)
     if (dest.parentId !== oldParent) {
       const parent = dest.parentId && data.records[dest.parentId]
       if (parent && data.settings.folded.includes(`record:${parent.id}`)) data.toggleFolded(`record:${parent.id}`)

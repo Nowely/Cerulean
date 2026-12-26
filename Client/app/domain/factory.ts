@@ -16,6 +16,8 @@ export function newPage(init: Partial<Page> = {}, now = Date.now()): Page {
     hasDone,
     description: '',
     props: [],
+    quantityPropId: null,
+    departmentPropId: null,
     views: defaultViews(hasDone),
     favorite: null,
     noun: RECORD_NOUN,

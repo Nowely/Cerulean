@@ -110,7 +110,7 @@ watch([() => props.current.id, () => props.views.map(v => v.name).join()], revea
   <div class="flex min-w-0 flex-1 items-center">
     <div
       ref="strip"
-      class="no-scrollbar flex min-w-0 gap-4.5 overflow-x-auto overflow-y-hidden overscroll-x-contain lg:gap-5"
+      class="no-scrollbar flex min-w-0 gap-4.5 overflow-x-auto overflow-y-hidden overscroll-x-contain max-[22rem]:gap-2 lg:gap-5"
       :class="{ 'fade-end': more }"
       role="tablist"
       aria-label="Виды"

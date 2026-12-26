@@ -106,7 +106,7 @@ export function createWriteActions(ctx: WriteActionsContext) {
         if (mode === 'enableSubitems' && (page.deletedAt || stampOf(page) !== bases[0])) return false
         writer.putMany('pages', [mode === 'visit' ? { ...page, seenAt, openedAt } : { ...page, hasSubitems: true, updatedAt }])
         return true
-      }, undefined, { kinds: ['pages'], ids }).then((written) => {
+      }, undefined, { kinds: ['pages'], ids }, undefined, mode === 'visit' ? 'quiet' : 'local').then((written) => {
         if (mode === 'enableSubitems') {
           settled(written, !written)
           if (written) {
@@ -269,13 +269,13 @@ export function createWriteActions(ctx: WriteActionsContext) {
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
     for (const id of ids) forget(`${kind}:${id}`)
     tell(kind, ids)
-    saveMeta('gone', gone.value, false, writer)
+    saveMeta('gone', gone.value, writer)
     changed()
   }
 
-  function saveMeta(key: string, value: unknown, remote = false, writer: BatchWriter | null = getWriter()) {
+  function saveMeta(key: string, value: unknown, writer: BatchWriter | null = getWriter()) {
     writer?.setMeta(key, value)
-    tell('meta', [key], remote)
+    tell('meta', [key])
   }
 
   return {

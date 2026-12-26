@@ -25,7 +25,7 @@ const data = useDataStore()
 
 const isBoard = computed(() => props.view.layout === 'board')
 const isTable = computed(() => props.view.layout === 'table')
-const fieldsTitle = computed(() => isTable.value ? 'Колонки таблицы' : isBoard.value ? 'Показывать на карточке' : 'Показывать в строке')
+const fieldsTitle = computed(() => isTable.value ? 'Колонки таблицы' : isBoard.value ? 'На этой доске' : 'Показывать в строке')
 
 const propQuery = ref('')
 watch(() => props.page.id, () => {

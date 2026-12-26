@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDataStore } from '~/stores/data'
-import { applyView, limitGroups } from '~/domain/views'
+import { applyView } from '~/domain/views'
+import { limitGroups } from '~/components/page/layouts/listTree'
 
 const NOW = new Date('2026-11-02T12:00:00').getTime()
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v, (key, value) => key === 'updatedAt' ? undefined : value))
@@ -96,7 +97,8 @@ describe('tree moves in grouped and sorted views', () => {
     const before = ids()
     const hidden = [{ ...roots[102]! }, { ...roots[100]! }]
     const fresh = roots[101]!
-    const shown = limitGroups(groups(), 100, NOW)
+    const paging = { limit: 100, since: NOW, childrenOf: data.subitemsOf, foldedRecords: new Set([`record:${roots[0]!.id}`]) }
+    const shown = limitGroups(groups(), paging).shown
     expect(shown[0]!.records.map(r => r.id)).toEqual([...before.slice(0, 100), fresh.id])
     const moved = kind === 'child' ? child : kind === 'root' ? roots[99]! : fresh
     const expected = shown[0]!.records.map(r => r.id).filter(id => id !== moved.id)
@@ -108,7 +110,7 @@ describe('tree moves in grouped and sorted views', () => {
     expect(ids()).toEqual([...expected, ...hidden.map(r => r.id)])
     expect(groups()[0]!.records.at(-3)!.order).toBeLessThan(hidden[0]!.order)
     expect([roots[102], roots[100]]).toEqual(hidden)
-    const displayed = () => limitGroups(groups(), 100, NOW, moved.id)[0]!.records.map(r => r.id)
+    const displayed = () => limitGroups(groups(), { ...paging, lastPlaced: moved.id }).shown[0]!.records.map(r => r.id)
     expect(displayed()[index]).toBe(moved.id)
     expect(displayed()).toHaveLength(visibleCount)
     expect(undo && undo()).toBe('restored')

@@ -54,6 +54,7 @@ const props = withDefaults(defineProps<{
   /** home: Главная · page: a page's own field · today: Сегодня (Задачи, due today) */
   mode: 'home' | 'page' | 'today'
   pageId?: Id
+  showStarters?: boolean
   switchingPage?: boolean
   repeatSource?: RepeatSource
 }>(), { pageId: undefined })
@@ -251,7 +252,7 @@ const chipSparkles = computed(() => props.mode === 'home' && modelOn.value && !p
 const autoRow = computed(() => props.mode === 'home' && modelOn.value && pop.value === 'main' ? { on: !place.value } : null)
 const targetTemplates = computed(() => chipPageObj.value?.templates ?? [])
 const template = computed(() => targetTemplates.value.find(t => t.id === byTemplate.value) ?? null)
-const chipName = computed(() => chipSparkles.value ? 'Авто' : chipPageObj.value?.title || 'Без названия')
+const chipName = computed(() => chipSparkles.value ? 'Авто' : data.pageLabel(chipPageObj.value))
 
 const due = computed(() => manualDue.value ?? schedule.value?.due ?? null)
 const dueText = computed(() => {
@@ -310,6 +311,7 @@ const hasWords = computed(() => !!title.value.trim())
 const hasDraft = computed(() => hasWords.value || !!note.value.trim())
 const showPlace = computed(() => !list.value && (inputActive.value || (desktopHome.value && pickedLive.value && hasDraft.value)))
 const placeholder = computed(() => {
+  if (props.showStarters && chipPage.value === props.pageId) return 'Добавить в список…'
   if (props.mode === 'today' && !manualDue.value) return 'Записать на сегодня…'
   if (props.mode === 'home' && chipPage.value === data.inbox.id) {
     if (desktopHome.value && place.value) return 'Записать во Входящие…'
@@ -818,12 +820,12 @@ function titleKey(e: KeyboardEvent) {
               </span>
               <span class="relative -mt-0.75">
                 <PlaceChip
-                  :name="data.pages[d.pageId]?.title || 'Без названия'"
+                  :name="data.pageLabel(data.pages[d.pageId])"
                   :auto="d.by === 'auto' && d.pageId !== data.inbox.id"
                   small
                   data-places-chip
                   data-chip="row"
-                  :aria-label="`Куда: ${data.pages[d.pageId]?.title || 'Без названия'}. Выбрать другое место`"
+                  :aria-label="`Куда: ${data.pageLabel(data.pages[d.pageId])}. Выбрать другое место`"
                   :aria-expanded="pop === i"
                   @click="togglePlaces(i)"
                 />

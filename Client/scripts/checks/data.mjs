@@ -283,7 +283,7 @@ export default [
     await bar.getByRole('button', { name: 'Все видимые' }).click()
     expect(await shows(bar.getByText('Выбрано: 100', { exact: true })), 'selected hidden or filtered records')
     expect(!await bar.locator('p').count(), 'no subitems should need disclosure')
-    await p.getByRole('button', { name: 'Показать ещё 1', exact: true }).click()
+    await p.getByRole('button', { name: 'Показать ещё · скрыто 1', exact: true }).click()
     await bar.getByRole('button', { name: 'Все видимые' }).click()
     expect(await shows(bar.getByText('Выбрано: 101', { exact: true })), 'newly shown records missing')
   } },
@@ -1022,6 +1022,8 @@ export default [
       window.__storageFull = true
     })
     const title = p.getByRole('textbox', { name: 'Запись', exact: true })
+    // The plain textarea remains usable while the rich editor is loading.
+    const draftText = () => title.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.innerText)
     await title.click()
     await p.locator('[data-chip="main"]').click()
     await p.locator('[data-places]').getByRole('button', { name: 'Задачи', exact: true }).click()
@@ -1042,7 +1044,7 @@ export default [
     // The field (main flow): a notice that says so with «Повторить», the words back in the field, nothing that claims it was saved
     const notice = p.locator('[data-notice]')
     expect(await shows(notice.filter({ hasText: 'Не сохранилось: в браузере нет места' })), 'no «Не сохранилось» notice')
-    expect((await title.innerText()).includes('купить батарейки'), 'the text is not back in the field')
+    expect((await draftText()).includes('купить батарейки'), 'the text is not back in the field')
     expect(await note.isVisible() && await note.inputValue() === 'Две упаковки', 'refused send lost the note')
     expect(await p.locator('[data-date-chip]').innerText() === 'завтра', 'refused send lost the date')
     expect(await p.locator('[data-chip="main"]').innerText() === 'Задачи', 'refused send lost the target')
@@ -1090,13 +1092,13 @@ export default [
       window.__holdWrites = false
       await data.flush()
     })
-    expect(await title.innerText() === 'Следующая мысль', 'refusal replaced a newer draft')
+    expect(await draftText() === 'Следующая мысль', 'refusal replaced a newer draft')
     expect(await store(p, data => !data.liveRecords.some(r => r.text === 'Отказ') && data.liveRecords.some(r => r.text === 'Вторая запись')), 'overlapping writes rolled back the wrong send')
     await p.evaluate(() => {
       delete window.__rejectTitle
     })
     await notice.getByRole('button', { name: 'Повторить' }).click()
-    expect(await title.innerText() === 'Следующая мысль', 'retry consumed the newer draft')
+    expect(await draftText() === 'Следующая мысль', 'retry consumed the newer draft')
     expect(await store(p, data => data.liveRecords.some(r => r.text === 'Отказ') && !data.liveRecords.some(r => r.text === 'Следующая мысль')), 'retry submitted the newer draft')
   } }
 ]

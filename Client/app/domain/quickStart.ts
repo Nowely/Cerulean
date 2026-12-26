@@ -2,7 +2,6 @@
 // Used both on first run (`domain/seed.ts`, `seed: true`) and when an existing user picks
 // «Быстрый старт» in «Начать с» (`PageStarters.vue` -> `data.applyQuickStart`, `seed: false`).
 import type { BodyDoc, BodyNode, Id, Page, PropDef, Rec } from './types'
-import { addDays, dayKey } from './dates'
 import { newRecord } from './factory'
 import { DONE_VIEW, listView } from './templates'
 import { uid } from './ids'
@@ -57,7 +56,6 @@ export function buildQuickStart(pageId: Id, opts: QuickStartOptions = {}): { pat
   const now = opts.now ?? Date.now()
   const desk = Boolean(opts.desk)
   const seed = Boolean(opts.seed)
-  const tomorrow = addDays(dayKey(now), 1)
 
   // Properties: Topic (select -> Board columns), Time (number -> Table sum footer), Created (system timestamp)
   const optCapture = { id: uid('o'), name: 'Запись', color: 'blue' as const }
@@ -115,11 +113,12 @@ export function buildQuickStart(pageId: Id, opts: QuickStartOptions = {}): { pat
 
   // Compact page note: 1 short callout + 1 collapsed cheatsheet toggle (keeps steps visible above the fold on phone)
   const pageBody = withBody(
-    callout(para('Записи хранятся в этом браузере и доступны без интернета.')),
+    callout(para('Пример останется здесь. Личные дела записывайте во «Входящие» на Главной.')),
     details(
       'Шпаргалка для заметок и поиска',
       false,
       bullets(
+        ['Записи хранятся в этом браузере и доступны без интернета.'],
         ['В заметке ', tx('[] ', true), 'создаёт чек-лист, ', tx('@', true), ' — ссылку на страницу или запись. На компьютере ', tx('/', true), ' открывает меню блоков.'],
         ['Срок и повтор можно задать через «+» в поле записи или в самой записи.'],
         ['Лупа на Главной ищет по всем страницам. На компьютере нажмите ', tx('Ctrl+K', true), ' или ', tx('⌘K', true), '.'],
@@ -134,8 +133,7 @@ export function buildQuickStart(pageId: Id, opts: QuickStartOptions = {}): { pat
     text: string,
     topicId: Id,
     mins: number,
-    bodyNodes: BodyNode[],
-    extra: Partial<Rec> = {}
+    bodyNodes: BodyNode[]
   ): Rec => {
     const r = newRecord({
       pageId,
@@ -144,8 +142,7 @@ export function buildQuickStart(pageId: Id, opts: QuickStartOptions = {}): { pat
       addedAt: now - order,
       values: { [topicProp.id]: topicId, [timeProp.id]: mins },
       ...withBody(...bodyNodes),
-      ...(seed ? { seed: true } : {}),
-      ...extra
+      ...(seed ? { seed: true } : {})
     }, now)
     records.push(r)
     return r
@@ -154,22 +151,22 @@ export function buildQuickStart(pageId: Id, opts: QuickStartOptions = {}): { pat
   // 1. Capture
   addStep(
     0,
-    desk ? 'Нажмите «Новая запись» под списком' : 'Запишите мысль внизу',
+    'Добавьте «Купить лимон» для пробы',
     optCapture.id,
     1,
-    [para('Например, «Позвонить маме».')]
+    [para(desk ? 'Нажмите «Новая запись» под списком.' : 'Введите пример в поле внизу.')]
   )
 
-  // 2. DatePicker + repeat (tomorrow 10:00 weekly -> keeps «Сегодня» clean on day one!)
+  // 2. Let the person decide whether to put this lesson on their calendar.
   addStep(
     1,
     'Попробуйте срок и повтор',
     optCapture.id,
     1,
-    [para('Нажмите на срок этого задания.')],
-    {
-      due: { date: tomorrow, time: '10:00', repeat: { every: 1, unit: 'week' } }
-    }
+    [
+      para('Откройте запись. Если «Срок» скрыт, нажмите «Ещё…».'),
+      para('Нажмите «Добавить срок» и выберите дату и повтор.')
+    ]
   )
 
   // 3. Rich document showcase + native [ ] checklist + Вариант В subitems property

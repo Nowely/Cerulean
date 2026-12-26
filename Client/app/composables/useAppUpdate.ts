@@ -106,6 +106,7 @@ const DRAFT_KEY = 'cerulean:update-draft'
 const DRAFT_TTL_MS = 120_000
 export interface UpdateDraft {
   where: string
+  dataset?: string | null
   title: string
   note: string
   links: Id[]

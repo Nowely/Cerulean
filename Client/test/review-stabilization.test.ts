@@ -245,7 +245,7 @@ describe('PR #30–#31 stabilization regressions', () => {
     })
     expect(data.records[filed.ids[0]!]!.links).toEqual([linked.id])
 
-    const refiled = journal.refile(filed, [
+    const refiled = await journal.refile(filed, [
       { pageId: target.id, by: 'auto', text: 'Первая задача', note: '', due: null, values: {} },
       { pageId: target.id, by: 'auto', text: 'Вторая про @Проект А', note: '', due: null, values: {} }
     ], { here: () => false })
@@ -391,7 +391,7 @@ describe('PR #30–#31 stabilization regressions', () => {
     // Subsequent 304 round trip must also keep synced at 0 while newer=true and local changes are ahead
     await cloud.roundTrip()
     expect(data.cloud?.synced).toBe(0)
-    cloud.disconnect()
+    await cloud.disconnect()
   })
 
   it('clears corrupt/stale update drafts, cleans corrupt recovery keys, and hides raw filter IDs', () => {

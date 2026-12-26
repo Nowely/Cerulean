@@ -2,7 +2,7 @@ import { isStockProperty, isSystemPropType } from './props'
 import type { Id, Page, PropDef, Rec } from './types'
 
 export interface PropertyState {
-  page: Pick<Page, 'props' | 'propOrder' | 'templates' | 'views' | 'quantityPropId'>
+  page: Pick<Page, 'props' | 'propOrder' | 'templates' | 'views' | 'quantityPropId' | 'departmentPropId'>
   values: Map<Id, Rec['values']>
 }
 
@@ -110,9 +110,10 @@ export function undoProps(ids: Id[], before: PropertyState, after: PropertyState
     return view
   })
   const restored = { ...page, props, propOrder, templates, views }
-  if (before.page.quantityPropId !== after.page.quantityPropId) {
-    if (page.quantityPropId === after.page.quantityPropId) restored.quantityPropId = before.page.quantityPropId
-    else if (page.quantityPropId !== before.page.quantityPropId) complete = false
+  for (const role of ['quantityPropId', 'departmentPropId'] as const) {
+    if (before.page[role] === after.page[role]) continue
+    if (page[role] === after.page[role]) restored[role] = before.page[role]
+    else if (page[role] !== before.page[role]) complete = false
   }
   return { page: restored, updates, complete }
 }

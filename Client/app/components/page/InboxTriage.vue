@@ -187,7 +187,7 @@ defineExpose({
                   :glyph="target.glyph"
                   :size="16"
                 />
-                <span class="truncate">{{ target ? target.title || 'Без названия' : 'Выбрать' }}</span>
+                <span class="truncate">{{ target ? data.pageLabel(target) : 'Выбрать' }}</span>
                 <UIcon
                   name="i-lucide-chevron-down"
                   class="size-3.5 shrink-0"
@@ -233,7 +233,7 @@ defineExpose({
             :color="pageColor(p)"
             tint
           />
-          <span class="min-w-0 flex-1 wrap-anywhere">{{ p.title || 'Без названия' }}</span>
+          <span class="min-w-0 flex-1 wrap-anywhere">{{ data.pageLabel(p) }}</span>
           <UIcon
             v-if="picker?.single?.pageId === p.id"
             name="i-lucide-check"

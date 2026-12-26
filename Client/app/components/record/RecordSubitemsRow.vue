@@ -4,7 +4,7 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { Page, PropDisplay, Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { DISPLAY_MODES } from '~/domain/props'
+import { DISPLAY_MODES, RECORD_DISPLAY_LABEL } from '~/domain/props'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import AddRow from '../common/AddRow.vue'
 import RecordRow from './RecordRow.vue'
@@ -92,7 +92,7 @@ function onAdderOpen(open: boolean) {
         </template>
         <div class="flex flex-col pb-1">
           <div class="px-3 pt-1.5 pb-1 text-xs font-medium text-dimmed">
-            На карточке записи
+            {{ RECORD_DISPLAY_LABEL }}
           </div>
           <button
             v-for="opt in DISPLAY_MODES"

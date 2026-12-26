@@ -62,6 +62,7 @@ export const TYPE_CATALOG: PropTypeMeta[] = [
 /** True for read-only auto-computed system property types (`created`, `updated`). */
 export const isSystemPropType = (type: PropType | undefined): boolean => type === 'created' || type === 'updated'
 
+export const RECORD_DISPLAY_LABEL = 'В записях этой страницы'
 export const DISPLAY_MODES: { value: PropDisplay, label: string }[] = [
   { value: 'always', label: 'Всегда' },
   { value: 'nonEmpty', label: 'Если заполнено' },
@@ -79,10 +80,10 @@ export function dueDisplayOf(page: Page): PropDisplay {
 }
 
 /** Whether opt-in subitems are active for a page (explicit toggle, legacy goal template, or existing subitems). */
-export function pageHasSubitems(page: Page | undefined, records: readonly Rec[] = []): boolean {
+export function pageHasSubitems(page: Page | undefined, hasChildren: (pageId: Id) => boolean): boolean {
   if (!page || page.kind !== 'page') return false
   if (page.hasSubitems !== undefined) return page.hasSubitems
-  return page.template === 'goal' || records.some(r => r.pageId === page.id && !!r.parentId && !r.deletedAt)
+  return page.template === 'goal' || hasChildren(page.id)
 }
 
 /** Card visibility mode for the managed Подпункты property row on a record card (defaults to 'nonEmpty'). */
@@ -108,8 +109,9 @@ export const isNorm = (page: Pick<Page, 'props'>, p: PropDef) => page.props.some
 export const isStockProperty = (page: Pick<Page, 'stocks'>, id: Id): boolean =>
   !!page.stocks?.some(s => s.amountProp === id || s.normProp === id)
 
-/** Resolve once per page, before filtering by the current view. Never guess by column order. */
+/** Only legacy pages with no role key can use the original label. Migration pins that result. */
 export function quantityProp(page: Pick<Page, 'props' | 'quantityPropId' | 'stocks'>): PropDef | undefined {
+  if (page.quantityPropId === null) return
   const matches = page.props.filter(p =>
     (page.quantityPropId === undefined ? p.name === 'Количество' : p.id === page.quantityPropId)
     && (p.type === 'text' || p.type === 'number')
@@ -356,9 +358,9 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
   const dropped: Id[] = []
   for (const [id, value] of entries) {
     if (!hasValue(value)) continue
-    // URL chips hide parts of the address. Keep the full string and match paths case-sensitively.
-    const keepUrl = prop.type === 'url' && typeof value === 'string' && (type === 'text' || type === 'select')
-    const rawText = keepUrl ? value : formatValue(prop, value, now).trim()
+    // Date and URL labels omit parts of the stored value. Keep the original string.
+    const keepString = (prop.type === 'url' || prop.type === 'date') && typeof value === 'string' && (type === 'text' || type === 'select')
+    const rawText = keepString ? value : formatValue(prop, value, now).trim()
     const text = prop.type === 'text' && prop.unit && type === 'select' ? formatTextQuantity(rawText, prop.unit) : rawText
     let next: Value = null
     if (isSystemPropType(type)) next = null
@@ -367,7 +369,7 @@ export function convertValues(prop: PropDef, type: PropType, entries: [Id, Value
     else if (type === 'date') next = readDate(text)
     else if (type === 'checkbox') next = value === true || readCheckbox(text) ? true : null
     else if (type === 'select' && text) {
-      let o = options.find(x => keepUrl ? x.name === text : x.name.toLowerCase() === text.toLowerCase())
+      let o = options.find(x => keepString ? x.name === text : x.name.toLowerCase() === text.toLowerCase())
       if (!o) {
         o = { id: newId(), name: text, color: nextColor(options) }
         options.push(o)

@@ -1,7 +1,7 @@
 // Pure helpers for Board drag-and-drop and due-date column grouping.
 // Zero DOM or Vue dependencies so hit-testing and due-bucket transitions are 100% unit-testable.
 import type { Due, Id } from './types'
-import { addDays, dayKey } from './dates'
+import { addDays, dayKey, dueWeekEnd } from './dates'
 
 export type DueBucket = 'late' | 'today' | 'tomorrow' | 'week' | 'later' | 'none'
 
@@ -28,7 +28,7 @@ export function dueBucketOf(due: Due | null | undefined, now: number): DueBucket
   if (d < today) return 'late'
   if (d === today) return 'today'
   if (d === addDays(today, 1)) return 'tomorrow'
-  if (d <= addDays(today, 7)) return 'week'
+  if (d <= dueWeekEnd(today)) return 'week'
   return 'later'
 }
 

@@ -43,28 +43,13 @@ export class RecoveryCopies {
     return this.prefix + this.tab + ':' + key
   }
 
-  private ownKeys() {
-    const ownPrefix = this.own('')
-    return this.keys().filter(k => k.startsWith(ownPrefix))
-  }
-
   save(key: string, copy: Refused) {
     const target = this.own(key)
     try {
-      const existing = this.ownKeys()
-      if (!existing.includes(target) && existing.length >= MAX_OWN_COPIES) {
-        // Evict the oldest recovery entries for this tab before writing a new one
-        const dated = existing.map((k) => {
-          try {
-            const parsed = JSON.parse(localStorage.getItem(k) ?? 'null') as Refused | null
-            return { k, stamp: parsed?.value ? stampOf(parsed.value) : -1 }
-          } catch {
-            return { k, stamp: -1 }
-          }
-        }).sort((a, b) => a.stamp - b.stamp)
-        for (const old of dated.slice(0, existing.length - MAX_OWN_COPIES + 1)) {
-          localStorage.removeItem(old.k)
-        }
+      // A refused backup is visible to the editor. Evicting another active edit would hide its loss.
+      if (!this.hasOwn(key)) {
+        const prefix = this.own('')
+        if (this.keys().filter(k => k.startsWith(prefix)).length >= MAX_OWN_COPIES) return false
       }
       localStorage.setItem(target, JSON.stringify(copy))
       return true

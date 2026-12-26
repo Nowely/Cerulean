@@ -13,17 +13,17 @@ import { useDataStore } from '~/stores/data'
 import { useToday } from '~/composables/useNow'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { useScreen } from '~/composables/useScreen'
-import { useScreenScroll } from '~/composables/useBackLayer'
 import { useStockSessions } from '~/composables/useStockSessions'
 import { useViewFolded } from '~/composables/useViewFolded'
-import { computeViewSummary, limitGroups, listGroups, type Group } from '~/domain/views'
+import { computeViewSummary, listGroups, type Group } from '~/domain/views'
 import { stockSection } from '~/domain/stock'
 import { isListPage, optionOf } from '~/domain/props'
 import { count, RECORD_FORMS } from '~/domain/text'
-import { listTree, matchedRows, type TreeMatches, type VisibleListGroup } from './listTree'
+import { limitGroups, matchedRows, type TreeMatches, type VisibleListGroup } from './listTree'
 import { useListDrag } from './useListDrag'
 import ListGroupSection from './ListGroupSection.vue'
 import ListDoneSection from './ListDoneSection.vue'
+import MoreRows from './MoreRows.vue'
 import SectionAdd from '../SectionAdd.vue'
 import RecordRow from '../../record/RecordRow.vue'
 import RecordHoldMenu from '../../record/RecordHoldMenu.vue'
@@ -90,26 +90,24 @@ function toggleFold(key: string) {
 
 // ---------- long pages ----------
 
-const STEP = 100
-const currentScroll = useScreenScroll()
-const entry = props.readonly ? undefined : currentScroll()
-const limit = ref(entry?.listLimit ?? STEP)
-watch(limit, (n) => {
-  if (entry) entry.listLimit = n
-})
+const limit = defineModel<number>('limit', { required: true })
 const total = computed(() => groups.value.reduce((n, g) => n + g.records.length, 0))
 const lastPlaced = ref<Id>()
-const shown = computed(() => total.value <= limit.value
-  ? groups.value
-  : limitGroups(groups.value, limit.value, props.since, lastPlaced.value))
-const hidden = computed(() => total.value - shown.value.reduce((n, g) => n + g.records.length, 0))
+const limitedGroups = computed(() => limitGroups(groups.value, {
+  limit: limit.value,
+  childrenOf: data.subitemsOf,
+  foldedRecords: new Set(data.settings.folded),
+  foldedGroups: folded.value,
+  matches: props.matches,
+  since: props.since,
+  lastPlaced: lastPlaced.value
+}))
 /** An ungrouped view of ticked records names itself above its rows: «Сделано» (v23); Покупки keeps its own words */
 const doneCaption = computed(() => !isListPage(props.page) && total.value > 0 && groups.value.length === 1 && !groups.value[0]!.label
   && props.view.filter.some(r => r.field === 'done' && r.value === true))
 
 watch([() => props.page.id, () => props.view.id], () => {
   lastPlaced.value = undefined
-  limit.value = STEP
 })
 
 // ---------- grouping & drag coordinator ----------
@@ -129,16 +127,10 @@ function add(group: Group | undefined, text: string, skippedProps?: ReadonlySet<
 }
 
 const hasSubitems = computed(() => data.pageHasSubitems(props.page))
-const visibleGroups = computed<VisibleListGroup[]>(() => {
-  const foldedRecords = new Set(data.settings.folded)
-  return shown.value.filter(g => !props.matches || g.records.length).map(g => ({
-    ...g,
-    addable: canAddHere.value && !!(g.stock || pillOf(g)),
-    rows: props.matches
-      ? matchedRows(g.records, props.matches)
-      : folded.value.has(g.key) ? [] : listTree(g.records, data.subitemsOf, foldedRecords)
-  }))
-})
+const visibleGroups = computed<VisibleListGroup[]>(() => limitedGroups.value.shown.map(g => ({
+  ...g,
+  addable: canAddHere.value && !!(g.stock || pillOf(g))
+})))
 const ordinaryGroups = computed(() => visibleGroups.value.filter(g => !g.stock))
 const stockGroup = computed(() => visibleGroups.value.find(g => g.stock))
 
@@ -154,7 +146,6 @@ const controller = useListDrag({
   isDesktop: () => isDesktop.value,
   now: () => today.value,
   root,
-  shown,
   visibleGroups,
   stockGroup,
   groupProp,
@@ -275,14 +266,10 @@ function clearDone(ids?: Id[]) {
       @toggle-select="(id, shift) => emit('toggle-select', id, shift)"
       @inline-open="inlineOpen"
     />
-    <button
-      v-if="hidden > 0"
-      type="button"
-      class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
-      @click="limit += STEP * 2"
-    >
-      Показать ещё {{ hidden }}
-    </button>
+    <MoreRows
+      v-model:limit="limit"
+      :hidden-count="limitedGroups.hidden"
+    />
     <button
       v-if="clears"
       type="button"

@@ -1,12 +1,12 @@
 // Filing, background AI refinement, inbox move planning, and undo for FlowField and record moves.
 // Keeps `data.entries` populated for `data.recent` recency and S3 `bucket.ts:FORMAT = 1` backwards compatibility.
 import { defineStore } from 'pinia'
-import type { Id, Page, Rec, TemplateKey } from '~/domain/types'
-import { useDataStore } from './data'
+import type { Entry, Id, Page, Rec, TemplateKey } from '~/domain/types'
+import { useDataStore, type Sent } from './data'
 import { askModel, isConnected, ModelError } from '~/domain/model'
 import { rank } from '~/domain/rules'
 import { readModel, type LineContext, type LineDraft } from '~/domain/auto'
-import { newEntry, newPage } from '~/domain/factory'
+import { newEntry, newPage, newRecord } from '~/domain/factory'
 import { applyTemplate, TEMPLATES } from '~/domain/templates'
 import { capitalize } from '~/domain/text'
 import { noteDoc } from '~/domain/body'
@@ -17,6 +17,7 @@ import { applyDepartment, departmentProp } from '~/domain/departmentMemory'
 /** What one send of the field filed: its entry id, the records in order, the pages they went to */
 export interface Filed {
   entryId: Id
+  sent: Sent
   ids: Id[]
   pages: Id[]
 }
@@ -52,11 +53,6 @@ export const useJournalStore = defineStore('journal', () => {
     return next
   }
 
-  /** A page created during a send goes away again while nothing else was put there */
-  function dropIfEmpty(pageId: Id | undefined) {
-    if (pageId && !Object.values(data.records).some(r => r.pageId === pageId)) data.purgePages([pageId])
-  }
-
   function validPage(id: string | null): Page | undefined {
     const p = id ? data.pages[id] : undefined
     return p && !p.deletedAt && p.kind === 'page' && !onlyCollects(p) ? p : undefined
@@ -78,19 +74,19 @@ export const useJournalStore = defineStore('journal', () => {
     return { page, create: true }
   }
 
-  /**
-   * «@» (v24, item 13): each record links to the names its own text holds with their marker («позвонить @Стоматолог, купить
-   * хлеб» links only the first). The link is the record's own, so «Связано» lists it on both sides and «Отменить», which
-   * takes the record, takes the link with it
-   */
-  function linkWords(recIds: Id[], links: Id[] | undefined) {
-    if (!links?.length) return
-    const named = links.map(id => ({ id, name: data.nameOf(id) }))
-    for (const id of recIds) {
-      const rec = data.records[id]
-      const add = rec ? menLinks(rec.text, named).map(l => l.id).filter(x => x !== id && !rec.links?.includes(x)) : []
-      if (rec && add.length) data.updateRecord(id, { links: [...(rec.links ?? []), ...add] })
+  function receipt(entry: Entry, rows: Rec[], children: Id[] = []): Filed {
+    return {
+      entryId: entry.id,
+      ids: rows.map(r => r.id),
+      pages: [...new Set(rows.map(r => r.pageId))],
+      sent: data.captureFiling(entry, [...rows, ...children.map(id => data.records[id]!)])
     }
+  }
+
+  function linksIn(text: string, links: Id[] | undefined) {
+    if (!links?.length) return
+    const ids = menLinks(text, links.map(id => ({ id, name: data.nameOf(id) }))).map(link => link.id)
+    return ids.length ? ids : undefined
   }
 
   // ---------- the field of Главная and pages (main flow, items 9, 10, 24) ----------
@@ -99,7 +95,7 @@ export const useJournalStore = defineStore('journal', () => {
    * Files what the field shows: each record on its page (in the order written, the note as its text), plus one entry
    * keeping recent page order and undo tracking. `here`: written on the open page itself, so it is not marked new.
    */
-  function write(text: string, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean, links?: Id[], column?: BoardOption }): Filed {
+  function write(text: string, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean, links?: Id[], column?: BoardOption, templateId?: Id }): Filed {
     const at = Date.now()
     // The active column is an explicit view choice and takes precedence over automatic department guesses.
     const initialValues = (d: LineDraft) => {
@@ -108,57 +104,48 @@ export const useJournalStore = defineStore('journal', () => {
       if (column?.pageId !== d.pageId || column.propId in d.values) return values
       return { ...values, [column.propId]: column.optionId }
     }
-    const ids = drafts.map(d => data.addRecord({
+    const rows = drafts.map(d => data.addRecord({
       pageId: d.pageId,
       text: d.text,
+      links: linksIn(d.text, opts.links),
       due: d.due,
       values: initialValues(d),
       body: noteDoc(d.note),
       via: opts.here(d) ? 'manual' : 'chat',
       addedAt: at,
       order: endOf(d.pageId)
-    }).id)
-    linkWords(ids, opts.links)
+    }))
+    const ids = rows.map(r => r.id)
+    const templateId = opts.templateId
+    const children = templateId ? ids.flatMap(id => data.fillFromTemplate(id, templateId)) : []
     const pages = [...new Set(drafts.map(d => d.pageId))]
     const entry = data.addEntry(newEntry({ at, text, kind: 'routed', pageId: pages[0], recordIds: ids, ...(pages.length > 1 ? { split: true } : {}), ...(opts.links?.length ? { links: opts.links } : {}) }))
-    return { entryId: entry.id, ids, pages }
+    return receipt(entry, rows, children)
   }
 
-  /** A send filed by the rules while the model was still reading: what the model reads replaces it, keeping the ids */
-  function refile(filed: Filed, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean }): Filed | null {
-    const old = filed.ids.map(id => data.records[id])
-    if (!drafts.length || old.some(r => !r || r.deletedAt)) return null
-    const same = drafts.length === old.length && drafts.every((d, i) => {
-      const r = old[i]!
-      return r.pageId === d.pageId && r.text === d.text && docOf(r) === d.note && JSON.stringify(r.due) === JSON.stringify(d.due) && JSON.stringify(r.values) === JSON.stringify(departmentValues(data.pages[d.pageId]!, d.text, d.values))
-    })
-    if (same) return null
-    const entryLinks = data.entries.find(e => e.id === filed.entryId)?.links
-    const at = old[0]!.addedAt
-    const ids = drafts.map((d, i) => {
-      const fields = { pageId: d.pageId, text: d.text, due: d.due, values: departmentValues(data.pages[d.pageId]!, d.text, d.values), body: noteDoc(d.note), via: opts.here(d) ? 'manual' as const : 'chat' as const, addedAt: at }
-      const r = old[i]
-      if (r) {
-        const cleanedLinks = entryLinks?.length && r.links?.length ? r.links.filter(id => !entryLinks.includes(id)) : undefined
-        data.updateRecord(r.id, {
-          ...fields,
-          note: '',
-          parentId: null,
-          ...(cleanedLinks !== undefined ? { links: cleanedLinks.length ? cleanedLinks : undefined } : {}),
-          ...(r.pageId !== d.pageId ? { order: endOf(d.pageId) } : {})
-        })
-        return r.id
+  /** Keep original IDs and publish the whole model result only after the transaction commits. */
+  async function refile(filed: Filed, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean }): Promise<Filed | null> {
+    const { sent } = filed
+    if (!drafts.length || sent.rows.length !== filed.ids.length) return null
+    if (drafts.some(d => !data.pages[d.pageId])) return null
+    const order = new Map<Id, number>()
+    const rows = drafts.map((draft, index) => {
+      const row = sent.rows[index]
+      const { pageId, text, due } = draft
+      const values = departmentValues(data.pages[pageId]!, text, draft.values)
+      const fields = {
+        pageId, text, due, values, links: linksIn(text, sent.entry.links),
+        body: noteDoc(draft.note), note: '', addedAt: sent.entry.at,
+        via: opts.here(draft) ? 'manual' as const : 'chat' as const
       }
-      return data.addRecord({ ...fields, order: endOf(d.pageId) }).id
+      const position = row?.pageId === pageId ? row.order : order.get(pageId) ?? endOf(pageId)
+      if (row?.pageId !== pageId) order.set(pageId, position + 1)
+      return row ? { ...row, ...fields, order: position } : newRecord({ ...fields, order: position })
     })
-    linkWords(ids, entryLinks)
-    data.purgeRecords(filed.ids.slice(drafts.length))
-    const pages = [...new Set(drafts.map(d => d.pageId))]
-    data.updateEntry(filed.entryId, { pageId: pages[0], recordIds: ids, split: pages.length > 1 || undefined })
-    return { entryId: filed.entryId, ids, pages }
+    if (!await data.changeFiling(sent, rows)) return null
+    const entry = data.entries.find(e => e.id === filed.entryId)!
+    return receipt(entry, rows)
   }
-
-  const docOf = (r: Rec) => (r.body?.content ?? []).map(p => (p.content ?? []).map(n => n.text ?? '').join('')).join('\n')
 
   /**
    * The send did not wait for the model (item 24): it reads the same words now and, when it reads them otherwise, the
@@ -166,19 +153,17 @@ export const useJournalStore = defineStore('journal', () => {
    */
   async function lateRead(filed: Filed, title: string, note: string, ctx: LineContext, opts: { here: (d: LineDraft) => boolean, keepTitle: (d: LineDraft) => LineDraft }, then: (f: Filed) => void) {
     if (!hasModel() || !isOnline()) return
-    const before = JSON.stringify(filed.ids.map(id => data.records[id]))
-    const entry = JSON.stringify(data.entries.find(e => e.id === filed.entryId))
     const kept = note.trim() ? opts.keepTitle({ pageId: filed.pages[0]!, text: title, due: null, values: {}, note: '', by: 'auto' }) : null
     try {
       const result = await askModel(data.settings, title, targets(), ctx.now, undefined, ctx.place?.pageId ?? null)
-      if (!hasModel() || before !== JSON.stringify(filed.ids.map(id => data.records[id])) || entry !== JSON.stringify(data.entries.find(e => e.id === filed.entryId))) return
+      if (!hasModel()) return
       if (data.settings.aiSplit === false && filed.ids.length > 1) return
       if (data.settings.aiRoute === false && filed.pages.length > 1) return
       const place = data.settings.aiRoute === false && !ctx.place ? { pageId: filed.pages[0]!, by: 'user' as const } : ctx.place
       const current = { ...ctx, pages: targets(), place, route: data.settings.aiRoute !== false && !ctx.place, split: data.settings.aiSplit !== false, department: data.settings.aiDepartment !== false }
       const read = readModel(result, title, note, current)
       const next = read.length === 1 && kept ? [{ ...read[0]!, text: kept.text, note: kept.note }] : read
-      const again = refile(filed, next, opts)
+      const again = await refile(filed, next, opts)
       if (again) then(again)
     } catch (e) {
       const reason = e instanceof ModelError ? e.reason : 'other'
@@ -194,14 +179,8 @@ export const useJournalStore = defineStore('journal', () => {
     return (out.length || !recent ? out : data.recent.filter(ok)).slice(0, 3)
   }
 
-  /** «Отменить» after a send: the records are purged and the entry is marked undone */
-  function undo(entryId: Id) {
-    const entry = data.entries.find(e => e.id === entryId)
-    if (!entry) return
-    const made = entry.made ? entry.pageId : undefined
-    data.purgeRecords(entry.recordIds ?? [])
-    data.updateEntry(entry.id, { kind: 'undone', recordIds: [], made: false })
-    dropIfEmpty(made)
+  function undo(filed: Filed) {
+    return data.changeFiling(filed.sent, null)
   }
 
   return { hasModel, targets, write, refile, lateRead, planTarget, guessesFor, undo }

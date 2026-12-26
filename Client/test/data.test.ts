@@ -1,6 +1,7 @@
 // Keeping data (v22 items 27, 28, 29 and the storage side of 9): the copy reminder, import, two tabs, refused writes
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { useJournalStore } from '~/stores/journal'
 import { useDataStore } from '~/stores/data'
 import { demo } from '~/domain/seed'
 import { addedText, measure, mergeSnapshot, sizeText, toJSON, parseSnapshot, StockImportConflict, type Snapshot } from '~/domain/export'
@@ -69,6 +70,11 @@ describe('the copy reminder on Главная', () => {
   })
 
   it('after a copy: once a month; «Не сейчас» puts it off for a month', () => {
+    const at = new Date(2026, 0, 1, 15).getTime()
+    for (const reset of [{ copiedAt: at }, { copiedAt: at - DAY, copyHiddenAt: at }]) {
+      expect(copyDue({ ...fresh, ...reset }, [], at + 30 * DAY - 1, false)).toBe(false)
+      expect(copyDue({ ...fresh, ...reset }, [], at + 30 * DAY, false)).toBe(true)
+    }
     expect(copyDue({ ...fresh, copiedAt: now - 10 * DAY }, recs(40, now), now, false)).toBe(false)
     expect(copyDue({ ...fresh, copiedAt: now - 37 * DAY }, [], now, false)).toBe(true)
     expect(copyDue({ ...fresh, copiedAt: now - 37 * DAY, copyHiddenAt: now - 2 * DAY }, [], now, false)).toBe(false)
@@ -108,6 +114,26 @@ describe('«Загрузить копию»', () => {
     expect(addedText({ pages: 0, records: 11 })).toBe('Добавлено 11 записей')
     const d = demo()
     expect(measure(d).pages).toBe(d.pages.filter(p => p.kind === 'page' && !p.deletedAt).length)
+  })
+
+  it('keeps namesakes separate on reimport and never guesses between two matching titles', async () => {
+    const { data } = await tab()
+    const first = data.createPage({ title: 'Plans' })
+    const second = data.createPage({ title: 'Plans' })
+    data.addRecord({ pageId: second.id, text: 'Parent' })
+    const parent = data.addRecord({ pageId: second.id, text: 'Parent', links: [first.id] })
+    data.addRecord({ pageId: second.id, parentId: parent.id, text: 'Child' })
+    await data.flush()
+    const file = parseSnapshot(toJSON(data.snapshot()))
+    const added = await data.addSnapshot(file)
+    expect(added.records).toEqual([])
+    expect(added.pages).toEqual([])
+    expect(data.records[parent.id]).toMatchObject({ pageId: second.id, links: [first.id] })
+    const remote = newPage({ title: 'Plans' })
+    const row = newRecord({ pageId: remote.id, text: 'Independent' })
+    const other = await data.addSnapshot({ ...file, pages: [remote], records: [row] })
+    expect(other.pages).toEqual([remote.id])
+    expect(data.records[row.id]!.pageId).toBe(remote.id)
   })
 
   it('merges pages by title and does not double records', () => {
@@ -648,6 +674,115 @@ describe('«Загрузить копию»', () => {
 })
 
 describe('two tabs', () => {
+  it.each(['wipe', 'import'])('rejects ordinary writes queued in a stale tab after %s', async (action) => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Before' })
+    const row = data.addRecord({ pageId: page.id, text: 'Keep on import' })
+    data.setSettings({ apiKey: 'example' })
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    if (action === 'wipe') await data.wipe()
+    else {
+      const file = parseSnapshot(toJSON(data.snapshot()))
+      file.pages.find(p => p.id === page.id)!.title = 'Imported'
+      await data.importSnapshot(file)
+    }
+    peer.updatePage(page.id, { title: 'Stale' })
+    peer.purgeRecords([row.id])
+    peer.setSettings({ aiRoute: false })
+    expect(await peer.markCopied(42)).toBe(false)
+    await peer.flush()
+    await vi.waitFor(() => expect(peer.pages[page.id]?.title).toBe(data.pages[page.id]?.title))
+    const again = (await tab(dbName)).data
+    for (const store of [peer, again]) {
+      expect(store.settings).toEqual(data.settings)
+      expect(store.records[row.id]).toEqual(data.records[row.id])
+      expect(store.pages[page.id]).toEqual(data.pages[page.id])
+      expect(store.side().gone.records[row.id]).toBeUndefined()
+      expect(store.unsaved).toBe(false)
+    }
+    peer.updatePage(peer.inbox.id, { title: 'Current' })
+    await peer.flush()
+    expect((await tab(dbName)).data.inbox.title).toBe('Current')
+  })
+
+  it('checks the sent branches on disk before undo and keeps later edits and subitems', async () => {
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const { data, dbName } = await tab()
+    const journal = useJournalStore()
+    const drafts = ['Edited', 'Parent', 'Unchanged'].map(text => ({
+      text, pageId: data.inbox.id, due: null, note: '', values: {}, by: 'page' as const
+    }))
+    const sent = journal.write('Three', drafts, { here: () => false })
+    const edited = sent.ids[0]!
+    const parent = sent.ids[1]!
+    const clean = sent.ids[2]!
+    await data.flush()
+    const { data: peer } = await tab(dbName)
+    peer.updateRecord(edited, { text: 'New' })
+    const child = peer.addRecord({ text: 'Child', pageId: peer.inbox.id, parentId: parent })
+    await peer.flush()
+    expect(await journal.undo(sent)).toBe(false)
+    const { data: after } = await tab(dbName)
+    expect(after.records[edited]?.text).toBe('New')
+    expect(after.records[parent]?.text).toBe('Parent')
+    expect(after.records[child.id]?.parentId).toBe(parent)
+    expect(after.records[clean]).toBeUndefined()
+    expect(after.entries.find(e => e.id === sent.entryId)?.recordIds).toEqual([edited, parent])
+  })
+
+  it('rolls back a late split, its receipt and an undo together on refusal, then allows a retry', async () => {
+    const { data, dbName } = await tab()
+    const journal = useJournalStore()
+    const draft = { pageId: data.inbox.id, due: null, note: '', values: {}, by: 'page' as const }
+    const here = () => true
+    const sent = journal.write('One and two', [{ ...draft, text: 'One and two' }], { here })
+    await data.flush()
+    const parts = ['One', 'Two'].map(text => ({ ...draft, text }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.name === 'entries' || (this.name === 'records' && value.text === 'Two')) throw new DOMException('Full', 'QuotaExceededError')
+      return put.call(this, value, key)
+    })
+    await expect(journal.refile(sent, parts, { here })).rejects.toThrow()
+    await expect(journal.undo(sent)).rejects.toThrow()
+    fail.mockRestore()
+    for (const d of [data, (await tab(dbName)).data]) {
+      expect(d.recordsOf(d.inbox.id).map(r => r.text)).toEqual(['One and two'])
+      expect(d.entries.find(e => e.id === sent.entryId)).toMatchObject({ kind: 'routed', recordIds: sent.ids })
+    }
+    const applied = await journal.refile(sent, parts, { here })
+    expect(applied?.ids[0]).toBe(sent.ids[0])
+    expect(await journal.undo(applied!)).toBe(true)
+    const { data: after } = await tab(dbName)
+    expect(after.recordsOf(after.inbox.id)).toHaveLength(0)
+    expect(after.entries.find(e => e.id === sent.entryId)?.kind).toBe('undone')
+  })
+
+  it('creates a new section only if its page can move into it', async () => {
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Travel' })
+    await data.flush()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const put = IDBObjectStore.prototype.put
+    const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.name === 'pages') throw new DOMException('Full', 'QuotaExceededError')
+      return put.call(this, value, key)
+    })
+    await expect(data.createSectionForPage(page.id, 'Work')).rejects.toThrow()
+    fail.mockRestore()
+    for (const d of [data, (await tab(dbName)).data]) {
+      expect(d.pages[page.id]?.sectionId).toBeNull()
+      expect(d.sectionList.some(s => s.name === 'Work')).toBe(false)
+    }
+    const id = await data.createSectionForPage(page.id, 'Work')
+    const { data: after } = await tab(dbName)
+    expect(after.pages[page.id]?.sectionId).toBe(id)
+    expect(after.sections[id!]?.name).toBe('Work')
+  })
+
   it('a change in one tab applies in the other at once, without being written back', async () => {
     const a = await tab(undefined, { demo: true })
     const b = await tab(a.dbName)
@@ -921,6 +1056,36 @@ describe('a refused write', () => {
     await stale.restoreRecovery()
     expect(stale.recovery).toBeNull()
     expect((await tab(dbName)).data.pages[page.id]).toBeUndefined()
+  })
+
+  it('keeps the first 64 recovery copies and flags the next edit until a retry saves it', async () => {
+    const copies = localCopies()
+    const { data, dbName } = await tab()
+    const page = data.createPage({ title: 'Tasks', hasDone: true })
+    const rows = Array.from({ length: 65 }, (_, i) => data.addRecord({ pageId: page.id, text: String(i) }))
+    await data.flush()
+    const peer = (await tab(dbName)).data
+    const disk = fullDisk()
+    peer.updatePage(page.id, { title: 'Other tab' })
+    await peer.flush()
+    const other = copies()[0]
+    data.bulkToggleDone(rows.slice(0, 64), true)
+    await data.flush()
+    expect(data.noBackup).toBe(false)
+    const saved = copies()
+    expect(saved).toHaveLength(65)
+    data.bulkToggleDone(rows.slice(64), true)
+    await data.flush()
+    expect(data.noBackup).toBe(true)
+    expect(copies()).toEqual(saved)
+    expect(await data.canReload()).toBe(false)
+    disk.mockRestore()
+    await data.retryEdits()
+    expect(data.noBackup).toBe(false)
+    expect(await data.canReload()).toBe(true)
+    expect(copies()).toEqual([other])
+    const again = (await tab(dbName)).data
+    expect(again.recordsOf(page.id).filter(r => r.done)).toHaveLength(65)
   })
 
   it('warns when both stores refuse an edit, without losing the live retry', async () => {

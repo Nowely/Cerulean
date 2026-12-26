@@ -2,9 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import type { Page, Rec } from '~/domain/types'
 import type { ListedProp } from '~/domain/props'
-import { useDataStore } from '~/stores/data'
 import { useToday } from '~/composables/useNow'
-import { formatRecordProp, formatValue, hasValue, isCounter, isSystemPropType, optionOf, readNumberInput, safeHref, shortUrl, stepCounterValue } from '~/domain/props'
+import { formatRecordProp, formatValue, isCounter, isSystemPropType, optionOf, safeHref, shortUrl, stepCounterValue } from '~/domain/props'
 import { stockUnit } from '~/domain/stock'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import OptionPill from '../../common/OptionPill.vue'
@@ -13,17 +12,16 @@ import InlineStepper from '../../common/InlineStepper.vue'
 import OptionPicker from '../../record/OptionPicker.vue'
 import PropValue from '../../record/PropValue.vue'
 import StockEditor from '../../record/StockEditor.vue'
+import { setTableValue, startCellEdit } from './tableCellEdit'
 
 const props = defineProps<{ page: Page, rec: Rec, column: ListedProp, readonly?: boolean }>()
 const emit = defineEmits<{ 'open-change': [open: boolean] }>()
-const data = useDataStore()
 const today = useToday()
 const choosing = ref(false)
-const editing = ref(false)
+const editing = ref<ReturnType<typeof startCellEdit>>()
 const stockOpen = ref(false)
 const stockMounted = ref(false)
 const propOverlayOpen = ref(false)
-const draft = ref('')
 const input = useTemplateRef<HTMLInputElement>('input')
 const prop = computed(() => props.column.prop)
 const system = computed(() => isSystemPropType(prop.value?.type))
@@ -49,31 +47,23 @@ const text = computed(() => {
   const ts = prop.value.type === 'date' || system.value ? today.value : 0
   return formatRecordProp(prop.value, props.rec, ts)
 })
-const sessionOpen = computed(() => choosing.value || editing.value || stockOpen.value || propOverlayOpen.value)
+const sessionOpen = computed(() => choosing.value || !!editing.value || stockOpen.value || propOverlayOpen.value)
 watch(sessionOpen, on => emit('open-change', on))
 watch(stockOpen, (on) => {
   if (on) stockMounted.value = true
 })
 
-function setValue(v: string | number | boolean | null) {
-  if (!prop.value) return
-  const before = props.rec.values[prop.value.id]
-  const { [prop.value.id]: _old, ...rest } = props.rec.values
-  data.updateRecord(props.rec.id, { values: hasValue(v) ? { ...rest, [prop.value.id]: v } : rest })
-  if (prop.value.type === 'select') data.teachDepartment(props.rec.id, prop.value.id, before, v)
-}
 function toggleCheckbox() {
   if (props.readonly || prop.value?.type !== 'checkbox') return
-  setValue(checked.value ? null : true)
+  setTableValue(props.rec, prop.value, checked.value ? null : true)
 }
 function choose(v: string | null) {
-  setValue(v)
+  if (prop.value) setTableValue(props.rec, prop.value, v)
   choosing.value = false
 }
 async function edit() {
-  if (props.readonly || system.value) return
-  draft.value = value.value == null ? '' : prop.value?.type === 'number' ? String(value.value).replace('.', ',') : String(value.value)
-  editing.value = true
+  if (props.readonly || system.value || !prop.value) return
+  editing.value = startCellEdit(props.rec, prop.value)
   await nextTick()
   input.value?.focus()
 }
@@ -81,13 +71,12 @@ function stepCounter(delta: -1 | 1) {
   if (props.readonly || !prop.value || !isCounter(props.page, prop.value)) return
   const next = stepCounterValue(props.page, prop.value, value.value, delta)
   if (next === null) return void edit()
-  setValue(next)
+  setTableValue(props.rec, prop.value, next)
 }
 function save() {
-  if (!editing.value || !prop.value) return
-  const next = prop.value.type === 'number' ? readNumberInput(draft.value) : draft.value.trim() || null
-  if (next !== undefined) setValue(next)
-  editing.value = false
+  const session = editing.value
+  editing.value = undefined
+  session?.save(session.draft)
 }
 function onInputKey(e: KeyboardEvent) {
   if (e.isComposing) return
@@ -95,7 +84,7 @@ function onInputKey(e: KeyboardEvent) {
     e.preventDefault()
     save()
   } else if (e.key === 'Escape') {
-    editing.value = false
+    editing.value = undefined
   }
 }
 function flushHidden() {
@@ -205,7 +194,7 @@ onBeforeUnmount(() => {
     <input
       v-else-if="editing && !readonly"
       ref="input"
-      v-model="draft"
+      v-model="editing.draft"
       :type="prop?.type === 'url' ? 'url' : 'text'"
       class="h-8.5 min-w-0 w-full rounded-item bg-default px-1.5 text-input text-highlighted ring ring-accent outline-none placeholder:text-dimmed lg:h-8"
       :aria-label="`${column.name} — ${rec.text}`"

@@ -303,7 +303,12 @@ describe('properties (v22 item 30)', () => {
     const toDate = convertValues(when, 'date', [['a', 'завтра'], ['b', '2026-11-02'], ['c', 'купить завтра'], ['d', 'когда-нибудь']], NOW, id)
     expect([...toDate.values]).toEqual([['a', null], ['b', '2026-11-02'], ['c', null], ['d', null]])
     expect(toDate.dropped).toEqual(['a', 'c', 'd'])
-    expect(convertValues(toDate.prop, 'text', [['b', '2026-11-02']], NOW, id).values.get('b')).toBe(formatValue(toDate.prop, '2026-11-02', NOW))
+    for (const type of ['text', 'select'] as const) {
+      const converted = convertValues(toDate.prop, type, [['b', '2026-11-02']], NOW, id)
+      expect(formatValue(converted.prop, converted.values.get('b'), NOW)).toBe('2026-11-02')
+      const back = convertValues(converted.prop, 'date', [...converted.values], new Date(2027, 0, 1).getTime(), id)
+      expect(back.values.get('b')).toBe('2026-11-02')
+    }
     expect(readNumber('1 000')).toBeNull()
     expect(readDate('2026-11-02')).toBe('2026-11-02')
   })
@@ -391,6 +396,10 @@ describe('v23 look: option pills, page colours, icons, «Сделано»', () =
     const page = liveDemo().pages.find(p => p.title === 'Цели')!
     const old = { ...page, views: [listView('Список'), listView('Готово', { filter: [{ field: 'done', op: 'is', value: true }] })] }
     expect(readPage(old).views.map(v => v.name)).toEqual(['Список', 'Сделано'])
+    for (const custom of [{ named: true }, { layout: 'table' as const }, { groupBy: 'due' }]) {
+      const explicit = { ...old, views: [{ ...old.views[1]!, ...custom }] }
+      expect(readPage(explicit)).toBe(explicit)
+    }
     expect(readPage(page)).toBe(page)
     // A view the user named «Готово» with other rules keeps its name
     const own = { ...page, views: [listView('Готово', { filter: [{ field: 'done', op: 'is', value: true }, { field: 'due', op: 'notEmpty' }] })] }

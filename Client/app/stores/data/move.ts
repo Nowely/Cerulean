@@ -319,7 +319,7 @@ export function createMoveActions(ctx: MoveActionsContext) {
 
       function completed(change: Exclude<ReturnType<typeof changes>, string>) {
         const { page, create, moving, updates, route } = change
-        return { moved: updates.length, roots: moving.length, page, undo: moveUndo(moving, updates, create ? page : undefined, sources, route) }
+        return { moved: updates.length, roots: moving.length, page, conflicts: change.conflicts, undo: moveUndo(moving, updates, create ? page : undefined, sources, route) }
       }
 
       if (hasStorage() && hasCreating()) await flush()
@@ -431,8 +431,8 @@ export function createMoveActions(ctx: MoveActionsContext) {
   /** A move can map values or strip stock. Restore that placement only while the whole branch
    * still fits it. New children or new destination values would otherwise be detached or hidden. */
   function moveUndo(original: Rec[][], updates: Rec[], created: Page | undefined, sources: Map<Id, ReturnType<typeof moveSchema>>, route?: Routing) {
-    const placement = ({ pageId, parentId, order, tags, guesses, values, stockUnits, stockBuy, deletedAt }: Rec) =>
-      ({ pageId, parentId, order, tags, guesses, values, stockUnits, stockBuy, deletedAt })
+    const placement = ({ pageId, parentId, order, tags, guesses, values, valueOrigins, stockUnits, stockBuy, deletedAt }: Rec) =>
+      ({ pageId, parentId, order, tags, guesses, values, valueOrigins, stockUnits, stockBuy, deletedAt })
     const branches = original.map(branch => branch.map(r => ({ id: r.id, before: placement(r) })))
     const made = created && clonePlain(created)
     const after = new Map(updates.map(r => [r.id, clonePlain(placement(r))]))

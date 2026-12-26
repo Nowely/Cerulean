@@ -8,8 +8,8 @@ import { useRecordActions } from '~/composables/useRecordActions'
 import { usePropSheets } from '~/composables/usePropSheets'
 import { plural, RECORD_FORMS } from '~/domain/text'
 import {
-  DISPLAY_MODES, hasValue, isStockProperty, isSystemPropType,
-  pageHasSubitems, propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp
+  DISPLAY_MODES, RECORD_DISPLAY_LABEL, hasValue, isStockProperty, isSystemPropType,
+  propList, subitemsDisplayOf, TYPE_ICONS, type ListedProp
 } from '~/domain/props'
 import { MAX_RECORD_DEPTH, recordDepth } from '~/domain/tree'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
@@ -74,7 +74,7 @@ const hiddenRows = computed(() => cardProps.value.filter(p => !isRowVisible(p)))
 const renderedRows = computed(() => (!props.glance && showHidden.value) ? [...visibleRows.value, ...hiddenRows.value] : visibleRows.value)
 
 // Opt-in Notion-style Sub-items property (Вариант В); lists support at most 3 levels (depth 0, 1, 2)
-const subitemsEnabled = computed(() => pageHasSubitems(props.page, data.liveRecords))
+const subitemsEnabled = computed(() => data.pageHasSubitems(props.page))
 const hasSubitemsProp = computed(() => (depth.value < 2 && subitemsEnabled.value) || subs.value.length > 0)
 const subitemsDisplay = computed(() => subitemsDisplayOf(props.page))
 const subitemsRowVisible = computed(() => {
@@ -248,7 +248,7 @@ function onLabelMenuClosed(key: Id) {
               class="mx-3 my-1 border-t border-line"
             />
             <div class="px-3 pt-1 pb-1 text-xs font-medium text-dimmed">
-              На карточке записи
+              {{ RECORD_DISPLAY_LABEL }}
             </div>
             <button
               v-for="opt in DISPLAY_MODES"

@@ -27,6 +27,9 @@ export function addDays(key: string, n: number): string {
   return dayKey(d)
 }
 
+/** Inclusive end of the rolling seven days labelled «На неделе». */
+export const dueWeekEnd = (today: string) => addDays(today, 6)
+
 /** Add whole calendar months while clamping to the target month's last day (e.g. Jan 31 + 1m -> Feb 28/29). */
 export function addMonths(key: string, n: number, anchorDay?: number): string {
   const [y, m, d] = key.split('-').map(Number)

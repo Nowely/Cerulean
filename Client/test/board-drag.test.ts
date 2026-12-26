@@ -3,7 +3,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { Storage } from '~/db/idb'
 import { dueBucketOf, dueForBoardColumn, hitTestBoardDesktop, hitTestBoardMobile } from '~/domain/boardDrag'
 import { useDataStore } from '~/stores/data'
-import type { Group } from '~/domain/views'
+import { groupByDue, filterRecords, type Group } from '~/domain/views'
+import { dueThisWeek } from '~/domain/summary'
+import { newRecord } from '~/domain/factory'
+import { listView } from '~/domain/templates'
 
 const NOW = new Date(2026, 11, 13, 12, 0).getTime() // 2026-12-13
 
@@ -15,6 +18,11 @@ describe('boardDrag domain helpers', () => {
     expect(dueBucketOf({ date: '2026-12-14' }, NOW)).toBe('tomorrow')
     expect(dueBucketOf({ date: '2026-12-18' }, NOW)).toBe('week')
     expect(dueBucketOf({ date: '2026-12-25' }, NOW)).toBe('later')
+    const boundary = ['2026-12-19', '2026-12-20'].map(date => newRecord({ pageId: 'p', text: date, due: { date } }))
+    expect(boundary.map(r => dueBucketOf(r.due, NOW))).toEqual(['week', 'later'])
+    expect(groupByDue(boundary, NOW).map(g => g.key)).toEqual(['week', 'later'])
+    expect(filterRecords(boundary, listView('', { dues: ['week'] }), undefined, NOW)).toEqual([boundary[0]])
+    expect(dueThisWeek(boundary, NOW)).toEqual([boundary[0]])
 
     const recurring = { date: '2026-12-13', time: '14:30', repeat: { every: 1, unit: 'week' as const } }
     expect(dueForBoardColumn('late', recurring, NOW)).toBeUndefined()

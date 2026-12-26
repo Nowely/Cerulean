@@ -1,5 +1,6 @@
 // IndexedDB: the only storage. Everything is read into memory once; every change is written through.
 import { openDB, unwrap, type DBSchema, type IDBPDatabase } from 'idb'
+import { uid } from '~/domain/ids'
 import type { Entry, Page, Rec, Section } from '~/domain/types'
 
 interface Schema extends DBSchema {
@@ -45,12 +46,17 @@ export function plain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+interface DatasetScope {
+  getDatasetId: () => string | undefined
+  reload: () => Promise<void>
+}
+
 export class Storage {
   private queue: Promise<unknown> = Promise.resolve()
 
-  private constructor(private db: IDBPDatabase<Schema>, private onError: (e: unknown, what: Touched) => void) {}
+  private constructor(private db: IDBPDatabase<Schema>, private onError: (e: unknown, what: Touched) => void, private scope?: DatasetScope) {}
 
-  static async open(name = 'cerulean', onError: (e: unknown, what: Touched) => void = console.error): Promise<Storage> {
+  static async open(name = 'cerulean', onError: (e: unknown, what: Touched) => void = console.error, scope?: DatasetScope): Promise<Storage> {
     const db = await openDB<Schema>(name, 1, {
       upgrade(db) {
         db.createObjectStore('pages', { keyPath: 'id' })
@@ -60,7 +66,7 @@ export class Storage {
         db.createObjectStore('meta')
       }
     })
-    return new Storage(db, onError)
+    return new Storage(db, onError, scope)
   }
 
   async load(): Promise<Loaded> {
@@ -76,54 +82,45 @@ export class Storage {
     return { pages, records, sections, entries, meta: new Map(keys.map((k, i) => [k, values[i]])) }
   }
 
-  /** Writes run one after another, in the order they were made; a refused one is reported with what it was about */
-  private run(task: () => Promise<unknown>, what: Touched, propagate = false, settled?: (ok: boolean) => void): Promise<void> {
-    const next = this.queue.then(task)
-    this.queue = next.then(() => settled?.(true), (e) => {
-      this.onError(e, what)
-      settled?.(false)
-    })
-    return (propagate ? next : this.queue).then(() => undefined)
+  /** Capture the dataset before enqueueing. A peer can replace it before this transaction runs. */
+  private localWrite(
+    write: (tx: IDBTransaction) => void, what: Touched | null, markForSync: boolean, settled?: (ok: boolean) => void
+  ): Promise<boolean> {
+    const dataset = this.scope?.getDatasetId()
+    return this.atomic(async (tx, readMeta) => {
+      if (this.scope && await readMeta('datasetId') !== dataset) return false
+      write(tx)
+      if (this.scope && markForSync) tx.objectStore('meta').put(uid(), 'syncRevision')
+      return true
+    }, what, (ok, written) => {
+      if (this.scope && this.scope.getDatasetId() !== dataset) return
+      if (ok && !written) void this.scope?.reload()
+      else settled?.(ok)
+    }).catch(() => false)
   }
 
-  putMany(kind: Kind, values: (Page | Rec | Section | Entry)[], settled?: (ok: boolean) => void): Promise<void> {
+  async putMany(kind: Kind, values: (Page | Rec | Section | Entry)[], settled?: (ok: boolean) => void): Promise<void> {
     const data = values.map(plain)
-    return this.run(async () => {
-      if (data.length === 1) return this.db.put(kind, data[0] as never)
-      const tx = this.db.transaction(kind, 'readwrite')
-      try {
-        for (const value of data) unwrap(tx).objectStore(kind).put(value)
-      } catch (e) {
-        tx.abort()
-        await tx.done.catch(() => {})
-        throw e
-      }
-      await tx.done
-    }, { kinds: [kind], ids: values.map(v => v.id) }, false, settled)
+    await this.localWrite((tx) => {
+      for (const value of data) tx.objectStore(kind).put(value)
+    }, { kinds: [kind], ids: values.map(v => v.id) }, true, settled)
   }
 
-  delete(kind: Kind, ids: string[]): Promise<void> {
-    return this.run(async () => {
-      const tx = this.db.transaction(kind, 'readwrite')
-      await Promise.all([...ids.map(id => tx.store.delete(id)), tx.done])
-    }, { kinds: [kind], ids })
+  async delete(kind: Kind, ids: string[]): Promise<void> {
+    await this.localWrite((tx) => {
+      for (const id of ids) tx.objectStore(kind).delete(id)
+    }, { kinds: [kind], ids }, true)
   }
 
-  setMeta(key: string, value: unknown): Promise<void> {
+  async setMeta(key: string, value: unknown): Promise<void> {
     const data = plain(value)
-    return this.run(() => this.db.put('meta', data, key), { kinds: ['meta'], ids: [key] })
+    await this.localWrite(tx => tx.objectStore('meta').put(data, key), { kinds: ['meta'], ids: [key] }, key === 'stamps' || key === 'gone')
   }
 
   /** Best-effort metadata write queued in order without triggering the global write-failure handler. */
   trySetMeta(key: string, value: unknown): Promise<boolean> {
     const data = plain(value)
-    let ok = false
-    const next = this.queue.then(async () => {
-      await this.db.put('meta', data, key)
-      ok = true
-    })
-    this.queue = next.catch(() => {})
-    return next.then(() => ok, () => false)
+    return this.localWrite(tx => tx.objectStore('meta').put(data, key), null, false)
   }
 
   /** Reads items back by id (what another tab wrote); undefined for those that are gone */
@@ -138,13 +135,13 @@ export class Storage {
   }
 
   /** Serialize local work with full replacements here and in other tabs. No network calls inside. */
-  private async atomic<T>(
+  private atomic<T>(
     write: (raw: IDBTransaction, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>,
-    what?: Touched, settled?: (ok: boolean, result?: T) => void
+    what: Touched | null = { kinds: [...KINDS, 'meta'], ids: [] }, settled?: (ok: boolean, result?: T) => void
   ): Promise<T> {
-    let result!: T
-    await this.run(async () => {
+    const next = this.queue.then(async () => {
       const tx = this.db.transaction([...KINDS, 'meta'], 'readwrite')
+      let result: T
       try {
         result = await write(unwrap(tx), key => tx.objectStore('meta').get(key), (kind, id) => tx.objectStore(kind).getAll(id))
       } catch (e) {
@@ -154,28 +151,39 @@ export class Storage {
         throw e
       }
       await tx.done
-    }, what ?? { kinds: [...KINDS, 'meta'], ids: [] }, true, ok => settled?.(ok, ok ? result : undefined))
-    return result
+      return result
+    })
+    // Report refusals before flush resolves, and let the next queued write run after an abort.
+    this.queue = next.then(result => settled?.(true, result), (e) => {
+      if (what) this.onError(e, what)
+      settled?.(false)
+    })
+    return next
   }
 
   /** Only await reads from this transaction. Notify settled before flush resolves, even on abort. */
   batch<T>(
     write: (writer: SyncWriter, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>,
-    current?: () => boolean, what?: Touched, settled?: (ok: boolean, result?: T) => void
+    current?: () => boolean, what?: Touched, settled?: (ok: boolean, result?: T) => void, source: 'local' | 'quiet' = 'local'
   ): Promise<T> {
     return this.atomic(async (tx, readMeta, readAll) => {
       let last: EventTarget | undefined
+      let changed = false
       const result = await write({
         putMany(kind, values) {
+          if (values.length) changed = true
           for (const value of values) last = tx.objectStore(kind).put(plain(value))
         },
         delete(kind, ids) {
+          if (ids.length) changed = true
           for (const id of ids) last = tx.objectStore(kind).delete(id)
         },
         setMeta(key, value) {
+          if (key === 'gone' || key === 'stamps') changed = true
           last = tx.objectStore('meta').put(plain(value), key)
         }
       }, readMeta, readAll)
+      if (this.scope && changed && source === 'local') last = tx.objectStore('meta').put(uid(), 'syncRevision')
       // A local edit may queue behind this batch while its writes are still running.
       if (current) last?.addEventListener('success', () => {
         if (!current()) tx.abort()
@@ -188,7 +196,9 @@ export class Storage {
   replaceAll(data: Omit<Loaded, 'meta'>, meta: Map<string, unknown>): Promise<void> {
     const copy = plain(data)
     const metaCopy = [...meta].map(([k, v]) => [k, plain(v)] as const)
-    return this.atomic((raw) => {
+    const dataset = this.scope?.getDatasetId()
+    return this.atomic(async (raw, readMeta) => {
+      if (this.scope && await readMeta('datasetId') !== dataset) throw new Error('Data already replaced')
       for (const kind of KINDS) {
         const store = raw.objectStore(kind)
         store.clear()

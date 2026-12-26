@@ -3,6 +3,7 @@
 import type { ComputedRef, Ref } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, Rec, ViewDef } from '~/domain/types'
 import { uid } from '~/domain/ids'
+import { isPlainDoneView } from '~/domain/archive'
 import { undoProps, type PropertyState } from '~/domain/propUndo'
 import { convertValues, hasValue, isListCounter, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList, quantityProp } from '~/domain/props'
 import { fold } from '~/domain/text'
@@ -65,9 +66,10 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
     const expected = clonePlain(page)
     const recordsHere = allOf(pageId)
     const affected = new Map(recordsHere.filter(affects).map(r => [r.id, clonePlain(r)]))
-    const { props, views, propOrder, templates, quantityPropId } = expected
-    const before: PropertyState = { page: { props, views, propOrder, templates, quantityPropId }, values: new Map() }
-    if (quantityPropId && !quantityProp({ ...expected, ...patch })) patch.quantityPropId = undefined
+    const { props, views, propOrder, templates, quantityPropId, departmentPropId } = expected
+    const before: PropertyState = { page: { props, views, propOrder, templates, quantityPropId, departmentPropId }, values: new Map() }
+    if (quantityPropId && !quantityProp({ ...expected, ...patch })) patch.quantityPropId = null
+    if (departmentPropId && !patch.props.some(p => p.id === departmentPropId && p.type === 'select')) patch.departmentPropId = null
     for (const r of recordsHere) {
       before.values.set(r.id, Object.fromEntries(propIds.filter(id => id in r.values).map(id => [id, r.values[id]!])))
     }
@@ -122,7 +124,7 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
     const pin = patch.name !== undefined && patch.name !== prop?.name && quantityProp(page)?.id === propId
     const nextPatch: Partial<Page> = { props }
     if (pin || page.quantityPropId === propId) {
-      nextPatch.quantityPropId = quantityProp({ ...page, props, quantityPropId: propId })?.id
+      nextPatch.quantityPropId = quantityProp({ ...page, props, quantityPropId: propId })?.id ?? null
     }
     const updatedProp = props.find(p => p.id === propId)
     if (updatedProp && !isListCounter({ ...page, ...nextPatch }, updatedProp) && page.views.some(v => v.emptyCounters?.includes(propId))) {
@@ -173,8 +175,11 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
         : v)
       updatePage(pageId, { hasDone: true, views })
     } else {
-      // Remove done filters so previously ticked records stay visible when checkboxes are switched off
-      const views = page.views.map(v => ({ ...v, filter: v.filter.filter(f => f.field !== 'done') }))
+      // The folded archive needs its structural rule to remain distinct from a regular tab.
+      const hasMainView = page.views.some(v => !isPlainDoneView(page, v))
+      const views = page.views.map(v => hasMainView && isPlainDoneView(page, v)
+        ? v
+        : { ...v, filter: v.filter.filter(f => f.field !== 'done') })
       updatePage(pageId, { hasDone: false, views })
     }
   }

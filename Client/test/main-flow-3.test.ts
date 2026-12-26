@@ -38,7 +38,7 @@ describe('main flow iteration 3: field order', () => {
     data.addRecord({ pageId: shop.id, text: 'Сыр', order: 6 })
     const filed = journal.write('молоко', [draft(data.inbox.id, 'Молоко')], { here: () => false })
 
-    const refiled = journal.refile(filed, [draft(shop.id, 'Молоко')], { here: () => false })
+    const refiled = await journal.refile(filed, [draft(shop.id, 'Молоко')], { here: () => false })
     expect(refiled?.ids).toEqual(filed.ids)
     expect(data.recordsOf(shop.id).slice().sort((a, b) => a.order - b.order).map(r => r.text)).toEqual(['Сыр', 'Молоко'])
   })

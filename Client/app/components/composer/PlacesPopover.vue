@@ -8,6 +8,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useBackLayer } from '~/composables/useBackLayer'
 import { useScreen } from '~/composables/useScreen'
+import { useDataStore } from '~/stores/data'
 import type { Id, Page } from '~/domain/types'
 import { pageColor } from '~/domain/look'
 import { fold } from '~/domain/text'
@@ -29,6 +30,7 @@ const props = withDefaults(defineProps<{
 }>(), { current: null, end: false, auto: null, below: false, suggested: null, label: 'Куда записать' })
 const emit = defineEmits<{ pick: [Id], auto: [], create: [name: string], back: [], close: [] }>()
 const { isDesktop } = useScreen()
+const data = useDataStore()
 useBackLayer(() => !isDesktop.value, () => emit('close'))
 
 const box = useTemplateRef<HTMLElement>('box')
@@ -91,7 +93,7 @@ const rows = computed(() => {
   const first = props.suggested ? props.pages.filter(p => p.id === props.suggested) : []
   const all = [...first, ...props.pages.filter(p => p.id !== props.suggested)]
   const q = fold(search.value.trim())
-  const filtered = q ? all.filter(p => fold(p.title || 'Без названия').includes(q)) : all
+  const filtered = q ? all.filter(p => fold(data.pageLabel(p)).includes(q)) : all
   return filtered.map(p => ({ page: p, on: p.id === props.current, sug: p.id === props.suggested }))
 })
 
@@ -198,7 +200,7 @@ function startNaming() {
         :color="pageColor(r.page)"
         tint
       />
-      <span class="min-w-0 flex-1 truncate">{{ r.page.title || 'Без названия' }}</span>
+      <span class="min-w-0 flex-1 truncate">{{ data.pageLabel(r.page) }}</span>
       <UIcon
         v-if="r.on"
         name="i-lucide-check"

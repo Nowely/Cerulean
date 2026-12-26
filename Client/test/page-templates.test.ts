@@ -135,6 +135,8 @@ describe('User page templates: save, instantiate, isolate, sync, and recover', (
     const doneRec = data.addRecord({ pageId: base.id, text: 'Старый спринт' })
     data.updateRecord(doneRec.id, { done: true })
 
+    // Gallery order below is by creation time. Both calls can otherwise share one millisecond.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
     // 1) Save WITHOUT records
     const emptyTpl = data.savePageAsTemplate(base.id, { title: 'Пустой спринт', hint: 'Только структура', includeRecords: false })!
     expect(emptyTpl.kind).toBe('template')
@@ -144,7 +146,9 @@ describe('User page templates: save, instantiate, isolate, sync, and recover', (
     expect(templateSummary(emptyTpl)).toContain('Запасы')
 
     // 2) Save WITH records (only open root records + their subitems are captured)
+    now.mockReturnValue(emptyTpl.createdAt + 1)
     const fullTpl = data.savePageAsTemplate(base.id, { title: 'Спринт с задачами', includeRecords: true })!
+    now.mockRestore()
     expect(fullTpl.starterRecords).toHaveLength(1)
     expect(fullTpl.starterRecords![0]).toMatchObject({ text: 'Выпустить релиз', subs: ['Проверить тесты'] })
     const preview = buildUserTemplatePreview(fullTpl)

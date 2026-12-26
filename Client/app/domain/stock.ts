@@ -295,3 +295,54 @@ export function disableStock(page: Page, target?: StockConfig): Page {
 
   return { ...page, props, views, stocks: remaining }
 }
+
+/** Undo only stock bindings and the controls removed with them. Preserve later page and view edits. */
+export function undoDisableStock(page: Page, before: Pick<Page, 'stocks' | 'views'>, disabled: ViewDef[]): Pick<Page, 'props' | 'views' | 'stocks'> | null {
+  if (page.deletedAt || page.stocks?.length || !before.stocks?.length) return null
+  const props = [...page.props]
+  for (const { amountProp, normProp } of before.stocks) {
+    const index = props.findIndex(p => p.id === amountProp)
+    const amount = props[index]
+    const norm = props.find(p => p.id === normProp)
+    if (amount?.type !== 'number' || norm?.type !== 'number' || amount.normProp || norm.normProp) return null
+    props[index] = { ...amount, normProp }
+  }
+
+  const views = [...page.views]
+  for (const [position, old] of before.views.entries()) {
+    const saved = disabled.find(v => v.id === old.id)
+    const index = views.findIndex(v => v.id === old.id)
+    const current = views[index]
+    if (!saved) {
+      if (current) return null
+      views.splice(position, 0, old)
+      continue
+    }
+    if (!current) {
+      if (old.stock) return null
+      continue
+    }
+    const view = { ...current }
+    if (old.stock) {
+      if (view.stock || view.from !== saved.from) return null
+      view.stock = old.stock
+    }
+    // Reinsert only the removed stock keys, leaving unrelated visibility choices and their order intact.
+    for (const key of ['shown', 'emptyCounters'] as const) {
+      for (const [at, id] of (old[key] ?? []).entries()) {
+        if (saved[key]?.includes(id) || view[key]?.includes(id)) continue
+        const values = [...(view[key] ?? [])]
+        values.splice(at, 0, id)
+        view[key] = values
+      }
+    }
+    for (const [at, rule] of old.filter.entries()) {
+      if (!isStockRule(before, old, rule)) continue
+      if (view.filter.some(r => r.field === rule.field)) return null
+      view.filter = [...view.filter]
+      view.filter.splice(at, 0, rule)
+    }
+    views[index] = view
+  }
+  return { props, views, stocks: before.stocks }
+}

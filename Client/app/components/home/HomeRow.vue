@@ -58,13 +58,15 @@ const canTarget = computed(() => !!props.page && props.page.kind !== 'today' && 
 const to = computed(() => props.page ? `/p/${props.page.id}` : `/r/${props.rec!.id}`)
 const name = computed(() => props.page ? props.page.title || 'Без названия' : props.rec!.text)
 const glyph = computed(() => props.page ? props.page.glyph : props.rec!.glyph ?? 'doc')
+// Keep an untouched page's summary stable when another page gains or loses a row.
+const records = computed(() => props.page ? data.recordsOf(props.page.id) : data.subitemsOf(props.rec!.id))
 const card = computed<CardLine>(() => {
   if (props.page) {
     const needsAll = props.page.kind === 'today' || firstCollects(props.page)
-    return cardLine(props.page, data.recordsOf(props.page.id), today.value, needsAll ? data.liveRecords : [], props.compact)
+    return cardLine(props.page, records.value, today.value, needsAll ? data.liveRecords : [], props.compact)
   }
   // A starred record: its open subitems, as a page's records
-  const open = data.subitemsOf(props.rec!.id).filter(r => !r.done)
+  const open = records.value.filter(r => !r.done)
   return {
     line: props.compact ? '' : open.slice(0, 10).map(r => r.text).join(', '),
     open: open.length || null,

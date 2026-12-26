@@ -174,7 +174,8 @@ function remapValues(
 function clonePageSchema(source: Page): {
   props: PropDef[]
   propOrder: (Id | BuiltinProp)[] | undefined
-  quantityPropId: Id | undefined
+  quantityPropId: Id | null
+  departmentPropId: Id | null
   views: ViewDef[]
   stocks: StockConfig[]
   templates: RecTemplate[]
@@ -282,7 +283,8 @@ function clonePageSchema(source: Page): {
     .filter((s): s is StockConfig => !!s)
 
   const propOrder = source.propOrder?.map(k => (k === 'due' || k === 'note') ? k : mapField(k))
-  const quantityPropId = source.quantityPropId ? tables.props.get(source.quantityPropId) : undefined
+  const quantityPropId = source.quantityPropId ? tables.props.get(source.quantityPropId) ?? null : null
+  const departmentPropId = source.departmentPropId ? tables.props.get(source.departmentPropId) ?? null : null
 
   const templates: RecTemplate[] = (source.templates ?? []).map(t => ({
     id: uid('t'),
@@ -292,7 +294,7 @@ function clonePageSchema(source: Page): {
     ...(t.values ? { values: remapValues(t.values, source.props, tables) } : {})
   }))
 
-  return { props, propOrder, quantityPropId, views, stocks, templates, tables }
+  return { props, propOrder, quantityPropId, departmentPropId, views, stocks, templates, tables }
 }
 
 function remapStockMap<T>(
@@ -364,7 +366,8 @@ export function snapshotPageAsTemplate(
     body: copyDoc(source.body),
     mentions: [],
     props: schema.props,
-    ...(schema.quantityPropId ? { quantityPropId: schema.quantityPropId } : {}),
+    quantityPropId: schema.quantityPropId,
+    departmentPropId: schema.departmentPropId,
     ...(schema.propOrder ? { propOrder: schema.propOrder } : {}),
     views: schema.views,
     stocks: schema.stocks,
@@ -441,6 +444,7 @@ export function instantiatePageTemplate(
     mentions: pageBody ? mentionIds(pageBody) : [],
     props: schema.props,
     quantityPropId: schema.quantityPropId,
+    departmentPropId: schema.departmentPropId,
     propOrder: schema.propOrder,
     views: schema.views,
     stocks: schema.stocks,
@@ -552,8 +556,8 @@ export function buildBuiltinPreview(key: BuiltinTemplateKey, now = Date.now(), d
     addSample(2, 'Проездной на месяц', { values: { [amount.id]: 2800, [cat.id]: transport!.id, [paid.id]: false } })
     addSample(3, 'Облачное хранилище S3', { values: { [amount.id]: 490, [cat.id]: subs!.id, [paid.id]: true } })
   } else if (key === 'shop') {
-    const dept = page.props[0]!
-    const qty = page.props[1]!
+    const dept = page.props.find(p => p.id === page.departmentPropId)!
+    const qty = page.props.find(p => p.id === page.quantityPropId)!
     const [bread, dairy, produce] = dept.options!
     addSample(0, 'Молоко 3,2%', { values: { [dept.id]: dairy!.id, [qty.id]: '2 л' } })
     addSample(1, 'Хлеб на закваске', { values: { [dept.id]: bread!.id, [qty.id]: '1 шт' } })

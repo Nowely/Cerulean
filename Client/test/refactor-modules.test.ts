@@ -5,8 +5,8 @@ import { newPage, newRecord } from '~/domain/factory'
 import { allChildren, descendantsOf, MAX_RECORD_DEPTH, recordDepth } from '~/domain/tree'
 import { isPropShown, propsSummaryText, shownPropRows } from '~/components/page/viewPropsModel'
 import {
-  boardColumnSeed, buildBoardColumns, canDropInBoardColumn, isDropLineAtEnd,
-  isDropLineBefore, nextBoardColumn, resolveBoardShownProps
+  boardColumnSeed, boardDropLine, buildBoardColumns, canDropInBoardColumn,
+  nextBoardColumn, resolveBoardShownProps
 } from '~/components/page/layouts/boardModel'
 import {
   dueFilterWords, filterSortItems, presenceFilterOptions, sortPatch,
@@ -110,9 +110,14 @@ describe('components/page/layouts/boardModel', () => {
     const r2 = newRecord({ id: 'r2', pageId: 'p1', text: 'Two', values: { st: 'todo' } })
     const r3 = newRecord({ id: 'r3', pageId: 'p1', text: 'Unset' })
 
-    const cols = buildBoardColumns({
-      list: [r1, r2, r3], live: xs => xs, byDue: false, prop: status, view, stage: null, isDesktop: true, now
-    })
+    const board = { list: [r1, r2, r3], live: (xs: Rec[]) => xs, byDue: false, prop: status, view, stage: null, isDesktop: true, now }
+    const cols = buildBoardColumns(board)
+    expect(cols[1]?.records).toEqual([r1, r2])
+    expect(buildBoardColumns({ ...board, view: { ...view, selectFilters: { st: ['doing'] } } }))
+      .toMatchObject([{ id: 'doing', records: [] }])
+    expect(buildBoardColumns({ ...board, list: [r1], stage: 'none', isDesktop: false })[0])
+      .toMatchObject({ id: 'none', records: [] })
+    expect(buildBoardColumns({ ...board, list: [{ ...r3, values: { st: 'deleted' } }] })[0]?.records[0]?.id).toBe(r3.id)
     expect(cols.map(c => c.id)).toEqual(['none', 'todo', 'doing'])
     expect(resolveBoardShownProps(page, view, 'st').map(p => p.field.id)).toEqual(['noteProp'])
     expect(nextBoardColumn(cols, false, 'todo')?.id).toBe('doing')
@@ -123,8 +128,12 @@ describe('components/page/layouts/boardModel', () => {
 
     // Dragging r1 to index 0 of its own column is a no-op -> no drop line; index 1 -> end drop line
     const baseDrag = { id: 'r1', fromColId: 'todo', x: 0, y: 0, width: 100, height: 40, offsetX: 10, offsetY: 10, mode: 'desktop' as const }
-    expect(isDropLineBefore({ ...baseDrag, target: { kind: 'column', colId: 'todo', index: 0 } }, cols[1]!, 1)).toBe(false)
-    expect(isDropLineAtEnd({ ...baseDrag, target: { kind: 'column', colId: 'todo', index: 1 } }, cols[1]!)).toBe(true)
+    const line = (id: string, index: number, colId = 'todo') =>
+      boardDropLine({ ...baseDrag, id, target: { kind: 'column', colId, index } }, cols)
+    expect(line('r1', 0)).toBeNull()
+    expect(line('r1', 1)).toEqual({ colId: 'todo', index: 2 })
+    expect(line('r2', 0)).toEqual({ colId: 'todo', index: 0 })
+    expect(line('r2', 0, 'doing')).toEqual({ colId: 'doing', index: 0 })
   })
 })
 

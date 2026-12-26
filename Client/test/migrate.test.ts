@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { Storage } from '~/db/idb'
+import { parseFile } from '~/domain/bucket'
 import { parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { DEFAULT_SETTINGS, newPage, newRecord } from '~/domain/factory'
 import { isPlainDoneView } from '~/domain/archive'
@@ -68,6 +69,8 @@ describe('startup data migration and view visibility', () => {
     const legacyPage: Page = {
       ...newPage({
         id: 'shop-old',
+        quantityPropId: undefined,
+        departmentPropId: undefined,
         title: 'Покупки',
         template: 'shop',
         hasDone: true,
@@ -104,6 +107,8 @@ describe('startup data migration and view visibility', () => {
     const upgraded = res.data.pages[0]!
     expect(upgraded.updatedAt).toBe(12345)
     expect(upgraded.props.map(p => p.id)).toEqual(['f-qty', 'f-dept', 'f-left', 'f-norm'])
+    expect(upgraded.quantityPropId).toBe('f-qty')
+    expect(upgraded.departmentPropId).toBe('f-dept')
     expect(upgraded.views.map(v => v.name)).toEqual(['Купить', 'Запасы', 'Сделано'])
     expect(upgraded.stocks).toEqual([{ amountProp: 'f-left', normProp: 'f-norm', buyViewId: 'v-buy', stockViewId: 'v-stock' }])
     expect(upgraded.views[0]!.groupBy).toBeNull()
@@ -217,6 +222,26 @@ describe('startup data migration and view visibility', () => {
     await second.flush()
     expect((await open()).pages[page.id]?.views[0]?.groupBy).toBe('dep')
     db.close()
+  })
+
+  it('resolves old shopping roles once and keeps custom archive names across snapshot and bucket reads', () => {
+    const original = newPage({
+      quantityPropId: undefined, departmentPropId: undefined,
+      props: [
+        { id: 'qty', name: 'Количество', type: 'number' },
+        { id: 'status', name: 'Status', type: 'select' },
+        { id: 'dept', name: 'Aisle', type: 'select', options: [{ id: 'cold', name: 'Cold' }] }
+      ],
+      views: [listView('Готово', { named: true, filter: [{ field: 'done', op: 'is', value: true }] })]
+    })
+    expect(migratePage(original).page.departmentPropId).toBeNull()
+    const pages = [{ ...original, departmentMemory: { dept: { milk: 'cold' } } }]
+    const snapshot = parseSnapshot(JSON.stringify({ app: 'cerulean', version: 1, pages, records: [] }))
+    const bucket = parseFile(JSON.stringify({ app: 'cerulean', format: 1, pages }))
+    for (const page of [snapshot.pages[0]!, bucket.side.pages[0]!]) {
+      expect(page).toMatchObject({ quantityPropId: 'qty', departmentPropId: 'dept', views: [{ name: 'Готово' }] })
+      expect(migratePage(page).changed).toBe(false)
+    }
   })
 
   it('hides plain done-archive tabs while keeping real user views, active views, and custom done views visible', () => {

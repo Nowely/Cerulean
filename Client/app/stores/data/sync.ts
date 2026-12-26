@@ -9,6 +9,7 @@ import {
   firstMerge, mergeSides, stampOf, SYNC_KINDS,
   type CloudMeta, type First, type Gone, type Merged, type Side, type SyncedSettings, type SyncKind
 } from '~/domain/bucket'
+import { uid } from '~/domain/ids'
 import { firstRun, type Dataset } from '~/domain/seed'
 import {
   clonePlain, LOCAL_SETTINGS, madeOnDesk, quickStartFolds, same,
@@ -49,14 +50,13 @@ export interface SyncActionsContext {
   ) => Promise<T>
   mergeBatch: <T>(
     accept: (saved: CloudMeta | undefined) => boolean,
-    merge: (writer: BatchWriter, latest: number) => T,
+    merge: (writer: BatchWriter, latest: number, revision: string | undefined) => T,
     connecting?: { dataset: string | undefined }
   ) => Promise<T | null> | null
   switchesPage: (id: Id, value?: Page) => boolean
   publishPages: (next: Record<Id, Page>, system?: First['system']) => void
   saveMany: (kind: SyncKind, values: SyncEntity[], mode?: Save | Publication) => void
   drop: (kind: SyncKind, ids: Id[], writer?: BatchWriter | null, batch?: Pick<Staged, 'gone' | 'meta' | 'publish'>) => void
-  saveMeta: (key: string, value: unknown, remote?: boolean, writer?: BatchWriter | null) => void
   take: (kind: SyncKind, id: Id, value: SyncEntity | undefined, pageMap?: Record<Id, Page>) => void
   readMeta: (meta: Map<string, unknown>, all?: boolean) => void
   tell: (kind: SyncKind | 'meta', ids: Id[], remote?: boolean) => void
@@ -72,7 +72,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
     pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, lastStamp, unsaved,
     hasStorage, getDatasetId, isReplacing, getSeq, clockNow, getOutgoing, attachOutgoingSystem,
     beginTouchScope, runBatch, keeping, replaceAll, datasetBatch, mergeBatch, switchesPage,
-    publishPages, saveMany, drop, saveMeta, take, readMeta, tell, see, stamp, receive
+    publishPages, saveMany, drop, take, readMeta, tell, see, stamp, receive
   } = ctx
 
   function snapshot(): Omit<Snapshot, 'app' | 'version' | 'exportedAt'> {
@@ -148,19 +148,53 @@ export function createSyncActions(ctx: SyncActionsContext) {
 
   // ---------- sync through a bucket (stores/cloud.ts runs it) ----------
 
-  function setCloud(meta: CloudMeta | null) {
-    cloud.value = meta
-    saveMeta('cloud', meta, true)
+  // Check identity, allowing a background check to have refreshed only the ETag and timestamps.
+  const identity = (m?: CloudMeta | null) => m ? [m.device, m.endpoint, m.region, m.bucket, m.keyId, m.secret] : null
+
+  async function disconnectCloud() {
+    const expected = cloud.value
+    if (!expected || !hasStorage() || isReplacing()) return null
+    const dataset = getDatasetId()
+    const token = uid()
+    const previous = await runBatch(async (writer, getMeta) => {
+      const [id, saved] = await Promise.all([getMeta('datasetId'), getMeta('cloud')])
+      const connection = saved as CloudMeta | null
+      if (id !== dataset || !same(identity(connection), identity(expected))) return null
+      writer.setMeta('cloud', null)
+      writer.setMeta('disconnectId', token)
+      return connection
+    })
+    if (!previous) {
+      await receive({ meta: ['cloud'], remote: true })
+      return null
+    }
+    cloud.value = null
+    tell('meta', ['cloud'], true)
+    return async () => {
+      // A replacement or another connect/disconnect invalidates this exact undo, even before its tab message.
+      if (cloud.value || isReplacing() || getDatasetId() !== dataset) return false
+      const restored = await runBatch(async (writer, getMeta) => {
+        const [id, saved, last] = await Promise.all([getMeta('datasetId'), getMeta('cloud'), getMeta('disconnectId')])
+        if (id !== dataset || saved !== null || last !== token) return false
+        writer.setMeta('cloud', previous)
+        return true
+      })
+      if (restored) {
+        cloud.value = previous
+        tell('meta', ['cloud'], true)
+      } else await receive({ meta: ['cloud'], remote: true })
+      return restored
+    }
   }
 
-  async function syncIfCurrent(expected: CloudMeta, write: (writer: BatchWriter, latest: number) => void) {
+  async function syncIfCurrent(expected: CloudMeta, write: (writer: BatchWriter, latest: number, revision: string | undefined) => void) {
     let change: SyncChange | null = null
     let end = getSeq()
     const endScope = beginTouchScope(end)
     try {
-      const applied = await mergeBatch(saved => cloud.value === expected && same(saved, expected), (writer, latest) => {
+      const applied = await mergeBatch(saved => cloud.value === expected && same(saved, expected), (writer, latest, revision) => {
         try {
-          write(writer, latest)
+          write(writer, latest, revision)
           return true
         } finally {
           // The pull updates memory immediately. Keep its change list until the transaction commits.
@@ -179,12 +213,13 @@ export function createSyncActions(ctx: SyncActionsContext) {
   }
 
   async function patchCloud(expected: CloudMeta, patch: Partial<CloudMeta>) {
+    const dataset = getDatasetId()
     const current = () => !isReplacing() && !unsaved.value && cloud.value === expected
     if (!current() || !hasStorage()) return
     const next = { ...expected, ...patch }
     const saved = await runBatch(async (writer, getMeta) => {
-      const previous = await getMeta('cloud')
-      if (!current() || !same(previous, expected)) return false
+      const [id, previous] = await Promise.all([getMeta('datasetId'), getMeta('cloud')])
+      if (id !== dataset || !current() || !same(previous, expected)) return false
       writer.setMeta('cloud', next)
       return true
     })
@@ -347,12 +382,10 @@ export function createSyncActions(ctx: SyncActionsContext) {
   /** Capture the dataset before the network probe. A wipe changes it even if sync was already off. */
   function beginConnect() {
     const initial = getDatasetId()
-    // A round trip may refresh the previous file's ETag and timestamps during the network probe.
-    const identity = (m?: CloudMeta | null) => m ? [m.device, m.endpoint, m.region, m.bucket, m.keyId, m.secret] : null
     const previous = identity(cloud.value)
     return async (connection: Omit<CloudMeta, 'synced' | 'system'>, there: Side) => {
       const accept = (saved?: CloudMeta) => same(previous, identity(cloud.value)) && same(previous, identity(saved))
-      const result = await mergeBatch(accept, (writer) => {
+      const result = await mergeBatch(accept, (writer, _latest, revision) => {
         const first = firstMerge({ ...side(), gone: clonePlain(gone.value) }, there)
         // Retire the bucket's duplicate starters without changing local tombstones before commit.
         for (const kind of SYNC_KINDS) {
@@ -365,15 +398,15 @@ export function createSyncActions(ctx: SyncActionsContext) {
         const upload = merged.ahead && !connection.newer
         const publish = writeRemote(merged, writer, first)
         const at = Math.max(clockNow(), merged.top)
-        const next = { ...connection, system: first.system, synced: merged.ahead ? 0 : at }
+        const next = { ...connection, system: first.system, synced: merged.ahead ? 0 : at, syncedRevision: merged.ahead ? undefined : revision }
         writer.setMeta('cloud', next)
-        return { publish, next, upload, at, added: first.added }
+        return { publish, next, upload, at, revision, added: first.added }
       }, { dataset: initial })
       if (!result) return null
       const theme = result.publish()?.theme
       cloud.value = result.next
       tell('meta', ['cloud'], true)
-      return { theme, upload: result.upload, at: result.at, added: result.added }
+      return { theme, upload: result.upload, at: result.at, revision: result.revision, added: result.added }
     }
   }
 
@@ -381,7 +414,7 @@ export function createSyncActions(ctx: SyncActionsContext) {
     snapshot,
     takeBack,
     wipe,
-    setCloud,
+    disconnectCloud,
     syncIfCurrent,
     patchCloud,
     side,

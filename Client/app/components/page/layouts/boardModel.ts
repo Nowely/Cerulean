@@ -3,7 +3,7 @@
 import type { Due, Id, Page, PageColor, PropDef, Rec, StockConfig, ViewDef } from '~/domain/types'
 import { DUE_COLUMNS, dueBucketOf, dueForBoardColumn, type DueBucket } from '~/domain/boardDrag'
 import { hasValue, isCounter, isNorm, isSystemPropType, optionColor, optionOf, quantityProp } from '~/domain/props'
-import { noValueLabel } from '~/domain/views'
+import { noValueLabel, selectBuckets } from '~/domain/views'
 import type { BoardDragState } from '~/composables/useBoardDrag'
 
 export interface BoardColumn {
@@ -39,21 +39,19 @@ export function buildBoardColumns(opts: {
       .map(col => ({ id: col.id, name: col.name, color: null, tone: col.tone, records: live(buckets[col.id]) }))
   }
   if (!prop) return []
-  const optsList = prop.options ?? []
-  const allowed = view.selectFilters?.[prop.id]
-  const filteredOpts = allowed?.length ? optsList.filter(o => allowed.includes(o.id)) : optsList
-  const activeOpts = filteredOpts.length ? filteredOpts : optsList
-  const filterExcludesNone = Boolean(allowed?.length && filteredOpts.length)
-  // A column of an option is named by its pill (v23); «Без статуса» stays plain text
-  const cols: BoardColumn[] = activeOpts.map(o => ({
-    id: o.id,
-    name: o.name,
-    color: optionColor(optsList, o) as PageColor | null,
-    records: live(list.filter(r => r.values[prop.id] === o.id))
+  const { options, rest } = selectBuckets(list, prop)
+  const allowed = new Set(view.selectFilters?.[prop.id])
+  const filtered = allowed.size ? options.filter(b => allowed.has(b.option.id)) : []
+  const active = filtered.length ? filtered : options
+  const cols: BoardColumn[] = active.map(({ option, records }) => ({
+    id: option.id,
+    name: option.name,
+    color: optionColor(prop.options ?? [], option),
+    records: live(records)
   }))
-  const none = live(list.filter(r => !optsList.some(o => o.id === r.values[prop.id])))
+  const none = live(rest)
   // «Без статуса» shows while something has no value, and on a phone while it is the open column, even emptied
-  return !filterExcludesNone && (none.length || (stage === 'none' && !isDesktop))
+  return !filtered.length && (none.length || (stage === 'none' && !isDesktop))
     ? [{ id: 'none', name: noValueLabel(prop), color: null, records: none }, ...cols]
     : cols
 }
@@ -118,22 +116,16 @@ export function isDropTargetBoardCol(dragActive: BoardDragState | null, colId: s
   return Boolean(t && t.kind === 'column' && t.colId === colId)
 }
 
-export function isDropLineBefore(dragActive: BoardDragState | null, col: BoardColumn, recIndex: number): boolean {
-  if (!dragActive || !isDropTargetBoardCol(dragActive, col.id)) return false
-  const rec = col.records[recIndex]
-  if (!rec || rec.id === dragActive.id) return false
-  const origIndex = dragActive.fromColId === col.id ? col.records.findIndex(r => r.id === dragActive.id) : -1
-  const othersIndex = origIndex >= 0 && origIndex < recIndex ? recIndex - 1 : recIndex
-  if (dragActive.target!.index !== othersIndex) return false
-  return origIndex !== othersIndex
-}
-
-export function isDropLineAtEnd(dragActive: BoardDragState | null, col: BoardColumn): boolean {
-  if (!dragActive || !isDropTargetBoardCol(dragActive, col.id)) return false
-  const origIndex = dragActive.fromColId === col.id ? col.records.findIndex(r => r.id === dragActive.id) : -1
-  const othersCount = origIndex >= 0 ? col.records.length - 1 : col.records.length
-  if (dragActive.target!.index !== othersCount) return false
-  return origIndex !== othersCount
+/** Hit tests exclude the lifted card. Translate that slot back to the rendered column once per target. */
+export function boardDropLine(drag: BoardDragState | null, columns: BoardColumn[]) {
+  const target = drag?.target
+  if (!drag || target?.kind !== 'column') return null
+  const col = columns.find(c => c.id === target.colId)
+  if (!col) return null
+  const from = drag.fromColId === col.id ? col.records.findIndex(r => r.id === drag.id) : -1
+  if (from === target.index) return null
+  const index = from >= 0 && from < target.index ? target.index + 1 : target.index
+  return { colId: col.id, index }
 }
 
 export function nextBoardColumn(columns: BoardColumn[], byDue: boolean, colId: string): BoardColumn | undefined {

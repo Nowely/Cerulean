@@ -8,6 +8,8 @@ import type { Dataset } from './seed'
 import { defaultViews, LAYOUT_NAMES, readPage } from './templates'
 import { clearMissingStockViews } from './stock'
 import { isPlainDoneView } from './archive'
+import { quantityProp } from './props'
+import { departmentProp } from './departmentMemory'
 
 /** Current local schema baseline (v4 = PR #23–#24: system props, Due.repeat, universal views, local view folds). */
 export const MIGRATION_VERSION = 4
@@ -239,6 +241,14 @@ export function migratePage(raw: Page): { page: Page, changed: boolean } {
     }
   }
 
+  if (page.quantityPropId === undefined || page.departmentPropId === undefined) {
+    page = {
+      ...page,
+      quantityPropId: page.quantityPropId === undefined ? quantityProp(page)?.id ?? null : page.quantityPropId,
+      departmentPropId: page.departmentPropId === undefined ? departmentProp(page)?.id ?? null : page.departmentPropId
+    }
+    changed = true
+  }
   return { page, changed }
 }
 

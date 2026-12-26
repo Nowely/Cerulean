@@ -57,11 +57,9 @@ describe('data store', () => {
     expect(steps.every(r => r.seed && !r.done)).toBe(true)
     expect(help).not.toContain(steps[0]!.text)
     expect(docText(bodyOf(steps[3]))).not.toContain('10 мин')
-    // Step 2 has a weekly due date tomorrow so Сегодня stays clean on day one
-    expect(steps[1]!.due?.repeat).toEqual({ every: 1, unit: 'week' })
-    expect(steps[1]!.due?.time).toBe('10:00')
-    // The saved instruction must still match the control after the day or the deadline changes.
-    expect(docText(bodyOf(steps[1]))).toBe('Нажмите на срок этого задания.')
+    expect(help).toContain('во «Входящие» на Главной')
+    expect(data.liveRecords.every(r => r.due === null)).toBe(true)
+    expect(docText(bodyOf(steps[1]))).toContain('«Добавить срок»')
     // Step 3 carries two showcase subitems (1 done, 1 open)
     const subs = data.subitemsOf(steps[2]!.id)
     expect(subs).toHaveLength(2)
@@ -91,17 +89,24 @@ describe('data store', () => {
     expect(applied?.hasSubitems).toBe(true)
     const steps = data.recordsOf(blank.id)
     expect(steps).toHaveLength(7)
-    expect(steps.every(r => !r.seed)).toBe(true)
+    expect(steps.every(r => !r.seed && r.due === null)).toBe(true)
     expect(data.subitemsOf(steps[2]!.id)).toHaveLength(2)
     expect(data.settings.folded).toContain(`record:${steps[2]!.id}`)
     // Custom title typed before picking the starter is preserved
     const shop = data.livePages.find(p => p.template === 'shop')!
     data.updatePage(shop.id, { title: 'Продукты' })
+    data.createPage({ title: 'Покупки', order: -1 })
     const named = data.createPage({ title: 'Мой песочный лист' })
     data.applyQuickStart(named.id)
     expect(data.pages[named.id]!.title).toBe('Мой песочный лист')
     const sample = data.recordsOf(named.id)
     expect(docText(bodyOf(sample[4]))).toContain('Продукты')
+    expect(sample[4]!.mentions).toContain(shop.id)
+    data.removePage(shop.id)
+    const fromGallery = data.createFromPageTemplate({ builtin: 'quick-start' })!
+    const example = data.recordsOf(fromGallery.id)[4]!
+    expect(docText(bodyOf(example))).toContain('Шаблон «Покупки»')
+    expect(example.mentions).toEqual([data.livePages.find(p => p.template === 'todo')!.id])
     expect(sample[4]!.text).not.toContain('«Покупки»')
     expect(sample[6]!.text).not.toContain('«Быстрый старт»')
     const cleanup = docText(bodyOf(sample[6]))
@@ -112,7 +117,7 @@ describe('data store', () => {
 
   it('takes a ticked row out of its list after a moment; a second tap before that keeps it (Josh 28 Oct, 12)', async () => {
     const { data } = await fresh()
-    const [a, b] = data.recordsOf(data.recentlyMade[0]!.id).filter(r => !r.due?.repeat)
+    const [a, b] = data.recordsOf(data.recentlyMade[0]!.id)
     vi.useFakeTimers()
     try {
       data.toggleDone(a!.id)
@@ -123,6 +128,7 @@ describe('data store', () => {
       vi.advanceTimersByTime(1)
       expect(data.leaving).toEqual({})
       data.toggleDone(b!.id)
+      expect(data.records[b!.id]!.done).toBe(true)
       vi.advanceTimersByTime(800)
       data.toggleDone(b!.id)
       expect(data.records[b!.id]!.done).toBe(false)
@@ -355,7 +361,7 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     ])
     const recs = filed.ids.map(id => data.records[id]!)
     expect(recs.map(r => [r.text, data.pages[r.pageId]!.title])).toEqual([['Сыр', 'Покупки'], ['Позвонить бабушке', 'Задачи']])
-    journal.undo(filed.entryId)
+    await journal.undo(filed)
     expect(recs.every(r => !data.records[r.id])).toBe(true)
     expect(data.entries.find(e => e.id === filed.entryId)?.kind).toBe('undone')
   })
@@ -368,7 +374,7 @@ describe('FlowField filing and inbox moves (stores/journal)', () => {
     expect(call.pages).toEqual([data.inbox.id])
     file(data, journal, 'прочитать Канемана')
     expect(data.livePages.filter(p => p.kind === 'page').map(p => p.title)).toEqual(['Быстрый старт', 'Покупки', 'Задачи', 'Идеи'])
-    journal.undo(bread.entryId)
+    await journal.undo(bread)
     expect(data.records[bread.ids[0]!]).toBeUndefined()
     expect(data.records[call.ids[0]!]).toBeDefined()
   })

@@ -5,6 +5,7 @@ import { firstRun } from '~/domain/seed'
 import { modelDateSpans, modelDue, readLine, readModel, type LineContext } from '~/domain/auto'
 import type { ModelItem } from '~/domain/model'
 import { cardLine } from '~/domain/summary'
+import { bodyOf, docText } from '~/domain/body'
 import { newRecord } from '~/domain/factory'
 import { onlyCollects } from '~/domain/collect'
 
@@ -208,17 +209,18 @@ describe('Главная\'s cards (main flow, item 17)', () => {
     expect(cardLine(shop, of(shop), NOW, records)).toMatchObject({ line: 'Порошок для стирки, Кофе, Сыр, Яйца, Хлеб, Молоко', open: 6 })
   })
 
-  it('invites first input only on the untouched first-run example', () => {
+  it('invites practice only on the untouched first-run example', () => {
     for (const desk of [true, false]) {
       const { pages, records } = firstRun(NOW, desk)
       const page = pages.find(p => p.id === records[0]!.pageId)!
       const line = cardLine(page, records, NOW)
-      expect(line).toMatchObject({ line: 'Запишите мысль и попробуйте три вида', open: 7 })
+      expect(line).toMatchObject({ line: 'Попробуйте на примере', open: 7 })
       expect(cardLine(page, records, NOW, [], true).line).toBe('')
       expect(cardLine(page, [...records, newRecord({ pageId: page.id, text: 'Моя запись' })], NOW).line).toContain('Моя запись')
-      expect(cardLine({ ...page, updatedAt: NOW }, records, NOW).line).toContain('завтра 10:00')
-      expect(cardLine({ ...page, views: page.views.slice(0, 1) }, records, NOW).line).toContain('завтра 10:00')
-      expect(records[0]!.text).toContain(desk ? 'Новая запись' : 'Запишите')
+      expect(cardLine({ ...page, updatedAt: NOW }, records, NOW).line).toContain(records[0]!.text)
+      expect(cardLine({ ...page, views: page.views.slice(0, 1) }, records, NOW).line).toContain(records[0]!.text)
+      expect(records[0]!.text).toContain('Купить лимон')
+      expect(docText(bodyOf(records[0]))).toContain(desk ? 'Новая запись' : 'поле внизу')
     }
   })
 

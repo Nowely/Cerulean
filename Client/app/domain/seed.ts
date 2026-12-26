@@ -6,7 +6,6 @@ import { applyTemplate, listView, shoppingProps, WEEK_STARTER } from './template
 import { buildQuickStart } from './quickStart'
 import { uid } from './ids'
 import { mentionIds } from './body'
-import { quantityProp } from './props'
 
 // Bodies as the editor writes them (v23)
 const tx = (text: string): BodyNode => ({ type: 'text', text })
@@ -76,9 +75,8 @@ export function demo(now = Date.now()): Dataset {
   // Покупки (demo): showcases optional «Запасы» enabled alongside «Купить» and folded «Куплено»
   const normProp: PropDef = { id: uid('f'), name: 'Норма', type: 'number', unit: 'шт' }
   const leftProp: PropDef = { id: uid('f'), name: 'Осталось', type: 'number', unit: 'шт', normProp: normProp.id }
-  const shop = [...shoppingProps(), leftProp, normProp]
-  const qty = quantityProp({ props: shop })!
-  const dept = shop.find(p => p.name === 'Отдел')!
+  const { department: dept, quantity: qty } = shoppingProps()
+  const shop = [dept, qty, leftProp, normProp]
   const left = leftProp
   const norm = normProp
   const opt = (name: string) => dept.options!.find(o => o.name === name)!.id
@@ -95,6 +93,7 @@ export function demo(now = Date.now()): Dataset {
     noun: ['купить', 'купить', 'купить'],
     props: shop,
     quantityPropId: qty.id,
+    departmentPropId: dept.id,
     views: [
       buyView,
       stockView,

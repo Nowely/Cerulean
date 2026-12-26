@@ -37,7 +37,8 @@ export type RunBatch = <T>(
   write: (writer: BatchWriter, readMeta: ReadMeta, readAll: ReadAll) => T | Promise<T>,
   current?: () => boolean,
   what?: BatchTouched,
-  settled?: (ok: boolean, result?: T) => void
+  settled?: (ok: boolean, result?: T) => void,
+  source?: 'local' | 'quiet'
 ) => Promise<T>
 
 export type Creation = 'create' | 'inline'

@@ -1,5 +1,5 @@
 // Page multi-select state, shift-range selection, and atomic bulk actions (done, due, move, remove) for PageView.
-import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, ref, shallowRef, watch, type ComputedRef } from 'vue'
 import type { Due, Id, Layout, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useToday } from '~/composables/useNow'
@@ -20,7 +20,6 @@ export interface PageSelectionContext {
   collecting: ComputedRef<boolean>
   hasQuery: ComputedRef<boolean>
   collectedRows: ComputedRef<Rec[]>
-  layoutVisibleIds: Ref<Id[]>
 }
 
 export function usePageSelection(ctx: PageSelectionContext) {
@@ -33,16 +32,17 @@ export function usePageSelection(ctx: PageSelectionContext) {
   const selecting = ref(false)
   const selectedIds = shallowRef<Set<Id>>(new Set())
   const lastSelectedId = ref<Id | null>(null)
+  const layoutVisibleIds = shallowRef<Id[]>([])
 
   const visibleIds = computed<Id[]>(() => {
     if (!ctx.full.value || ctx.today.value || ctx.layout.value === 'calendar') return []
     if (ctx.collecting.value && ctx.layout.value === 'list') return ctx.collectedRows.value.map(r => r.id)
-    return ctx.layoutVisibleIds.value
+    return layoutVisibleIds.value
   })
-  const canSelect = computed(() => ctx.full.value && !ctx.today.value && ctx.layout.value !== 'calendar' && visibleIds.value.length > 0)
+  const canSelect = computed(() => visibleIds.value.length > 0)
 
   function startSelect(initialId?: Id) {
-    if (!ctx.full.value || ctx.today.value || ctx.layout.value === 'calendar') return
+    if (!canSelect.value || (initialId && !visibleIds.value.includes(initialId))) return
     const active = document.activeElement
     if (active instanceof HTMLElement && active.closest('input, textarea, [contenteditable="true"]')) active.blur()
     selecting.value = true
@@ -58,7 +58,11 @@ export function usePageSelection(ctx: PageSelectionContext) {
   }
 
   useBackLayer(() => !isDesktop.value && selecting.value, exitSelection, 0)
-  watch(() => [ctx.page().id, ctx.view().id, ctx.layout.value], exitSelection)
+  watch([() => ctx.page().id, () => ctx.view().id, ctx.layout, ctx.collecting], () => {
+    exitSelection()
+    // An async table or board may still be loading when the page menu opens.
+    layoutVisibleIds.value = []
+  })
   watch(visibleIds, (ids) => {
     if (!selecting.value || !selectedIds.value.size) return
     const allowed = new Set(ids)
@@ -162,6 +166,7 @@ export function usePageSelection(ctx: PageSelectionContext) {
   }
 
   return {
+    layoutVisibleIds,
     selecting,
     selectedIds,
     canSelect,

@@ -18,6 +18,7 @@ import CheckBox from '../../common/CheckBox.vue'
 import CaptureChips from '../../common/CaptureChips.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
 import TableCell from './TableCell.vue'
+import MoreRows from './MoreRows.vue'
 import TableNoteCell from './TableNoteCell.vue'
 import { listTree, matchedRows, type TreeMatches } from './listTree'
 
@@ -188,11 +189,7 @@ function cancelAdd() {
   adding.value = false
 }
 
-const STEP = 100
-const limit = ref(STEP)
-watch([() => props.page.id, () => props.view.id], () => {
-  limit.value = STEP
-})
+const limit = defineModel<number>('limit', { required: true })
 
 const topRecords = computed(() => sortRecords(
   filterRecords(stockRecords(props.records), props.view, data.leaving, today.value, props.page),
@@ -628,14 +625,10 @@ function width(col: ListedProp): number {
       </tfoot>
     </table>
   </div>
-  <button
-    v-if="hidden > 0"
-    type="button"
-    class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
-    @click="limit += STEP * 2"
-  >
-    Показать ещё {{ hidden }}
-  </button>
+  <MoreRows
+    v-model:limit="limit"
+    :hidden-count="hidden"
+  />
   <slot v-if="!rows.length" />
   <div
     v-if="summary"

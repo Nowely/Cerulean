@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { limitGroups } from '~/components/page/layouts/listTree'
 import { newPage, newRecord, DEFAULT_SETTINGS } from '../app/domain/factory'
 import { applyTemplate, listView } from '../app/domain/templates'
 import { disableStock, editStock, enableStock, isInventoryRecord, matchesStock, purchaseStock, restoreStockView, stepStock, stockLow, stockSection, stockUnit, uniqueStockName, validStockNumber } from '../app/domain/stock'
-import { applyView, asListed, filterRecords, leavingWithStock, limitGroups, listGroups } from '../app/domain/views'
+import { applyView, asListed, filterRecords, leavingWithStock, listGroups } from '../app/domain/views'
 import { mergeSnapshot, parseSnapshot, StockImportConflict, toJSON, toMarkdown, type Merge, type Snapshot } from '../app/domain/export'
 import { emptySide, fileOf, mergeSides, parseFile } from '../app/domain/bucket'
 import type { Page, Rec, StockConfig } from '../app/domain/types'
@@ -108,7 +109,7 @@ describe('stock section', () => {
     expect(listGroups(p, rows, { ...view, groupBy: null }, 1).at(-1)?.key).toBe(groups[1]?.key)
     expect(groups[1]?.records.map(r => isInventoryRecord(p, view, r))).toEqual([false, false, true, true, true])
     expect(isInventoryRecord(p, view, rec(8, 6))).toBe(true)
-    expect(limitGroups(groups, 1).at(-1)).toMatchObject({ stock: true, records: [], replenishCount: 2 })
+    expect(limitGroups(groups, { limit: 1, childrenOf: () => [], foldedRecords: new Set() }).shown.at(-1)).toMatchObject({ stock: true, records: [], replenishCount: 2 })
     expect(listGroups(p, [], view, 1)).toEqual([{ ...groups[1], records: [], replenishCount: 0 }])
     expect(filterRecords(rows, view).map(r => r.id)).toEqual(['extra', 'low', 'plain', 'request'])
   })
