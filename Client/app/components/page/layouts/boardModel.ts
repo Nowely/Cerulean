@@ -43,10 +43,10 @@ export function buildBoardColumns(opts: {
   const allowed = new Set(view.selectFilters?.[prop.id])
   const filtered = allowed.size ? options.filter(b => allowed.has(b.option.id)) : []
   const active = filtered.length ? filtered : options
-  const cols: BoardColumn[] = active.map(({ option, records }) => ({
+  const cols: BoardColumn[] = active.map(({ option, index, records }) => ({
     id: option.id,
     name: option.name,
-    color: optionColor(prop.options ?? [], option),
+    color: optionColor(prop.options ?? [], option, index),
     records: live(records)
   }))
   const none = live(rest)

@@ -1016,6 +1016,29 @@ describe('a refused write', () => {
     }
   })
 
+  it('restores a moved row with its unchanged hidden copy but refuses changed or unknown hidden fields', async () => {
+    localCopies()
+    const { data, dbName } = await tab()
+    const a = data.createPage({ title: 'A', props: [{ id: 'a', type: 'number', name: 'Cost' }] })
+    const b = data.createPage({ title: 'B', props: [{ id: 'b', type: 'number', name: 'Cost' }] })
+    const rows = ['Valid', 'Changed', 'Unknown'].map(text => data.addRecord({ text, pageId: a.id, values: { a: 300 } }))
+    await data.prepareMove(rows.map(row => row.id)).run({ page: b, create: false })
+    const disk = fullDisk()
+    const [valid, changed, unknown] = rows
+    data.updateRecord(valid!.id, { text: 'Recovered', values: { a: 300, b: 400 } })
+    data.updateRecord(changed!.id, { values: { a: 500, b: 300 } })
+    data.updateRecord(unknown!.id, { values: { a: 300, b: 300, c: 500 } })
+    await data.flush()
+    disk.mockRestore()
+    const next = (await tab(dbName)).data
+    expect(next.recovery).toMatchObject({ conflict: false, value: { id: valid!.id } })
+    await next.restoreRecovery()
+    expect(next.recovery).toMatchObject({ conflict: true, more: 1 })
+    const saved = (await tab(dbName)).data
+    expect(saved.records[valid!.id]).toMatchObject({ text: 'Recovered', values: { a: 300, b: 400 } })
+    for (const row of [changed!, unknown!]) expect(saved.records[row.id]!.values).toEqual({ a: 300, b: 300 })
+  })
+
   it('offers an unrelated recovery before an earlier conflict without discarding either', async () => {
     const copies = localCopies()
     const { data, dbName } = await tab()

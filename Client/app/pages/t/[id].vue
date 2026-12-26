@@ -4,6 +4,7 @@
 import { computed, useTemplateRef } from 'vue'
 import { useHead, useRoute } from '#imports'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useScreen } from '~/composables/useScreen'
 import { useTitleCollapse } from '~/composables/useTitleCollapse'
 import { useBodyEditing } from '~/composables/useBodyEditing'
@@ -16,12 +17,14 @@ import EditingBar from '~/components/body/EditingBar.vue'
 
 const route = useRoute()
 const data = useDataStore()
+const share = useShareStore()
 const { isDesktop } = useScreen()
 const found = computed(() => data.templateOf(route.params.id as string))
+const shareReadonly = computed(() => Boolean(found.value && share.isReadonly(found.value.page.id)))
 const back = computed(() => ({ to: `/p/${found.value?.page.id}`, label: found.value?.page.title || 'Без названия' }))
 const body = useBodyEditing()
 const editing = computed(() => body.active.value)
-const barUp = computed(() => editing.value && (!isDesktop.value || body.face.value !== 'caret'))
+const barUp = computed(() => !shareReadonly.value && editing.value && (!isDesktop.value || body.face.value !== 'caret'))
 const screen = useTemplateRef<InstanceType<typeof AppScreen>>('screen')
 const { collapsed } = useTitleCollapse(computed(() => screen.value?.scroller), '[data-title-block]', 'bottom', () => route.params.id)
 
@@ -45,6 +48,7 @@ useHead({ title: computed(() => `${found.value?.tpl.name ?? 'Шаблон'} · C
         >
           <template #actions>
             <TemplateMenu
+              v-if="!shareReadonly"
               :tpl="found.tpl"
               :page="found.page"
             />
@@ -57,6 +61,7 @@ useHead({ title: computed(() => `${found.value?.tpl.name ?? 'Шаблон'} · C
           :key="found.tpl.id"
           :tpl="found.tpl"
           :page="found.page"
+          :readonly="shareReadonly"
         />
       </div>
 

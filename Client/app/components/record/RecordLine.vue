@@ -4,6 +4,7 @@
 import { computed } from 'vue'
 import type { Rec } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useToday } from '~/composables/useNow'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { formatDue, formatDueBrief, isOverdue } from '~/domain/dates'
@@ -18,6 +19,7 @@ const props = withDefaults(defineProps<{
   rec: Rec
   /** Only the time for a date of today (inside «Сегодня», whose «Просрочено» caption is its one warn signal) */
   brief?: boolean
+  readonly?: boolean
   selected?: boolean
   /** Multi-select mode active on a collecting list */
   selecting?: boolean
@@ -35,13 +37,16 @@ const props = withDefaults(defineProps<{
   menu?: MenuItem[][]
   /** Why it is in «Связано» (v23), after the place in place of the date: «в тексте», ««Сначала дочитать …»» */
   reason?: string
-}>(), { brief: false, selected: false, selecting: false, end: '', endLate: false, aside: false, note: undefined, dueEdit: false, menu: undefined, reason: '' })
+}>(), { brief: false, readonly: false, selected: false, selecting: false, end: '', endLate: false, aside: false, note: undefined, dueEdit: false, menu: undefined, reason: '' })
 
 const emit = defineEmits<{ 'open': [], 'toggle-select': [shiftKey: boolean] }>()
 const data = useDataStore()
+const share = useShareStore()
 const today = useToday()
 const toggleRec = useToggleDone()
 
+const rowReadonly = computed(() => props.readonly || share.isReadonly(props.rec.pageId))
+const rowSelecting = computed(() => props.selecting && !rowReadonly.value)
 const page = computed(() => data.pages[props.rec.pageId])
 const where = computed(() => data.placeOf(props.rec).title)
 const late = computed(() => !props.rec.done && isOverdue(props.rec.due, today.value))
@@ -55,7 +60,7 @@ const hasNote = computed(() => (props.note ?? !!props.end) && !isEmptyDoc(bodyOf
 const hasMenu = computed(() => !props.selecting && Boolean(props.menu?.length))
 
 function onRowClick(e: MouseEvent) {
-  if (props.selecting) emit('toggle-select', e.shiftKey)
+  if (rowSelecting.value) emit('toggle-select', e.shiftKey)
   else emit('open')
 }
 </script>
@@ -65,11 +70,11 @@ function onRowClick(e: MouseEvent) {
     class="group/line flex min-h-10.5 items-start rounded-chip transition-colors lg:hover:bg-hover"
     :class="[
       hasMenu ? 'pr-1' : 'pr-2.5',
-      selecting && selected ? 'bg-sel' : ''
+      rowSelecting && selected ? 'bg-sel' : ''
     ]"
   >
     <CheckBox
-      v-if="selecting"
+      v-if="rowSelecting"
       :checked="selected"
       :label="`Выбрать «${rec.text}»`"
       hit="row"
@@ -80,6 +85,7 @@ function onRowClick(e: MouseEvent) {
       v-else
       :rec="rec"
       :page="page"
+      :readonly="rowReadonly"
       size="md"
       area="row"
       class="mt-0.25 lg:mt-0.5 lg:size-9"
@@ -88,7 +94,7 @@ function onRowClick(e: MouseEvent) {
     <button
       type="button"
       class="flex min-h-10.5 min-w-0 flex-1 cursor-pointer flex-col items-start justify-center gap-0.5 rounded-item py-1.5 pr-1.5 pl-0.5 text-left text-record leading-[1.35]"
-      :class="[!selecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
+      :class="[!rowSelecting && selected ? 'bg-elevated' : '', { 'lg:py-1.75': aside }]"
       @click="onRowClick"
     >
       <span
@@ -111,7 +117,7 @@ function onRowClick(e: MouseEvent) {
       </span>
     </button>
     <span
-      v-if="dueEdit && rec.due && !selecting"
+      v-if="dueEdit && rec.due && !rowSelecting"
       class="mt-2 ml-2 flex shrink-0 items-center gap-2"
       @click.stop
     >
@@ -125,6 +131,7 @@ function onRowClick(e: MouseEvent) {
         :rec="rec"
         variant="line"
         :day="brief"
+        :readonly="rowReadonly"
       />
     </span>
     <span

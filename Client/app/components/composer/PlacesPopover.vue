@@ -7,8 +7,8 @@
 // Входящие's move list (Josh 28 Oct, 10) is the same list under a row's move button: the model's place first, tinted.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useBackLayer } from '~/composables/useBackLayer'
-import { useScreen } from '~/composables/useScreen'
 import { useDataStore } from '~/stores/data'
+import { useScreen } from '~/composables/useScreen'
 import type { Id, Page } from '~/domain/types'
 import { pageColor } from '~/domain/look'
 import { fold } from '~/domain/text'
@@ -29,8 +29,8 @@ const props = withDefaults(defineProps<{
   label?: string
 }>(), { current: null, end: false, auto: null, below: false, suggested: null, label: 'Куда записать' })
 const emit = defineEmits<{ pick: [Id], auto: [], create: [name: string], back: [], close: [] }>()
-const { isDesktop } = useScreen()
 const data = useDataStore()
+const { isDesktop } = useScreen()
 useBackLayer(() => !isDesktop.value, () => emit('close'))
 
 const box = useTemplateRef<HTMLElement>('box')
@@ -200,7 +200,7 @@ function startNaming() {
         :color="pageColor(r.page)"
         tint
       />
-      <span class="min-w-0 flex-1 truncate">{{ data.pageLabel(r.page) }}</span>
+      <span class="min-w-0 flex-1 truncate">{{ data.destinationName(r.page) }}</span>
       <UIcon
         v-if="r.on"
         name="i-lucide-check"

@@ -3,10 +3,12 @@
 import { computed, type ComputedRef } from 'vue'
 import type { Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { onlyCollects } from '~/domain/collect'
 
 export function usePlaces(): ComputedRef<Page[]> {
   const data = useDataStore()
+  const share = useShareStore()
   return computed(() => {
     const order = [
       data.inbox,
@@ -14,6 +16,6 @@ export function usePlaces(): ComputedRef<Page[]> {
       ...data.homePages(null).filter(p => p.favorite === null),
       ...data.sectionList.flatMap(s => data.homePages(s.id))
     ]
-    return order.filter((p, i) => order.indexOf(p) === i && (p.kind === 'inbox' || (p.kind === 'page' && !onlyCollects(p))))
+    return order.filter((p, i) => order.indexOf(p) === i && (p.kind === 'inbox' || (p.kind === 'page' && !onlyCollects(p) && !share.isReadonly(p.id))))
   })
 }

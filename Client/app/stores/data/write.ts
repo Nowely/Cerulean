@@ -1,7 +1,7 @@
 // Core write pipeline (save, saveMany, savePageWithRecords, drop, saveMeta) for useDataStore.
 // Zero db/* imports: all storage I/O flows through structural callbacks supplied by stores/data.ts.
 import type { Ref } from 'vue'
-import type { Id, Page, Rec } from '~/domain/types'
+import { recordContentAt, type Id, type Page, type Rec } from '~/domain/types'
 import { remapRecord, stampOf, type Gone, type SyncKind } from '~/domain/bucket'
 import {
   clonePlain, into,
@@ -57,13 +57,25 @@ export function createWriteActions(ctx: WriteActionsContext) {
   ) {
     const db = hasStorage()
     // A plain put would bypass the checks for refused edits and inline additions.
-    const editing = mode === 'edit' || mode === 'enableSubitems'
+    const editing = mode === 'edit' || mode === 'personal' || mode === 'enableSubitems'
+    // A refused edit is stamped and queued by interceptPendingEdits, so classify it before that boundary.
+    if (kind === 'records') {
+      for (const v of values) {
+        if (!('parentId' in v)) continue
+        if (mode === 'personal') {
+          v.contentUpdatedAt = recordContentAt(v)
+          v.personalUpdatedAt = stamp()
+        } else delete v.contentUpdatedAt
+      }
+    }
     if (db && editing && (kind === 'records' || kind === 'pages')) {
       values = interceptPendingEdits(kind, values)
     }
     if (!values.length) return
     const bases = values.map(stampOf)
-    if (mode !== 'visit') for (const v of values) v.updatedAt = stamp()
+    if (mode !== 'visit') {
+      for (const v of values) v.updatedAt = mode === 'personal' && 'parentId' in v ? v.personalUpdatedAt : stamp()
+    }
     const ids = values.map(v => v.id)
     if (typeof mode !== 'string') {
       mode.writer.putMany(kind, values)
@@ -269,13 +281,13 @@ export function createWriteActions(ctx: WriteActionsContext) {
     if (kind === 'records') for (const id of ids) delete waiting.value[id]
     for (const id of ids) forget(`${kind}:${id}`)
     tell(kind, ids)
-    saveMeta('gone', gone.value, writer)
+    saveMeta('gone', gone.value, false, writer)
     changed()
   }
 
-  function saveMeta(key: string, value: unknown, writer: BatchWriter | null = getWriter()) {
+  function saveMeta(key: string, value: unknown, remote = false, writer: BatchWriter | null = getWriter()) {
     writer?.setMeta(key, value)
-    tell('meta', [key])
+    tell('meta', [key], remote)
   }
 
   return {

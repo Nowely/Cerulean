@@ -51,6 +51,9 @@ interface DatasetScope {
   reload: () => Promise<void>
 }
 
+// Share bindings and the default bucket follow the owner between devices. A room cursor is local.
+const affectsSync = (key: string) => key === 'stamps' || key === 'gone' || key === 'shares' || key === 'shareS3'
+
 export class Storage {
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -114,7 +117,7 @@ export class Storage {
 
   async setMeta(key: string, value: unknown): Promise<void> {
     const data = plain(value)
-    await this.localWrite(tx => tx.objectStore('meta').put(data, key), { kinds: ['meta'], ids: [key] }, key === 'stamps' || key === 'gone')
+    await this.localWrite(tx => tx.objectStore('meta').put(data, key), { kinds: ['meta'], ids: [key] }, affectsSync(key))
   }
 
   /** Best-effort metadata write queued in order without triggering the global write-failure handler. */
@@ -179,7 +182,7 @@ export class Storage {
           for (const id of ids) last = tx.objectStore(kind).delete(id)
         },
         setMeta(key, value) {
-          if (key === 'gone' || key === 'stamps') changed = true
+          if (affectsSync(key)) changed = true
           last = tx.objectStore('meta').put(plain(value), key)
         }
       }, readMeta, readAll)

@@ -27,12 +27,16 @@ export interface LineDraft {
 export interface LineContext {
   /** Pages Авто may file to, Входящие among them */
   pages: Page[]
+  /** Explicit selections can also address writable shared pages, which automatic routing cannot. */
+  choices?: Page[]
   inboxId: Id
   now: number
   /** The place in the chip when the person or the page chose it; none while Авто chooses */
   place?: { pageId: Id, by: 'user' | 'page' } | null
   /** Places picked by hand on rows of the list, by the record's title: a new reading of the same title keeps them */
   rows?: Record<string, Id>
+  /** Explicit shared choices belong only to one row of this particular model response. */
+  sharedRows?: Record<number, Id>
   /** Keep this exact title when the person dismisses a model date or chooses one manually. */
   noModelDue?: string | null
   /** The person chose to keep these properties in the title, even if a model reads them later. */
@@ -62,7 +66,7 @@ function literalTitle(text: string): string {
 
 /** Offline and while waiting for the model, one line stays on the selected page or in the Inbox. */
 export function readLine(title: string, note: string, ctx: LineContext): LineRead {
-  const chosen = ctx.pages.find(p => p.id === ctx.place?.pageId)
+  const chosen = (ctx.choices ?? ctx.pages).find(p => p.id === ctx.place?.pageId)
   const capture = extractCapture(title.trim(), chosen, { skip: ctx.skippedProps })
   const text = literalTitle(capture.rest)
   if (!text) return { drafts: [] }
@@ -122,7 +126,7 @@ export function modelDue(title: string, item: ModelItem, now: number): Due | nul
 /** A ready or late answer. Apply the same switches, manual choices and view defaults in both cases. */
 export function readModel(result: ModelResult, title: string, note: string, ctx: LineContext): LineDraft[] {
   if (result.kind !== 'record' || !result.items.length) return []
-  const page = (id?: Id | null) => ctx.pages.find(p => p.id === id)
+  const page = (id?: Id | null) => (ctx.choices ?? ctx.pages).find(p => p.id === id)
   const inbox = page(ctx.inboxId)!
   const chosen = page(ctx.place?.pageId)
   const items = ctx.split === false ? result.items.slice(0, 1) : result.items
@@ -134,10 +138,10 @@ export function readModel(result: ModelResult, title: string, note: string, ctx:
   const department = ctx.department !== false
   const skip = ctx.skippedProps
   const drafts = items.map((item, index): LineDraft => {
-    const to = fixed ?? (ctx.route === false ? inbox : page(item.pageId) ?? inbox)
+    const to = fixed ?? (ctx.route === false ? inbox : ctx.pages.find(p => p.id === item.pageId) ?? inbox)
     const capture = single ? extractCapture(title.trim(), to, { skip }) : null
     const text = capture && (dismissed || ctx.split === false) ? literalTitle(capture.rest) : capitalize(item.text)
-    const target = single ? to : page(ctx.rows?.[text]) ?? to
+    const target = single ? to : page(ctx.sharedRows?.[index]) ?? ctx.pages.find(p => p.id === ctx.rows?.[text]) ?? to
     const moved = target !== to
     const values = combined || moved ? {} : modelValues(item, to, department)
     const due = dismissed || combined ? null : modelDue(title, item, ctx.now)

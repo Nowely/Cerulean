@@ -16,6 +16,7 @@ const props = defineProps<{
   subitemsDisplay: PropDisplay
   full: boolean
   glance: boolean
+  readonly?: boolean
   canAddSub: boolean
   labelMenuOpen: boolean
 }>()
@@ -50,7 +51,7 @@ async function startAddSub() {
 
 /** «+ Подпункт»: the subitem goes to the end of the list and expands the group if it was folded */
 function addSub(text: string) {
-  if (!props.canAddSub) return
+  if (!props.canAddSub || data.isReadonlyPage(props.rec.pageId)) return
   subsOpen.value = true
   data.addRecord({ pageId: props.rec.pageId, parentId: props.rec.id, text }, 'inline')
 }
@@ -67,7 +68,7 @@ function onAdderOpen(open: boolean) {
   >
     <div class="flex min-h-11 items-center gap-2.5 lg:min-h-9 lg:gap-3">
       <AdaptiveOverlay
-        v-if="!glance && page"
+        v-if="!glance && !readonly && page"
         :open="labelMenuOpen"
         title="Подпункты"
         width="w-60"
@@ -199,7 +200,7 @@ function onAdderOpen(open: boolean) {
             :rec="s"
             :page="page"
             :view="undefined"
-            :readonly="!full"
+            :readonly="!full || readonly"
             reveal
             @open="emit('open-sub', s)"
           />

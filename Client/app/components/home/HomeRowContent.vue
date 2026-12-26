@@ -12,6 +12,7 @@ defineProps<{
   card: CardLine
   compact?: boolean
   system?: boolean
+  shared?: boolean
   late: { text: string, tone: 'warn' } | null
   side: boolean
   freshGlyph: boolean
@@ -76,6 +77,13 @@ defineProps<{
           :class="{ 'text-dimmed': page && !page.title }"
           data-name
         >{{ name }}</span>
+        <UIcon
+          v-if="shared"
+          name="i-lucide-users"
+          class="size-3 shrink-0 text-dimmed"
+          aria-label="Общая страница"
+          data-home-shared
+        />
         <template v-if="!compact">
           <CountBadge
             v-if="late"

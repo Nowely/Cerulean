@@ -21,11 +21,19 @@ export function matchesBase(copy: Refused, stored: Page | Rec | undefined, gone?
     : !!stored && stampOf(stored) === copy.base
 }
 
-export function hasDestination(row: Rec, host?: Page, parent?: Rec) {
+export function hasDestination(row: Rec, host?: Page, parent?: Rec, stored?: Page | Rec) {
   if (!host || host.deletedAt) return false
   if (row.parentId && (!parent || parent.deletedAt || parent.pageId !== row.pageId)) return false
-  const fields = Object.keys({ ...row.values, ...row.stockBuy, ...row.stockUnits })
-  return fields.every(id => host.props.some(prop => prop.id === id))
+  const fields = new Set(host.props.map(p => p.id))
+  if (Object.keys({ ...row.stockBuy, ...row.stockUnits }).some(id => !fields.has(id))) return false
+
+  // A move keeps the original value alongside its visible copy. A retry may carry it through unchanged.
+  const base = stored && 'pageId' in stored && stored.id === row.id && stored.pageId === row.pageId ? stored : undefined
+  const linked = new Set(Object.entries(base?.valueOrigins ?? {}).flat())
+  for (const id of Object.keys({ ...base?.values, ...row.values })) {
+    if (!fields.has(id) && (!linked.has(id) || row.values[id] !== base?.values[id])) return false
+  }
+  return true
 }
 
 const MAX_OWN_COPIES = 64

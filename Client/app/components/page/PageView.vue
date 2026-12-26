@@ -19,7 +19,7 @@ import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { usePageSelection } from '~/composables/usePageSelection'
 import { dueToday, overdue } from '~/domain/summary'
-import { collected, collects, onlyCollects } from '~/domain/collect'
+import { collected, collects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
 import { bodyOf, docText } from '~/domain/body'
 import { filterRecords, matchesQuery, visibleAfterAdd } from '~/domain/views'
@@ -63,7 +63,7 @@ const BoardLayout = defineAsyncComponent({ loader: loadBoard, loadingComponent: 
 const TableLayout = defineAsyncComponent({ loader: loadTable, loadingComponent: LayoutLoading, delay: 150 })
 const CalendarLayout = defineAsyncComponent({ loader: loadCalendar, loadingComponent: LayoutLoading, delay: 150 })
 
-const props = withDefaults(defineProps<{ page: Page, container?: 'full' | 'glance' }>(), { container: 'full' })
+const props = withDefaults(defineProps<{ page: Page, container?: 'full' | 'glance', readonly?: boolean }>(), { container: 'full', readonly: false })
 const emit = defineEmits<{ editing: [boolean], triage: [Rec[]] }>()
 
 const data = useDataStore()
@@ -79,6 +79,7 @@ const { isDesktop } = useScreen()
 const { session: bodySession } = useBodyEditing()
 
 const full = computed(() => props.container === 'full')
+const editable = computed(() => full.value && !props.readonly)
 const records = computed(() => data.recordsOf(props.page.id))
 const pageLinks = computed(() => props.page.kind === 'page' ? data.relatedOf(props.page.id) : [])
 const backlinksOpen = ref(false)
@@ -98,7 +99,7 @@ const autoApplied = ref(props.page.autoGlyph ? props.page.glyph : null)
 const bodyText = computed(() => docText(bodyOf(props.page)).trim())
 /** Keep the note and matching-title shortcut available even after configuring a list. */
 const blank = computed(() =>
-  full.value && props.page.kind === 'page' && !hasOwn.value && !props.page.template
+  editable.value && props.page.kind === 'page' && !hasOwn.value && !props.page.template
   && !gathers.value && !props.page.props.length && view.value.layout === 'list'
 )
 const undecided = computed(() => blank.value && isUnconfiguredPage(props.page))
@@ -349,7 +350,7 @@ const {
   page: () => props.page,
   view: () => view.value,
   layout,
-  full,
+  full: editable,
   today,
   collecting,
   hasQuery,
@@ -386,7 +387,7 @@ const inlineDoneRecords = computed(() => {
 const inlineDoneLabel = computed(() => doneView.value?.name || (props.page.template === 'shop' ? 'Куплено' : 'Сделано'))
 const repeatSource = computed<RepeatSource | undefined>(() => {
   const active = view.value
-  if (active.repeatDone !== true || !full.value || !hasInlineDone.value || searching.value || selecting.value) return
+  if (active.repeatDone !== true || !editable.value || !hasInlineDone.value || searching.value || selecting.value) return
   // The archive uses the old tick during a transition. Never reopen a stale row.
   const rows = inlineDoneRecords.value.filter(r => r.done && !(r.id in data.leaving) && !(r.id in data.waiting))
   return {
@@ -426,13 +427,13 @@ const glyphAnchor = ref<HTMLElement | null>(null)
 // «Переименовать» and «Значок и цвет» from a «⋯», here or on Главная
 // It waits for the field itself: a page opened in the same tap mounts after its setup has run
 watch([() => ui.focusTitle, titleInput], async ([id, field]) => {
-  if (!full.value || id !== props.page.id || !field) return
+  if (!editable.value || id !== props.page.id || !field) return
   ui.focusTitle = null
   await nextTick()
   field.focus()
 }, { immediate: true })
 watch(() => ui.openGlyph, (id) => {
-  if (!full.value || id !== props.page.id) return
+  if (!editable.value || id !== props.page.id) return
   ui.openGlyph = null
   // The menu has closed and given focus back to its «⋯»
   glyphAnchor.value = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null
@@ -459,12 +460,12 @@ onBeforeUnmount(() => {
   cancelIcon()
   // Browser Back can skip blur. The child editor unmounts after this check.
   const session = bodySession.value
-  if (full.value && session?.owner.kind === 'page' && session.owner.id === props.page.id) session.flush()
+  if (editable.value && session?.owner.kind === 'page' && session.owner.id === props.page.id) session.flush()
   const typed = titleDraft.value.replace(/\s+/g, ' ').trim()
-  if (full.value && data.pages[props.page.id] && typed && typed !== props.page.title) data.updatePage(props.page.id, { title: typed })
+  if (editable.value && data.pages[props.page.id] && typed && typed !== props.page.title) data.updatePage(props.page.id, { title: typed })
   const p = data.pages[props.page.id]
-  if (full.value && p?.autoGlyph) data.updatePage(p.id, { autoGlyph: false })
-  if (full.value && p && !p.title.trim() && pristine(p)) data.purgePages([p.id])
+  if (editable.value && p?.autoGlyph) data.updatePage(p.id, { autoGlyph: false })
+  if (editable.value && p && !p.title.trim() && pristine(p)) data.purgePages([p.id])
 })
 
 const [DefineEmpty, EmptyRows] = createReusableTemplate()
@@ -472,7 +473,7 @@ const emptyText = computed(() => {
   if (hasQuery.value) return 'Ничего не нашлось'
   if (collecting.value) return 'Под этот фильтр пока ничего не подходит.'
   if (hasUserFilters.value) return 'По фильтру ничего не найдено.'
-  if (layout.value === 'table') return full.value && isDesktop.value && openView.value ? '' : 'Записей нет.'
+  if (layout.value === 'table') return editable.value && isDesktop.value && openView.value ? '' : 'Записей нет.'
   const done = view.value.filter.find(r => r.field === 'done')
   if (done?.value === true) return records.value.length ? 'Пока ничего не отмечено.' : ''
   if (done?.value === false && records.value.length) return 'Всё сделано.'
@@ -485,12 +486,10 @@ const emptyText = computed(() => {
 const adder = useTemplateRef<InstanceType<typeof AddRow>>('adder')
 const note = useTemplateRef<InstanceType<typeof PageNote>>('note')
 const openView = computed(() => !view.value.filter.some(r => r.field === 'done' && r.value === true))
-const canAdd = computed(() => isDesktop.value && full.value && !glance.value && !selecting.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value)))
+const canAdd = computed(() => isDesktop.value && editable.value && !glance.value && !selecting.value && !query.value.trim() && (today.value || (layout.value === 'list' && !collecting.value && openView.value)))
 
 /** The page fixes the destination of «Новая запись». «Сегодня» also supplies the day explicitly. */
-const addTarget = computed(() => today.value
-  ? data.livePages.find(p => p.kind === 'page' && p.template === 'todo' && !onlyCollects(p)) ?? data.inbox
-  : props.page)
+const addTarget = computed(() => today.value ? journal.todayTarget : props.page)
 
 type AddSeed = { values?: Rec['values'], due?: Due, stockUnits?: Rec['stockUnits'] }
 
@@ -515,6 +514,7 @@ const preview = computed<CapturePreview>(() => {
 
 function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed) {
   const to = addTarget.value
+  if (data.isReadonlyPage(to.id)) return
   const at = Date.now()
   const { drafts } = readHere(to, text, skippedProps, seed, at)
   let order = data.recordsOf(to.id).reduce((m, r) => Math.max(m, r.order), -1) + 1
@@ -579,7 +579,7 @@ defineExpose({
         {{ emptyText }}
       </p>
       <button
-        v-if="full && hasUserFilters && !hasQuery"
+        v-if="editable && hasUserFilters && !hasQuery"
         type="button"
         class="hit-44 relative -mx-2 mt-1.5 inline-flex h-8 cursor-pointer items-center rounded-chip px-2 text-sm font-medium text-accent-ink transition-colors hover:bg-hover active:bg-pressed"
         @click="clearFilters()"
@@ -604,7 +604,7 @@ defineExpose({
         :class="{ 'min-h-11': triageInTitle }"
       >
         <GlyphPicker
-          v-if="full && page.kind === 'page'"
+          v-if="editable && page.kind === 'page'"
           v-model:open="glyphOpen"
           :glyph="page.glyph"
           :color="pageColor(page)"
@@ -637,7 +637,7 @@ defineExpose({
           />
         </span>
         <TitleField
-          v-if="full && page.kind === 'page'"
+          v-if="editable && page.kind === 'page'"
           ref="titleInput"
           :value="page.title"
           label="Название страницы"
@@ -691,7 +691,7 @@ defineExpose({
       v-if="page.kind === 'page'"
       ref="note"
       :page="page"
-      :editable="full"
+      :editable="editable"
       :fill="blank && !taken"
     />
 
@@ -711,14 +711,14 @@ defineExpose({
           ref="tabs"
           :views="views"
           :current="view"
-          :readonly="!full || today"
+          :readonly="!editable || today"
           @select="id => viewId = id"
           @settings="settingsOverlay?.openTab(tabs?.currentTab() ?? null)"
           @add="openNewView"
           @remove="removeView"
         />
         <div
-          v-else-if="!today && full"
+          v-else-if="!today && editable"
           class="flex min-w-0 flex-1 items-center gap-1.5"
         >
           <button
@@ -778,7 +778,7 @@ defineExpose({
         />
       </button>
       <button
-        v-if="!today && full"
+        v-if="!today && editable"
         ref="settingsButton"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item transition-colors hover:bg-hover active:bg-pressed"
@@ -793,7 +793,7 @@ defineExpose({
         />
       </button>
       <button
-        v-if="!today && full"
+        v-if="!today && editable"
         ref="customizeButton"
         type="button"
         class="flex shrink-0 cursor-pointer items-center justify-center rounded-item text-toned transition-colors hover:bg-hover hover:text-highlighted active:bg-pressed"
@@ -810,7 +810,7 @@ defineExpose({
       </button>
     </div>
     <PageSettingsOverlay
-      v-if="!today && full"
+      v-if="!today && editable"
       ref="settingsOverlay"
       :page="page"
       :view="view"
@@ -821,7 +821,7 @@ defineExpose({
     />
 
     <div
-      v-if="bar && !today && full && (filterChips.length || (multiView && (activeGroupLabel || activeSortLabel)))"
+      v-if="bar && !today && editable && (filterChips.length || (multiView && (activeGroupLabel || activeSortLabel)))"
       class="flex flex-wrap items-center gap-1.5 px-4 pt-2.5 lg:px-0"
     >
       <button
@@ -885,8 +885,8 @@ defineExpose({
           :key="r.id"
           :rec="r"
           :view="view"
-          :readonly="!full"
-          :selectable="full"
+          :readonly="!editable"
+          :selectable="editable"
           :selecting="selecting"
           :selected="Boolean(selecting && selectedIds.has(r.id))"
           @open="peek.peek({ kind: 'record', id: r.id })"
@@ -909,11 +909,11 @@ defineExpose({
           :repeat-source="repeatSource"
           :done-view="doneView"
           :done-label="inlineDoneLabel"
-          :can-add="full && !collecting && openView && !hasQuery"
+          :can-add="editable && !collecting && openView && !hasQuery"
           :preview="preview"
           :matches="treeMatches"
           :since="openedAt"
-          :readonly="!full"
+          :readonly="!editable"
           :seen="full ? seen : undefined"
           :selecting="selecting"
           :selected-ids="selectedIds"
@@ -948,8 +948,8 @@ defineExpose({
         :page="page"
         :view="view"
         :records="collecting ? collectedAll : records"
-        :readonly="!full"
-        :can-add="full && !collecting && openView && !hasQuery"
+        :readonly="!editable"
+        :can-add="editable && !collecting && openView && !hasQuery"
         :preview="preview"
         :selecting="selecting"
         :selected-ids="selectedIds"
@@ -969,8 +969,8 @@ defineExpose({
         :page="page"
         :view="view"
         :records="collecting ? collectedRows : shown"
-        :readonly="!full"
-        :can-add="full && isDesktop && !collecting && openView && !hasQuery"
+        :readonly="!editable"
+        :can-add="editable && isDesktop && !collecting && openView && !hasQuery"
         :preview="preview"
         :selecting="selecting"
         :selected-ids="selectedIds"
@@ -989,8 +989,8 @@ defineExpose({
         :page="page"
         :view="view"
         :records="collecting ? collectedRows : shown"
-        :readonly="!full"
-        :can-add="full && !collecting && openView && !hasQuery"
+        :readonly="!editable"
+        :can-add="editable && !collecting && openView && !hasQuery"
         :preview="preview"
         @open="openRecord"
         @add="addHere"
@@ -1000,7 +1000,7 @@ defineExpose({
       <AddRow
         v-if="canAdd && (today || collecting || layout !== 'list')"
         ref="adder"
-        label="Новая запись"
+        :label="today ? `Новая запись · ${data.destinationName(addTarget)}` : 'Новая запись'"
         :preview="preview"
         :class="today ? 'pt-1' : hasOwn ? '' : 'pt-1.5'"
         @add="addHere"

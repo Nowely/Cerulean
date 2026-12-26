@@ -28,6 +28,42 @@ async function reload(dbName: string) {
 }
 
 describe('data store', () => {
+  it.each(['viewer', 'newer', 'paused'])('blocks %s content writes before memory and IndexedDB but keeps personal changes', async (lock) => {
+    const { data, dbName } = await fresh()
+    const page = data.livePages.find(p => p.template === 'shop')!
+    const rec = data.addRecord({ pageId: page.id, text: 'Чай' })
+    const other = data.addRecord({ pageId: data.inbox.id, text: 'Личное' })
+    await data.setPageShare(page.id, {
+      kind: 'relay', roomId: 'room', encKey: 'example', createdAt: 1,
+      role: lock === 'viewer' ? 'viewer' : 'owner', writeToken: lock === 'viewer' ? undefined : 'example'
+    }, { newer: lock === 'newer', paused: lock === 'paused' })
+    await data.flush()
+    const prop = page.props[0]!
+    data.updatePage(page.id, { title: 'Изменено', favorite: 3 })
+    data.updateRecord(rec.id, { text: 'Изменено', favorite: 3 })
+    data.updateRecord(other.id, { pageId: page.id })
+    expect(() => data.addRecord({ pageId: page.id, text: 'Новая' })).toThrow('только для просмотра')
+    expect(data.addGeneratedRows(page.id, rec.id, [{ text: 'Подпункт', due: null }])).toEqual([])
+    expect(await data.removeProp(page.id, prop.id)).toBeNull()
+    data.toggleDone(rec.id)
+    data.bulkSetDue([rec], { date: '2026-12-27' })
+    data.removeRecords([rec.id])
+    data.purgeRecords([rec.id])
+    expect(page.favorite).toBeNull()
+    expect(rec.favorite).toBeNull()
+    data.toggleFavorite({ kind: 'record', id: rec.id })
+    data.toggleFavorite({ kind: 'page', id: page.id })
+    await data.flush()
+    for (const store of [data, await reload(dbName)]) {
+      expect(store.isReadonlyPage(page.id)).toBe(true)
+      expect(store.pages[page.id]).toMatchObject({ title: 'Покупки', favorite: 1 })
+      expect(store.pages[page.id]!.props[0]?.id).toBe(prop.id)
+      expect(store.recordsOf(page.id)).toMatchObject([{ text: 'Чай', favorite: 0, done: false, due: null }])
+      expect(store.subitemsOf(rec.id)).toHaveLength(0)
+      expect(store.records[other.id]?.pageId).toBe(store.inbox.id)
+    }
+  })
+
   it('starts with Входящие, Сегодня, rich 3-view «Быстрый старт» and empty Покупки, Задачи and Идеи on the first run', async () => {
     const { data } = await fresh()
     expect(data.livePages.map(p => p.title)).toEqual(['Входящие', 'Сегодня', 'Быстрый старт', 'Покупки', 'Задачи', 'Идеи'])
@@ -270,6 +306,31 @@ describe('bodies', () => {
 })
 
 describe('FlowField filing and inbox moves (stores/journal)', () => {
+  it('uses private Today and automatic targets while keeping an explicit shared destination writable', async () => {
+    const { data, journal, dbName } = await fresh()
+    const shared = data.livePages.find(p => p.template === 'todo')!
+    await data.setPageShare(shared.id, {
+      kind: 'relay', roomId: 'room', encKey: 'example', createdAt: 1, role: 'editor', writeToken: 'example'
+    })
+    expect(journal.todayTarget.id).toBe(data.inbox.id)
+    expect(journal.targets().some(p => p.id === shared.id)).toBe(false)
+    expect(data.destinationName(shared)).toBe('Общая · Задачи')
+    const privatePage = data.createPage({ title: 'Мои дела', template: 'todo' })
+    expect(journal.todayTarget.id).toBe(privatePage.id)
+    const ctx = { pages: journal.targets(), choices: journal.choices, inboxId: data.inbox.id, now: Date.now() }
+    const model = readResult({ items: [{ text: 'Дело', note: 'Личное', pageId: shared.id }, { text: 'Дело', note: 'Общее', pageId: shared.id }] })
+    const previous = { ...ctx, rows: { Дело: shared.id } }
+    const selected = readModel(model, 'Два дела', '', { ...previous, sharedRows: { 1: shared.id } })
+    expect(selected.map(d => d.pageId)).toEqual([data.inbox.id, shared.id])
+    expect(readModel(model, 'Другие дела', '', previous).map(d => d.pageId)).toEqual([data.inbox.id, data.inbox.id])
+    const place = { pageId: shared.id, by: 'user' as const }
+    const explicit = readLine('Встреча', '', { ...ctx, today: true, place }).drafts
+    expect(explicit[0]?.due).not.toBeNull()
+    journal.write('Встреча', explicit, { here: () => true })
+    await data.flush()
+    expect((await reload(dbName)).recordsOf(shared.id).map(r => r.text)).toEqual(['Встреча'])
+  })
+
   it('keeps the active shopping column without guessing or learning a department', async () => {
     const { data, journal, dbName } = await fresh()
     const shop = data.livePages.find(p => p.template === 'shop')!

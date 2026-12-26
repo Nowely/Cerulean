@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch, type ComputedRef } from 'vue'
 import type { Due, Id, Layout, Page, Rec, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useToday } from '~/composables/useNow'
 import { useNotify } from '~/composables/useNotify'
 import { useScreen } from '~/composables/useScreen'
@@ -24,6 +25,7 @@ export interface PageSelectionContext {
 
 export function usePageSelection(ctx: PageSelectionContext) {
   const data = useDataStore()
+  const share = useShareStore()
   const today = useToday()
   const notify = useNotify()
   const recordActions = useRecordActions()
@@ -34,10 +36,17 @@ export function usePageSelection(ctx: PageSelectionContext) {
   const lastSelectedId = ref<Id | null>(null)
   const layoutVisibleIds = shallowRef<Id[]>([])
 
+  function isWritableId(id: Id): boolean {
+    const rec = data.records[id]
+    return Boolean(rec && !rec.deletedAt && !share.isReadonly(rec.pageId))
+  }
+
   const visibleIds = computed<Id[]>(() => {
     if (!ctx.full.value || ctx.today.value || ctx.layout.value === 'calendar') return []
-    if (ctx.collecting.value && ctx.layout.value === 'list') return ctx.collectedRows.value.map(r => r.id)
-    return layoutVisibleIds.value
+    const raw = ctx.collecting.value && ctx.layout.value === 'list'
+      ? ctx.collectedRows.value.map(r => r.id)
+      : layoutVisibleIds.value
+    return raw.filter(isWritableId)
   })
   const canSelect = computed(() => visibleIds.value.length > 0)
 
@@ -71,6 +80,7 @@ export function usePageSelection(ctx: PageSelectionContext) {
   })
 
   function toggleSelect(id: Id, shiftKey = false) {
+    if (!isWritableId(id)) return
     const next = new Set(selectedIds.value)
     if (shiftKey && lastSelectedId.value && visibleIds.value.length) {
       const a = visibleIds.value.indexOf(lastSelectedId.value)
@@ -96,7 +106,9 @@ export function usePageSelection(ctx: PageSelectionContext) {
   }
 
   const selectedRecords = computed(() =>
-    [...selectedIds.value].map(id => data.records[id]).filter((r): r is Rec => Boolean(r && !r.deletedAt))
+    [...selectedIds.value]
+      .map(id => data.records[id])
+      .filter((r): r is Rec => Boolean(r && !r.deletedAt && !share.isReadonly(r.pageId)))
   )
   const buyStockConfig = computed(() => !ctx.collecting.value && ctx.view().stock?.mode === 'buy'
     ? (ctx.page().stocks ?? []).find(s => s.amountProp === ctx.view().stock?.amountProp && s.normProp === ctx.view().stock?.normProp)

@@ -1,7 +1,7 @@
 // Views that collect records (v24, И10, И4): «Откуда записи» takes a view's rows from every page or from the chosen
 // ones, through the view's «Фильтр» (Срок chips, Сделано, and choice filters in views.ts, which a page's
 // own records go through too). A collecting page is an ordinary page; Сегодня stays the fixed case (B4) and has none of it.
-import type { DueChip, Id, Page, Rec, ViewDef, ViewSource } from './types'
+import type { DoneChoice, DueChip, FilterRule, Id, Page, Rec, ViewDef, ViewSource } from './types'
 import { dayKey, formatDue, isOverdue, weekday } from './dates'
 import { capitalize, count, plural, RECORD_FORMS } from './text'
 import { filterRecords, inWeek, sortRecords, type Leaving } from './views'
@@ -30,9 +30,19 @@ export const onlyCollects = (page: Page): boolean => page.kind === 'page' && pag
 export const firstCollects = (page: Page): boolean => page.kind === 'page' && collects(page.views[0])
 
 /** The view's «Сделано» choice, read from its done rule */
-export function doneChoice(view: ViewDef): 'open' | 'done' | 'all' {
+export function doneChoice(view: ViewDef): DoneChoice {
   const rule = view.filter.find(r => r.field === 'done')
   return !rule ? 'all' : rule.value ? 'done' : 'open'
+}
+
+export function isDoneChoice(value: unknown): value is DoneChoice {
+  return value === 'open' || value === 'done' || value === 'all'
+}
+
+export function doneFilter(filter: FilterRule[], choice: DoneChoice) {
+  const rest = filter.filter(r => r.field !== 'done' || r.op !== 'is' || typeof r.value !== 'boolean')
+  const rule: FilterRule[] = choice === 'all' ? [] : [{ field: 'done', op: 'is', value: choice === 'done' }]
+  return { filter: [...rule, ...rest] }
 }
 
 /** Collected records have no shared manual order or property sort. */

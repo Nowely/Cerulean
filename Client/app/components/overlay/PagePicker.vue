@@ -3,6 +3,7 @@
 // (or a dialog without an anchor). Lists recent pages, sections, and «Системные», ending with «Новая страница…».
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useScreen } from '~/composables/useScreen'
 import { capitalize, fold } from '~/domain/text'
@@ -13,6 +14,7 @@ import { UDrawer, UModal, UPopover } from '#components'
 import { useBackLayer } from '~/composables/useBackLayer'
 
 const data = useDataStore()
+const share = useShareStore()
 const ui = useUiStore()
 const { isDesktop } = useScreen()
 const q = ref('')
@@ -110,10 +112,11 @@ const container = computed(() => {
   }
 })
 
-const choosable = computed(() => pickable(data.livePages))
+const writablePages = computed(() => data.livePages.filter(p => !share.isReadonly(p.id)))
+const choosable = computed(() => pickable(writablePages.value))
 
 const groups = computed<PickGroup[]>(() => pickerGroups({
-  pages: data.livePages,
+  pages: writablePages.value,
   sections: data.sectionList,
   query: q.value,
   current: session.value?.current

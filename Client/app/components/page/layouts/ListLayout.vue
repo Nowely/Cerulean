@@ -28,6 +28,7 @@ import SectionAdd from '../SectionAdd.vue'
 import RecordRow from '../../record/RecordRow.vue'
 import RecordHoldMenu from '../../record/RecordHoldMenu.vue'
 
+defineOptions({ inheritAttrs: false })
 const props = defineProps<{
   page: Page
   view: ViewDef
@@ -192,7 +193,10 @@ function clearDone(ids?: Id[]) {
 </script>
 
 <template>
-  <div ref="root">
+  <div
+    ref="root"
+    v-bind="$attrs"
+  >
     <h3
       v-if="doneCaption"
       class="flex min-h-8 items-center px-4 pt-2 pb-0.5 text-cap leading-5 text-toned lg:min-h-9 lg:px-0 lg:pt-3 lg:pb-1"

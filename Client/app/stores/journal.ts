@@ -1,8 +1,10 @@
 // Filing, background AI refinement, inbox move planning, and undo for FlowField and record moves.
 // Keeps `data.entries` populated for `data.recent` recency and S3 `bucket.ts:FORMAT = 1` backwards compatibility.
 import { defineStore } from 'pinia'
+import { computed } from 'vue'
 import type { Entry, Id, Page, Rec, TemplateKey } from '~/domain/types'
 import { useDataStore, type Sent } from './data'
+import { useShareStore } from './share'
 import { askModel, isConnected, ModelError } from '~/domain/model'
 import { rank } from '~/domain/rules'
 import { readModel, type LineContext, type LineDraft } from '~/domain/auto'
@@ -37,10 +39,14 @@ function isOnline() {
 
 export const useJournalStore = defineStore('journal', () => {
   const data = useDataStore()
+  const share = useShareStore()
 
   const hasModel = () => isConnected(data.settings) && data.settings.keyState !== 'bad'
-  /** Pages Авто files to: never one whose every view collects (v24), nothing is filed there by words */
-  const targets = () => data.livePages.filter(p => !onlyCollects(p))
+  const choices = computed(() => data.livePages.filter(p => !onlyCollects(p) && !share.isReadonly(p.id)))
+  /** Automatic filing never introduces another reader. A shared page can only be chosen explicitly. */
+  const targets = (explicit?: Id | null) => choices.value.filter(p => p.id === explicit || !share.isShared(p.id))
+  const todayTarget = computed(() => targets().find(p => p.kind === 'page' && p.template === 'todo') ?? data.inbox)
+  const rememberedPlace = (id: Id | null) => id && !share.isShared(id) ? id : null
   const endOf = (pageId: Id) => data.recordsOf(pageId).reduce((last, r) => Math.max(last, r.order), -1) + 1
   const autoDepartment = () => hasModel() && isOnline() && data.settings.aiDepartment !== false
 
@@ -55,11 +61,12 @@ export const useJournalStore = defineStore('journal', () => {
 
   function validPage(id: string | null): Page | undefined {
     const p = id ? data.pages[id] : undefined
-    return p && !p.deletedAt && p.kind === 'page' && !onlyCollects(p) ? p : undefined
+    return p && !p.deletedAt && p.kind === 'page' && !onlyCollects(p) && !share.isReadonly(p.id) ? p : undefined
   }
 
   function planTarget(choice: Choice) {
     if ('pageId' in choice) {
+      if (share.isReadonly(choice.pageId)) return undefined
       const page = data.pages[choice.pageId]
       return page ? { page, create: false } : undefined
     }
@@ -91,11 +98,16 @@ export const useJournalStore = defineStore('journal', () => {
 
   // ---------- the field of Главная and pages (main flow, items 9, 10, 24) ----------
 
+  function canFile(draft: LineDraft) {
+    return !share.isReadonly(draft.pageId) && (draft.by !== 'auto' || !share.isShared(draft.pageId))
+  }
+
   /**
    * Files what the field shows: each record on its page (in the order written, the note as its text), plus one entry
    * keeping recent page order and undo tracking. `here`: written on the open page itself, so it is not marked new.
    */
   function write(text: string, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean, links?: Id[], column?: BoardOption, templateId?: Id }): Filed {
+    if (!drafts.every(canFile)) throw new Error('Проверьте, куда записать')
     const at = Date.now()
     // The active column is an explicit view choice and takes precedence over automatic department guesses.
     const initialValues = (d: LineDraft) => {
@@ -127,7 +139,7 @@ export const useJournalStore = defineStore('journal', () => {
   async function refile(filed: Filed, drafts: LineDraft[], opts: { here: (d: LineDraft) => boolean }): Promise<Filed | null> {
     const { sent } = filed
     if (!drafts.length || sent.rows.length !== filed.ids.length) return null
-    if (drafts.some(d => !data.pages[d.pageId])) return null
+    if (!drafts.every(canFile) || sent.rows.some(r => share.isReadonly(r.pageId)) || drafts.some(d => !data.pages[d.pageId])) return null
     const order = new Map<Id, number>()
     const rows = drafts.map((draft, index) => {
       const row = sent.rows[index]
@@ -140,7 +152,11 @@ export const useJournalStore = defineStore('journal', () => {
       }
       const position = row?.pageId === pageId ? row.order : order.get(pageId) ?? endOf(pageId)
       if (row?.pageId !== pageId) order.set(pageId, position + 1)
-      return row ? { ...row, ...fields, order: position } : newRecord({ ...fields, order: position })
+      if (row) return { ...row, ...fields, order: position }
+      const created = newRecord({ ...fields, order: position })
+      const prefix = data.shareOf(pageId)?.idPrefix
+      if (prefix) created.id = prefix + created.id
+      return created
     })
     if (!await data.changeFiling(sent, rows)) return null
     const entry = data.entries.find(e => e.id === filed.entryId)!
@@ -155,12 +171,12 @@ export const useJournalStore = defineStore('journal', () => {
     if (!hasModel() || !isOnline()) return
     const kept = note.trim() ? opts.keepTitle({ pageId: filed.pages[0]!, text: title, due: null, values: {}, note: '', by: 'auto' }) : null
     try {
-      const result = await askModel(data.settings, title, targets(), ctx.now, undefined, ctx.place?.pageId ?? null)
+      const result = await askModel(data.settings, title, targets(ctx.place?.pageId), ctx.now, undefined, ctx.place?.pageId ?? null)
       if (!hasModel()) return
       if (data.settings.aiSplit === false && filed.ids.length > 1) return
       if (data.settings.aiRoute === false && filed.pages.length > 1) return
       const place = data.settings.aiRoute === false && !ctx.place ? { pageId: filed.pages[0]!, by: 'user' as const } : ctx.place
-      const current = { ...ctx, pages: targets(), place, route: data.settings.aiRoute !== false && !ctx.place, split: data.settings.aiSplit !== false, department: data.settings.aiDepartment !== false }
+      const current = { ...ctx, pages: targets(), choices: choices.value, place, route: data.settings.aiRoute !== false && !ctx.place, split: data.settings.aiSplit !== false, department: data.settings.aiDepartment !== false }
       const read = readModel(result, title, note, current)
       const next = read.length === 1 && kept ? [{ ...read[0]!, text: kept.text, note: kept.note }] : read
       const again = await refile(filed, next, opts)
@@ -183,5 +199,5 @@ export const useJournalStore = defineStore('journal', () => {
     return data.changeFiling(filed.sent, null)
   }
 
-  return { hasModel, targets, write, refile, lateRead, planTarget, guessesFor, undo }
+  return { hasModel, targets, choices, todayTarget, rememberedPlace, canFile, write, refile, lateRead, planTarget, guessesFor, undo }
 })

@@ -4,10 +4,26 @@ import type { ComputedRef, Ref } from 'vue'
 import type { Id, Page, PageColor, PropDef, PropDisplay, PropOption, PropType, Rec, ViewDef } from '~/domain/types'
 import { uid } from '~/domain/ids'
 import { isPlainDoneView } from '~/domain/archive'
+import { collects, doneChoice, doneFilter } from '~/domain/collect'
+import { disableStock, undoDisableStock } from '~/domain/stock'
 import { undoProps, type PropertyState } from '~/domain/propUndo'
 import { convertValues, hasValue, isListCounter, isStockProperty, isSystemPropType, nextColor, orderFromListed, propKeys, propList, quantityProp } from '~/domain/props'
 import { fold } from '~/domain/text'
 import { clonePlain, same } from './helpers'
+
+function pauseDone(view: ViewDef, primary: boolean): ViewDef {
+  const choice = doneChoice(view)
+  // Only the first list defaults to open items when checkboxes are first enabled.
+  if (choice === 'all') return primary && view.layout === 'list' ? { ...view, pausedDone: choice } : view
+  return { ...view, pausedDone: choice, ...doneFilter(view.filter, 'all') }
+}
+
+function resumeDone(view: ViewDef): ViewDef {
+  if (!view.pausedDone) return view
+  const { pausedDone, ...active } = view
+  if (pausedDone === 'all' || doneChoice(view) !== 'all') return active
+  return { ...active, ...doneFilter(view.filter, pausedDone) }
+}
 
 function withoutEmptyCounters(views: ViewDef[], ids: Id[]): ViewDef[] {
   return views.map((v) => {
@@ -27,6 +43,7 @@ export interface PropertyActionsContext {
   pages: Ref<Record<Id, Page>>
   records: Ref<Record<Id, Rec>>
   liveRecords: ComputedRef<Rec[]>
+  isReadonlyPage: (id: Id) => boolean
   updatePage: (id: Id, patch: Partial<Page>) => void
   editable: (r: Rec | undefined) => r is Rec
   refreshSelection: (affected: Set<Id>, hostIds: Set<Id>, rows: Record<Id, Rec>, hosts: Record<Id, Page>) => void
@@ -98,10 +115,32 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
     return propertyUndo(pageId, propIds, before, after)
   }
 
+  async function disablePageStocks(pageId: Id) {
+    const stocks = pages.value[pageId]?.stocks
+    if (!stocks?.length) return null
+    const expected = clonePlain(stocks)
+    let undo: (() => Promise<boolean>) | undefined
+    const commit = prepareRecordChange([], (_, hosts) => {
+      const page = hosts[pageId]
+      if (!page || page.deletedAt || !same(page.stocks, expected)) return { updates: [], complete: false }
+      const before = { stocks: expected, views: clonePlain(page.views) }
+      const next = disableStock(page)
+      const disabled = clonePlain(next.views)
+      undo = prepareRecordChange([], (_, current) => {
+        const saved = current[pageId]
+        const restored = saved && undoDisableStock(saved, before, disabled)
+        if (!restored) return { updates: [], complete: false }
+        return { updates: [], page: { ...saved, ...restored }, complete: true }
+      }, { pageId, action: 'undo' })
+      return { updates: [], page: next, complete: true }
+    }, { pageId, action: 'edit' })
+    return await commit() && undo ? { undo } : null
+  }
+
   /** A new property goes after the page's own ones, before Срок and Заметка */
   function addProp(pageId: Id, init: Omit<PropDef, 'id'>): PropDef | null {
     const page = pages.value[pageId]
-    if (!page) return null
+    if (!page || ctx.isReadonlyPage(pageId)) return null
     if (isSystemPropType(init.type) && page.props.some(p => p.type === init.type)) return null
     const prop: PropDef = { ...init, id: uid('f') }
     const next = { ...page, props: [...page.props, prop] }
@@ -155,7 +194,7 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
     const page = pages.value[pageId]
     const prop = page?.props.find(p => p.id === propId && p.type === 'select')
     const clean = rawName.trim()
-    if (!page || !prop || !clean) return null
+    if (!page || !prop || !clean || ctx.isReadonlyPage(pageId)) return null
     const existing = (prop.options ?? []).find(o => fold(o.name.trim()) === fold(clean))
     if (existing) return existing
     const list = prop.options ?? []
@@ -168,20 +207,15 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
   function setPageHasDone(pageId: Id, hasDone: boolean) {
     const page = pages.value[pageId]
     if (!page || page.kind !== 'page' || page.hasDone === hasDone) return
-    if (hasDone) {
-      // Add default open filter to the primary unfiltered list view so completed items fold into «Сделано»
-      const views = page.views.map((v, i) => (i === 0 && v.layout === 'list' && !v.filter.length)
-        ? { ...v, filter: [{ field: 'done' as const, op: 'is' as const, value: false }] }
-        : v)
-      updatePage(pageId, { hasDone: true, views })
-    } else {
-      // The folded archive needs its structural rule to remain distinct from a regular tab.
-      const hasMainView = page.views.some(v => !isPlainDoneView(page, v))
-      const views = page.views.map(v => hasMainView && isPlainDoneView(page, v)
-        ? v
-        : { ...v, filter: v.filter.filter(f => f.field !== 'done') })
-      updatePage(pageId, { hasDone: false, views })
-    }
+    const hasMainView = page.views.some(v => !isPlainDoneView(page, v))
+    const views = page.views.map((v, i) => {
+      // Other pages' records and the folded archive keep their own rules.
+      if (collects(v) || (hasMainView && isPlainDoneView(page, v))) return v
+      if (!hasDone) return pauseDone(v, i === 0)
+      if (v.pausedDone) return resumeDone(v)
+      return i === 0 && v.layout === 'list' && !v.filter.length ? { ...v, ...doneFilter(v.filter, 'open') } : v
+    })
+    updatePage(pageId, { hasDone, views })
   }
 
   /** Patches one view on a page through a single clean write path. */
@@ -191,7 +225,13 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
     const normalized = 'emptyCounters' in patch
       ? { ...patch, emptyCounters: patch.emptyCounters?.length ? patch.emptyCounters : undefined }
       : patch
-    updatePage(pageId, { views: page.views.map(v => v.id === viewId ? { ...v, ...normalized } : v) })
+    const views = page.views.map((v, i) => {
+      if (v.id !== viewId) return v
+      const next = { ...v, ...normalized }
+      if (page.hasDone || collects(v) === collects(next)) return next
+      return collects(next) ? resumeDone(next) : pauseDone(next, i === 0)
+    })
+    updatePage(pageId, { views })
   }
 
   /** Deleting an option: records and templates that had it lose the value */
@@ -314,6 +354,7 @@ export function createPropertyActions(ctx: PropertyActionsContext) {
 
   return {
     propUsage,
+    disablePageStocks,
     addProp,
     updateProp,
     setPropDisplay,

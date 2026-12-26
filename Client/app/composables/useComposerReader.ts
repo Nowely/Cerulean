@@ -27,10 +27,16 @@ export function useComposerReader(opts: ComposerReaderContext) {
 
   /** What the person typed since the last reading: that reading is old, its list dims and its chips wait */
   const fresh = computed(() => !!reading.value && reading.value.stamp === opts.title.value)
+  const sharedRows = shallowRef<Record<number, Id>>({})
+  watch([reading, opts.title], () => {
+    sharedRows.value = {}
+  }, { flush: 'sync' })
   const modelDrafts = computed(() => {
     if (!reading.value || !opts.modelOn.value) return []
     const { result, stamp } = reading.value
-    return readModel(result, stamp, opts.noteBy.value === 'model' ? '' : opts.note.value, opts.ctx.value)
+    return readModel(result, stamp, opts.noteBy.value === 'model' ? '' : opts.note.value, {
+      ...opts.ctx.value, sharedRows: sharedRows.value
+    })
   })
   /** Only a fresh, single model result can annotate the title. A view day has no words. */
   const schedule = computed(() => {
@@ -58,7 +64,7 @@ export function useComposerReader(opts: ComposerReaderContext) {
     const mine = new AbortController()
     reader = mine
     try {
-      const result = await askModel(data.settings, t, journal.targets(), Date.now(), mine.signal, opts.placePageId())
+      const result = await askModel(data.settings, t, journal.targets(opts.placePageId()), Date.now(), mine.signal, opts.placePageId())
       if (mine.signal.aborted || opts.title.value !== t) return
       if (data.settings.keyState !== 'ok') data.setSettings({ keyState: 'ok' })
       reading.value = { stamp: t, result }
@@ -99,6 +105,7 @@ export function useComposerReader(opts: ComposerReaderContext) {
 
   return {
     fresh,
+    sharedRows,
     modelDrafts,
     schedule,
     clear

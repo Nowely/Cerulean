@@ -228,9 +228,9 @@ export const hasValue = (v: Value | undefined): v is string | number | true =>
   v !== null && v !== undefined && v !== '' && v !== false
 
 /** The colour of an option's dot: its own, or one by position for options made before options had colours */
-export function optionColor(options: PropOption[], option: PropOption): PageColor {
+export function optionColor(options: PropOption[], option: PropOption, index?: number): PageColor {
   if (option.color) return option.color
-  const i = Math.max(0, options.findIndex(o => o.id === option.id))
+  const i = Math.max(0, index ?? options.findIndex(o => o.id === option.id))
   return PAGE_COLORS[i % PAGE_COLORS.length]!
 }
 

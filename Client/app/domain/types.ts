@@ -87,12 +87,15 @@ export type ViewSource = 'self' | 'all' | 'pick'
 
 /** A «Срок» chip of a view's «Фильтр» (v24): Просрочено, Сегодня, На неделе (today and the six days after), Без срока */
 export type DueChip = 'late' | 'today' | 'week' | 'none'
+export type DoneChoice = 'open' | 'done' | 'all'
 
 export interface ViewDef {
   id: Id
   name: string
   layout: Layout
   filter: FilterRule[]
+  /** Local completion filter to restore when the page shows checkboxes again. */
+  pausedDone?: DoneChoice
   groupBy: GroupBy
   sort: 'manual' | 'due' | 'name' | 'created' | 'updated'
   /** Optional sort by any custom property id (takes precedence over `sort`) */
@@ -294,10 +297,16 @@ export interface Rec {
   order: number
   favorite: number | null
   openedAt?: number
+  /** Favorite and other personal fields can change independently of the shared content. */
+  personalUpdatedAt?: number
+  /** Shared content timestamp when a later personal edit advanced updatedAt. */
+  contentUpdatedAt?: number
   deletedAt: number | null
   /** See `Page.updatedAt` */
   updatedAt?: number
 }
+
+export const recordContentAt = (rec: Rec) => rec.contentUpdatedAt ?? rec.updatedAt ?? rec.addedAt ?? 0
 
 export interface Section {
   id: Id

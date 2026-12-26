@@ -4,9 +4,13 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { startCellEdit } from '~/components/page/layouts/tableCellEdit'
 import { usePageSelection } from '~/composables/usePageSelection'
 import { showsInlineDone, visiblePageViews } from '~/domain/migrate'
+import { doneChoice } from '~/domain/collect'
+import { parseSnapshot, toJSON } from '~/domain/export'
+import { materializeSharedPage, packSharedPage, parseSharedPageText } from '~/domain/sharedPage'
 import { disableStock, enableStock, undoDisableStock } from '~/domain/stock'
-import { listView } from '~/domain/templates'
+import { applyTemplate, listView } from '~/domain/templates'
 import { filterRecords, listGroups } from '~/domain/views'
+import { TabSync } from '~/db/sync'
 import { useDataStore } from '~/stores/data'
 import { useUiStore } from '~/stores/ui'
 
@@ -43,7 +47,9 @@ it('keeps peer changes on untouched blur and verifies the latest cell again on c
 })
 
 it('waits for the new layout to publish its own selection scope', async () => {
-  const page = useDataStore().createPage()
+  const data = useDataStore()
+  const page = data.createPage()
+  for (const id of ['previous', 'shown']) data.addRecord({ id, pageId: page.id, text: id })
   const view = ref(page.views[0]!)
   const scope = effectScope()
   const off = computed(() => false)
@@ -63,6 +69,71 @@ it('waits for the new layout to publish its own selection scope', async () => {
   selection.toggleSelectAll()
   expect([...selection.selectedIds.value]).toEqual(['shown'])
   scope.stop()
+})
+
+it('undoes stock removal against the saved page before peer notifications arrive', async ({ onTestFinished }) => {
+  const delayed = vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+  onTestFinished(() => delayed.mockRestore())
+  const tab = async () => {
+    const data = useDataStore(createPinia())
+    await data.init({ dbName: 'stock-undo-peer' })
+    return data
+  }
+  const data = await tab()
+  const page = data.createPage({ title: 'Plans' })
+  const enabled = enableStock(page, { amount: 'a', norm: 'n', buy: 'b' })
+  data.updatePage(page.id, enabled)
+  await data.flush()
+  const action = (await data.disablePageStocks(page.id))!
+  const peer = await tab()
+  peer.updatePage(page.id, { title: 'Revised' })
+  peer.setPageHasDone(page.id, false)
+  await peer.flush()
+  expect(page.hasDone).toBe(true)
+  expect(await action.undo()).toBe(true)
+  for (const store of [data, await tab()]) {
+    expect(store.pages[page.id]).toMatchObject({ title: 'Revised', hasDone: false, stocks: enabled.stocks })
+  }
+})
+
+it('restores completion per view after copying a multi-view page with its checkboxes off', () => {
+  const data = useDataStore()
+  const page = data.createPage()
+  data.updatePage(page.id, applyTemplate(page, 'projects'))
+  const custom = listView('Сделано', { named: true, filter: [{ field: 'done', op: 'is', value: true }] })
+  data.updatePage(page.id, { views: [...page.views, custom] })
+  const rows = [false, true].map(done => data.addRecord({ pageId: page.id, text: String(done), done }))
+  const visible = () => visiblePageViews(page, page.views)
+  data.setPageHasDone(page.id, false)
+  expect(visible().map(v => filterRecords(rows, v))).toEqual([rows, rows, rows, rows])
+  data.updateView(page.id, custom.id, { dues: ['today'] })
+  const backup = parseSnapshot(toJSON(data.snapshot())).pages.find(p => p.id === page.id)!
+  const shared = parseSharedPageText(JSON.stringify(packSharedPage(page, rows, { metaAt: 1 })))
+  for (const copy of [backup, materializeSharedPage(shared.doc, { localPageId: page.id }).page]) {
+    data.updatePage(page.id, copy)
+    data.setPageHasDone(page.id, true)
+    expect(visible().map(doneChoice)).toEqual(['open', 'open', 'all', 'done'])
+    expect(showsInlineDone(page, page.views[1]!)).toBe(true)
+    expect(page.views.at(-1)?.dues).toEqual(['today'])
+    expect(page.views.some(v => v.pausedDone !== undefined)).toBe(false)
+  }
+})
+
+it('keeps an explicit All and lets the collecting view change its own completion rule', () => {
+  const data = useDataStore()
+  const page = data.createPage()
+  const first = page.views[0]!.id
+  data.updateView(page.id, first, { filter: [] })
+  data.setPageHasDone(page.id, false)
+  data.setPageHasDone(page.id, true)
+  expect(doneChoice(page.views[0]!)).toBe('all')
+  data.updateView(page.id, first, { filter: [{ field: 'done', op: 'is', value: false }] })
+  data.setPageHasDone(page.id, false)
+  data.updateView(page.id, first, { from: 'all' })
+  expect(doneChoice(page.views[0]!)).toBe('open')
+  data.updateView(page.id, first, { filter: [] })
+  data.setPageHasDone(page.id, true)
+  expect(doneChoice(page.views[0]!)).toBe('all')
 })
 
 it('preserves the folded archive and independent filters when undoing stock removal after toggling completion', () => {

@@ -97,7 +97,7 @@ describe('components/page/layouts/boardModel', () => {
       type: 'select' as const,
       options: [
         { id: 'todo', name: 'Надо', color: 'gray' as const },
-        { id: 'doing', name: 'В работе', color: 'blue' as const }
+        { id: 'doing', name: 'В работе' }
       ]
     }
     const page = newPage({
@@ -114,7 +114,7 @@ describe('components/page/layouts/boardModel', () => {
     const cols = buildBoardColumns(board)
     expect(cols[1]?.records).toEqual([r1, r2])
     expect(buildBoardColumns({ ...board, view: { ...view, selectFilters: { st: ['doing'] } } }))
-      .toMatchObject([{ id: 'doing', records: [] }])
+      .toMatchObject([{ id: 'doing', color: 'blue', records: [] }])
     expect(buildBoardColumns({ ...board, list: [r1], stage: 'none', isDesktop: false })[0])
       .toMatchObject({ id: 'none', records: [] })
     expect(buildBoardColumns({ ...board, list: [{ ...r3, values: { st: 'deleted' } }] })[0]?.records[0]?.id).toBe(r3.id)

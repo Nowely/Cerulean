@@ -5,6 +5,7 @@ import { computed } from 'vue'
 import type { Hit } from '~/domain/search'
 import { splitMatch } from '~/domain/text'
 import { useDataStore } from '~/stores/data'
+import { useShareStore } from '~/stores/share'
 import { useFindRows } from '~/composables/useFindRows'
 import { useToggleDone } from '~/composables/useToggleDone'
 import PageTile from '../common/PageTile.vue'
@@ -20,6 +21,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ pick: [] }>()
 
 const data = useDataStore()
+const share = useShareStore()
 const toggleRec = useToggleDone()
 const { pageLine, recLine } = useFindRows()
 
@@ -59,6 +61,7 @@ const subtitle = computed(() => {
       <RecordMark
         :rec="hit.rec"
         :page="data.pages[hit.rec.pageId]"
+        :readonly="share.isReadonly(hit.rec.pageId)"
         size="sm"
         area="tight"
         class="-mx-2.75 lg:-mx-2.25"
@@ -112,6 +115,7 @@ const subtitle = computed(() => {
       <RecordMark
         :rec="hit.rec"
         :page="data.pages[hit.rec.pageId]"
+        :readonly="share.isReadonly(hit.rec.pageId)"
         size="sm"
         area="tight"
         class="-ml-1"

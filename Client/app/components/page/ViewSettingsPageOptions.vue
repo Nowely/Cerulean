@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // Sub-sheet for ViewSettings: page-level capabilities (completion checkboxes, subitems, and stock inventory).
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import { uid } from '~/domain/ids'
-import { disableStock, restoreStockView, stockView as findStockView, undoDisableStock, type StockMode } from '~/domain/stock'
+import { restoreStockView, stockView as findStockView, type StockMode } from '~/domain/stock'
 
 const props = defineProps<{
   page: Page
@@ -44,21 +45,18 @@ function restore(amountProp: Id, normProp: Id, mode: StockMode) {
   notify(`Вид «${next.views.at(-1)!.name}» добавлен`)
 }
 
-function turnOffStocks() {
-  const page = data.pages[props.page.id]
-  if (!page || !page.stocks?.length) return
-  const before = { views: page.views, stocks: page.stocks }
-  const next = disableStock(page)
-  data.updatePage(page.id, { props: next.props, views: next.views, stocks: next.stocks })
-  notify('Запасы выключены · числа сохранены в свойствах', {
-    label: 'Отменить',
-    run: () => {
-      const current = data.pages[page.id]
-      const restored = current && undoDisableStock(current, before, next.views)
-      if (restored) data.updatePage(page.id, restored)
-      else notify('Не удалось вернуть запасы. Свойства или виды изменились.')
-    }
-  }, 8000)
+const { applyPropertyChange, undoNotice } = useRecordActions()
+const disabling = ref(false)
+
+async function turnOffStocks() {
+  if (disabling.value) return
+  disabling.value = true
+  try {
+    const done = await applyPropertyChange(data.disablePageStocks(props.page.id))
+    if (done) undoNotice('Запасы выключены · числа сохранены в свойствах', done.undo)
+  } finally {
+    disabling.value = false
+  }
 }
 </script>
 
@@ -134,6 +132,7 @@ function turnOffStocks() {
         <button
           type="button"
           class="hit-44 relative shrink-0 cursor-pointer rounded-item px-2.5 py-1 text-13 font-medium text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+          :disabled="disabling"
           @click="turnOffStocks"
         >
           Выключить

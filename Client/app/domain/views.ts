@@ -253,7 +253,7 @@ export const noValueLabel = (prop: PropDef) => `Без ${ofProp(prop.name)}`
 
 /** A board also needs empty columns, while a list only shows populated groups. */
 export function selectBuckets(records: Rec[], prop: PropDef) {
-  const options = (prop.options ?? []).map(option => ({ option, records: [] as Rec[] }))
+  const options = (prop.options ?? []).map((option, index) => ({ option, index, records: [] as Rec[] }))
   const byId = new Map(options.map(bucket => [bucket.option.id, bucket.records]))
   const rest: Rec[] = []
   for (const r of records) {

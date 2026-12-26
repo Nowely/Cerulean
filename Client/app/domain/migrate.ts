@@ -8,6 +8,7 @@ import type { Dataset } from './seed'
 import { defaultViews, LAYOUT_NAMES, readPage } from './templates'
 import { clearMissingStockViews } from './stock'
 import { isPlainDoneView } from './archive'
+import { isDoneChoice } from './collect'
 import { quantityProp } from './props'
 import { departmentProp } from './departmentMemory'
 
@@ -92,6 +93,12 @@ function scrubViewRefs(view: ViewDef, propIds: Set<Id>, numIds: Set<Id>): { view
       filter: Array.isArray(next.filter) ? next.filter : [],
       shown: Array.isArray(next.shown) ? next.shown : ['due']
     }
+    changed = true
+  }
+
+  if (next.pausedDone !== undefined && !isDoneChoice(next.pausedDone)) {
+    const { pausedDone: _, ...rest } = next
+    next = rest
     changed = true
   }
 
