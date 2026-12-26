@@ -126,11 +126,12 @@ export function createEntityActions(ctx: EntityActionsContext) {
     if (isReadonlyPage(init.pageId) || (previous && isReadonlyPage(previous.pageId))) {
       throw new Error('Страница доступна только для просмотра')
     }
-    const siblings = init.parentId ? subitemsOf(init.parentId) : recordsOf(init.pageId)
-    // Subitems go to the end, records of a page on top
-    const order = init.parentId ? siblings.reduce((m, r) => Math.max(m, r.order), -1) + 1 : topOrder(siblings)
+    // Subitems go to the end, records of a page on top. Batches already know the order.
+    const order = init.order ?? (init.parentId
+      ? subitemsOf(init.parentId).reduce((m, r) => Math.max(m, r.order), -1) + 1
+      : topOrder(recordsOf(init.pageId)))
     const prefix = !init.id ? shareIdPrefix(init.pageId) : undefined
-    const rec = newRecord({ order, ...(prefix ? { id: `${prefix}${uid('r')}` } : {}), ...init })
+    const rec = newRecord({ ...(prefix ? { id: `${prefix}${uid('r')}` } : {}), ...init, order })
     records.value[rec.id] = rec
     save('records', rec, mode)
     // The first record is worth keeping: the browser is asked once, with no screen of ours around it

@@ -183,6 +183,6 @@ describe('first connect with a fake Yandex bucket', () => {
       expect(object.body).not.toContain(keyId)
       expect(object.body).not.toContain(modelKey)
     }
-    cloud.disconnect()
+    await cloud.disconnect()
   })
 })

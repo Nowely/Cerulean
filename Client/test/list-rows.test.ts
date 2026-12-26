@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { recordMarkKind } from '~/components/common/recordMark'
-import { canPlaceListRoot, listTree } from '~/components/page/layouts/listTree'
+import { canPlaceListRoot, limitGroups, listTree, matchTree } from '~/components/page/layouts/listTree'
 import { newPage, newRecord } from '~/domain/factory'
 import { enableStock, needsRefill } from '~/domain/stock'
 import { listGroups } from '~/domain/views'
@@ -66,5 +66,36 @@ describe('list rows', () => {
     ])
     expect(listTree([first, second], childrenOf, new Set([`record:${first.id}`]))).toEqual([rows[0], rows[4]])
     expect(listTree([second], childrenOf, new Set())[0]?.previous).toBeUndefined()
+  })
+
+  it('counts descendants across groups and retains the path to a fresh or moved child past the cut', () => {
+    const children = Array.from({ length: 200 }, (_, i) => ({ ...child, id: `child-${i}`, addedAt: 1 }))
+    const parent = children[199]!
+    const leaf = { ...child, id: 'leaf', parentId: parent.id, addedAt: 3 }
+    const childrenOf = (id: string) => id === first.id ? children : id === parent.id ? [leaf] : []
+    const groups = [
+      { key: 'a', label: 'A', records: [first] },
+      { key: 'b', label: 'B', records: [second] }
+    ]
+    const options = { limit: 100, childrenOf, foldedRecords: new Set<string>() }
+    const firstBatch = limitGroups(groups, options)
+    expect(firstBatch.hidden).toBe(103)
+    expect(firstBatch.shown).toHaveLength(1)
+    expect(firstBatch.shown[0]?.rows).toHaveLength(100)
+    expect(limitGroups(groups, { ...options, limit: 300 }).shown.flatMap(g => g.rows.map(r => r.rec)))
+      .toEqual([first, ...children, leaf, second])
+
+    const fresh = limitGroups(groups.slice(0, 1), { ...options, since: 3 })
+    expect(fresh.shown[0]?.rows.slice(100)).toEqual([
+      { rec: parent, depth: 1, previous: children[98] }, { rec: leaf, depth: 2, previous: undefined }
+    ])
+    expect(limitGroups(groups.slice(0, 1), { ...options, lastPlaced: leaf.id })).toEqual(fresh)
+    const folded = limitGroups(groups, { ...options, foldedRecords: new Set([`record:${first.id}`]) })
+    expect(folded.shown.flatMap(g => g.rows.map(r => r.rec))).toEqual([first, second])
+    expect(folded.hidden).toBe(0)
+    const matches = matchTree([first], childrenOf, r => !!r.parentId)
+    const hits = limitGroups(groups.slice(0, 1), { ...options, matches })
+    expect(hits.shown[0]?.rows.map(row => row.rec)).toEqual(children.slice(0, 100))
+    expect(hits.hidden).toBe(101)
   })
 })

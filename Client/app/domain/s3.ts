@@ -117,7 +117,7 @@ interface Sent {
   etag: string | null
 }
 
-async function send(cfg: S3Config, method: 'GET' | 'PUT', key: string, opts: { body?: string, headers?: Record<string, string> } = {}): Promise<Sent> {
+async function send(cfg: S3Config, method: 'GET' | 'PUT', key: string, opts: { body?: string, headers?: Record<string, string>, signal?: AbortSignal } = {}): Promise<Sent> {
   const url = objectUrl(cfg, key)
   const body = opts.body ?? ''
   const payload = await sha256(body)
@@ -128,6 +128,7 @@ async function send(cfg: S3Config, method: 'GET' | 'PUT', key: string, opts: { b
   try {
     res = await fetch(url, {
       method,
+      signal: opts.signal,
       headers: { ...signed, ...opts.headers, Authorization: auth },
       body: method === 'PUT' ? body : undefined,
       cache: 'no-store',
@@ -142,8 +143,8 @@ async function send(cfg: S3Config, method: 'GET' | 'PUT', key: string, opts: { b
 }
 
 /** Reads an object; with `etag`, 304 says it is the same as then. `missing` when there is no such object yet */
-export async function getObject(cfg: S3Config, key: string, etag?: string | null): Promise<{ status: 200 | 304 | 404, body: string, etag: string | null }> {
-  const r = await send(cfg, 'GET', key, { headers: etag ? { 'If-None-Match': etag } : {} })
+export async function getObject(cfg: S3Config, key: string, etag?: string | null, signal?: AbortSignal): Promise<{ status: 200 | 304 | 404, body: string, etag: string | null }> {
+  const r = await send(cfg, 'GET', key, { signal, headers: etag ? { 'If-None-Match': etag } : {} })
   if (r.status === 304) return { status: 304, body: '', etag: etag ?? null }
   if (r.status === 404 && /<Code>NoSuchKey<\/Code>/.test(r.body)) return { status: 404, body: '', etag: null }
   if (r.status !== 200) throw failOf(r.status, r.body)
@@ -153,11 +154,11 @@ export async function getObject(cfg: S3Config, key: string, etag?: string | null
 }
 
 /** Writes an object; `ifMatch` writes only over that version, `ifNoneMatch` only where there is none */
-export async function putObject(cfg: S3Config, key: string, body: string, cond: { ifMatch?: string | null, ifNoneMatch?: boolean } = {}): Promise<{ etag: string | null }> {
+export async function putObject(cfg: S3Config, key: string, body: string, cond: { ifMatch?: string | null, ifNoneMatch?: boolean } = {}, signal?: AbortSignal): Promise<{ etag: string | null }> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (cond.ifMatch) headers['If-Match'] = cond.ifMatch
   else if (cond.ifNoneMatch) headers['If-None-Match'] = '*'
-  const r = await send(cfg, 'PUT', key, { body, headers })
+  const r = await send(cfg, 'PUT', key, { body, headers, signal })
   if (r.status !== 200) throw failOf(r.status, r.body)
   return { etag: r.etag }
 }

@@ -101,7 +101,7 @@ describe('refused template and note rows', () => {
     data.updateRecord(tickets!.id, { text: 'Train tickets' })
     const writes = vi.spyOn(IDBObjectStore.prototype, 'put')
     await Promise.all([data.retryEdits(), data.retryEdits()])
-    expect(writes.mock.calls.map(([value]) => value.id)).toEqual([tickets!.id])
+    expect(writes.mock.calls.map(([value, key]) => key ?? value.id)).toEqual([tickets!.id, 'syncRevision'])
     expect(await data.canReload()).toBe(true)
     const again = await reload(dbName)
     expect(again.records[root.id]).toEqual(root)
@@ -144,6 +144,7 @@ describe('refused template and note rows', () => {
   it.each(['page', 'record'] as const)('keeps the %s note and retries edited items in place', async (kind) => {
     const { data, dbName, page } = await setup()
     const parentId = kind === 'record' ? data.addRecord({ pageId: page.id, text: 'Trip' }).id : null
+    const existing = data.addRecord({ pageId: page.id, parentId, text: 'Passport', order: 7 })
     const body = doc(para('Tickets'), para('Cash'))
     data.setBody({ kind, id: parentId ?? page.id }, body)
     await data.flush()
@@ -158,7 +159,9 @@ describe('refused template and note rows', () => {
     const again = await reload(dbName)
     expect((parentId ? again.records[parentId] : again.pages[page.id])?.body).toEqual(body)
     const rows = parentId ? again.subitemsOf(parentId) : [...again.recordsOf(page.id)].sort((a, b) => a.order - b.order)
-    expect(rows.map(r => [r.id, r.text])).toEqual([[ids[0], 'Train tickets'], [ids[1], 'Cash']])
+    expect(rows.map(r => [r.id, r.text, r.order])).toEqual([
+      [existing.id, 'Passport', 7], [ids[0], 'Train tickets', 8], [ids[1], 'Cash', 9]
+    ])
   })
 })
 

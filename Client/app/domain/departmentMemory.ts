@@ -4,7 +4,15 @@ import { words } from './text'
 
 /** The same property that the model uses. */
 export function departmentProp(page: Page): PropDef | undefined {
-  return isListPage(page) ? page.props.find(p => p.type === 'select') : undefined
+  if (page.departmentPropId === null || !isListPage(page)) return
+  if (page.departmentPropId !== undefined) {
+    return page.props.find(p => p.id === page.departmentPropId && p.type === 'select')
+  }
+  // Legacy copies may have a renamed department and more than one choice field.
+  const choices = page.props.filter(p => p.type === 'select')
+  if (choices.length === 1) return choices[0]
+  const remembered = choices.filter(p => page.departmentMemory?.[p.id])
+  return remembered.length === 1 ? remembered[0] : undefined
 }
 
 /** Keep the whole sequence so two different items starting with the same verb stay separate. */

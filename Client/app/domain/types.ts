@@ -87,12 +87,15 @@ export type ViewSource = 'self' | 'all' | 'pick'
 
 /** A «Срок» chip of a view's «Фильтр» (v24): Просрочено, Сегодня, На неделе (today and the six days after), Без срока */
 export type DueChip = 'late' | 'today' | 'week' | 'none'
+export type DoneChoice = 'open' | 'done' | 'all'
 
 export interface ViewDef {
   id: Id
   name: string
   layout: Layout
   filter: FilterRule[]
+  /** Local completion filter to restore when the page shows checkboxes again. */
+  pausedDone?: DoneChoice
   groupBy: GroupBy
   sort: 'manual' | 'due' | 'name' | 'created' | 'updated'
   /** Optional sort by any custom property id (takes precedence over `sort`) */
@@ -220,8 +223,9 @@ export interface Page {
   /** Records and pages the body mentions, read out of it on every change (they show in «Связано» of each) */
   mentions?: Id[]
   props: PropDef[]
-  /** The quantity counter follows this property through renames. Older pages use its original name. */
-  quantityPropId?: Id
+  /** Stable shopping roles. Null means unassigned, missing keys belong to older copies. */
+  quantityPropId?: Id | null
+  departmentPropId?: Id | null
   /** Hand-corrected shopping departments, by property ID and item key. */
   departmentMemory?: Record<Id, Record<string, Id>>
   /** The order of «Свойства»: property ids with 'due' and 'note' among them. Without it the page's own come first */
@@ -271,6 +275,8 @@ export interface Rec {
   /** Records and pages the body mentions, read out of it on every change: «Связано» on both sides, apart from `links` */
   mentions?: Id[]
   values: Record<Id, string | number | boolean | null>
+  /** Source property identity for values copied by a move. Unlinked values belong to independent fields. */
+  valueOrigins?: Record<Id, Id>
   /** Per-record unit overrides and explicit requests to buy, keyed by amount property ID. */
   stockUnits?: Record<Id, string>
   stockBuy?: Record<Id, boolean>

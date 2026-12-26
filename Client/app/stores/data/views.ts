@@ -4,9 +4,11 @@ import { computed, type Ref } from 'vue'
 import type { Entry, Id, Page, Rec, Section } from '~/domain/types'
 import type { Hit } from '~/domain/search'
 import { bodyOf, mentionReason } from '~/domain/body'
+import { pageHasSubitems as subitemsEnabled } from '~/domain/props'
 import { homeOrder } from '~/domain/homeOrder'
 import { recentPages } from '~/domain/seed'
 import { allChildren, descendantsOf } from '~/domain/tree'
+import { normalize } from '~/domain/text'
 
 /** A row of «Связано» and why it is there: see `relatedOf` */
 export interface Related {
@@ -85,11 +87,7 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
   const recordsOf = (pageId: Id) => byPage.value.get(pageId) ?? EMPTY_RECS
   const subitemsOf = (recId: Id) => byParent.value.get(recId) ?? EMPTY_RECS
   const hasSubitems = (pageId: Id) => pagesWithSubitems.value.has(pageId)
-  const pageHasSubitems = (page: Page | undefined): boolean => {
-    if (!page || page.kind !== 'page') return false
-    if (page.hasSubitems !== undefined) return page.hasSubitems
-    return page.template === 'goal' || pagesWithSubitems.value.has(page.id)
-  }
+  const pageHasSubitems = (page: Page | undefined) => subitemsEnabled(page, hasSubitems)
 
   /** Walk all descendants, including trash, independently of object insertion order. */
   function descendants(ids: Id[], source = records.value, children = source === records.value ? childrenByParent.value : allChildren(source)): Rec[] {
@@ -230,11 +228,37 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
 
   const recent = computed(() => recentPages(entries.value))
 
+  const titlesAcrossSections = computed(() => {
+    const first = new Map<string, string>()
+    const repeated = new Set<string>()
+    for (const p of livePages.value) {
+      const key = normalize(p.title || 'Без названия')
+      const section = pageSection(p)
+      if (!first.has(key)) first.set(key, section)
+      else if (first.get(key) !== section) repeated.add(key)
+    }
+    return repeated
+  })
+
+  function pageSection(p: Page) {
+    if (p.kind !== 'page') return ''
+    return (p.sectionId && sections.value[p.sectionId]?.name) || 'Мои страницы'
+  }
+
+  /** Lead with the section so a narrow chip can still distinguish identical page titles. */
+  function pageLabel(p: Page | undefined, parent?: Rec) {
+    const title = p?.title || 'Без названия'
+    const label = parent?.text ?? title
+    if (!p || !titlesAcrossSections.value.has(normalize(title))) return label
+    const section = pageSection(p)
+    return section ? `${section} / ${label}` : label
+  }
+
   /** Where a record lives, for «в Задачи»: its page, or the record it is a subitem of */
   function placeOf(rec: Rec): { title: string, page: Page | undefined, parent: Rec | undefined } {
     const parent = rec.parentId ? records.value[rec.parentId] : undefined
     const page = pages.value[rec.pageId]
-    return { title: parent?.text ?? page?.title ?? '', page, parent }
+    return { title: pageLabel(page, parent), page, parent }
   }
 
   return {
@@ -259,6 +283,8 @@ export function createViewSelectors(ctx: ViewSelectorsContext) {
     favorites,
     trash,
     recent,
-    placeOf
+    placeOf,
+    pageSection,
+    pageLabel
   }
 }

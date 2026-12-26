@@ -1,5 +1,5 @@
 import type { DueChip, FilterRule, Id, Page, PropDef, Rec, ViewDef } from '~/domain/types'
-import { collectedSort, collects, doneChoice, DUE_CHIPS } from '~/domain/collect'
+import { collectedSort, collects, doneChoice, doneFilter, DUE_CHIPS } from '~/domain/collect'
 import { isPlainDoneView, isStockRule } from '~/domain/archive'
 import { isNorm } from '~/domain/props'
 import { filterRecords } from '~/domain/views'
@@ -116,12 +116,6 @@ function defaultDone(page: Page, view: ViewDef) {
   if (view.stock?.mode === 'stock') return 'all'
   if (isPlainDoneView(page, view)) return 'done'
   return page.hasDone || collects(view) ? 'open' : 'all'
-}
-
-export function doneFilter(filter: FilterRule[], choice: ReturnType<typeof doneChoice>) {
-  const rest = filter.filter(r => r.field !== 'done' || r.op !== 'is' || typeof r.value !== 'boolean')
-  const rule: FilterRule[] = choice === 'all' ? [] : [{ field: 'done', op: 'is', value: choice === 'done' }]
-  return { filter: [...rule, ...rest] }
 }
 
 export function propFilter(page: Page, view: ViewDef, id: Id, rule: FilterRule | null) {

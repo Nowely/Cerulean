@@ -17,7 +17,7 @@ async function showEmptyCounter(p, name) {
   await p.getByRole('button', { name: /^Поля и свойства/ }).click()
   await p.getByRole('button', { name: `Изменить свойство «${name}»` }).click()
   const display = p.getByRole('radiogroup', { name: 'В этом списке' })
-  const card = p.getByRole('radiogroup', { name: 'Показ на карточке записи' }).getByRole('radio', { checked: true })
+  const card = p.getByRole('radiogroup', { name: 'В записях этой страницы' }).getByRole('radio', { checked: true })
   const before = await card.innerText()
   expect(await display.getByRole('radio', { name: 'Если заполнено' }).isChecked(), 'list did not default to filled values')
   await display.getByRole('radio', { name: 'С плюсом' }).click()
@@ -604,6 +604,9 @@ export default [
     const starters = p.locator('[data-starters]')
     await starters.waitFor()
     expect(await starters.getByRole('button').count() === 4, 'a page title alone hid starter actions')
+    expect(!await p.locator('[data-page-bar]').count(), 'a fresh page still has an empty toolbar')
+    await p.locator('.page-note [data-placeholder="Заметка к странице"]').waitFor({ state: 'attached' })
+    await p.locator('[aria-placeholder="Добавить в список…"]').first().waitFor()
     const search = p.getByRole('button', { name: 'Найти на странице' })
     expect(!await search.count(), 'a fresh page offered search before there was anything to find')
     const views = await store(p, (data, id) => data.pages[id].views, id)
@@ -621,7 +624,8 @@ export default [
     expect(!await starters.count(), 'starters could overwrite a divider')
     await store(p, (data, id) => data.setBody({ kind: 'page', id }, null), id)
     await starters.waitFor()
-    await p.locator('[data-page-customize]').tap()
+    await p.getByRole('button', { name: 'Действия со страницей' }).tap()
+    await p.getByRole('button', { name: 'Настройки страницы', exact: true }).tap()
     await p.getByRole('dialog').getByRole('button', { name: 'Новый вид' }).tap()
     await p.getByRole('dialog', { name: 'Новый вид' }).getByRole('button', { name: 'Список' }).tap()
     const second = p.getByRole('tab', { name: 'Список 2' })
@@ -837,7 +841,7 @@ export default [
     await p.locator('[data-home] [data-name]', { hasText: /^Быстрый старт$/ }).first().click()
     await p.locator('[data-row-text]').first().waitFor()
     expect(!(await p.locator('[data-done-section]').count()), 'done section shown before any item is ticked')
-    const firstRow = rowOf(p, 'Запишите мысль')
+    const firstRow = rowOf(p, 'Добавьте «Купить лимон»')
     await firstRow.getByRole('checkbox').first().click()
     await p.waitForTimeout(1750)
     const section = p.locator('[data-done-section]')
@@ -848,7 +852,7 @@ export default [
     await toggle.click()
     expect(await toggle.getAttribute('aria-expanded') === 'true', 'done section did not expand')
     expect(await section.getByRole('button', { name: 'Очистить' }).isVisible(), 'clear button missing when expanded')
-    expect(await section.locator('[data-row-text]', { hasText: 'Запишите мысль' }).isVisible(), 'ticked record missing inside expanded done section')
+    expect(await section.locator('[data-row-text]', { hasText: 'Добавьте «Купить лимон»' }).isVisible(), 'ticked record missing inside expanded done section')
   } },
 
   // 3. Multi-view pages show clean tabs (without «Куплено» tab); adding/removing views toggles tab strip automatically
@@ -955,6 +959,8 @@ export default [
     const stock = applesRow.getByRole('button', { name: 'Осталось 0/3 шт: Яблоки' })
     const increase = applesRow.getByRole('button', { name: 'Больше: Яблоки' })
     await p.setViewportSize({ width: 320, height: 844 })
+    expect(await p.getByRole('tablist', { name: 'Виды' }).evaluate(strip => strip.scrollWidth <= strip.clientWidth + 1),
+      'Купить and Запасы should fit together at 320px')
     await applesRow.scrollIntoViewIfNeeded()
     expect(await stock.isVisible() && !await section.locator('[data-row-count-start]').count(),
       'stock, including zero, must suppress the extra quantity starter')
@@ -1664,7 +1670,7 @@ export default [
     const tabNames = await tabs.allInnerTexts()
     expect(tabNames.join(',') === 'Шаги,Доска,Таблица', `expected 3 Quick Start tabs, got: ${tabNames.join(',')}`)
 
-    const first = rowOf(p, 'Запишите мысль').locator('[data-row-text]')
+    const first = rowOf(p, 'Добавьте «Купить лимон»').locator('[data-row-text]')
     expect((await first.boundingBox()).y < 314, 'first task still pushed down by introduction')
     expect(!(await p.locator('.page-note').getByRole('button', { name: 'Ещё' }).count()), 'short note unnecessarily folded')
     expect(await first.locator('[data-row-note]').evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1), 'first instruction clipped')

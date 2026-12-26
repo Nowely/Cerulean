@@ -141,6 +141,40 @@ describe('sharedPage sanitization, packing, and materialization', () => {
     expect(metaFingerprint(extractSharedPageMeta(renamed, allowed))).not.toBe(fp1)
   })
 
+  it('isolates snapshot fields and remaps explicit shopping roles, choices, templates and view bindings together', async () => {
+    const page = makeShopPage({ quantityPropId: 'qty', departmentPropId: 'f_dep' })
+    page.props.push({ id: 'qty', name: 'Count', type: 'number' })
+    const values = { f_dep: 'o_dairy', qty: 0, private: 'Личное' }
+    page.templates = [{ id: 't', name: 'Пример', body: null, subs: [], values }]
+    const row = makeRec({ values, valueOrigins: { qty: 'old' }, stockBuy: { private: true }, stockUnits: { private: 'кг' } })
+    const doc = packSharedPage(page, [row], { metaAt: 123, includeDeleted: false })
+    expect(JSON.stringify(doc)).not.toContain('private')
+    expect(doc.records[0]?.values).toEqual({ f_dep: 'o_dairy', qty: 0 })
+    const decoded = await decodeSnapshotToken(await encodeSnapshotToken(doc))
+    const copy = materializeSharedPage(decoded.doc, { freshIds: true })
+    const [department, quantity] = copy.page.props
+    expect(department!.id).not.toBe('f_dep')
+    expect(quantity!.id).not.toBe('qty')
+    expect(copy.page.departmentPropId).toBe(department!.id)
+    expect(copy.page.quantityPropId).toBe(quantity!.id)
+    expect(copy.page.views[0]!.shown).toContain(department!.id)
+    const copiedValues = { [department!.id]: department!.options![0]!.id, [quantity!.id]: 0 }
+    expect(copy.records[0]?.values).toEqual(copiedValues)
+    expect(copy.page.templates![0]!.values).toEqual(copiedValues)
+    expect(copy.records[0]?.valueOrigins).toBeUndefined()
+    const unassigned = { ...doc, page: { ...doc.page, quantityPropId: null, departmentPropId: null } }
+    const older = { ...unassigned, records: [{ ...doc.records[0], values }] }
+    const parsed = parseSharedPageText(JSON.stringify(older)).doc
+    expect(parsed.page).toMatchObject({ quantityPropId: null, departmentPropId: null })
+    expect(parsed.records[0]?.values).toEqual({ f_dep: 'o_dairy', qty: 0 })
+
+    const narrower = makeShopPage()
+    const newerSchema = packSharedPage(narrower, [], { metaAt: 456 })
+    const merged = mergeSharedDocs(newerSchema, doc, narrower, new Map())
+    expect(merged.mergedDoc.records[0]?.values).toEqual({ f_dep: 'o_dairy' })
+    expect(merged.takeRecords[0]?.values).toEqual({ f_dep: 'o_dairy' })
+  })
+
   it('flags newer format read-only when parsing a future SHARED_PAGE_FORMAT document', () => {
     const doc = packSharedPage(makeShopPage(), [makeRec()], { metaAt: 1000 })
     const future = JSON.stringify({ ...doc, format: SHARED_PAGE_FORMAT + 1 })

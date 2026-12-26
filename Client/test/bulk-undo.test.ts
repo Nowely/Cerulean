@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useRecordActions } from '~/composables/useRecordActions'
+import { useFindRows } from '~/composables/useFindRows'
+import { parseSnapshot, toJSON } from '~/domain/export'
+import { search } from '~/domain/search'
+import { matchesQuery } from '~/domain/views'
 import { useToggleDone } from '~/composables/useToggleDone'
 import { Storage } from '~/db/idb'
 import { TabSync } from '~/db/sync'
@@ -215,6 +219,117 @@ describe('page selection undo before a peer notification arrives', () => {
     ui.notice!.action!.run()
     await data.flush()
     expect([root.deletedAt, child.deletedAt, leaf.deletedAt, old.deletedAt]).toEqual([null, null, null, 12])
+  })
+
+  it('returns edits and clears to the original fields after a reload and keeps both searches in sync', async () => {
+    const { data, dbName } = await tab()
+    const page = (id: string, section: string) => data.createPage({
+      title: 'Расходы', sectionId: data.createSection(section).id,
+      props: [{ id, name: 'Сумма', type: 'number', unit: '₽' }]
+    })
+    const home = page('a', 'Дом')
+    const work = page('b', 'Работа')
+    const rec = data.addRecord({ text: 'Обед', pageId: home.id, values: { a: 300 } })
+    const child = data.addRecord({ text: 'Кофе', pageId: home.id, parentId: rec.id, values: { a: 100 } })
+    expect(data.pageLabel(home)).toBe('Дом / Расходы')
+    await data.prepareMove([rec.id]).run({ page: work, create: false })
+    expect(useFindRows().recLine(rec)).toBe('Работа / Расходы')
+    data.updatePage(work.id, { props: [{ ...work.props[0]!, name: 'Итого' }] })
+    data.updateRecord(rec.id, { values: { ...rec.values, b: 400 } })
+    data.updateRecord(child.id, { values: { a: 100 } })
+    await data.flush()
+
+    const reopened = await tab(dbName)
+    const move = await reopened.data.prepareMove([rec.id]).run({ page: home, create: false })
+    if (typeof move === 'string') throw new Error(move)
+    expect(move.conflicts.size).toBe(0)
+    const { data: saved } = await tab(dbName)
+    const current = saved.records[rec.id]!
+    expect(saved.records[child.id]!.values).toEqual({})
+    expect(current.values.a).toBe(400)
+    for (const q of ['300', '400']) {
+      expect(matchesQuery(current, q, home)).toBe(q === '400')
+      expect(search(q, [home, work], [current], { titlesOnly: false, sectionId: null })).toHaveLength(q === '400' ? 1 : 0)
+    }
+    expect(await move.undo()).toBe(true)
+    expect(reopened.data.records[rec.id]).toMatchObject({ pageId: work.id, values: { a: 300, b: 400 } })
+    saved.removePage(work.id)
+    expect(saved.pageLabel(saved.pages[home.id])).toBe('Расходы')
+  })
+
+  it('does not overwrite an unmappable choice on a second return, even after undo', async () => {
+    const { data, dbName } = await tab()
+    const first = data.createPage({ title: 'A', props: [
+      { id: 'a', name: 'Status', type: 'select', options: [{ id: 'a1', name: 'Plan' }] }
+    ] })
+    const other = data.createPage({ title: 'B', props: [
+      { id: 'b', name: 'Status', type: 'select', options: [{ id: 'b1', name: 'Plan' }, { id: 'b2', name: 'Done' }] }
+    ] })
+    const row = data.addRecord({ text: 'Task', pageId: first.id, values: { a: 'a1' } })
+    await data.prepareMove([row.id]).run({ page: other, create: false })
+    expect(row.values.b).toBe('b1')
+    data.updateRecord(row.id, { values: { ...row.values, b: 'b2' } })
+    const back = await data.prepareMove([row.id]).run({ page: first, create: false })
+    if (typeof back === 'string') throw new Error(back)
+    expect(back.conflicts.has('Status')).toBe(true)
+    expect(row.valueOrigins).toBeUndefined()
+    expect(await back.undo()).toBe(true)
+    expect(row.valueOrigins).toEqual({ b: 'a' })
+    for (const page of [first, other]) {
+      const moved = await data.prepareMove([row.id]).run({ page, create: false })
+      expect(moved).toMatchObject({ conflicts: new Set(['Status']) })
+    }
+    const reopened = (await tab(dbName)).data
+    expect(reopened.records[row.id]).toMatchObject({ pageId: other.id, values: { a: 'a1', b: 'b2' } })
+  })
+
+  it('carries linked edits and clears through a page without the field and a remapped JSON copy', async () => {
+    const { data } = await tab()
+    const amount = (id: string) => ({ id, type: 'number' as const, name: 'Cost', unit: '₽' })
+    const a = data.createPage({ title: 'Home', props: [amount('a')] })
+    const b = data.createPage({ title: 'Office', props: [amount('b')] })
+    const empty = data.createPage({ title: 'Notes' })
+    const row = data.addRecord({ text: 'Meal', pageId: a.id, values: { a: 300 } })
+    const child = data.addRecord({ text: 'Coffee', pageId: a.id, parentId: row.id, values: { a: 100 } })
+    await data.prepareMove([row.id]).run({ page: b, create: false })
+    data.updateRecord(row.id, { values: { ...row.values, b: 400 } })
+    data.updateRecord(child.id, { values: { a: 100 } })
+    await data.prepareMove([row.id]).run({ page: empty, create: false })
+    const copy = parseSnapshot(toJSON(data.snapshot()))
+    const { data: target, dbName } = await tab()
+    const home = target.createPage({ title: 'Home', props: [amount('x')] })
+    const work = target.createPage({ title: 'Office', props: [amount('y')] })
+    target.createPage({ title: 'Notes' })
+    await target.addSnapshot(copy)
+    const again = (await tab(dbName)).data
+    await again.prepareMove([row.id]).run({ page: home, create: false })
+    expect(again.records[row.id]!.values).toEqual({ x: 400, y: 400 })
+    expect(again.records[child.id]!.values).toEqual({})
+    again.updateRecord(row.id, { values: { x: 500, y: 400 } })
+    await again.prepareMove([row.id]).run({ page: work, create: false })
+    expect((await tab(dbName)).data.records[row.id]!.values.y).toBe(500)
+  })
+
+  it('keeps independent values and incompatible units separate, with a visible move warning and undo', async () => {
+    const { data, actions, ui } = await tab()
+    const source = data.createPage({ title: 'А', props: [
+      { id: 'a', type: 'number', name: 'Сумма', unit: '₽' },
+      { id: 'g', type: 'number', name: 'Вес', unit: 'г' }
+    ] })
+    const target = data.createPage({ title: 'Б', props: [
+      { id: 'b', type: 'number', name: 'Сумма', unit: '₽' },
+      { id: 'kg', type: 'number', name: 'Вес', unit: 'кг' }
+    ] })
+    const values = { a: 300, b: 400, g: 100 }
+    const rec = data.addRecord({ pageId: source.id, text: 'Кофе', values: { ...values } })
+    actions.move([rec.id])
+    await ui.picker!.run({ pageId: target.id })
+    expect(ui.notice?.title).toContain('значения новой страницы')
+    expect(rec).toMatchObject({ pageId: target.id, values })
+    expect(rec.values.kg).toBeUndefined()
+    ui.notice!.action!.run()
+    await data.flush()
+    expect(rec).toMatchObject({ pageId: source.id, values })
   })
 
   it('includes trashed descendants in a move without restoring them', async () => {

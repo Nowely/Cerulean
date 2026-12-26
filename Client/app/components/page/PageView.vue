@@ -22,7 +22,7 @@ import { dueToday, overdue } from '~/domain/summary'
 import { collected, collects } from '~/domain/collect'
 import { useCollecting } from '~/composables/useCollecting'
 import { bodyOf, docText } from '~/domain/body'
-import { filterRecords, listGroups, matchesQuery } from '~/domain/views'
+import { filterRecords, matchesQuery, visibleAfterAdd } from '~/domain/views'
 import { doneViewOf, showsInlineDone, visiblePageViews } from '~/domain/migrate'
 import { listView } from '~/domain/templates'
 import { removePageView, undoPageView } from '~/domain/stock'
@@ -40,6 +40,7 @@ import TitleField from '../common/TitleField.vue'
 import GlyphPicker from './GlyphPicker.vue'
 import AddRow from '../common/AddRow.vue'
 import ListLayout from './layouts/ListLayout.vue'
+import MoreRows from './layouts/MoreRows.vue'
 import TodayLayout from './layouts/TodayLayout.vue'
 import { matchTree } from './layouts/listTree'
 import ViewTabs from './ViewTabs.vue'
@@ -219,11 +220,8 @@ if (entry?.viewId && !props.page.views.some(v => v.id === entry.viewId)) {
 }
 const viewId = ref<Id | null>(entry?.viewId ?? null)
 const view = computed(() => views.value.find(v => v.id === viewId.value) ?? views.value[0]!)
-watch(() => view.value.id, (id, old) => {
-  if (entry && !today.value && props.page.views.length) {
-    entry.viewId = id
-    if (old && old !== id) entry.listLimit = undefined
-  }
+watch(() => view.value.id, (id) => {
+  if (entry && !today.value && props.page.views.length) entry.viewId = id
 }, { immediate: true })
 const doneView = computed(() => doneViewOf(props.page))
 const glance = computed(() => props.container === 'glance')
@@ -243,9 +241,13 @@ watch(() => props.page.id, () => {
 const collecting = computed(() => !today.value && collects(view.value))
 const collectedAll = computed(() => collecting.value ? collected(view.value, data.liveRecords, todayTs.value, props.page, data.leaving) : [])
 const collectedRows = computed(() => hasQuery.value ? collectedAll.value.filter(matchesOwnerQuery) : collectedAll.value)
-const COLLECT_STEP = 100
-const collectedLimit = ref(COLLECT_STEP)
-const visibleCollectedRows = computed(() => collectedRows.value.length <= collectedLimit.value ? collectedRows.value : collectedRows.value.slice(0, collectedLimit.value))
+// Restore the limit before even an asynchronous layout renders its first rows.
+const initialLimit = 100
+const rowLimit = ref(entry?.listLimit ?? initialLimit)
+watch(rowLimit, (limit) => {
+  if (entry) entry.listLimit = limit
+})
+const visibleCollectedRows = computed(() => collectedRows.value.length <= rowLimit.value ? collectedRows.value : collectedRows.value.slice(0, rowLimit.value))
 const hiddenCollected = computed(() => collectedRows.value.length - visibleCollectedRows.value.length)
 const collectingNow = useCollecting()
 watch([() => props.page.id, () => view.value.id, collecting, full], ([pageId, id, on, isFull]) => {
@@ -313,15 +315,19 @@ const heading = computed(() => nb(`${props.page.title || 'Без названи�
 
 // Search inside the page
 const searching = ref(false)
-/**
- * The view bar (tabs or unified customize control, search, filter); Сегодня shows it only while searching; a collecting page always.
- */
-const bar = computed(() => !glance.value && (!today.value || searching.value))
+const showStarters = computed(() => undecided.value && !taken.value)
+const bar = computed(() => !glance.value && (searching.value || (!today.value && !showStarters.value)))
 const [DefineTriage, TriageButton] = createReusableTemplate()
 const query = ref('')
 const hasQuery = computed(() => Boolean(query.value.trim()))
-watch([() => props.page.id, () => view.value.id, query], () => {
-  collectedLimit.value = COLLECT_STEP
+watch([() => props.page.id, () => view.value.id, layout, collecting], () => {
+  rowLimit.value = initialLimit
+})
+watch(query, () => {
+  if (layout.value === 'list' && collecting.value) rowLimit.value = initialLimit
+})
+watch([isDesktop, hasQuery], () => {
+  if (layout.value === 'calendar') rowLimit.value = initialLimit
 })
 function matchesOwnerQuery(r: Rec) {
   return !hasQuery.value || matchesQuery(r, query.value, data.pages[r.pageId], todayTs.value, data.nameOf)
@@ -337,9 +343,8 @@ async function toggleSearch() {
 }
 
 // Page multi-select & atomic bulk actions
-const layoutVisibleIds = ref<Id[]>([])
 const {
-  selecting, selectedIds, canSelect, startSelect, exitSelection,
+  layoutVisibleIds, selecting, selectedIds, canSelect, startSelect, exitSelection,
   toggleSelect, toggleSelectAll, bulk, bulkToggleDone, bulkSetDue, bulkMove, bulkRemove
 } = usePageSelection({
   page: () => props.page,
@@ -349,8 +354,7 @@ const {
   today,
   collecting,
   hasQuery,
-  collectedRows: visibleCollectedRows,
-  layoutVisibleIds
+  collectedRows: visibleCollectedRows
 })
 usePinHeader('page-active', () => selecting.value || searching.value)
 
@@ -520,11 +524,8 @@ function addHere(text: string, skippedProps?: ReadonlySet<Id>, seed?: AddSeed) {
       pageId: to.id, text: d.text, due: d.due ?? seed?.due ?? null, values, order: order++, addedAt: at,
       ...(seed?.stockUnits && { stockUnits: seed.stockUnits })
     }, 'inline')
-    if ((seed?.values || seed?.due) && (layout.value === 'list' || layout.value === 'board' || layout.value === 'calendar')) {
-      const visible = layout.value === 'list'
-        ? listGroups(to, [added], view.value, at).some(g => g.records.length)
-        : filterRecords([added], view.value, undefined, at, to).length > 0
-      if (!visible) notify('Запись добавлена, но скрыта фильтром')
+    if (!today.value && !visibleAfterAdd(to, view.value, added, at)) {
+      notify('Запись добавлена, но скрыта фильтром')
     }
   }
 }
@@ -545,6 +546,7 @@ defineExpose({
   bulkMove,
   bulkRemove,
   selecting,
+  showStarters,
   repeatSource,
   canSelect,
   bulk,
@@ -678,7 +680,7 @@ defineExpose({
 
     <!-- Inline starters for a genuinely blank page (phone & desktop); FlowField and + Новая запись stay ready -->
     <PageStarters
-      v-if="undecided && !taken"
+      v-if="showStarters"
       class="pt-2.5 pb-1"
       :page="page"
       @picked="focusAdd => focusAdd && startAdd()"
@@ -806,17 +808,17 @@ defineExpose({
           class="size-4.5"
         />
       </button>
-      <PageSettingsOverlay
-        v-if="!today && editable"
-        ref="settingsOverlay"
-        :page="page"
-        :view="view"
-        :multi-view="multiView"
-        :filter-label="filterLabel"
-        @select-view="id => viewId = id"
-        @remove-view="removeView()"
-      />
     </div>
+    <PageSettingsOverlay
+      v-if="!today && editable"
+      ref="settingsOverlay"
+      :page="page"
+      :view="view"
+      :multi-view="multiView"
+      :filter-label="filterLabel"
+      @select-view="id => viewId = id"
+      @remove-view="removeView()"
+    />
 
     <div
       v-if="bar && !today && editable && (filterChips.length || (multiView && (activeGroupLabel || activeSortLabel)))"
@@ -891,18 +893,15 @@ defineExpose({
           @select="startSelect(r.id)"
           @toggle-select="s => toggleSelect(r.id, s)"
         />
-        <button
-          v-if="hiddenCollected > 0"
-          type="button"
-          class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
-          @click="collectedLimit += COLLECT_STEP * 2"
-        >
-          Показать ещё {{ hiddenCollected }}
-        </button>
+        <MoreRows
+          v-model:limit="rowLimit"
+          :hidden-count="hiddenCollected"
+        />
         <EmptyRows v-if="!collectedRows.length" />
       </div>
       <template v-else-if="layout === 'list'">
         <ListLayout
+          v-model:limit="rowLimit"
           :page="page"
           :view="view"
           :records="shown"
@@ -964,6 +963,7 @@ defineExpose({
       </BoardLayout>
       <TableLayout
         v-else-if="layout === 'table'"
+        v-model:limit="rowLimit"
         :matches="treeMatches"
         :since="openedAt"
         :page="page"
@@ -984,6 +984,7 @@ defineExpose({
       </TableLayout>
       <CalendarLayout
         v-else-if="layout === 'calendar'"
+        v-model:limit="rowLimit"
         :searching="hasQuery"
         :page="page"
         :view="view"

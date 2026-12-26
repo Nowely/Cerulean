@@ -118,7 +118,7 @@ export function createWriteActions(ctx: WriteActionsContext) {
         if (mode === 'enableSubitems' && (page.deletedAt || stampOf(page) !== bases[0])) return false
         writer.putMany('pages', [mode === 'visit' ? { ...page, seenAt, openedAt } : { ...page, hasSubitems: true, updatedAt }])
         return true
-      }, undefined, { kinds: ['pages'], ids }).then((written) => {
+      }, undefined, { kinds: ['pages'], ids }, undefined, mode === 'visit' ? 'quiet' : 'local').then((written) => {
         if (mode === 'enableSubitems') {
           settled(written, !written)
           if (written) {

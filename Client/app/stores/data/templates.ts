@@ -40,21 +40,25 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
 
   // ---------- page templates & Quick Start ----------
 
+  function quickStartLinks(id: Id) {
+    return {
+      shopPage: livePages.value.find(p => p.id !== id && p.template === 'shop'),
+      todoPage: livePages.value.find(p => p.id !== id && p.template === 'todo')
+    }
+  }
+
   /** Populates a page with the interactive 3-view «Быстрый старт» showcase */
   function applyQuickStart(id: Id): Page | null {
     const page = pages.value[id]
     if (!page || page.deletedAt || page.kind !== 'page' || isReadonlyPage(id)) return null
     const was = page.title
-    const shopPage = livePages.value.find(p => p.id !== id && (p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки'))
-    const todoPage = livePages.value.find(p => p.id !== id && (p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи'))
     const now = Date.now()
     const built = buildQuickStart(id, {
       now,
       desk: madeOnDesk(),
       seed: false,
       title: page.title.trim() ? page.title : 'Быстрый старт',
-      shopPage,
-      todoPage
+      ...quickStartLinks(id)
     })
     // Backdate newly applied Quick Start rows past the 5 s fresh window so they never flash as "just added"
     for (const r of built.records) r.addedAt = Math.min(r.addedAt, now) - 10_000
@@ -128,15 +132,12 @@ export function createTemplateActions(ctx: TemplateActionsContext) {
       if (source.builtin === 'quick-start') {
         if (opts.targetPageId) return applyQuickStart(opts.targetPageId)
         const base = makePage({ sectionId: opts.sectionId ?? null }, livePages.value)
-        const shopPage = livePages.value.find(p => p.template === 'shop' || p.title.trim().toLowerCase() === 'покупки')
-        const todoPage = livePages.value.find(p => p.template === 'todo' || p.title.trim().toLowerCase() === 'задачи')
         const built = buildQuickStart(base.id, {
           now,
           desk: madeOnDesk(),
           seed: false,
           title: 'Быстрый старт',
-          shopPage,
-          todoPage
+          ...quickStartLinks(base.id)
         })
         for (const r of built.records) r.addedAt = Math.min(r.addedAt, now) - 10_000
         const page: Page = { ...base, ...built.patch, autoGlyph: false, seenAt: now }

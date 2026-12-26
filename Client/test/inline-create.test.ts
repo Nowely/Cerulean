@@ -218,7 +218,7 @@ it.each([false, true])('uses the original field after TabSync delivers schema un
   disk.mockRestore()
   await data.takeBack(added)
   await vi.waitFor(() => expect(peer.pages[page.id]!.props).toEqual([]))
-  expect(peer.pages[page.id]!.quantityPropId).toBeUndefined()
+  expect(peer.pages[page.id]!.quantityPropId).toBeNull()
   if (edited) {
     data.updatePage(page.id, { title: 'Renamed' })
     await data.flush()
@@ -226,7 +226,7 @@ it.each([false, true])('uses the original field after TabSync delivers schema un
   await peer.retryEdits()
   const next = await tab(name)
   expect(next.pages[page.id]!.props.map(p => p.id)).toEqual(edited ? [] : ['size'])
-  expect(next.pages[page.id]!.quantityPropId).toBe(edited ? undefined : 'size')
+  expect(next.pages[page.id]!.quantityPropId).toBe(edited ? null : 'size')
   if (edited) {
     expect(next.pages[page.id]!.title).toBe('Renamed')
     expect(peer.editConflict).toBe(true)
@@ -243,9 +243,9 @@ it('restores a quantity role only with its field and keeps a local counter', () 
     { id: 'size', type: 'number', name: 'Объём' }, { id: 'other', type: 'text', name: 'Other' }
   ] })
   const row = newRecord({ pageId: before.id, text: 'Packing', values: { other: 'Bag' } })
-  expect(neededSchema(before, imported, [row])!.quantityPropId).toBeUndefined()
-  expect(neededSchema({ ...before, props: [imported.props[0]!] }, imported, [row])!.quantityPropId).toBeUndefined()
-  const local = newPage({ id: before.id, props: [{ id: 'local', type: 'text', name: 'Количество' }] })
+  expect(neededSchema(before, imported, [row])!.quantityPropId).toBeNull()
+  expect(neededSchema({ ...before, props: [imported.props[0]!] }, imported, [row])!.quantityPropId).toBeNull()
+  const local = newPage({ id: before.id, quantityPropId: undefined, props: [{ id: 'local', type: 'text', name: 'Количество' }] })
   for (const name of ['Объём', 'Количество']) {
     const source = { ...imported, props: [{ ...imported.props[0]!, name }] }
     const restored = neededSchema(local, source, [{ ...row, values: { size: 0 } }])!

@@ -165,11 +165,27 @@ function rekey() {
   mode.value = 'form'
 }
 
-/** A medium action (item 10): at once, and the notice takes it back */
-function disconnect() {
-  const undo = cloud.disconnect()
-  open.value = false
-  notify('Синхронизация выключена', { label: 'Отменить', run: undo })
+const connectionChanged = () => notify('Подключение изменилось. Проверьте настройки')
+async function disconnect() {
+  const connection = cloud.meta
+  try {
+    const restore = await cloud.disconnect()
+    if (!restore) return connectionChanged()
+    open.value = false
+    const undo = async () => {
+      try {
+        if (!await restore()) connectionChanged()
+      } catch {
+        notify('Не удалось вернуть подключение', { label: 'Повторить', run: undo })
+      }
+    }
+    notify('Синхронизация выключена', { label: 'Отменить', run: undo })
+  } catch {
+    notify('Не удалось выключить синхронизацию', {
+      label: 'Повторить',
+      run: () => cloud.meta === connection ? disconnect() : connectionChanged()
+    })
+  }
 }
 
 const overlayTitle = computed(() => {
@@ -341,7 +357,7 @@ defineExpose({ open: () => open.value = true })
           v-else-if="!cloud.meta?.newer"
           type="button"
           class="flex h-11 w-full cursor-pointer items-center gap-2 rounded-item px-1 text-left text-sm text-accent-ink transition-colors hover:bg-hover active:bg-pressed disabled:cursor-default disabled:opacity-60"
-          :disabled="syncing || !cloud.online"
+          :disabled="syncing || !cloud.online || cloud.disconnecting"
           @click="syncNow"
         >
           Синхронизировать сейчас
@@ -349,6 +365,7 @@ defineExpose({ open: () => open.value = true })
         <button
           type="button"
           class="flex h-11 w-full cursor-pointer items-center rounded-item px-1 text-left text-sm text-warn-ink transition-colors hover:bg-hover active:bg-pressed"
+          :disabled="cloud.disconnecting"
           @click="disconnect"
         >
           Отключить

@@ -2,7 +2,6 @@
 // Page picker for moving records: a sheet on a phone; on desktop a popover anchored to the triggering button
 // (or a dialog without an anchor). Lists recent pages, sections, and «Системные», ending with «Новая страница…».
 import { computed, ref, useTemplateRef, watch } from 'vue'
-import type { Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
@@ -115,7 +114,6 @@ const container = computed(() => {
 
 const writablePages = computed(() => data.livePages.filter(p => !share.isReadonly(p.id)))
 const choosable = computed(() => pickable(writablePages.value))
-const sectionName = (p: Page) => p.kind === 'inbox' ? '' : p.sectionId ? data.sections[p.sectionId]?.name ?? '' : 'Мои страницы'
 
 const groups = computed<PickGroup[]>(() => pickerGroups({
   pages: writablePages.value,
@@ -228,9 +226,9 @@ const row = 'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-ch
                     class="size-4.5 text-accent"
                   />
                   <span
-                    v-else-if="g.where && sectionName(p)"
+                    v-else-if="g.where && data.pageSection(p)"
                     class="max-w-32 shrink-0 truncate text-meta text-toned"
-                  >{{ sectionName(p) }}</span>
+                  >{{ data.pageSection(p) }}</span>
                 </button>
               </li>
             </ul>

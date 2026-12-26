@@ -30,9 +30,8 @@ import OptionPill from '../../common/OptionPill.vue'
 import AddRow from '../../common/AddRow.vue'
 import type { MenuItem } from '../../overlay/ActionMenu.vue'
 import {
-  boardColumnSeed, buildBoardColumns, canDropInBoardColumn, hasBoardCardProps,
-  isDropLineAtEnd, isDropLineBefore, isDropTargetBoardCol, nextBoardColumn,
-  resolveBoardShownProps, type BoardColumn
+  boardColumnSeed, boardDropLine, buildBoardColumns, canDropInBoardColumn, hasBoardCardProps,
+  isDropTargetBoardCol, nextBoardColumn, resolveBoardShownProps, type BoardColumn
 } from './boardModel'
 import BoardStageStrip from './BoardStageStrip.vue'
 import BoardCard from './BoardCard.vue'
@@ -236,6 +235,7 @@ function submitColumn(raw: string) {
   if (!isDesktop.value) stage.value = created.id
 }
 
+const dropLine = computed(() => boardDropLine(drag.active.value, shown.value))
 const draggedRec = computed(() => drag.active.value ? data.records[drag.active.value.id] ?? null : null)
 const ghostStyle = computed(() => {
   const cur = drag.active.value
@@ -403,7 +403,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
           class="relative"
         >
           <div
-            v-if="isDropLineBefore(drag.active.value, c, idx)"
+            v-if="dropLine?.colId === c.id && dropLine.index === idx"
             data-board-drop-line
             class="pointer-events-none absolute -top-1.25 inset-x-0 z-10 flex items-center"
             aria-hidden="true"
@@ -438,7 +438,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
             @stock-open="stockOpen"
           />
           <div
-            v-if="idx === c.records.length - 1 && isDropLineAtEnd(drag.active.value, c)"
+            v-if="idx === c.records.length - 1 && dropLine?.colId === c.id && dropLine.index === c.records.length"
             data-board-drop-line
             class="pointer-events-none absolute -bottom-1.25 inset-x-0 z-10 flex items-center"
             aria-hidden="true"
@@ -449,7 +449,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         </div>
 
         <div
-          v-if="!c.records.length && isDropLineAtEnd(drag.active.value, c)"
+          v-if="!c.records.length && dropLine?.colId === c.id"
           data-board-drop-line
           class="pointer-events-none flex items-center py-1"
           aria-hidden="true"
@@ -459,7 +459,7 @@ const menuFor = (rec: Rec, colId: string): MenuItem[][] => {
         </div>
 
         <p
-          v-if="!c.records.length && !isDropLineAtEnd(drag.active.value, c)"
+          v-if="!c.records.length && dropLine?.colId !== c.id"
           class="px-2 pt-2.5 pb-3 text-meta text-toned"
         >
           Нет записей

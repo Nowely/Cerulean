@@ -1,7 +1,7 @@
 // Starting points for a page. After a template is applied the page is an ordinary page.
-import type { Glyph, Layout, Page, PageColor, PropDef, TemplateKey, ViewDef } from './types'
+import type { Glyph, Id, Layout, Page, PageColor, PropDef, TemplateKey, ViewDef } from './types'
 import { uid } from './ids'
-import { quantityProp } from './props'
+import { isPlainDoneView } from './archive'
 
 export const RECORD_NOUN: Page['noun'] = ['запись', 'записи', 'записей']
 
@@ -13,8 +13,8 @@ export interface Template {
   hasDone: boolean
   hasSubitems?: boolean
   noun: Page['noun']
-  props: () => PropDef[]
-  views: (props: PropDef[]) => ViewDef[]
+  props?: () => PropDef[]
+  views: (props: PropDef[], quantityPropId?: Id) => ViewDef[]
 }
 
 /** «Как показывать», as a view's own name and in lower case after it («Купить · список») */
@@ -43,14 +43,13 @@ export function defaultViews(hasDone: boolean): ViewDef[] {
   return [listView('Список', { filter: [{ field: 'done', op: 'is', value: false }] }), doneView()]
 }
 
-const isOldDone = (v: ViewDef) => v.name === 'Готово' && v.filter.length === 1 && v.filter[0]!.field === 'done' && v.filter[0]!.value === true
-
 /**
  * A stored page as v23 reads it, with no step over the data: the done view a starter named «Готово» reads as
  * «Сделано» (a view the user named so, with other rules, keeps its name). The same object when nothing changes
  */
 export function readPage(page: Page): Page {
-  if (!page.views?.some(isOldDone) || page.views.some(v => v.name === DONE_VIEW)) return page
+  const isOldDone = (v: ViewDef) => v.name === 'Готово' && isPlainDoneView(page, v) && v.filter.length === 1
+  if (!Array.isArray(page.views) || !page.views.some(isOldDone) || page.views.some(v => v.name === DONE_VIEW)) return page
   return { ...page, views: page.views.map(v => isOldDone(v) ? { ...v, name: DONE_VIEW } : v) }
 }
 
@@ -58,11 +57,13 @@ const DEPARTMENTS = ['Хлеб и выпечка', 'Молочное', 'Овощ
 /** Option dots of the departments in the property editor, as the mockups colour them */
 const DEPARTMENT_COLORS: PageColor[] = ['yellow', 'blue', 'green', 'pink', 'brown', 'purple', 'gray']
 
-export function shoppingProps(): PropDef[] {
-  return [
-    { id: uid('f'), name: 'Отдел', type: 'select', options: DEPARTMENTS.map((name, i) => ({ id: uid('o'), name, color: DEPARTMENT_COLORS[i] })) },
-    { id: uid('f'), name: 'Количество', type: 'text' }
-  ]
+export function shoppingProps() {
+  const department: PropDef = {
+    id: uid('f'), name: 'Отдел', type: 'select',
+    options: DEPARTMENTS.map((name, i) => ({ id: uid('o'), name, color: DEPARTMENT_COLORS[i] }))
+  }
+  const quantity: PropDef = { id: uid('f'), name: 'Количество', type: 'text' }
+  return { department, quantity }
 }
 
 /** The four starters, in the same order on first run and on a new page. A starter sets no colour (v23): a page is «Без цвета» until one is chosen */
@@ -74,17 +75,13 @@ export const TEMPLATES: Template[] = [
     description: 'что купить: еда, бытовое',
     hasDone: true,
     noun: ['купить', 'купить', 'купить'],
-    props: shoppingProps,
-    views: (props) => {
-      const quantity = quantityProp({ props })
-      return [
-        listView('Купить', {
-          filter: [{ field: 'done', op: 'is', value: false }],
-          shown: quantity ? [quantity.id] : []
-        }),
-        listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }], shown: [] })
-      ]
-    }
+    views: (_, quantityPropId) => [
+      listView('Купить', {
+        filter: [{ field: 'done', op: 'is', value: false }],
+        shown: quantityPropId ? [quantityPropId] : []
+      }),
+      listView('Куплено', { filter: [{ field: 'done', op: 'is', value: true }], shown: [] })
+    ]
   },
   {
     key: 'todo',
@@ -93,7 +90,6 @@ export const TEMPLATES: Template[] = [
     description: 'дела и сроки',
     hasDone: true,
     noun: ['дело', 'дела', 'дел'],
-    props: () => [],
     views: () => [
       listView('Список', { filter: [{ field: 'done', op: 'is', value: false }] }),
       listView('Календарь', { layout: 'calendar', filter: [{ field: 'done', op: 'is', value: false }] }),
@@ -108,7 +104,6 @@ export const TEMPLATES: Template[] = [
     hasDone: true,
     hasSubitems: true,
     noun: ['цель', 'цели', 'целей'],
-    props: () => [],
     views: () => defaultViews(true)
   },
   {
@@ -118,7 +113,6 @@ export const TEMPLATES: Template[] = [
     description: 'мысли, ссылки, черновики',
     hasDone: false,
     noun: ['идея', 'идеи', 'идей'],
-    props: () => [],
     views: () => defaultViews(false)
   }
 ]
@@ -135,7 +129,6 @@ export const WEEK_STARTER: Template = {
   description: '',
   hasDone: true,
   noun: ['дело', 'дела', 'дел'],
-  props: () => [],
   views: () => [listView('Список', { from: 'all', dues: ['late', 'week'], filter: [{ field: 'done', op: 'is', value: false }] })]
 }
 
@@ -253,8 +246,9 @@ function templateByKey(key: TemplateKey): Template {
 /** Fields a template sets on a page; an empty title takes the template's name */
 export function applyTemplate(page: Page, key: TemplateKey): Partial<Page> {
   const t = templateByKey(key)
-  const props = t.props()
-  const views = t.views(props)
+  const shop = key === 'shop' ? shoppingProps() : undefined
+  const props = shop ? [shop.department, shop.quantity] : t.props?.() ?? []
+  const views = t.views(props, shop?.quantity.id)
   return {
     template: key,
     title: page.title.trim() ? page.title : t.name,
@@ -271,7 +265,8 @@ export function applyTemplate(page: Page, key: TemplateKey): Partial<Page> {
     propOrder: undefined,
     noun: t.noun,
     props,
-    quantityPropId: quantityProp({ props })?.id,
+    quantityPropId: shop?.quantity.id ?? null,
+    departmentPropId: shop?.department.id ?? null,
     views,
     stocks: []
   }

@@ -18,6 +18,7 @@ import { swallowNextClick } from '~/utils/swallowClick'
 import RecordRow from '../../record/RecordRow.vue'
 import AddRow from '../../common/AddRow.vue'
 import AdaptiveOverlay from '../../overlay/AdaptiveOverlay.vue'
+import MoreRows from './MoreRows.vue'
 
 const props = withDefaults(defineProps<{ page: Page, view: ViewDef, records: Rec[], searching?: boolean, readonly?: boolean, canAdd?: boolean, preview?: CapturePreview }>(), { canAdd: true })
 const emit = defineEmits<{ open: [rec: Rec], add: [text: string, skippedProps?: ReadonlySet<Id>, seed?: { due?: Due }] }>()
@@ -26,7 +27,6 @@ const data = useDataStore()
 const { isDesktop } = useScreen()
 
 const WEEK = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
-const STEP = 100
 const today = computed(() => dayKey(todayTs.value))
 const picked = ref(today.value)
 const month = computed(() => picked.value.slice(0, 7))
@@ -34,7 +34,7 @@ const month = computed(() => picked.value.slice(0, 7))
 let anchorDay = keyToDate(picked.value).getDate()
 /** Folded to the selected week (a phone gives the day's list the screen) */
 const week = ref(false)
-const undatedLimit = ref(STEP)
+const undatedLimit = defineModel<number>('limit', { required: true })
 /** Desktop day popover: opens when clicking «+N», «+», or an already-selected cell */
 const daySheet = ref<string | null>(null)
 const daySheetAnchor = ref<HTMLElement | null>(null)
@@ -50,7 +50,6 @@ const daySheetOpen = computed({
 watch([() => props.page.id, () => props.view.id, () => props.searching, isDesktop], () => {
   daySheet.value = null
   daySheetAnchor.value = null
-  undatedLimit.value = STEP
 })
 
 // The composer of this page writes on the selected day while the calendar is on screen
@@ -323,7 +322,7 @@ const dayLabel = (d: string) => {
         v-for="d in days"
         :key="d"
         role="gridcell"
-        class="group/day flex min-h-26 flex-col items-stretch gap-1 p-1.5 text-left transition-colors hover:bg-hover/60"
+        class="group/day @container flex min-h-26 flex-col items-stretch gap-1 p-1.5 text-left transition-colors hover:bg-hover/60"
         :class="d.slice(0, 7) !== month ? 'bg-side text-dimmed' : 'bg-canvas'"
         @click="onDesktopCellClick(d, $event)"
       >
@@ -359,7 +358,7 @@ const dayLabel = (d: string) => {
           v-for="r in (byDay.get(d) ?? []).slice(0, 3)"
           :key="r.id"
           type="button"
-          class="flex w-full cursor-pointer items-start gap-1 rounded-opt px-1.5 py-0.5 text-left text-xs leading-tight transition-colors hover:opacity-85"
+          class="flex w-full cursor-pointer flex-wrap items-start gap-x-0.5 rounded-opt px-1 py-0.5 text-left text-xs leading-tight transition-colors hover:opacity-85 @min-[7rem]:gap-x-1 @min-[7rem]:px-1.5"
           :class="[
             !r.done && isOverdue(r.due, todayTs) ? 'bg-warn-soft text-warn-ink' : 'bg-card text-highlighted',
             { 'line-through opacity-60': r.done }
@@ -370,7 +369,10 @@ const dayLabel = (d: string) => {
             v-if="r.due?.time"
             class="shrink-0 font-medium opacity-75 tabular-nums"
           >{{ r.due.time }}</span>
-          <span class="line-clamp-2 min-w-0 flex-1">{{ r.text }}</span>
+          <span
+            class="line-clamp-2 min-w-0 flex-1 wrap-anywhere"
+            :class="{ '@max-[7rem]:order-last @max-[7rem]:basis-full': r.due?.time }"
+          >{{ r.text }}</span>
           <UIcon
             v-if="r.due?.repeat"
             name="i-lucide-repeat"
@@ -451,14 +453,10 @@ const dayLabel = (d: string) => {
         @due-open="stockOpen"
         @open="emit('open', r)"
       />
-      <button
-        v-if="hiddenUndated > 0"
-        type="button"
-        class="hit-44 relative mx-2 mt-1 flex h-10 cursor-pointer items-center rounded-item px-3 text-sm text-accent-ink hover:bg-hover active:bg-pressed lg:mx-0 lg:h-9 lg:px-2.5"
-        @click="undatedLimit += STEP * 2"
-      >
-        Показать ещё {{ hiddenUndated }}
-      </button>
+      <MoreRows
+        v-model:limit="undatedLimit"
+        :hidden-count="hiddenUndated"
+      />
     </template>
   </div>
 </template>

@@ -1,7 +1,7 @@
 // One line per page. Главная's cards (main flow, item 17): what is in the page as content, «19:00 забрать посылку,
 // завтра 10:00 позвонить маме», and how many are open; elsewhere «6 купить · хлеб, молоко, сыр +3» and a badge
 import type { Due, Page, Rec } from './types'
-import { addDays, dayKey, daysBetween, formatDueBrief, keyToDate } from './dates'
+import { dayKey, daysBetween, dueWeekEnd, formatDueBrief, keyToDate } from './dates'
 import { count, lowerFirst, RECORD_FORMS } from './text'
 import { asListed, filterRecords, sortRecords, type Leaving } from './views'
 import { collectLead, collected, firstCollects } from './collect'
@@ -36,7 +36,7 @@ export function overdue(records: Rec[], now: number): Rec[] {
  */
 export function dueThisWeek(records: Rec[], now: number, leaving?: Leaving): Rec[] {
   const today = dayKey(now)
-  const last = addDays(today, 6)
+  const last = dueWeekEnd(today)
   return sortRecords(records.filter(r => !asListed(r, leaving).done && r.due && r.due.date > today && r.due.date <= last), 'due')
 }
 
@@ -202,7 +202,7 @@ export function cardLine(page: Page, records: Rec[], now: number, all: Rec[] = [
       ].filter(Boolean).join(' · ')
     } else if (page.updatedAt === undefined && own.every(r => r.seed && r.updatedAt === undefined)
       && new Set(page.views.map(v => v.layout)).size === 3) {
-      line = 'Запишите мысль и попробуйте три вида'
+      line = 'Попробуйте на примере'
     } else {
       line = cardOrder(open).slice(0, 10).map(r => cardName(r, now)).join(', ')
     }

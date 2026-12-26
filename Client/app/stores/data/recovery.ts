@@ -65,7 +65,7 @@ export interface RecoveryActionsContext {
   beginTouchScope: (start?: number) => () => void
   getCopies: () => RecoveryStorage
   matchesBase: (copy: RefusedCopy, stored: Page | Rec | undefined, gone?: Gone) => boolean
-  hasDestination: (row: Rec, host?: Page, parent?: Rec) => boolean
+  hasDestination: (row: Rec, host?: Page, parent?: Rec, stored?: Page | Rec) => boolean
   getMany: <K extends 'pages' | 'records'>(kind: K, ids: Id[]) => Promise<(EntityMap[K] | undefined)[]>
   runBatch: RunBatch
   routePage: (id: Id) => Page | undefined
@@ -117,7 +117,7 @@ export function createRecoveryActions(ctx: RecoveryActionsContext) {
       if (!('pageId' in value)) return true
       const targetPageId = pages.value[value.pageId] ? value.pageId : (cloud.value?.system?.[value.pageId] ?? value.pageId)
       const candidate = targetPageId === value.pageId ? value : remapRecord(value, new Map([[value.pageId, targetPageId]]))
-      return hasDestination(candidate, pages.value[candidate.pageId], candidate.parentId ? storedRecords.value[candidate.parentId] : undefined)
+      return hasDestination(candidate, pages.value[candidate.pageId], candidate.parentId ? storedRecords.value[candidate.parentId] : undefined, stored)
     })
     const copy = available ?? pendingCopies.value[0]
     return copy ? { ...copy, conflict: !available, more: pendingCopies.value.length - 1 } : null
@@ -240,7 +240,7 @@ export function createRecoveryActions(ctx: RecoveryActionsContext) {
             }
           }
           const [parent] = nextRec.parentId ? await getAll('records', nextRec.parentId) : []
-          if (!hasDestination(nextRec, host, parent)) return 'conflict'
+          if (!hasDestination(nextRec, host, parent, stored)) return 'conflict'
           nextValue = nextRec
         }
         if (!current()) return 'changed'

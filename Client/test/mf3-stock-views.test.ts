@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DEFAULT_SETTINGS, newPage, newRecord } from '../app/domain/factory'
 import { listView } from '../app/domain/templates'
-import { enableStock, purchaseStock, removePageView, restoreStockView, stockView, undoPageView } from '../app/domain/stock'
+import { disableStock, enableStock, purchaseStock, removePageView, restoreStockView, stockView, undoDisableStock, undoPageView } from '../app/domain/stock'
 import { mergeSnapshot, parseSnapshot, toJSON, type Snapshot } from '../app/domain/export'
 import { DATA_KEY, emptySide, fileOf, mergeSides, parseFile } from '../app/domain/bucket'
 import { stepperPatch } from '../app/components/record/stock-stepper'
@@ -20,6 +20,17 @@ afterEach(() => {
 })
 
 describe('stock views', () => {
+  it('restores a removed inventory view without overwriting newer columns or a reused view ID', () => {
+    const before = makePage()
+    const disabled = disableStock(before)
+    const current = { ...disabled, views: disabled.views.map(v => ({ ...v, shown: ['due'] })) }
+    const restored = undoDisableStock(current, before, disabled.views)!
+    expect(restored.views.find(v => v.id === 'stock')).toEqual(before.views.find(v => v.id === 'stock'))
+    expect(restored.views.find(v => v.id === 'buy')?.shown).toEqual(['amount', 'due'])
+    current.views.push(listView('Новый вид', { id: 'stock' }))
+    expect(undoDisableStock(current, before, disabled.views)).toBeNull()
+  })
+
   it.each(['buy', 'stock'])('removes %s alone and undoes without overwriting later changes', (id) => {
     const original = makePage()
     const gone = removePageView(original, id)!
@@ -112,6 +123,6 @@ describe('stock views', () => {
     const bucketRecord = parseFile(s3.objects.get(`fake-stock-views/${DATA_KEY}`)!.body).side.records.find(r => r.id === rec.id)!
     expect(bucketRecord.values).toEqual({ amount: 2, norm: 5 })
     expect(bucketRecord.stockUnits).toEqual({ amount: 'л' })
-    cloud.disconnect()
+    await cloud.disconnect()
   })
 })

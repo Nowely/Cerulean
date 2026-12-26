@@ -5,7 +5,6 @@ import { recordContentAt, type ConnectionField, type Entry, type Id, type Keepin
 import type { Learned } from './rules'
 import type { S3Config } from './s3'
 import type { ShareBindingEntry, ShareS3DefaultEntry } from './sharedCrypto'
-import { readPage } from './templates'
 import { migratePage, migrateRecord } from './migrate'
 import { bodyOf, isEmptyDoc, remapMentions } from './body'
 import { count, normalize, PAGE_FORMS, plural, RECORD_FORMS } from './text'
@@ -139,7 +138,7 @@ export function parseFile(text: string): { side: Side, newer: boolean } {
   return {
     newer: f.format > FORMAT,
     side: {
-      pages: list<Page>(f.pages).map(p => migratePage(readPage(p)).page),
+      pages: list<Page>(f.pages).map(p => migratePage(p).page),
       records: list<Rec>(f.records).map(r => migrateRecord(r).rec),
       sections: list(f.sections),
       entries: list(f.entries),
@@ -442,7 +441,9 @@ export interface CloudMeta {
   etag: string | null
   /** When the last round trip came through (the wall clock) */
   at: number
-  /** Changes stamped up to here are in the bucket */
+  /** Local transaction included in the last successful merge or upload. Never part of the bucket file. */
+  syncedRevision?: string
+  /** Last acknowledged clock value, also used for older clients without a revision */
   synced: number
   error: SyncError | null
   /** The file is in a newer format: read only */

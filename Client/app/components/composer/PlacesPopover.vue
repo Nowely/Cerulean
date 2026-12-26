@@ -93,7 +93,7 @@ const rows = computed(() => {
   const first = props.suggested ? props.pages.filter(p => p.id === props.suggested) : []
   const all = [...first, ...props.pages.filter(p => p.id !== props.suggested)]
   const q = fold(search.value.trim())
-  const filtered = q ? all.filter(p => fold(p.title || 'Без названия').includes(q)) : all
+  const filtered = q ? all.filter(p => fold(data.pageLabel(p)).includes(q)) : all
   return filtered.map(p => ({ page: p, on: p.id === props.current, sug: p.id === props.suggested }))
 })
 

@@ -12,7 +12,6 @@ import {
   isCounter,
   isListPage,
   isSystemPropType,
-  pageHasSubitems,
   propDisplayOf,
   propList,
   quantityProp,
@@ -28,7 +27,7 @@ import {
 import { sortRecords } from '~/domain/views'
 import { readLine, readModel } from '~/domain/auto'
 import { readResult } from '~/domain/prompt'
-import { departmentProp } from '~/domain/departmentMemory'
+import { applyDepartment, departmentProp } from '~/domain/departmentMemory'
 import { emptySide, fileOf, mergeSides, parseFile } from '~/domain/bucket'
 import { mergeSnapshot, parseSnapshot, toJSON, toMarkdown } from '~/domain/export'
 import { applyTemplate, listView } from '~/domain/templates'
@@ -475,11 +474,49 @@ describe('Quantity role', () => {
     }
   })
 
+  it('binds shopping properties independently of ordinary labels and the order of choices', async () => {
+    const data = useDataStore(createPinia())
+    const plain = data.createPage()
+    data.addProp(plain.id, { type: 'number', name: 'Количество' })
+    expect(isListPage(plain)).toBe(false)
+    const shop = data.createFromPageTemplate({ builtin: 'shop' })!
+    const dept = departmentProp(shop)!
+    const option = dept.options![0]!
+    const row = data.addRecord({ pageId: shop.id, text: 'Bread' })
+    data.teachDepartment(row.id, dept.id, null, option.id)
+    const other = data.addProp(shop.id, { name: 'Priority', type: 'select' })!
+    data.moveProp(shop.id, other.id, 0)
+    data.updateProp(shop.id, dept.id, { name: 'Aisle' })
+    expect(applyDepartment(shop, row.text, {})).toEqual({ [dept.id]: option.id })
+    const tpl = data.savePageAsTemplate(shop.id)!
+    const cloned = data.createFromPageTemplate({ templateId: tpl.id })!
+    expect(departmentProp(cloned)?.name).toBe('Aisle')
+    expect(cloned.departmentPropId).not.toBe(shop.departmentPropId)
+    expect(quantityProp(cloned)?.id).toBe(cloned.quantityPropId)
+    expect(cloned.quantityPropId).not.toBe(shop.quantityPropId)
+    const removal = await data.removeProp(shop.id, dept.id)
+    expect(departmentProp(shop)).toBeUndefined()
+    expect(await removal!.undo()).toBe(true)
+    expect(applyDepartment(shop, row.text, {})).toEqual({ [dept.id]: option.id })
+  })
+
+  it('preserves ISO dates through a record and its template when changing types', async () => {
+    const data = useDataStore(createPinia())
+    const page = data.createPage({ props: [{ id: 'day', type: 'date', name: 'Day' }] })
+    const rec = data.addRecord({ pageId: page.id, text: 'Review', values: { day: '2026-12-31' } })
+    data.makeTemplate(rec.id)
+    for (const type of ['text', 'date'] as const) {
+      expect((await data.retypeProp(page.id, 'day', type))?.dropped).toBe(0)
+      expect(data.records[rec.id]!.values.day).toBe('2026-12-31')
+      expect(page.templates![0]!.values!.day).toBe('2026-12-31')
+    }
+  })
+
   it('keeps the original counter through rename, reload, copy and a FORMAT 1 round trip', async () => {
     const dbName = 'quantity-rename'
     const data = useDataStore(createPinia())
     await data.init({ dbName })
-    const { id } = data.createPage({ title: 'Продукты', props: [qty] })
+    const { id } = data.createPage({ title: 'Продукты', quantityPropId: undefined, props: [qty] })
     expect(data.pages[id]!.quantityPropId).toBeUndefined()
     data.updateView(id, data.pages[id]!.views[0]!.id, { shown: [qty.id], emptyCounters: [qty.id] })
     const rec = data.addRecord({ pageId: id, text: 'Молоко', values: { qty: '2 л' } })
@@ -508,20 +545,20 @@ describe('Quantity role', () => {
 
   it('removes and restores the binding with incompatible changes and deletion', async () => {
     const data = useDataStore(createPinia())
-    const page = data.createPage({ props: [qty, { id: 'dept', name: 'Отдел', type: 'select' }] })
+    const page = data.createPage({ quantityPropId: undefined, departmentPropId: undefined, props: [qty, { id: 'dept', name: 'Отдел', type: 'select' }] })
     data.updateProp(page.id, qty.id, { name: 'Объём' })
     expect(departmentProp(page)?.id).toBe('dept')
     await data.retypeProp(page.id, qty.id, 'number')
     expect(quantityProp(page)?.type).toBe('number')
     const changed = await data.retypeProp(page.id, qty.id, 'checkbox')
-    expect(page.quantityPropId).toBeUndefined()
+    expect(page.quantityPropId).toBeNull()
     expect(departmentProp(page)).toBeUndefined()
     expect(await changed!.undo()).toBe(true)
     expect(quantityProp(page)?.id).toBe(qty.id)
     data.updateView(page.id, page.views[0]!.id, { emptyCounters: [qty.id] })
     const removed = await data.removeProp(page.id, qty.id)
     expect(page.views[0]!.emptyCounters).toBeUndefined()
-    expect(page.quantityPropId).toBeUndefined()
+    expect(page.quantityPropId).toBeNull()
     expect(await removed!.undo()).toBe(true)
     expect(page.views[0]!.emptyCounters).toEqual([qty.id])
     expect(quantityProp(page)?.id).toBe(qty.id)
@@ -706,13 +743,16 @@ describe('Data store inline option creation and page hasDone toggle', () => {
 
   it('treats subitems as opt-in per page while preserving legacy pages that already have subitems', () => {
     const base = makePage({ title: 'Проекты' })
-    expect(pageHasSubitems(base, [])).toBe(false)
-    expect(pageHasSubitems({ ...base, hasSubitems: true }, [])).toBe(true)
-    // Legacy page without hasSubitems flag but with existing live subitem stays enabled losslessly
-    const sub = makeRec('s1', { pageId: 'p1', parentId: 'r1' })
-    expect(pageHasSubitems(base, [sub])).toBe(true)
-    // Deleted subitems do not turn subitems back on
-    expect(pageHasSubitems(base, [{ ...sub, deletedAt: NOW }])).toBe(false)
+    const data = useDataStore()
+    data.pages[base.id] = base
+    expect(data.pageHasSubitems(base)).toBe(false)
+    expect(data.pageHasSubitems({ ...base, hasSubitems: true })).toBe(true)
+    expect(data.pageHasSubitems({ ...base, template: 'goal' })).toBe(true)
+    const sub = data.addRecord({ pageId: base.id, parentId: 'r1', text: 'Subitem' })
+    expect(data.pageHasSubitems(base)).toBe(true)
+    expect(data.pageHasSubitems({ ...base, hasSubitems: false })).toBe(false)
+    data.removeRecords([sub.id])
+    expect(data.pageHasSubitems(base)).toBe(false)
     // Goal template enables subitems by default; todo leaves it opt-in
     expect(applyTemplate(base, 'goal').hasSubitems).toBe(true)
     expect(applyTemplate(base, 'todo').hasSubitems).toBeUndefined()

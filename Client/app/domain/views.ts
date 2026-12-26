@@ -1,6 +1,6 @@
 // A view is a saved way to look at a page: which records, in what order, grouped how
 import type { Due, DueChip, FilterRule, GroupBy, Id, Page, PropDef, Rec, ViewDef } from './types'
-import { addDays, dayKey, formatDue } from './dates'
+import { addDays, dayKey, dueWeekEnd, formatDue } from './dates'
 import { fold, ofProp } from './text'
 import { searchText, type NameOf } from './body'
 import { propSearchValues } from './props'
@@ -69,7 +69,7 @@ function matches(rec: Rec, rule: FilterRule, page: Page | undefined, ctx: Filter
 /** «На неделе» as a filter chip (v24 fixes, item 11): today and the six days after it, so never an overdue record */
 export function inWeek(due: Due | null | undefined, now: number): boolean {
   const today = dayKey(now)
-  return !!due && due.date >= today && due.date <= addDays(today, 6)
+  return !!due && due.date >= today && due.date <= dueWeekEnd(today)
 }
 
 function matchesDue(rec: Rec, chip: DueChip, today: string, weekEnd: string): boolean {
@@ -136,7 +136,7 @@ export function filterRecords(records: Rec[], view: ViewDef, leaving?: Leaving, 
   const today = dayKey(now)
   const ctx: FilterCtx = {
     today,
-    weekEnd: addDays(today, 6),
+    weekEnd: dueWeekEnd(today),
     weekAgo: addDays(today, -6),
     propById: view.filter.length && page?.props.length ? new Map(page.props.map(p => [p.id, p])) : undefined
   }
@@ -251,24 +251,32 @@ export function computeViewSummary(page: Page, records: Rec[], summary: ViewDef[
 /** «Без отдела», «Без статуса»: the group of records without a value of a «Выбор» */
 export const noValueLabel = (prop: PropDef) => `Без ${ofProp(prop.name)}`
 
+/** A board also needs empty columns, while a list only shows populated groups. */
+export function selectBuckets(records: Rec[], prop: PropDef) {
+  const options = (prop.options ?? []).map((option, index) => ({ option, index, records: [] as Rec[] }))
+  const byId = new Map(options.map(bucket => [bucket.option.id, bucket.records]))
+  const rest: Rec[] = []
+  for (const r of records) {
+    const value = r.values[prop.id]
+    const bucket = typeof value === 'string' ? byId.get(value) ?? rest : rest
+    bucket.push(r)
+  }
+  return { options, rest }
+}
+
 /** Groups by a «Выбор» property follow the order of its options; records without a value come first («Без отдела») */
 function groupBySelect(records: Rec[], prop: PropDef): Group[] {
-  const groups: Group[] = (prop.options ?? []).map(o => ({ key: o.id, label: o.name, records: [] }))
-  const byKey = new Map<string, Group>(groups.map(g => [g.key, g]))
-  const rest: Group = { key: 'none', label: noValueLabel(prop), records: [] }
-  for (const r of records) {
-    const v = r.values[prop.id]
-    const g = (typeof v === 'string' ? byKey.get(v) : undefined) ?? rest
-    g.records.push(r)
-  }
-  return [rest, ...groups].filter(g => g.records.length)
+  const { options, rest } = selectBuckets(records, prop)
+  const groups = options.filter(b => b.records.length).map(({ option, records }) => ({ key: option.id, label: option.name, records }))
+  if (rest.length) groups.unshift({ key: 'none', label: noValueLabel(prop), records: rest })
+  return groups
 }
 
 /** «Просрочено», «Сегодня», «Завтра», «На неделе», «Позже», «Без срока» */
 export function groupByDue(records: Rec[], now: number): Group[] {
   const today = dayKey(now)
   const tomorrow = addDays(today, 1)
-  const week = addDays(today, 7)
+  const week = dueWeekEnd(today)
   const groups: Group[] = [
     { key: 'late', label: 'Просрочено', tone: 'warn', records: [] },
     { key: 'today', label: 'Сегодня', records: [] },
@@ -297,6 +305,11 @@ export function applyView(page: Page, records: Rec[], view: ViewDef, now: number
   const filtered = filterRecords(records, view, leaving, now, page)
   const sorted = sortRecords(filtered, view.sort, { page, propId: view.sortProp, dir: view.sortDir })
   return groupRecords(sorted, view.groupBy, page, now)
+}
+
+export function visibleAfterAdd(page: Page, view: ViewDef, rec: Rec, now: number): boolean {
+  if (view.layout === 'list') return listGroups(page, [rec], view, now).some(group => group.records.length)
+  return filterRecords([rec], view, undefined, now, page).length > 0
 }
 
 /** Keep ordinary groups intact. Only the list shows inventory beyond the purchase queue. */
@@ -337,26 +350,14 @@ export function doneIn(records: Rec[], view: ViewDef, page: Page, leaving?: Leav
   return filterRecords(records, view, leaving, Date.now(), page).filter(r => r.done)
 }
 
-/** Keep new rows and the last drop visible without revealing the entire gap between them. */
-export function limitGroups(groups: Group[], limit: number, since = Infinity, lastPlaced?: Id): Group[] {
-  const shown: Group[] = []
-  let i = 0
-  for (const group of groups) {
-    let minHiddenOrder = Infinity
-    const records: Rec[] = []
-    for (const rec of group.records) {
-      if (i++ < limit || rec.addedAt >= since || (lastPlaced && rec.id === lastPlaced)) records.push(rec)
-      else minHiddenOrder = Math.min(minHiddenOrder, rec.order)
-    }
-    if (records.length || group.stock) shown.push({ ...group, records, minHiddenOrder })
-  }
-  return shown
+export function isManualOrder(view: ViewDef) {
+  return view.sort === 'manual' && !view.sortProp
 }
 
 /** Only an explicit position replaces a sort. A column command puts the card first on a manual board. */
 export function dropOrder(view: ViewDef, groups: Group[], index: number | null) {
   const { sort, sortProp, sortDir } = view
-  const sorted = sort !== 'manual' || Boolean(sortProp)
+  const sorted = !isManualOrder(view)
   const previousSort = sorted && index !== null ? { sort, sortProp, sortDir } : null
   const positions = new Map<Id, number>()
   if (previousSort) {

@@ -166,7 +166,7 @@ describe('mf3 department memory', () => {
     expect(data.records[explicit.ids[0]!]!.values[prop.id]).toBe(other)
   })
 
-  it('applies the final title at write/refile when AI is connected and leaves a bought record unchanged', () => {
+  it('applies the final title at write/refile when AI is connected and leaves a bought record unchanged', async () => {
     const { data, shop, prop, rec, other, grocery, change } = setup()
     data.setSettings({ apiKey: 'sk-test-dept' })
     const journal = useJournalStore()
@@ -174,7 +174,7 @@ describe('mf3 department memory', () => {
     const draft = (text: string) => ({ pageId: shop.id, text, due: null, values: { [prop.id]: grocery }, note: '', by: 'page' as const })
     const created = journal.write('кофе в зёрнах', [draft('Кофе в зёрнах')], { here: () => false })!
     expect(data.records[created.ids[0]!]!.values[prop.id]).toBe(other)
-    const changed = journal.refile(created, [draft('Кофе молотый')], { here: () => false })!
+    const changed = (await journal.refile(created, [draft('Кофе молотый')], { here: () => false }))!
     expect(data.records[changed.ids[0]!]!.values[prop.id]).toBe(other)
     data.updateRecord(rec.id, { done: true, values: { [prop.id]: grocery } })
     const before = JSON.stringify(rec)

@@ -16,6 +16,7 @@ import { useOpenedTracking } from '~/composables/useOpened'
 import { FOCUS_PROXY_ID } from '~/composables/useCreatePage'
 import { useLater } from '~/composables/useLater'
 import { useBackHistory } from '~/composables/useBackLayer'
+import { keepDraft, useUpdateHold } from '~/composables/useAppUpdate'
 import { useNotify } from '~/composables/useNotify'
 import { useUiStore } from '~/stores/ui'
 import { useDataStore } from '~/stores/data'
@@ -49,6 +50,13 @@ const colorMode = useColorMode()
 const ui = useUiStore()
 const data = useDataStore()
 const notify = useNotify()
+// A phone can leave Home with a draft while its field is unmounted.
+useUpdateHold(() => !!ui.homeDraft, probe => !ui.homeDraft || keepDraft(ui.homeDraft, probe))
+watch(() => data.pages, () => {
+  if (ui.homeDraft && ui.homeDraft.dataset !== (data.getDatasetId() ?? null)) ui.homeDraft = null
+  if (ui.homePlace && !data.pages[ui.homePlace]) ui.homePlace = null
+})
+
 // A last line of defence only. Mobile browsers can close without dispatching this event.
 watch(() => data.unsaved, (unsaved, _, onCleanup) => {
   if (!unsaved) return

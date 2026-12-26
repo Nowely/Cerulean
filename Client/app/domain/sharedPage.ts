@@ -4,8 +4,10 @@ import type { BodyDoc, BodyNode, BuiltinProp, Due, Glyph, Id, Page, PageColor, P
 import { recordContentAt } from './types'
 import { bodyOf, isEmptyDoc, mentionIds, plainName, remapMentions, type NameOf } from './body'
 import { uid } from './ids'
+import { clonePageSchema, remapStockMap, remapValues } from './clonePageSchema'
 import { migratePage, migrateRecord } from './migrate'
 import { readPage } from './templates'
+import { isDoneChoice } from './collect'
 
 /** Shared page document format; clients reading a higher format operate read-only */
 export const SHARED_PAGE_FORMAT = 1
@@ -28,7 +30,8 @@ export interface SharedPageMeta {
   body?: BodyDoc | null
   mentions?: Id[]
   props: PropDef[]
-  quantityPropId?: Id
+  quantityPropId?: Id | null
+  departmentPropId?: Id | null
   propOrder?: (Id | BuiltinProp)[]
   views: ViewDef[]
   stocks?: StockConfig[]
@@ -151,6 +154,7 @@ function sanitizeViewForShare(view: ViewDef): ViewDef {
   delete copy.from
   delete copy.pages
   delete copy.asking
+  if (!isDoneChoice(copy.pausedDone)) delete copy.pausedDone
   return copy
 }
 
@@ -164,6 +168,26 @@ function filterIds(ids: Id[] | undefined, selfPageId: Id, allowedRecIds: Readonl
   return out.length ? [...new Set(out)] : undefined
 }
 
+/** Moves retain the source values locally. Only properties defined on this page belong to the room. */
+function pageValues<T>(values: Record<Id, T>, fields: ReadonlySet<Id>): Record<Id, T> {
+  return Object.fromEntries(Object.entries(values).filter(([id]) => fields.has(id)))
+}
+
+function recordFields(row: Pick<Rec, 'values' | 'stockUnits' | 'stockBuy'>, fields: ReadonlySet<Id>) {
+  const stockUnits = row.stockUnits && pageValues(row.stockUnits, fields)
+  const stockBuy = row.stockBuy && pageValues(row.stockBuy, fields)
+  return {
+    values: pageValues(row.values, fields),
+    ...(stockUnits && Object.keys(stockUnits).length ? { stockUnits } : {}),
+    ...(stockBuy && Object.keys(stockBuy).length ? { stockBuy } : {})
+  }
+}
+
+function pageRoles(page: Page, fields: ReadonlySet<Id>) {
+  const role = (id: Id | null | undefined) => id != null && !fields.has(id) ? null : id
+  return { quantityPropId: role(page.quantityPropId), departmentPropId: role(page.departmentPropId) }
+}
+
 /** Extracts strictly shared metadata from a Page (no personal layout or AI memory) */
 export function extractSharedPageMeta(
   page: Page,
@@ -171,6 +195,7 @@ export function extractSharedPageMeta(
   nameOf: NameOf = plainName,
   idPrefix?: string
 ): SharedPageMeta {
+  const fields = new Set(page.props.map(p => p.id))
   const rawBody = bodyOf(page)
   const body = sanitizeBodyForShare(rawBody, page.id, allowedRecIds, nameOf, idPrefix)
   const mentions = body ? mentionIds(body) : undefined
@@ -180,7 +205,7 @@ export function extractSharedPageMeta(
         name: t.name,
         body: sanitizeBodyForShare(t.body, page.id, allowedRecIds, nameOf, idPrefix),
         subs: [...t.subs],
-        ...(t.values ? { values: cloneJson(t.values) } : {})
+        ...(t.values ? { values: pageValues(t.values, fields) } : {})
       }))
     : undefined
 
@@ -190,6 +215,7 @@ export function extractSharedPageMeta(
     color: page.color,
     hasDone: page.hasDone,
     props: cloneJson(page.props),
+    ...pageRoles(page, fields),
     views: page.views.map(sanitizeViewForShare),
     noun: [page.noun[0], page.noun[1], page.noun[2]]
   }
@@ -198,7 +224,6 @@ export function extractSharedPageMeta(
   if (page.dueDisplay !== undefined) meta.dueDisplay = page.dueDisplay
   if (body) meta.body = body
   if (mentions?.length) meta.mentions = mentions
-  if (page.quantityPropId !== undefined) meta.quantityPropId = page.quantityPropId
   if (page.propOrder?.length) meta.propOrder = [...page.propOrder]
   if (page.stocks?.length) meta.stocks = cloneJson(page.stocks)
   if (page.titles !== undefined) meta.titles = page.titles
@@ -234,9 +259,10 @@ export function canonicalDocHash(doc: SharedPageDoc): string {
   })
 }
 
-export function extractSharedRec(
+function extractSharedRec(
   rec: Rec,
   selfPageId: Id,
+  fields: ReadonlySet<Id>,
   allowedRecIds: ReadonlySet<Id>,
   nameOf: NameOf = plainName,
   idPrefix?: string
@@ -253,7 +279,7 @@ export function extractSharedRec(
     text: rec.text,
     done: rec.done,
     note: body ? '' : rec.note,
-    values: cloneJson(rec.values),
+    ...recordFields(rec, fields),
     due: rec.due ? cloneJson(rec.due) : null,
     addedAt: rec.addedAt,
     order: rec.order,
@@ -264,8 +290,6 @@ export function extractSharedRec(
   if (rec.tickedAt !== undefined) out.tickedAt = rec.tickedAt
   if (body) out.body = body
   if (mentions?.length) out.mentions = mentions
-  if (rec.stockUnits && Object.keys(rec.stockUnits).length) out.stockUnits = cloneJson(rec.stockUnits)
-  if (rec.stockBuy && Object.keys(rec.stockBuy).length) out.stockBuy = cloneJson(rec.stockBuy)
   if (rec.glyph !== undefined) out.glyph = rec.glyph
   if (links) out.links = links
   return out
@@ -288,7 +312,8 @@ export function packSharedPage(
   const allowedIds = new Set<Id>(selected.map(r => r.id))
   const nameOf = opts.nameOf ?? plainName
   const meta = extractSharedPageMeta(page, allowedIds, nameOf, opts.idPrefix)
-  const records = selected.map(r => extractSharedRec(r, page.id, allowedIds, nameOf, opts.idPrefix))
+  const fields = new Set(meta.props.map(p => p.id))
+  const records = selected.map(r => extractSharedRec(r, page.id, fields, allowedIds, nameOf, opts.idPrefix))
   const gone: Record<Id, number> = {}
   if (opts.gone) {
     for (const [id, at] of Object.entries(opts.gone)) {
@@ -327,6 +352,7 @@ function normalizeSharedPageMeta(raw: unknown): SharedPageMeta {
     mentions: Array.isArray(obj.mentions) ? obj.mentions.filter((x): x is string => typeof x === 'string') : undefined,
     props: Array.isArray(obj.props) ? obj.props : [],
     quantityPropId: obj.quantityPropId,
+    departmentPropId: obj.departmentPropId,
     propOrder: Array.isArray(obj.propOrder) ? obj.propOrder : undefined,
     views: Array.isArray(obj.views) ? obj.views : [],
     stocks: Array.isArray(obj.stocks) ? obj.stocks : undefined,
@@ -343,12 +369,14 @@ function normalizeSharedPageMeta(raw: unknown): SharedPageMeta {
     deletedAt: null
   }
   const migrated = migratePage(readPage(synthetic)).page
+  const fields = new Set(migrated.props.map(p => p.id))
   const meta: SharedPageMeta = {
     title: migrated.title,
     glyph: migrated.glyph,
     color: migrated.color,
     hasDone: migrated.hasDone,
     props: migrated.props,
+    ...pageRoles(migrated, fields),
     views: migrated.views.map(sanitizeViewForShare),
     noun: migrated.noun
   }
@@ -357,16 +385,17 @@ function normalizeSharedPageMeta(raw: unknown): SharedPageMeta {
   if (migrated.dueDisplay !== undefined) meta.dueDisplay = migrated.dueDisplay
   if (migrated.body) meta.body = migrated.body
   if (migrated.mentions?.length) meta.mentions = migrated.mentions
-  if (migrated.quantityPropId !== undefined) meta.quantityPropId = migrated.quantityPropId
   if (migrated.propOrder?.length) meta.propOrder = migrated.propOrder
   if (migrated.stocks?.length) meta.stocks = migrated.stocks
   if (migrated.titles !== undefined) meta.titles = migrated.titles
   if (migrated.template !== undefined) meta.template = migrated.template
-  if (migrated.templates?.length) meta.templates = migrated.templates
+  if (migrated.templates?.length) {
+    meta.templates = migrated.templates.map(t => t.values ? { ...t, values: pageValues(t.values, fields) } : t)
+  }
   return meta
 }
 
-function normalizeSharedRec(raw: unknown): SharedRec | null {
+function normalizeSharedRec(raw: unknown, fields: ReadonlySet<Id>): SharedRec | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Partial<SharedRec>
   if (typeof r.id !== 'string' || !r.id) return null
@@ -402,7 +431,7 @@ function normalizeSharedRec(raw: unknown): SharedRec | null {
     text: m.text,
     done: m.done,
     note: m.note,
-    values: m.values,
+    ...recordFields(m, fields),
     due: m.due,
     addedAt: m.addedAt,
     order: m.order,
@@ -413,8 +442,6 @@ function normalizeSharedRec(raw: unknown): SharedRec | null {
   if (m.tickedAt !== undefined) out.tickedAt = m.tickedAt
   if (m.body) out.body = m.body
   if (m.mentions?.length) out.mentions = m.mentions
-  if (m.stockUnits) out.stockUnits = m.stockUnits
-  if (m.stockBuy) out.stockBuy = m.stockBuy
   if (m.glyph !== undefined) out.glyph = m.glyph
   if (m.links?.length) out.links = m.links
   return out
@@ -427,10 +454,11 @@ export function parseSharedPageDoc(raw: unknown): { doc: SharedPageDoc, newer: b
     throw new SharedPageError('Это не общая страница Cerulean')
   }
   const page = normalizeSharedPageMeta(f.page)
+  const fields = new Set(page.props.map(p => p.id))
   const records: SharedRec[] = []
   if (Array.isArray(f.records)) {
     for (const item of f.records) {
-      const rec = normalizeSharedRec(item)
+      const rec = normalizeSharedRec(item, fields)
       if (rec) records.push(rec)
     }
   }
@@ -497,6 +525,7 @@ function applySharedMetaToPage(
     mentions,
     props: cloneJson(meta.props),
     quantityPropId: meta.quantityPropId,
+    departmentPropId: meta.departmentPropId,
     propOrder: meta.propOrder ? [...meta.propOrder] : undefined,
     views: meta.views.map((view) => {
       const nextView = sanitizeViewForShare(view)
@@ -605,7 +634,15 @@ export function materializeSharedPage(
   const pageStamp = opts.freshIds ? (opts.stamp ?? now) : doc.metaAt
   const page = applySharedMetaToPage(doc.page, localPageId, idMap, basePage, pageStamp)
   const records = sourceRecords.map(r => materializeRec(r, localPageId, idMap, undefined, opts.freshIds ? (opts.stamp ?? now) : r.updatedAt))
-  return { page, records }
+  if (!opts.freshIds) return { page, records }
+
+  const { tables, ...schema } = clonePageSchema(page)
+  for (const row of records) {
+    row.values = remapValues(row.values, page.props, tables)
+    if (row.stockUnits) row.stockUnits = remapStockMap(row.stockUnits, tables)
+    if (row.stockBuy) row.stockBuy = remapStockMap(row.stockBuy, tables)
+  }
+  return { page: { ...page, ...schema }, records }
 }
 
 // ---------- LWW merge ----------
@@ -717,10 +754,37 @@ export function mergeSharedDocs(
   const ignoredForeignIds: Id[] = []
   const mergedRecords: SharedRec[] = []
   const mergedGone: Record<Id, number> = {}
+  const fields = new Set(mergedMeta.props.map(p => p.id))
+  const localFields = new Set(localPage.props.map(p => p.id))
+  // A record and its page schema can have different winners in the same round trip.
+  function inSchema(record: SharedRec | undefined, source: SharedPageMeta) {
+    if (!record || source === mergedMeta) return record
+    const { values, stockUnits, stockBuy, ...rest } = record
+    return { ...rest, ...recordFields({ values, stockUnits, stockBuy }, fields) }
+  }
+  function takeRemote(record: SharedRec) {
+    const existing = localByRoomId.get(record.id)
+    const next = materializeRec(record, localPageId, idMap, existing)
+    if (existing) {
+      // Preserve dormant values and links without undoing an explicit clear of a visible field.
+      for (const [id, value] of Object.entries(existing.values)) {
+        if (!localFields.has(id) && !fields.has(id)) next.values[id] = value
+      }
+      if (existing.valueOrigins) next.valueOrigins = { ...existing.valueOrigins }
+      // An unchanged public note may be a flattened version of local @mentions.
+      if (existing.body && stableJson(mine.get(record.id)?.body) === stableJson(record.body)) {
+        next.body = cloneJson(existing.body)
+        next.mentions = mentionIds(next.body)
+      }
+      const privateLinks = existing.links?.filter(id => id !== localPageId && !localPageRecords.has(id))
+      if (privateLinks?.length) next.links = [...new Set([...(next.links ?? []), ...privateLinks])]
+    }
+    takeRecords.push(next)
+  }
 
   for (const id of allIds) {
-    const h = mine.get(id)
-    const t = theirs.get(id)
+    const h = inSchema(mine.get(id), here.page)
+    const t = inSchema(theirs.get(id), there.page)
     const gh = here.gone[id] ?? -1
     const gt = there.gone[id] ?? -1
     let g = readonly ? gt : Math.max(gh, gt)
@@ -758,8 +822,7 @@ export function mergeSharedDocs(
       if (t && gt < t.updatedAt) {
         mergedRecords.push(t)
         if (!h || recContentFingerprint(h) !== recContentFingerprint(t)) {
-          const existing = localByRoomId.get(id)
-          takeRecords.push(materializeRec(t, localPageId, idMap, existing))
+          takeRemote(t)
         }
       } else if (h) {
         dropRecords.push(resolveLocal(id))
@@ -775,7 +838,7 @@ export function mergeSharedDocs(
       if (t || gt < g) ahead = true
     } else if (t && ut > uh) {
       mergedRecords.push(t)
-      takeRecords.push(materializeRec(t, localPageId, idMap, localByRoomId.get(id)))
+      takeRemote(t)
     } else if (h && uh > ut) {
       mergedRecords.push(h)
       ahead = true
@@ -785,7 +848,7 @@ export function mergeSharedDocs(
       const st = stableJson(t)
       if (st > sh) {
         mergedRecords.push(t)
-        takeRecords.push(materializeRec(t, localPageId, idMap, localByRoomId.get(id)))
+        takeRemote(t)
       } else {
         mergedRecords.push(h)
         if (sh !== st) ahead = true
@@ -795,7 +858,7 @@ export function mergeSharedDocs(
       ahead = true
     } else if (t) {
       mergedRecords.push(t)
-      takeRecords.push(materializeRec(t, localPageId, idMap, localByRoomId.get(id)))
+      takeRemote(t)
     }
   }
 

@@ -4,7 +4,7 @@ import { useDataStore, type MovePlan } from '~/stores/data'
 import { useShareStore } from '~/stores/share'
 import { useUiStore } from '~/stores/ui'
 import { useJournalStore, type Choice } from '~/stores/journal'
-import { count, into, RECORD_FORMS } from '~/domain/text'
+import { clip, count, into, RECORD_FORMS } from '~/domain/text'
 import { bodyMarkdown, bodyOf } from '~/domain/body'
 import { useNotify } from './useNotify'
 
@@ -70,12 +70,21 @@ export function useRecordActions() {
     return result
   }
 
+  function moveNotice(title: string, result: { conflicts: Set<string>, undo: () => Promise<boolean> }) {
+    const [field] = result.conflicts
+    if (field) {
+      const subject = result.conflicts.size === 1 ? `«${clip(field, 16)}»` : 'Спорные поля'
+      title = `${subject} — значения новой страницы. Исходные сохранены`
+    }
+    undoNotice(title, result.undo)
+  }
+
   function prepareInboxMove(id: Id) {
     const move = data.prepareMove({ inbox: id })
     return async (choice: Choice) => {
       const result = await applyMove(move, journal.planTarget(choice))
       if (!result || typeof result === 'string') return undefined
-      undoNotice(`Перемещено ${into(result.page.title || 'Без названия')}`, result.undo)
+      moveNotice(`Перемещено ${into(data.pageLabel(result.page))}`, result)
       return result
     }
   }
@@ -85,7 +94,7 @@ export function useRecordActions() {
     return async (choices: Map<Id, Id>): Promise<'moved' | 'stale' | 'retry'> => {
       const result = await applyMove(move, choices)
       if (result && typeof result !== 'string') {
-        undoNotice(`Разобрано: ${count(result.roots, RECORD_FORMS)}`, result.undo)
+        moveNotice(`Разобрано: ${count(result.roots, RECORD_FORMS)}`, result)
         return 'moved'
       }
       return result === 'stale' || result === 'replaced' ? 'stale' : 'retry'
@@ -109,11 +118,11 @@ export function useRecordActions() {
       run: async (choice) => {
         const result = await applyMove(prepared, journal.planTarget(choice))
         if (!result || typeof result === 'string') return
-        const { moved, page, undo } = result
+        const { moved, page } = result
         opts?.onMoved?.()
         // «Молоко → Задачи», «3 записи → Задачи»: the bare place name, no «в» (v22, N12)
         const what = moved === 1 && list.length === 1 ? summary : count(moved, RECORD_FORMS)
-        undoNotice(`${what} → ${page.title || 'Без названия'}`, undo)
+        moveNotice(`${what} → ${data.pageLabel(page)}`, result)
       }
     })
   }

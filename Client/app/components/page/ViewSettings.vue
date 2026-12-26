@@ -6,7 +6,6 @@ import type { Id, Layout, Page, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { boardProp, groupOptions } from '~/domain/views'
 import { showsInlineDone } from '~/domain/migrate'
-import { pageHasSubitems } from '~/domain/props'
 import { collects, filterWords, SOURCES } from '~/domain/collect'
 import { stockSectionOwner } from '~/domain/stock'
 import { layoutPatch, LAYOUTS } from './viewTabsModel'
@@ -157,7 +156,7 @@ watch(() => props.screen === 'props' && !hasProperties.value, (empty) => {
 }, { immediate: true })
 const propsSummary = computed(() => propsSummaryText(shownRows.value, props.view))
 
-const subitemsEnabled = computed(() => pageHasSubitems(props.page, data.liveRecords))
+const subitemsEnabled = computed(() => data.pageHasSubitems(props.page))
 const pageOptionsSummary = computed(() => {
   const parts: string[] = []
   if (props.page.hasDone) parts.push('Флажки')

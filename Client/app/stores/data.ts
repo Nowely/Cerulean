@@ -12,14 +12,15 @@ import type { Snapshot } from '~/domain/export'
 import { receipt, type Added, type ImportData } from '~/domain/importUndo'
 import { noneGone, stampOf, SYNC_KINDS, type CloudMeta, type Gone } from '~/domain/bucket'
 import type { ShareBindingEntry, ShareRuntimeState, ShareS3DefaultEntry } from '~/domain/sharedCrypto'
-import { DEFAULT_SETTINGS } from '~/domain/factory'
+import { DEFAULT_SETTINGS, newSection } from '~/domain/factory'
 import { demo, firstRun, type Dataset } from '~/domain/seed'
 import { MIGRATION_VERSION, migrateDataset, migratePage, migrateRecord } from '~/domain/migrate'
 import { uid } from '~/domain/ids'
 import {
-  madeOnDesk, quickStartFolds, same,
-  type EntityMap, type ReadAll, type RunBatch, type Staged, type Stamps, type StoreReader, type UndoMarks
+  clonePlain, madeOnDesk, quickStartFolds, same,
+  type EntityMap, type ReadAll, type ReadMeta, type RunBatch, type Staged, type Stamps, type StoreReader, type UndoMarks
 } from './data/helpers'
+import { planFiling, type Sent } from './data/filing'
 import { createViewSelectors } from './data/views'
 import { createReplication } from './data/replication'
 import { createRecoveryActions } from './data/recovery'
@@ -28,12 +29,13 @@ import { createSettingsActions } from './data/settings'
 import { createEntityActions } from './data/entities'
 import { createMoveActions } from './data/move'
 import { createLifecycleActions } from './data/lifecycle'
-import { createSyncActions } from './data/sync'
+import { connectionIdentity, createSyncActions } from './data/sync'
 import { createPropertyActions } from './data/properties'
 import { createPlacementActions } from './data/placement'
 import { createTemplateActions } from './data/templates'
 import { createShareDataActions } from './data/shares'
 
+export type { Sent } from './data/filing'
 export type { MovePlan } from './data/move'
 export type { Related } from './data/views'
 export { LEAVE_MS } from './data/lifecycle'
@@ -98,9 +100,9 @@ export const useDataStore = defineStore('data', () => {
   const hasStorage = () => !!storage.value
   const getDatasetId = () => datasetId
   const isReplacing = () => replacing
-  const runBatch: RunBatch = (write, current, what, settled) => storage.value!.batch(
+  const runBatch: RunBatch = (write, current, what, settled, source) => storage.value!.batch(
     (writer, readMeta, readAll) => write(writer, readMeta, readAll as ReadAll),
-    current, what, settled
+    current, what, settled, source
   )
   const flush = () => storage.value?.flush() ?? Promise.resolve()
 
@@ -150,9 +152,25 @@ export const useDataStore = defineStore('data', () => {
   async function init(opts: { demo?: boolean, dbName?: string } = {}) {
     const name = opts.dbName ?? 'cerulean'
     try {
-      storage.value = await Storage.open(name, failed)
-      const loaded = await storage.value.load()
+      storage.value = await Storage.open(name, failed, { getDatasetId, reload: () => receive({ all: true }) })
+      let loaded = await storage.value.load()
       readMeta(loaded.meta, true)
+      if (!loaded.pages.length) {
+        const data = opts.demo ? demo() : firstRun(Date.now(), madeOnDesk())
+        const initial = uid()
+        const firstSettings = { ...settings.value, startedAt: Date.now(), folded: opts.demo ? [] : quickStartFolds(data.records) }
+        const meta = new Map<string, unknown>([['settings', firstSettings], ['schemaVersion', MIGRATION_VERSION], ['datasetId', initial]])
+        const result = await storage.value.replaceAll(data, meta)
+        if (result === 'saved') {
+          apply(data)
+          settings.value = firstSettings
+          datasetId = initial
+        } else {
+          // Another tab seeded the database between our first read and the write lock.
+          loaded = await storage.value.load()
+          readMeta(loaded.meta, true)
+        }
+      }
       for (const kind of SYNC_KINDS) for (const at of Object.values(gone.value[kind])) see(at)
       if (loaded.pages.length) {
         const storedVersion = Number(loaded.meta.get('schemaVersion') ?? 0)
@@ -160,21 +178,15 @@ export const useDataStore = defineStore('data', () => {
         apply(migrated.data)
         if (migrated.changedPages.length || migrated.changedRecords.length || storedVersion !== MIGRATION_VERSION) {
           // A refused write is reported by Storage. Keep the person's data in memory and retry on next open.
-          await storage.value.batch((writer) => {
+          await storage.value.batch(async (writer, getMeta) => {
+            if (await getMeta('datasetId') !== datasetId) return
             writer.putMany('pages', migrated.changedPages)
             writer.putMany('records', migrated.changedRecords)
             writer.setMeta('schemaVersion', MIGRATION_VERSION)
-          }).catch(() => {})
+          }, undefined, undefined, undefined, 'quiet').catch(() => {})
         }
         lifecycleMod.armStartupPurge()
         if (!cloud.value) lifecycleMod.purgeOld()
-      } else {
-        const data = opts.demo ? demo() : firstRun(Date.now(), madeOnDesk())
-        apply(data)
-        // The copy reminder counts records from here
-        settings.value = { ...settings.value, startedAt: Date.now(), folded: opts.demo ? [] : quickStartFolds(data.records) }
-        datasetId = uid()
-        await storage.value.replaceAll(data, new Map<string, unknown>([['settings', settings.value], ['schemaVersion', MIGRATION_VERSION], ['datasetId', datasetId]]))
       }
       copies = new RecoveryCopies(name, datasetId)
       if (datasetId) copies.pruneOtherDatasets()
@@ -197,7 +209,7 @@ export const useDataStore = defineStore('data', () => {
     data: Dataset,
     keep: Partial<Settings> = {},
     words: Learned = {},
-    kept: Partial<{ cloud: CloudMeta, gone: Gone, stamps: Stamps, shares: Record<Id, ShareBindingEntry>, shareS3: ShareS3DefaultEntry }> | null = null
+    kept?: Partial<{ cloud: CloudMeta, gone: Gone, stamps: Stamps, shares: Record<Id, ShareBindingEntry>, shareS3: ShareS3DefaultEntry }> | null
   ) {
     if (!storage.value || storageError.value) throw new Error('Storage unavailable')
     const safePages = data.pages.map(p => (p.kind === 'inbox' || p.kind === 'today') && p.deletedAt
@@ -219,13 +231,25 @@ export const useDataStore = defineStore('data', () => {
       ['learned', words],
       ['schemaVersion', MIGRATION_VERSION]
     ])
-    if (kept) for (const [k, v] of Object.entries(kept)) if (v !== undefined) meta.set(k, v)
+    if (kept) {
+      for (const [k, v] of Object.entries(kept)) if (v !== undefined) meta.set(k, v)
+      if (kept.cloud) meta.set('syncRevision', uid())
+    }
     replicationMod.bumpReloadSeq()
     replacing = true
+    let result
     try {
-      await storage.value.replaceAll(safeData, meta)
+      // Imports retain the connection (including an explicit absence). Wiping always drops it.
+      const accept = kept === undefined
+        ? undefined
+        : async (read: ReadMeta) => same(connectionIdentity(kept?.cloud), connectionIdentity(await read('cloud') as CloudMeta | null))
+      result = await storage.value.replaceAll(safeData, meta, accept)
     } finally {
       replacing = false
+    }
+    if (result !== 'saved') {
+      await receive(result === 'dataset-changed' ? { all: true } : { meta: ['cloud'], remote: true })
+      throw new Error('Data changed before replacement')
     }
     apply(safeData)
     readMeta(meta, true)
@@ -326,6 +350,122 @@ export const useDataStore = defineStore('data', () => {
     return result
   }
 
+  function captureFiling(entry: Entry, rows: Rec[]): Sent {
+    const mentions = (entry.links ?? []).map(id => ({ id, name: nameOf(id) }))
+    return { dataset: datasetId, mentions, entry: clonePlain(entry), rows: clonePlain(rows) }
+  }
+
+  /** A refused initial creation returns its unsaved text to the field, independently of deliberate undo. */
+  function discardRefusedFiling(sent: Sent) {
+    if (sent.dataset !== datasetId || sent.rows.some(row => !same(row, records.value[row.id]))) return false
+    const created = new Set(sent.rows.map(r => r.id))
+    const ids = sent.entry.recordIds ?? []
+    if (descendants(ids).some(row => !created.has(row.id))) return false
+    purgeRecords(ids)
+    updateEntry(sent.entry.id, { kind: 'undone', recordIds: [], made: false })
+    return true
+  }
+
+  async function changeFiling(sent: Sent, replacement: Rec[] | null) {
+    // The creation itself can still be queued when a fast response or Undo arrives.
+    await flush()
+    const { entry, dataset } = sent
+    const saved = () => entries.value.find(e => e.id === entry.id)
+    const hosts = new Set([...sent.rows, ...(replacement ?? [])].map(r => r.pageId))
+    if (dataset !== datasetId || [...hosts].some(isReadonlyPage)
+      || sent.rows.some(r => r.id === holding.value || recoveryMod.hasEdit('records:' + r.id))) return false
+
+    if (replacement && (same(sent.rows, replacement) || !same(entry, saved()) || sent.rows.some(r => !same(r, records.value[r.id])))) return false
+    if (!hasStorage()) {
+      const plan = planFiling(sent, replacement, saved(), records.value, nameOf)
+      if (!plan) return false
+      for (const id of plan.remove) delete records.value[id]
+      drop('records', plan.remove)
+      for (const row of plan.rows) records.value[row.id] = row
+      saveMany('records', plan.rows)
+      updateEntry(entry.id, plan.entry)
+      return !!replacement || plan.entry.kind === 'undone'
+    }
+
+    const start = getSeq()
+    const current = () => !replacing && getDatasetId() === dataset && getSeq() === start
+    const publish: (() => void)[] = []
+    const complete = await runBatch(async (writer, getMeta, getAll) => {
+      const [id, [line], all, deleted, destinations, bindings, state] = await Promise.all([
+        getMeta('datasetId'), getAll('entries', entry.id), getAll('records'), getMeta('gone'),
+        Promise.all([...hosts].map(key => getAll('pages', key))), getMeta('shares'), getMeta('shareState')
+      ])
+      if (id !== dataset || !current() || destinations.some(([page]) => !page || page.deletedAt)) return false
+      const savedShares = bindings as Record<Id, ShareBindingEntry> | undefined
+      const runtime = state as Record<Id, ShareRuntimeState> | undefined
+      for (const key of hosts) {
+        if (!same(savedShares?.[key], shares.value[key]) || runtime?.[key]?.paused || runtime?.[key]?.newer) return false
+      }
+      const rows = Object.fromEntries(all.map(r => [r.id, r]))
+      const plan = planFiling(sent, replacement, line, rows, nameOf)
+      if (!plan || !same(line, saved())) return false
+      const batch = { writer, publish }
+      if (plan.remove.length) {
+        const savedGone = { ...noneGone(), ...deleted as Gone }
+        const meta = new Map<string, unknown>()
+        drop('records', plan.remove, writer, { gone: savedGone, meta, publish })
+        writer.setMeta('gone', savedGone)
+        publish.push(() => {
+          readMeta(meta)
+          tell('meta', ['gone'])
+        })
+      }
+      saveMany('records', plan.rows, batch)
+      saveMany('entries', [plan.entry], batch)
+      return !!replacement || plan.entry.kind === 'undone'
+    }, current)
+    for (const update of publish) update()
+    if (publish.length) changed()
+    return complete
+  }
+
+  /** Retries keep the original destination and dataset. Undo changes only the section of the latest saved page. */
+  function prepareSectionMove(pageId: Id, destination: Id | null | { name: string }) {
+    const dataset = datasetId
+    const from = pages.value[pageId]?.sectionId
+
+    async function move(expected: Id | null, target: typeof destination, undo = false) {
+      if (dataset !== datasetId) return null
+      function applyMove(page: Page | undefined, available: Section[], batch?: Staged) {
+        if (!page || page.deletedAt || page.sectionId !== expected) return null
+        let section: Section | null
+        if (target && typeof target === 'object') {
+          if (batch) {
+            section = newSection(target.name, available.reduce((last, s) => Math.max(last, s.order), -1) + 1)
+            saveMany('sections', [section], batch)
+          } else section = createSection(target.name)
+        } else {
+          section = available.find(s => s.id === target) ?? null
+          // An old section removed since the move falls back to «Мои страницы».
+          if (target && !section && !undo) return null
+        }
+        const sectionId = section?.id ?? null
+        if (batch) saveMany('pages', [{ ...page, sectionId }], batch)
+        else updatePage(pageId, { sectionId })
+        return { section }
+      }
+
+      if (!hasStorage()) return applyMove(pages.value[pageId], sectionList.value)
+      return datasetBatch(dataset, (here, batch) => ({
+        result: applyMove(here.pages.find(p => p.id === pageId), here.sections, batch),
+        learned: here.learned
+      }))
+    }
+
+    return async () => {
+      if (from === undefined) return null
+      const moved = await move(from, destination)
+      if (!moved) return null
+      const to = moved.section?.id ?? null
+      return { section: moved.section, undo: async () => !!await move(to, from, true) }
+    }
+  }
+
   async function addSnapshot(s: Snapshot): Promise<Added> {
     const { mergeSnapshot, StockImportConflict } = await import('~/domain/export')
     const normalized: Snapshot = { ...s, ...migrateDataset(s, s.schemaVersion ?? 0).data }
@@ -349,7 +489,7 @@ export const useDataStore = defineStore('data', () => {
   /** Read the latest local side under the merge lock, even on a 304 before expiring trash. */
   function mergeBatch<T>(
     accept: (saved: CloudMeta | undefined) => boolean,
-    merge: (writer: SyncWriter, latest: number) => T,
+    merge: (writer: SyncWriter, latest: number, revision: string | undefined) => T,
     connecting?: { dataset: string | undefined }
   ) {
     if (!storage.value || storageError.value) return null
@@ -360,8 +500,8 @@ export const useDataStore = defineStore('data', () => {
     // Only first connect remaps the Inbox and waits for commit to publish its changes.
     const beforeCommit = connecting ? current : undefined
     return storage.value.batch(async (writer, getMeta, getAll) => {
-      const [connection, id, version, allPages, allRecords, allSections, allEntries, meta] = await Promise.all([
-        getMeta('cloud'), getMeta('datasetId'), getMeta('schemaVersion'),
+      const [connection, id, version, revision, allPages, allRecords, allSections, allEntries, meta] = await Promise.all([
+        getMeta('cloud'), getMeta('datasetId'), getMeta('schemaVersion'), getMeta('syncRevision'),
         getAll('pages'), getAll('records'), getAll('sections'), getAll('entries'),
         Promise.all(['settings', 'learned', 'gone', 'stamps', 'shares', 'shareState', 'shareS3'].map(async key => [key, await getMeta(key)] as const))
       ])
@@ -371,8 +511,8 @@ export const useDataStore = defineStore('data', () => {
       // A refused startup migration left the old shape on disk and the upgraded one in memory.
       const local = version === MIGRATION_VERSION ? data : migrateDataset(data, Number(version ?? 0)).data
       const latest = syncMod.catchUpForSync(local, new Map(meta), saved?.system)
-      return merge(writer, latest)
-    }, beforeCommit)
+      return merge(writer, latest, revision as string | undefined)
+    }, beforeCommit, undefined, undefined, 'quiet')
   }
 
   // ---------- submodules (acyclic DAG wiring) ----------
@@ -389,7 +529,7 @@ export const useDataStore = defineStore('data', () => {
   const {
     livePages, pageTemplates, liveRecords, byParent, recordsOf, subitemsOf, hasSubitems, pageHasSubitems,
     descendants, recordScope, nameOf, relatedOf, linksOf, mentioned, inbox,
-    sectionList, recentlyMade, homePages, favorites, trash, recent, placeOf
+    sectionList, recentlyMade, homePages, favorites, trash, recent, placeOf, pageSection, pageLabel
   } = createViewSelectors({
     pages, records, sections, entries,
     getSwitchedInbox: () => replicationMod.getSwitchedInbox(),
@@ -471,7 +611,7 @@ export const useDataStore = defineStore('data', () => {
   } = shareDataMod
 
   function destinationName(page: Page | undefined) {
-    const title = page?.title || 'Без названия'
+    const title = pageLabel(page)
     return page && shareOf(page.id) ? `Общая · ${title}` : title
   }
 
@@ -525,14 +665,14 @@ export const useDataStore = defineStore('data', () => {
     pages, records, storedRecords, sections, entries, settings, learned, cloud, gone, stamps, shares, shareState, shareS3, lastStamp, unsaved,
     hasStorage, getDatasetId, isReplacing, getSeq, clockNow, getOutgoing, attachOutgoingSystem,
     beginTouchScope, runBatch, keeping, replaceAll, datasetBatch, mergeBatch,
-    switchesPage, publishPages, saveMany, drop, saveMeta, take, readMeta, tell, see, stamp, receive
+    switchesPage, publishPages, saveMany, drop, take, readMeta, tell, see, stamp, receive
   })
   const {
-    snapshot, takeBack, wipe, setCloud, syncIfCurrent, patchCloud, side, pendingAfter, takeRemote, beginConnect
+    snapshot, takeBack, wipe, disconnectCloud, syncIfCurrent, patchCloud, side, pendingAfter, takeRemote, beginConnect
   } = syncMod
 
   const {
-    propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, setPageHasDone, updateView, removeOption, retypeProp, removeProp
+    propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, setPageHasDone, updateView, removeOption, retypeProp, removeProp, disablePageStocks
   } = createPropertyActions({
     pages, records, liveRecords, updatePage, editable, refreshSelection, isReadonlyPage,
     prepareRecordChange: (ids, change, scope) => prepareRecordChange(ids, change, scope)
@@ -561,16 +701,16 @@ export const useDataStore = defineStore('data', () => {
     unsaved, unsavedEdit, hasUnsavedRecords, editConflict, retryEdits, discardConflictedEdits, canReload,
     noBackup, recovery, restoreRecovery, discardRecovery,
     livePages, pageTemplates, liveRecords, inbox, routePage, sectionList, recentlyMade, homePages, favorites, trash, recent,
-    recordsOf, subitemsOf, hasSubitems, pageHasSubitems, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, setBody,
-    init, setSettings, markCopied, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
+    recordsOf, subitemsOf, hasSubitems, pageHasSubitems, recordScope, linksOf, relatedOf, mentioned, nameOf, placeOf, pageSection, pageLabel, setBody,
+    init, getDatasetId, setSettings, markCopied, toggleFolded, clearWriteFailed, persist, hold, release, takeWaiting, teachDepartment,
     createPage, applyQuickStart, savePageAsTemplate, updatePageTemplate, removePageTemplate, createFromPageTemplate, updatePage, updateView, setPageHasDone, placeHomePage, removePage, restorePage, visitPage, toggleFavorite,
-    propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, removeOption, retypeProp, removeProp,
+    propUsage, addProp, updateProp, setPropDisplay, moveProp, addPropOption, removeOption, retypeProp, removeProp, disablePageStocks,
     addRecord, addGeneratedRows, updateRecord, toggleLink, toggleDone, leaving, bulkToggleDone, bulkSetDue, prepareMove, teach, placeRecord, canPlaceSubtree, placeSubtree, placeTreeRecord, removeRecords, restoreRecords, clearDone, clearDoneIds, purgeRecords, purgePages, preparePurge,
     templateOf, makeTemplate, createTemplate, updateTemplate, removeTemplate, fillFromTemplate, createFromRecordTemplate,
-    createSection, updateSection, moveSection, removeSection,
-    addEntry, updateEntry,
+    createSection, prepareSectionMove, updateSection, moveSection, removeSection,
+    addEntry, updateEntry, captureFiling, changeFiling, discardRefusedFiling,
     snapshot, importSnapshot, addSnapshot, takeBack, restoredImport, wipe,
-    cloud, setCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, beginConnect, onChange, touchSettings, purgeOld,
+    cloud, disconnectCloud, patchCloud, syncIfCurrent, side, pendingAfter, clockNow, takeRemote, beginConnect, onChange, touchSettings, purgeOld,
     isReadonlyPage, destinationName, shareOf, shareStateOf, setShareS3Default, pageByRoom, setPageShare, patchShareState, importSharedPage, applySharedMerge,
     flush
   }

@@ -29,7 +29,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   for (const d of devices) {
     await d.cloud.roundTrip()
-    d.cloud.disconnect()
+    await d.cloud.disconnect()
   }
   devices = []
   vi.unstubAllGlobals()
@@ -905,6 +905,39 @@ describe('two devices on one bucket', () => {
     expect(leader.data.records[x.id]?.updatedAt).toBe(x.updatedAt)
   })
 
+  it('uploads edits below another object’s clock, including one made while the PUT is in flight', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    const page = data.createPage({ title: 'Tasks' })
+    const remote = data.addRecord({ pageId: page.id, text: 'First' })
+    const row = data.addRecord({ pageId: page.id, text: 'Second' })
+    await cloud.connect(FORM)
+    const peer = await device({ dbName, manual: true })
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    remoteEdit(remote.id, data.clockNow() + 86400000)
+    await cloud.roundTrip()
+    peer.data.updateRecord(row.id, { text: 'Offline edit' })
+    await peer.data.flush()
+    expect(peer.data.records[row.id]!.updatedAt!).toBeLessThan(data.cloud!.synced)
+    s3.log.length = 0
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      if (args[1]?.method === 'PUT' && s3.log.length === 1) {
+        peer.data.updatePage(page.id, { title: 'During upload' })
+        await peer.data.flush()
+      }
+      return s3.fetch(...args)
+    })
+    await cloud.roundTrip()
+    expect(bucketFile().records.find(r => r.id === row.id)?.text).toBe('Offline edit')
+    expect(bucketFile().pages.find(p => p.id === page.id)?.title).toBe('Tasks')
+    await cloud.roundTrip()
+    expect(bucketFile().pages.find(p => p.id === page.id)?.title).toBe('During upload')
+    data.visitPage(page.id)
+    await cloud.roundTrip()
+    expect(s3.log.map(r => r.method)).toEqual(['GET', 'PUT', 'GET', 'PUT', 'GET'])
+    expect(bucketFile().format).toBe(1)
+    expect(bucketFile()).not.toHaveProperty('syncRevision')
+  })
+
   it('a clean 304 picks up an existing row saved without a tab message or metadata write', async () => {
     const { data, cloud, dbName } = await device({ manual: true })
     const held = data.addRecord({ pageId: data.inbox.id, text: 'Before' })
@@ -1032,6 +1065,25 @@ describe('two devices on one bucket', () => {
     expect(s3.log[0]?.headers['if-none-match']).toBeTruthy()
     expect(bucketFile().gone.records[x.id]).toBeTruthy()
     expect((await device({ dbName: local.dbName })).data.records[y.id]).toBeUndefined()
+  })
+
+  it('refuses an import that would restore a disconnected bucket before the tab message arrives', async () => {
+    const { data, cloud, dbName } = await device({ manual: true })
+    await cloud.connect(FORM)
+    const peer = await device({ dbName, manual: true })
+    const copy = parseSnapshot(toJSON(peer.data.snapshot()))
+    const page = data.createPage({ title: 'Keep local' })
+    await data.flush()
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    expect(await cloud.disconnect()).toBeTypeOf('function')
+    expect(peer.cloud.on).toBe(true)
+    await expect(peer.data.importSnapshot(copy)).rejects.toThrow()
+    expect(peer.cloud.on).toBe(false)
+    const reopened = await device({ dbName, manual: true })
+    expect(reopened.data.pages[page.id]).toBeDefined()
+    expect(reopened.cloud.on).toBe(false)
+    await reopened.cloud.roundTrip()
+    expect(bucketFile().pages.some(p => p.id === page.id)).toBe(false)
   })
 
   it('a wipe in another tab clears all metadata even after the former leader syncs', async () => {
@@ -1428,18 +1480,68 @@ describe('two devices on one bucket', () => {
     expect(a.cloud.working).toBe(false)
   })
 
+  it('aborts the outstanding upload and never retries a late 501 as an unconditional PUT', async () => {
+    const { cloud, data } = await device({ manual: true })
+    await cloud.connect(FORM)
+    data.addRecord({ pageId: data.inbox.id, text: 'Keep local' })
+    const upload = Promise.withResolvers<AbortSignal | null | undefined>()
+    const response = Promise.withResolvers<Response>()
+    const requests = vi.fn(async (...args: Parameters<typeof fetch>) => {
+      if (args[1]?.method !== 'PUT') return s3.fetch(...args)
+      upload.resolve(args[1].signal)
+      return response.promise
+    })
+    vi.stubGlobal('fetch', requests)
+    const pending = cloud.roundTrip()
+    const signal = await upload.promise
+    const removing = cloud.disconnect()
+    response.resolve(new Response('Not Implemented', { status: 501 }))
+    expect(signal?.aborted).toBe(true)
+    await Promise.all([pending, removing])
+    expect(requests.mock.calls.map(([, opts]) => opts?.method)).toEqual(['GET', 'PUT'])
+    expect(cloud.on).toBe(false)
+  })
+
+  it('only confirms a committed disconnect and refuses a superseded undo', async () => {
+    const { cloud, dbName } = await device({ manual: true })
+    await cloud.connect(FORM)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    afterNextPut(tx => tx.abort())
+    await expect(cloud.disconnect()).rejects.toThrow()
+    expect(cloud.on).toBe(true)
+    expect(cloud.disconnecting).toBe(false)
+    const peer = await device({ dbName, manual: true })
+    expect(peer.cloud.on).toBe(true)
+    const restore = await cloud.disconnect()
+    await vi.waitFor(() => expect(peer.cloud.on).toBe(false))
+    expect((await device({ dbName, manual: true })).cloud.on).toBe(false)
+    afterNextPut(tx => tx.abort())
+    await expect(restore!()).rejects.toThrow()
+    expect(cloud.on).toBe(false)
+    expect(await restore!()).toBe(true)
+    await vi.waitFor(() => expect(peer.cloud.on).toBe(true))
+    await cloud.roundTrip()
+    vi.spyOn(TabSync.prototype, 'post').mockImplementation(() => {})
+    const stale = await cloud.disconnect()
+    const other = await device({ dbName, manual: true })
+    await other.cloud.connect({ ...FORM, bucket: 'another' })
+    await other.cloud.disconnect()
+    expect(await stale!()).toBe(false)
+    expect((await device({ dbName, manual: true })).cloud.on).toBe(false)
+  })
+
   it('«Отключить» keeps everything here and in the bucket; «Отменить» brings the same key back', async () => {
     const a = await device()
     await a.cloud.connect(FORM)
     const pages = a.data.livePages.length
-    const undo = a.cloud.disconnect()
+    const undo = await a.cloud.disconnect()
     expect(a.data.cloud).toBe(null)
     expect(a.data.livePages.length).toBe(pages)
     expect(s3.objects.has(`cerulean-test/${DATA_KEY}`)).toBe(true)
-    undo()
+    expect(await undo?.()).toBe(true)
     expect(a.data.cloud?.bucket).toBe('cerulean-test')
     // Connected again later with the key typed anew: the same things are not doubled
-    a.cloud.disconnect()
+    await a.cloud.disconnect()
     expect(await a.cloud.connect(FORM)).toEqual({ ok: true, text: 'Синхронизация включена' })
     expect(a.data.livePages.length).toBe(pages)
   })
@@ -1527,7 +1629,7 @@ describe('two devices on one bucket', () => {
     // Reconnecting to a bucket that supports conditional writes must try conditional PUT again
     rejectConditional = false
     seenIfMatch.length = 0
-    a.cloud.disconnect()
+    await a.cloud.disconnect()
     expect((await a.cloud.connect(FORM)).ok).toBe(true)
     a.data.addRecord({ pageId: a.data.inbox.id, text: 'На новом сервере' })
     await a.cloud.roundTrip()

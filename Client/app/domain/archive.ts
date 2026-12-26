@@ -29,7 +29,7 @@ export function isPlainDoneView(page: Pick<Page, 'stocks'>, view: ViewDef): bool
 }
 
 /** Preserve structural predicates only in the views that own them. */
-export function isStockRule(page: Page, view: ViewDef, rule: FilterRule): boolean {
+export function isStockRule(page: Pick<Page, 'stocks'>, view: ViewDef, rule: FilterRule): boolean {
   if (rule.op === 'notEmpty') return view.stock?.mode === 'stock' && view.stock.amountProp === rule.field
   return rule.op === 'empty' && isPlainDoneView(page, view)
 }

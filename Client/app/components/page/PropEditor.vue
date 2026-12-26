@@ -7,7 +7,7 @@ import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
 import { useRecordActions } from '~/composables/useRecordActions'
 import { LIFTED, useDragSort } from '~/composables/useDragSort'
-import { canCount, canCreate, DISPLAY_MODES, dueDisplayOf, isListCounter, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
+import { canCount, canCreate, DISPLAY_MODES, dueDisplayOf, isListCounter, isStockProperty, isSystemPropType, nextColor, optionColor, propDisplayOf, RECORD_DISPLAY_LABEL, TYPE_CATALOG, TYPE_ICONS, uniquePropName, type PropTypeMeta } from '~/domain/props'
 import { ofProp, plural, RECORD_FORMS } from '~/domain/text'
 import { uid } from '~/domain/ids'
 import ColorSwatches from '../common/ColorSwatches.vue'
@@ -591,12 +591,12 @@ defineExpose({ tidy })
       :key="target"
     >
       <p class="px-1 pt-3.5 pb-1 text-cap text-toned">
-        {{ target === 'list' ? 'В этом списке' : 'На карточке записи' }}
+        {{ target === 'list' ? 'В этом списке' : RECORD_DISPLAY_LABEL }}
       </p>
       <div
         class="grid grid-cols-3 gap-1 rounded-item bg-trk p-1"
         role="radiogroup"
-        :aria-label="target === 'list' ? 'В этом списке' : 'Показ на карточке записи'"
+        :aria-label="target === 'list' ? 'В этом списке' : RECORD_DISPLAY_LABEL"
       >
         <button
           v-for="m in DISPLAY_MODES"

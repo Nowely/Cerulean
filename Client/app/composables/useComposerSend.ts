@@ -15,7 +15,8 @@ import { into } from '~/domain/text'
 import { collects, firstDay, onlyCollects } from '~/domain/collect'
 import { isChoosable } from '~/domain/picker'
 import { visiblePageViews } from '~/domain/migrate'
-import { boardProp } from '~/domain/views'
+import { useScreenScroll } from '~/composables/useBackLayer'
+import { boardProp, visibleAfterAdd } from '~/domain/views'
 
 export interface ComposerSendContext {
   mode: () => 'home' | 'page' | 'today'
@@ -63,6 +64,7 @@ export function useComposerSend(opts: ComposerSendContext) {
   const ui = useUiStore()
   const notify = useNotify()
   const collecting = useCollecting()
+  const currentScroll = useScreenScroll()
   const boardStageAim = useBoardStage()
 
   let alive = true
@@ -85,13 +87,14 @@ export function useComposerSend(opts: ComposerSendContext) {
 
   /** «A, B и C» */
   function namesOf(ids: Id[]): string {
-    const names = ids.map(id => data.pages[id]?.title || 'Без названия')
+    const names = ids.map(id => data.pageLabel(data.pages[id]))
     return names.length > 1 ? `${names.slice(0, -1).join(', ')} и ${names[names.length - 1]}` : names[0] ?? ''
   }
 
   function snapshot(): UpdateDraft {
     return {
       where: draftAt(),
+      dataset: data.getDatasetId() ?? null,
       title: opts.title.value,
       links: opts.links.value,
       note: opts.note.value,
@@ -148,8 +151,10 @@ export function useComposerSend(opts: ComposerSendContext) {
     return first.groupBy === 'due' ? !!opts.manualDue.value : !boardProp(p, first.groupBy)
   }
 
-  const kept = takeDraft(draftAt())
-  if (kept) restore(kept)
+  const home = opts.mode() === 'home'
+  const kept = takeDraft(draftAt()) ?? (home ? ui.homeDraft : null)
+  if (home) ui.homeDraft = null
+  if (kept && (kept.dataset === undefined || kept.dataset === (data.getDatasetId() ?? null))) restore(kept)
   useUpdateHold(() => opts.hasDraft.value, probe => canRestoreContext() && keepDraft(snapshot(), probe))
 
   /** After a send: Главная's cards light up, and the notice names where the records went that do not show here */
@@ -160,20 +165,40 @@ export function useComposerSend(opts: ComposerSendContext) {
       ui.freshPages = { ...ui.freshPages, ...Object.fromEntries([...new Set(away.map(d => d.pageId))].map(id => [id, at])) }
     }
     if (late && (!sendNotice || sendNotice.entryId !== f.entryId || ui.notice?.id !== sendNotice.id)) return
-    if (!away.length) {
+    const current = opts.mode() === 'page' ? opts.page.value : opts.rightPage.value
+    const active = current?.views.find(v => v.id === currentScroll()?.viewId)
+    const hidden = current && active && !collects(active) && f.ids.some((id) => {
+      const row = data.records[id]
+      return row?.pageId === current.id && !visibleAfterAdd(current, active, row, Date.now())
+    })
+    if (!away.length && !hidden) {
       if (late && sendNotice && ui.notice?.id === sendNotice.id) ui.notice = null
       return
     }
-    const id = notify(`Добавлено ${into(namesOf([...new Set(away.map(d => d.pageId))]))}`, { label: 'Отменить', run: () => undoSend(f, typed) }, NOTICE_MS)
+    const message = away.length
+      ? `Добавлено ${into(namesOf([...new Set(away.map(d => d.pageId))]))}`
+      : 'Запись добавлена, но скрыта фильтром'
+    const id = notify(message, { label: 'Отменить', run: () => undoSend(f, typed) }, NOTICE_MS)
     sendNotice = { id, entryId: f.entryId }
   }
 
-  function undoSend(f: Filed, typed: UpdateDraft | null) {
-    journal.undo(f.entryId)
+  async function undoSend(f: Filed, typed: UpdateDraft | null) {
+    try {
+      if (!await journal.undo(f)) {
+        notify('Изменённые записи сохранены')
+        return
+      }
+      if (alive) returnDraft(f, typed)
+    } catch {
+      notify('Не удалось отменить отправку', { label: 'Повторить', run: () => undoSend(f, typed) }, UNDO_MS)
+    }
+  }
+
+  function returnDraft(f: Filed, typed: UpdateDraft | null) {
     const tints = { ...ui.freshPages }
     for (const id of f.pages) delete tints[id]
     ui.freshPages = tints
-    if (!typed || opts.title.value || opts.note.value) return // Search and newer drafts never give up the field.
+    if (!typed || opts.hasDraft.value || opts.manualDue.value || opts.byTemplate.value) return // Search and newer drafts never give up the field.
     restore(typed)
     opts.open.value = true
     opts.focusTitle()
@@ -204,6 +229,14 @@ export function useComposerSend(opts: ComposerSendContext) {
     opts.clearReading()
   }
 
+  let dataset = data.getDatasetId()
+  watch(() => data.pages, () => {
+    if (data.getDatasetId() === dataset) return
+    dataset = data.getDatasetId()
+    reset()
+    opts.picked.value = null
+  })
+
   // Each send owns just the writes queued now. An edit made after this flush belongs to its editor.
   function file(text: string, drafts: LineDraft[], typed: UpdateDraft | null, templateId?: Id, column?: BoardOption): Filed | null {
     if (!drafts.every(journal.canFile) || drafts.some(d => d.by === 'page' && d.pageId !== opts.pageId() && data.shareOf(d.pageId))) {
@@ -211,8 +244,8 @@ export function useComposerSend(opts: ComposerSendContext) {
       return null
     }
     data.clearWriteFailed()
-    const filed = journal.write(text, drafts, { here, links: typed?.links, column })
-    const children = templateId ? filed.ids.flatMap(id => data.fillFromTemplate(id, templateId)) : []
+    const filed = journal.write(text, drafts, { here, links: typed?.links, column, templateId })
+    const children = filed.sent.rows.filter(r => r.parentId).map(r => r.id)
     if (opts.modelOn.value) for (const d of drafts) if (d.by === 'user') data.teach(d.text, d.pageId)
     landed(filed, drafts, typed)
     const cleanup = () => {
@@ -226,8 +259,13 @@ export function useComposerSend(opts: ComposerSendContext) {
       const empty = !opts.title.value && !opts.note.value && !opts.manualDue.value && !opts.byTemplate.value && !opts.auto.value
         && opts.picked.value === afterSend(typed?.picked ?? null)
       const back = empty ? typed : null
-      undoSend(filed, back)
+      if (!data.discardRefusedFiling(filed.sent)) return
+      returnDraft(filed, back)
       const retry = () => {
+        if (data.getDatasetId() !== filed.sent.dataset) {
+          notify('Данные изменились. Проверьте, куда добавить запись')
+          return
+        }
         if (back && JSON.stringify(snapshot()) === JSON.stringify(back)) send(false)
         else file(text, drafts, typed, templateId, column)
       }
@@ -328,6 +366,7 @@ export function useComposerSend(opts: ComposerSendContext) {
   }, { immediate: true })
 
   onBeforeUnmount(() => {
+    if (home && opts.hasDraft.value && data.getDatasetId() === dataset) ui.homeDraft = snapshot()
     alive = false
     activeWriteStops.forEach(stop => stop())
     activeWriteStops.clear()

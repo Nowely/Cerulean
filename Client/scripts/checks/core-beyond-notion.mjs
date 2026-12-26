@@ -227,7 +227,7 @@ export default [
         prop.unit = 'л'
         view.summary = { propId: 'qty', op: 'sum' }
       }
-      const page = data.createPage({ title: type, props: [prop] })
+      const page = data.createPage({ title: type, quantityPropId: type === 'number' ? prop.id : null, props: [prop] })
       data.updatePage(page.id, { views: [{ ...page.views[0], ...view }] })
       return page.id
     }))
@@ -624,8 +624,8 @@ export default [
       const page = data.createPage({ title: 'События', hasDone: true })
       const calView = { ...page.views[0], layout: 'calendar' }
       data.updatePage(page.id, { views: [calView] })
-      for (let i = 1; i <= 4; i++) {
-        data.addRecord({ pageId: page.id, text: `Событие ${i}`, due: { date: key } })
+      for (const [order, text] of ['Встреча', 'Поезд', 'Событие 3', 'Событие 4'].entries()) {
+        data.addRecord({ pageId: page.id, text, order, due: { date: key, time: '07:30', repeat: { every: 1, unit: 'week' } } })
       }
       return { pageId: page.id, day: key }
     })
@@ -635,6 +635,12 @@ export default [
     await p.getByRole('gridcell').getByRole('button', { name: '28 февраля', pressed: true }).waitFor()
     await p.getByRole('button', { name: 'Предыдущий месяц' }).click()
     await p.getByRole('gridcell').getByRole('button', { name: /^31 января/, pressed: true }).waitFor()
+    for (const width of [900, 1024, 1440]) {
+      await p.setViewportSize({ width, height: 900 })
+      const title = p.getByRole('gridcell').getByText('Встреча', { exact: true })
+      expect(await title.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1),
+        `recurring event title clipped at ${width}px`)
+    }
     const moreBtn = p.locator('main button', { hasText: '+1 ещё' }).first()
     await moreBtn.waitFor()
     await moreBtn.click()

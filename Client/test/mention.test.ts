@@ -148,7 +148,7 @@ describe('what a send with «@» makes', () => {
     expect(data.records[id]).toMatchObject({ text: 'Записаться @Здоровье', links: [health.id] })
     data.updatePage(health.id, { title: 'Врачи' })
     expect(data.records[id]!.text).toBe('Записаться @Врачи')
-    journal.undo(filed.entryId)
+    await journal.undo(filed)
     expect(data.records[id]).toBeUndefined()
     expect(data.linksOf(health.id)).toEqual([])
     // The entry keeps its links alongside its updated text

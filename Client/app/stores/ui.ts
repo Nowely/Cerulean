@@ -1,6 +1,7 @@
 // Overlays any screen can ask for: choosing a page, confirming a deletion
 import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
+import type { UpdateDraft } from '~/composables/useAppUpdate'
 import type { Id } from '~/domain/types'
 
 export type PageChoice = { pageId: Id } | { newPage: string }
@@ -83,6 +84,7 @@ export const useUiStore = defineStore('ui', () => {
    * until the person picks another one. Null: Входящие, or Авто with a model. A reload starts it over (Josh, 12:45Z)
    */
   const homePlace = ref<Id | null>(null)
+  const homeDraft = shallowRef<UpdateDraft | null>(null)
 
   return {
     picker,
@@ -96,6 +98,7 @@ export const useUiStore = defineStore('ui', () => {
     notice,
     freshPages,
     homePlace,
+    homeDraft,
     pick: (p: Picker) => {
       picker.value = { ...p, anchor: p.anchor === undefined ? anchorNow() : p.anchor }
     },

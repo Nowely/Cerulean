@@ -50,6 +50,26 @@ describe('mf3-ai-journal', () => {
     expect(askModel).not.toHaveBeenCalled()
   })
 
+  it('keeps a refused initial send retryable even after the composer unmounts', async () => {
+    const { data, journal } = await fresh(false)
+    await data.flush()
+    const put = IDBObjectStore.prototype.put
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.name === 'records') throw new DOMException('Full', 'QuotaExceededError')
+      return put.call(this, value, key)
+    })
+    const sent = journal.write('Keys', [line(data.inbox.id, 'Keys')], { here: () => false })
+    await data.flush()
+    fail.mockRestore()
+    warn.mockRestore()
+    expect(await data.canReload()).toBe(false)
+    expect(data.hasUnsavedRecords(sent.ids)).toBe(true)
+    await data.retryEdits()
+    expect(await data.canReload()).toBe(true)
+    expect(data.recordsOf(data.inbox.id).map(r => r.id)).toEqual(sent.ids)
+  })
+
   it('late response uses current switches without moving the already filed record', async () => {
     const { data, journal, shop, todo } = await fresh()
     const filed = journal.write('молоко и звонок', [line(shop.id, 'Молоко и звонок')], { here: () => false })

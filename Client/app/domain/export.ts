@@ -1,7 +1,7 @@
 // Export and import: the only way data moves between devices. The model key never goes into a file.
 import { isSystemPageKind, type ConnectionField, type Entry, type Id, type KeepingField, type Page, type PropDef, type PropOption, type Rec, type Section, type Settings } from './types'
 import type { Learned } from './rules'
-import { departmentStem } from './departmentMemory'
+import { departmentProp, departmentStem } from './departmentMemory'
 import { formatAdded, formatDue } from './dates'
 import { count, normalize, PAGE_FORMS, RECORD_FORMS } from './text'
 import { uid } from './ids'
@@ -11,7 +11,7 @@ import { mdTitle } from './mention'
 import { clearMissingStockViews, stockUnit, stockView, uniqueStockName } from './stock'
 import { DEFAULT_SETTINGS } from './factory'
 import { homeOrder, type HomePosition } from './homeOrder'
-import { formatRecordProp, isStockProperty, isSystemPropType, quantityProp, safeHref } from './props'
+import { formatRecordProp, isStockProperty, isSystemPropType, indexMoveProperties, quantityProp, safeHref } from './props'
 
 export interface Snapshot {
   app: 'cerulean'
@@ -214,7 +214,7 @@ export class FilterImportConflict extends StockImportConflict {
 }
 
 /**
- * «Добавить к текущим»: sections and pages with the same name merge, a record with the same text on the same page
+ * «Добавить к текущим»: sections and unambiguous page names merge, a record with the same text on the same page
  * (under the same parent) is not doubled. A stock conflict throws StockImportConflict instead of returning a partial
  * merge. What the file brings goes below what is here; trash, Журнал and settings stay out.
  */
@@ -311,11 +311,11 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
       throw new StockImportConflict('page-id', p.id, p.title)
     }
     if (stockPage && !sameId && names.length > 1) throw new StockImportConflict('page-name', p.id, p.title)
-    const same = stockPage && sameId
-      ? sameId
-      : system
-        ? livePages.find(x => x.kind === p.kind)
-        : p.title.trim() ? livePages.find(x => x.kind === 'page' && key(x.title) === key(p.title)) : undefined
+    // An ID collision with an unrelated title still needs a fresh ID. Never pick an arbitrary namesake.
+    const exact = sameId && !sameId.deletedAt && sameId.kind === p.kind && key(sameId.title) === key(p.title)
+    let same = stockPage || exact ? sameId : undefined
+    if (!same && system) same = livePages.find(x => x.kind === p.kind)
+    if (!same && names.length === 1 && livePages.includes(names[0]!)) same = names[0]
     if (stockPage && !same && names.length) throw new StockImportConflict('page-name', p.id, p.title)
     if (same) {
       pageOf.set(p.id, same.id)
@@ -347,6 +347,14 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
     made.homeOrder = imported
     pages.push(made)
     pageOf.set(p.id, made.id)
+  }
+
+  // A record moved through several pages can also hold their values and select option IDs.
+  const fields = indexMoveProperties(file.pages)
+  function mappedField(id: Id) {
+    const field = fields.get(id)
+    if (!field || !pageOf.has(field.pageId)) return
+    return propsOf.get(field.pageId)?.get(id) ?? { id, options: undefined }
   }
 
   // Records: parents first, so that a subitem follows its parent (or the record here that parent matched)
@@ -389,7 +397,7 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
       if (stockPage && !sameId && candidates.length) {
         throw new StockImportConflict('record-name', sourcePage.id, sourcePage.title, r.id, r.text)
       }
-      const same = stockPage ? sameId : candidates[0]
+      const same = stockPage ? sameId : candidates.find(x => x.id === r.id) ?? candidates[0]
       if (same) {
         if (stockPage && !sameStockData(same, targetPage, r, sourcePage)) {
           throw new StockImportConflict('stock-data', sourcePage.id, sourcePage.title, r.id, r.text)
@@ -401,10 +409,22 @@ export function mergeSnapshot(here: Pick<Snapshot, 'pages' | 'records' | 'sectio
       const props = propsOf.get(r.pageId)
       const values: Rec['values'] = {}
       for (const [propId, value] of Object.entries(r.values)) {
-        const to = props ? props.get(propId) : { id: propId, options: new Map<Id, Id>() }
-        if (to) values[to.id] = typeof value === 'string' ? to.options.get(value) ?? value : value
+        const owner = fields.get(propId)
+        if (owner && owner.pageId !== r.pageId && pageOf.get(owner.pageId) === pageId) continue
+        const to = props?.get(propId) ?? mappedField(propId)
+        if (to) values[to.id] = typeof value === 'string' ? to.options?.get(value) ?? value : value
+        else if (!props) values[propId] = value
       }
       const made = { ...r, id: own(r.id, 'r'), pageId, parentId, values, order: nextOrder(pageId, parentId), favorite: fav(r.favorite) }
+      if (r.valueOrigins) {
+        const links: Record<Id, Id> = {}
+        for (const [copy, origin] of Object.entries(r.valueOrigins)) {
+          const to = mappedField(copy)?.id
+          const from = mappedField(origin)?.id
+          if (to && from && to !== from) links[to] = from
+        }
+        made.valueOrigins = Object.keys(links).length ? links : undefined
+      }
       if (props) {
         const remapStock = <T>(items: Record<Id, T> | undefined): Record<Id, T> | undefined => items && Object.fromEntries(
           Object.entries(items).flatMap(([id, value]) => props.has(id) ? [[props.get(id)!.id, value]] : [])
@@ -577,10 +597,15 @@ function mergeProps(page: Page, source: Page, update: (page: Page) => void): Pro
     // The value map can use the first matching column. A role needs a unique match.
     const id = out.get(incoming.id)?.id
     if (id && !props.some(p => p.id !== id && matches(p, incoming))) {
-      merged.quantityPropId = quantityProp({ ...merged, quantityPropId: id })?.id
+      merged.quantityPropId = quantityProp({ ...merged, quantityPropId: id })?.id ?? null
     }
   }
+  const department = departmentProp(source)
+  if (!page.departmentPropId && department) {
+    const id = out.get(department.id)?.id
+    if (id && !props.some(p => p.id !== id && matches(p, department))) merged.departmentPropId = id
+  }
   if (props !== page.props || views !== page.views || stocks.length !== (page.stocks?.length ?? 0)
-    || merged.quantityPropId !== page.quantityPropId) update(merged)
+    || merged.quantityPropId !== page.quantityPropId || merged.departmentPropId !== page.departmentPropId) update(merged)
   return out
 }

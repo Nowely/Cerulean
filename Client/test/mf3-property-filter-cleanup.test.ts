@@ -242,7 +242,7 @@ describe('mf3 property filter cleanup', () => {
       await cloud.roundTrip()
       expect(read().views[0]!.selectFilters).toEqual({ colour: ['red', 'blue'], room: ['kitchen'] })
     } finally {
-      cloud.disconnect()
+      await cloud.disconnect()
       vi.unstubAllGlobals()
     }
   })

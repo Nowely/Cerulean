@@ -55,6 +55,7 @@ const props = withDefaults(defineProps<{
   /** home: Главная · page: a page's own field · today: Сегодня (Задачи, due today) */
   mode: 'home' | 'page' | 'today'
   pageId?: Id
+  showStarters?: boolean
   switchingPage?: boolean
   repeatSource?: RepeatSource
 }>(), { pageId: undefined })
@@ -309,15 +310,24 @@ const screenDay = computed(() => {
 const inputActive = computed(() => open.value || pop.value !== null || addMenu.value || duePickerOpen.value || mentionMoreOpen.value || speech.listening.value)
 /** Stacked multi-row form layout while active, showing a split list, or holding an unsent note */
 const expanded = computed(() => inputActive.value || !!list.value || !!(noteOpen.value || note.value.trim()))
-/** Adaptive interior metadata footer: appears only during active input when useful context is present */
-const showAiHint = computed(() => modelOn.value && chipAuto.value && hasWords.value && !due.value && !detectedDept.value && !captured.value.length && !template.value)
-const showTray = computed(() => inputActive.value && !list.value && !!(detectedDept.value || boardStageLabel.value || captured.value.length || template.value || screenDay.value || showAiHint.value))
-
 const anyRecord = computed(() => data.liveRecords.some(r => !r.seed))
 const hasWords = computed(() => !!title.value.trim())
 const hasDraft = computed(() => hasWords.value || !!note.value.trim())
-const showPlace = computed(() => !list.value && (inputActive.value || (desktopHome.value && pickedLive.value && hasDraft.value)))
+// A phone can return to Home with a sendable draft and the keyboard closed.
+const showPlace = computed(() => {
+  if (list.value) return false
+  if (inputActive.value) return true
+  const phoneHome = props.mode === 'home' && !isDesktop.value
+  return hasDraft.value && !!(phoneHome || pickedLive.value || manualDue.value || template.value)
+})
+const showAiHint = computed(() => modelOn.value && chipAuto.value && hasWords.value && !due.value && !detectedDept.value && !captured.value.length && !template.value)
+const showTray = computed(() => {
+  if (!showPlace.value) return false
+  if (template.value) return true
+  return inputActive.value && !!(detectedDept.value || boardStageLabel.value || captured.value.length || screenDay.value || showAiHint.value)
+})
 const placeholder = computed(() => {
+  if (props.showStarters && chipPage.value === props.pageId) return 'Добавить в список…'
   if (props.mode === 'today' && !manualDue.value) return 'Записать на сегодня…'
   if (props.mode === 'home' && chipPage.value === data.inbox.id) {
     if (desktopHome.value && place.value) return 'Записать во Входящие…'
@@ -661,7 +671,6 @@ function titleKey(e: KeyboardEvent) {
         @close-escape="onAddMenuEscape"
       />
 
-      <!-- A desktop draft can be sent without focusing it again. Keep its manual destination visible. -->
       <div
         v-if="showPlace"
         class="relative mb-1.5 flex items-center gap-2 pl-2 text-13 font-medium text-toned"

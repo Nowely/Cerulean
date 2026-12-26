@@ -4,13 +4,13 @@
 import { computed, ref, watch } from 'vue'
 import type { DueChip, FilterRule, Id, Page, ViewDef } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
-import { collects, doneChoice, DUE_CHIPS } from '~/domain/collect'
+import { collects, doneChoice, doneFilter, DUE_CHIPS } from '~/domain/collect'
 import { isNorm, optionColor } from '~/domain/props'
 import OptionPill from '../common/OptionPill.vue'
 import ViewFilterOverview from './ViewFilterOverview.vue'
 import ViewFilterProp from './ViewFilterProp.vue'
 import {
-  countDueBuckets, countSelectChoices, doneFilter, dueFilterWords, filterSortItems,
+  countDueBuckets, countSelectChoices, dueFilterWords, filterSortItems,
   propFilter, resetFilters, setSelectChoicesPatch, sortPatch, toggleDuePatch,
   toggleSelectChoicePatch, viewFilters, viewSort, type FilterField
 } from './viewFilterModel'

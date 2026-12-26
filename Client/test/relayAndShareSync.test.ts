@@ -231,6 +231,45 @@ describe('server/utils/relayStorage Yandex S3 SigV4 adapter & production safety'
 })
 
 describe('2-device collaborative page sync via E2E Relay', () => {
+  it('keeps moved values private and restores their links after a collaborator edit and reload', async () => {
+    const owner = await makeDevice('private-move')
+    const home = owner.data.createPage({ title: 'Дом', props: [
+      { id: 'old-cost', name: 'Цена', type: 'number' },
+      { id: 'private-note', name: 'Заметка', type: 'text' }
+    ] })
+    const room = owner.data.createPage({ title: 'Покупки', props: [{ id: 'cost', name: 'Цена', type: 'number' }] })
+    const row = owner.data.addRecord({
+      pageId: home.id, text: 'Чай', values: { 'old-cost': 50, 'private-note': 'Личное' }, links: [home.id]
+    })
+    await owner.data.prepareMove([row.id]).run({ page: room, create: false })
+    owner.data.setBody({ kind: 'record', id: row.id }, {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'mention', attrs: { id: home.id, label: home.title } }] }]
+    })
+    expect(row.valueOrigins).toEqual({ cost: 'old-cost' })
+    const { binding } = await owner.share.createRelayShare(room.id, { origin: RELAY_ORIGIN })
+    const pulled = await fetchRelayRoom(binding.roomId, RELAY_ORIGIN)
+    if (pulled.status !== 200) throw new Error('Expected 200')
+    const payload = await decryptRoomPayload(pulled.ct, binding.encKey, binding.roomId)
+    for (const hidden of ['old-cost', 'private-note', 'Личное', home.id, 'valueOrigins']) expect(payload).not.toContain(hidden)
+    const { doc } = parseSharedPageText(payload)
+    const editor = await makeDevice()
+    const joined = await editor.share.joinRelayShare({ ...binding, doc, etag: pulled.etag })
+    const remote = editor.data.recordsOf(joined.pageId)[0]!
+    expect(remote.values).toEqual({ cost: 50 })
+    editor.data.updateRecord(remote.id, { text: 'Зелёный чай', values: { cost: 70 } })
+    await editor.share.syncPage(joined.pageId)
+    await owner.on(() => owner.share.syncPage(room.id))
+    const reopened = await makeDevice('private-move')
+    const saved = reopened.data.records[row.id]!
+    expect(saved).toMatchObject({
+      text: 'Зелёный чай', values: { 'old-cost': 50, 'private-note': 'Личное', 'cost': 70 },
+      valueOrigins: { cost: 'old-cost' }, links: [home.id], mentions: [home.id]
+    })
+    await reopened.data.prepareMove([row.id]).run({ page: reopened.data.pages[home.id]!, create: false })
+    expect(saved.values['old-cost']).toBe(70)
+  })
+
   it('only releases the winning owner link after a durable commit, including after a storage refusal', async () => {
     const first = await makeDevice('owner-link')
     const page = first.on(() => first.data.createPage({ title: 'План' }))

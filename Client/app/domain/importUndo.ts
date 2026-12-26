@@ -114,6 +114,7 @@ export function neededSchema(before: Page, imported: Page, records: Rec[]): Page
     && (used(s.amountProp) || used(s.normProp)))
   let props = before.props
   let restoredQuantity: Id | undefined
+  let restoredDepartment: Id | undefined
   for (const prop of imported.props) {
     const old = before.props.find(p => p.id === prop.id)
     const options = prop.options?.filter(o => records.some(r => r.values[prop.id] === o.id) && !old?.options?.some(x => x.id === o.id))
@@ -122,6 +123,7 @@ export function neededSchema(before: Page, imported: Page, records: Rec[]): Page
     } else if (used(prop.id) || pairs?.some(s => s.amountProp === prop.id || s.normProp === prop.id)) {
       props = [...props, { ...prop, options }]
       if (prop.id === imported.quantityPropId) restoredQuantity = prop.id
+      if (prop.id === imported.departmentPropId && prop.type === 'select') restoredDepartment = prop.id
     }
   }
   if (props === before.props) return
@@ -129,7 +131,8 @@ export function neededSchema(before: Page, imported: Page, records: Rec[]): Page
   if (pairs?.length) page.stocks = [...(before.stocks ?? []), ...pairs.map(({ amountProp, normProp }) => ({ amountProp, normProp }))]
   const local = quantityProp(before)
   if (local && !quantityProp(page)) page.quantityPropId = local.id
-  else if (!local && restoredQuantity) page.quantityPropId = quantityProp({ ...page, quantityPropId: restoredQuantity })?.id
+  else if (!local && restoredQuantity) page.quantityPropId = quantityProp({ ...page, quantityPropId: restoredQuantity })?.id ?? null
+  if (!before.departmentPropId && restoredDepartment) page.departmentPropId = restoredDepartment
   return page
 }
 

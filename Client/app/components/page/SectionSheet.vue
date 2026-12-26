@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // «Секция»: where a page lives, opened from «Переместить в секцию» in its «⋯».
 // A move says where the page went and can be taken back.
+import { ref } from 'vue'
 import type { Id, Page } from '~/domain/types'
 import { useDataStore } from '~/stores/data'
 import { useNotify } from '~/composables/useNotify'
+import { useRecordActions } from '~/composables/useRecordActions'
 import AdaptiveOverlay from '../overlay/AdaptiveOverlay.vue'
 import AddRow from '../common/AddRow.vue'
 
@@ -12,22 +14,33 @@ const open = defineModel<boolean>('open', { default: false })
 const data = useDataStore()
 const notify = useNotify()
 
-function move(to: Id | null) {
-  open.value = false
-  const from = props.page.sectionId
-  if (to === from) return
-  const id = props.page.id
-  data.updatePage(id, { sectionId: to })
-  const label = to ? `Страница в секции «${data.sections[to]?.name ?? ''}»` : 'Страница перенесена в «Мои страницы»'
-  notify(label, {
-    label: 'Отменить',
-    run: () => data.updatePage(id, { sectionId: from && data.sections[from] ? from : null })
-  })
-}
+const { undoNotice } = useRecordActions()
+const saving = ref(false)
 
-function createAndMove(name: string) {
-  const sec = data.createSection(name)
-  move(sec.id)
+function move(to: Id | null | { name: string }) {
+  if (to === props.page.sectionId) {
+    open.value = false
+    return
+  }
+  const commit = data.prepareSectionMove(props.page.id, to)
+  async function attempt() {
+    if (saving.value) return
+    saving.value = true
+    try {
+      const moved = await commit()
+      if (!moved) {
+        notify('Страница или секция изменилась. Выберите секцию заново')
+        return
+      }
+      open.value = false
+      undoNotice(moved.section ? `Страница в секции «${moved.section.name}»` : 'Страница перенесена в «Мои страницы»', moved.undo)
+    } catch {
+      notify('Не удалось переместить страницу', { label: 'Повторить', run: attempt })
+    } finally {
+      saving.value = false
+    }
+  }
+  void attempt()
 }
 </script>
 
@@ -37,7 +50,10 @@ function createAndMove(name: string) {
     title="Секция"
     dialog
   >
-    <div class="flex flex-col pb-2">
+    <div
+      class="flex flex-col pb-2"
+      :inert="saving"
+    >
       <button
         v-for="s in [null, ...data.sectionList]"
         :key="s?.id ?? 'none'"
@@ -56,7 +72,7 @@ function createAndMove(name: string) {
         <AddRow
           label="Новая секция"
           :submit-on-blur="false"
-          @add="createAndMove"
+          @add="name => move({ name })"
         />
       </div>
     </div>
